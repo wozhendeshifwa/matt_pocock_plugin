@@ -27,6 +27,7 @@ export function contextRequest(id, values = {}, language = 'zh') {
     mapInspect:['wayfinder','核验地图目的地、决策索引、子票、阻塞与迷雾，报告下一步；未经指示不实施整图。','Inspect the destination, decision index, children, dependencies and fog; report the next step without implementing the entire map.'],
     complete:['wayfinder','核验地图真实完成状态及未通过的验收；由证据决定能否收尾，不把统计完成当产品完成。','Verify actual completion and unmet acceptance criteria; completion statistics alone do not prove delivery.'],
     newWayfinder:['wayfinder','与用户确定目的地并绘制决策地图；需求描述待用户补充。','Agree the destination with the user and chart a decision map; the user supplies the requirement.'],
+    newRequirementDiscussion:['grill-with-docs','围绕较小、明确的需求，结合 grilling 与 domain-modeling 分轮澄清目标、边界和验收标准；每轮给出推荐答案，实质取舍由用户决定。按需记录领域术语和重要决策，不强制创建地图或新增文档。','For a smaller, clearer requirement, use grilling and domain-modeling to clarify goals, boundaries and acceptance criteria in rounds, with recommended answers; the user decides substantive tradeoffs. Record domain terms and important decisions as needed, without requiring a map or new documents.'],
     newBugWayfinder:['wayfinder','围绕故障建立合适的调查入口，先取得实际表现、期望、复现和环境；不要凭空建单。','Establish an appropriate investigation entry point; obtain actual behavior, expected behavior, reproduction and environment before filing.'],
     fixate:['','沉淀明确目标会话的事实、决策、证据指针及未完成工作。先核验会话和保存位置，缺项先定位，不冒用当前聊天历史。','Capture facts, decisions, evidence pointers and unfinished work from the intended conversation. Verify that conversation and the save destination first; do not assume current chat history.'],
     'tpl.handoff1':['handoff','为明确目标会话生成交接记录；先核验会话与原始记录，保存到项目 .scratch/handoff/{ts}-<短标题>.md。','Create a handoff for an identified conversation; verify that conversation and original records, then save under project .scratch/handoff/{ts}-<short-title>.md.'],
@@ -51,6 +52,17 @@ export function contextRequest(id, values = {}, language = 'zh') {
   for(const [skill, action] of Object.entries(aliases))if(!actions[skill])actions[skill]=actions[action];
   const a = actions[id] || actions[name] || (id === 'skill' ? [name,en ? 'Follow the skill for the explicitly identified goal and scope; locate missing context before work.' : '围绕明确目标与范围遵循该技能；目标或必要参数缺失先定位补齐。',en ? 'Follow the skill for the explicitly identified goal and scope; locate missing context before work.' : '围绕明确目标与范围遵循该技能；目标或必要参数缺失先定位补齐。'] : ['',en ? 'Locate the intended action and its required parameters before proceeding.' : '先定位目标动作及其必要参数，再继续。','Locate the intended action and its required parameters before proceeding.']);
   const lines = [a[0] ? '$'+a[0] : '', en ? a[2] : a[1], (en ? 'Project: ' : '项目：')+project];
+  if (['newWayfinder', 'newRequirementDiscussion'].includes(id)) {
+    return [
+      '$' + a[0],
+      (en ? 'Project: ' : '项目：') + project,
+      en ? 'Discuss the requirement first; implement only after the user confirms shared understanding and authorizes it.' : '先讨论需求，用户确认共同理解并授权后再实施。',
+      id === 'newWayfinder'
+        ? (en ? 'Clarify the destination and unknowns; create a decision map and child tickets as needed.' : '明确目的地与未知问题，按需建立决策地图和子任务。')
+        : (en ? 'Use grilling and domain-modeling to clarify goals, boundaries and acceptance criteria in rounds, giving recommendations. Record terms and decisions as needed; do not require a map or new documents.' : '结合 grilling 与 domain-modeling，分轮澄清目标、边界和验收标准，并给推荐答案；按需记录术语和决策，不强制建图或新增文档。'),
+      en ? 'When updating ADRs, review redundancy and relevance, simplify, and delete or deprecate obsolete or superseded records. When updating GLOSSARY.md (any filename case), review domain relevance, merge duplicates and move non-domain content to suitable docs.' : '更新 ADR 时先审视冗余与时效性，优先精简，删除或标记弃用已失效或被取代的记录。更新 GLOSSARY.md 时（文件名大小写均适用），先审视领域归属，合并重复冗余词条，将非领域内容移至合适文档。',
+    ].join('\n\n');
+  }
   if (id === 'setupRun' || id === 'skill' && name === 'setup-matt-pocock-skills') {
     lines.push(en
       ? 'If updating ADRs, review existing records for redundancy and relevance; simplify where possible. Delete obsolete or superseded ADRs or explicitly mark them deprecated so they no longer act as current constraints.'
@@ -75,4 +87,4 @@ export function contextRequest(id, values = {}, language = 'zh') {
 
 // Every original catalog entry must be handled explicitly; never fall back to
 // its legacy text. New entries fail closed until their purpose is reviewed.
-export const CONTEXT_REQUEST_IDS = ['mapExecute','complete','fixate','tpl.diagnose','tpl.fix','tpl.discuss','tpl.research','tpl.prototype','tpl.execute','tpl.takeover','tpl.supplement','tpl.handoff1','tpl.handoff2','installSkillsFix','installSkills','setupRun','switchAlign','newWayfinder','newBugWayfinder','ghAuthLogin','mapInspect','healthCheck','switchLayout','cliInstall','noGhPrompt','ensureLabels','pr','retro','code-review','skill'];
+export const CONTEXT_REQUEST_IDS = ['mapExecute','complete','fixate','tpl.diagnose','tpl.fix','tpl.discuss','tpl.research','tpl.prototype','tpl.execute','tpl.takeover','tpl.supplement','tpl.handoff1','tpl.handoff2','installSkillsFix','installSkills','setupRun','switchAlign','newWayfinder','newRequirementDiscussion','newBugWayfinder','ghAuthLogin','mapInspect','healthCheck','switchLayout','cliInstall','noGhPrompt','ensureLabels','pr','retro','code-review','skill'];

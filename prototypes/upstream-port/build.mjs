@@ -13,6 +13,7 @@ import { adaptBottomActionBar } from "./bottom-action-bar-client.mjs";
 import { adaptSkillPreparation } from "./skill-preparation-client.mjs";
 import { adaptVersionControlPaths } from "./version-control-style-client.mjs";
 import { adaptDirectIssueActions } from "./direct-issue-actions-client.mjs";
+import { adaptRequirementChoice } from './requirement-choice-client.mjs';
 import { adaptNativeVisualSurfaces } from "./native-visual-surface-client.mjs";
 import { adaptSkillCatalog } from './skill-catalog-client.mjs';
 import { MANAGED_SKILL_NAMES } from './managed-skill-catalog.mjs';
@@ -45,6 +46,7 @@ adapted = adaptIssueActions(adapted);
 adapted = adaptSpecList(adapted);
 adapted = adaptBottomActionBar(adapted);
 adapted = adaptDirectIssueActions(adapted);
+adapted = adaptRequirementChoice(adapted);
 for (const [anchor, target] of [
   ["const inject = (st, text) => {", "active"],
   ["const openTextInNewSession = function (st, text, title, opts) {", "new"],
@@ -53,7 +55,7 @@ for (const [anchor, target] of [
   adapted = adapted.replace(anchor, anchor + `
       const codexActions = ctx.get('codexActions');
       if (codexActions) {
-        return Promise.resolve().then(() => codexActions.prefill(${JSON.stringify(target)}, text))
+        return Promise.resolve().then(() => codexActions.prefill(${JSON.stringify(target)}, text${target === 'new' ? ', opts' : ''}))
           .then(result => { flash(st, result?.status === 'filled' ? tr('toast.injected') : (${JSON.stringify(target)} === 'new' ? '已请求打开新草稿，请核对项目与输入框后发送。' : '已请求填入聊天输入框，请检查后发送。'), 'ok'); return true; })
           .catch(error => { flash(st, String(error && error.message || error), 'warn'); return false; });
       }

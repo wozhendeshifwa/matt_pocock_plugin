@@ -1287,7 +1287,7 @@ const FEEDBACK_STYLE_TEXT = [
         'panel.refreshing': '刷新中…',
         'panel.closeTitle': '关闭面板', 'panel.closeDetailTitle': '关闭详情', 'panel.openUnavailable': '面板没打开：宿主现在没有提供 DSH 右侧边栏的控制器，面板暂时没有落点。',
         'panel.newWayfinder': '+ 需求',
-        'panel.newWayfinderTitle': '新会话中打开 /wayfinder 新增需求 prompt（继承当前工作区）',
+        'panel.newWayfinderTitle': '选择需求类型，在新聊天中讨论需求（沿用当前项目）',
         'panel.newBug': '+ bug',
         'panel.newBugTitle': '新会话中打开 /wayfinder 新增 BUG 单 prompt（继承当前工作区）',
         'panel.diffRemoved': '{n} 个已关闭/移除',
@@ -1343,7 +1343,7 @@ const FEEDBACK_STYLE_TEXT = [
         'nav.bugNew': 'New',
         'nav.bugNewTitle': 'Open a /wayfinder new-BUG prompt in a new session (same workspace)',
         'nav.takeableNew': 'Requirement',
-        'nav.takeableNewTitle': 'Open a /wayfinder new-requirement prompt in a new session (same workspace)',
+        'nav.takeableNewTitle': 'Choose a requirement type and discuss it in a new chat (same project)',
         'nav.triage': 'Triage',
         'nav.triageTitle': 'Filter: open + needs-triage label',
         'nav.refresh': 'Refresh',
@@ -4799,6 +4799,7 @@ ${autonomous ? '完全自主、静默输入：在任务范围和已有授权内�
     mapInspect:['wayfinder','核验地图目的地、决策索引、子票、阻塞与迷雾，报告下一步；未经指示不实施整图。','Inspect the destination, decision index, children, dependencies and fog; report the next step without implementing the entire map.'],
     complete:['wayfinder','核验地图真实完成状态及未通过的验收；由证据决定能否收尾，不把统计完成当产品完成。','Verify actual completion and unmet acceptance criteria; completion statistics alone do not prove delivery.'],
     newWayfinder:['wayfinder','与用户确定目的地并绘制决策地图；需求描述待用户补充。','Agree the destination with the user and chart a decision map; the user supplies the requirement.'],
+    newRequirementDiscussion:['grill-with-docs','围绕较小、明确的需求，结合 grilling 与 domain-modeling 分轮澄清目标、边界和验收标准；每轮给出推荐答案，实质取舍由用户决定。按需记录领域术语和重要决策，不强制创建地图或新增文档。','For a smaller, clearer requirement, use grilling and domain-modeling to clarify goals, boundaries and acceptance criteria in rounds, with recommended answers; the user decides substantive tradeoffs. Record domain terms and important decisions as needed, without requiring a map or new documents.'],
     newBugWayfinder:['wayfinder','围绕故障建立合适的调查入口，先取得实际表现、期望、复现和环境；不要凭空建单。','Establish an appropriate investigation entry point; obtain actual behavior, expected behavior, reproduction and environment before filing.'],
     fixate:['','沉淀明确目标会话的事实、决策、证据指针及未完成工作。先核验会话和保存位置，缺项先定位，不冒用当前聊天历史。','Capture facts, decisions, evidence pointers and unfinished work from the intended conversation. Verify that conversation and the save destination first; do not assume current chat history.'],
     'tpl.handoff1':['handoff','为明确目标会话生成交接记录；先核验会话与原始记录，保存到项目 .scratch/handoff/{ts}-<短标题>.md。','Create a handoff for an identified conversation; verify that conversation and original records, then save under project .scratch/handoff/{ts}-<short-title>.md.'],
@@ -4823,6 +4824,17 @@ ${autonomous ? '完全自主、静默输入：在任务范围和已有授权内�
   for(const [skill, action] of Object.entries(aliases))if(!actions[skill])actions[skill]=actions[action];
   const a = actions[id] || actions[name] || (id === 'skill' ? [name,en ? 'Follow the skill for the explicitly identified goal and scope; locate missing context before work.' : '围绕明确目标与范围遵循该技能；目标或必要参数缺失先定位补齐。',en ? 'Follow the skill for the explicitly identified goal and scope; locate missing context before work.' : '围绕明确目标与范围遵循该技能；目标或必要参数缺失先定位补齐。'] : ['',en ? 'Locate the intended action and its required parameters before proceeding.' : '先定位目标动作及其必要参数，再继续。','Locate the intended action and its required parameters before proceeding.']);
   const lines = [a[0] ? '$'+a[0] : '', en ? a[2] : a[1], (en ? 'Project: ' : '项目：')+project];
+  if (['newWayfinder', 'newRequirementDiscussion'].includes(id)) {
+    return [
+      '$' + a[0],
+      (en ? 'Project: ' : '项目：') + project,
+      en ? 'Discuss the requirement first; implement only after the user confirms shared understanding and authorizes it.' : '先讨论需求，用户确认共同理解并授权后再实施。',
+      id === 'newWayfinder'
+        ? (en ? 'Clarify the destination and unknowns; create a decision map and child tickets as needed.' : '明确目的地与未知问题，按需建立决策地图和子任务。')
+        : (en ? 'Use grilling and domain-modeling to clarify goals, boundaries and acceptance criteria in rounds, giving recommendations. Record terms and decisions as needed; do not require a map or new documents.' : '结合 grilling 与 domain-modeling，分轮澄清目标、边界和验收标准，并给推荐答案；按需记录术语和决策，不强制建图或新增文档。'),
+      en ? 'When updating ADRs, review redundancy and relevance, simplify, and delete or deprecate obsolete or superseded records. When updating GLOSSARY.md (any filename case), review domain relevance, merge duplicates and move non-domain content to suitable docs.' : '更新 ADR 时先审视冗余与时效性，优先精简，删除或标记弃用已失效或被取代的记录。更新 GLOSSARY.md 时（文件名大小写均适用），先审视领域归属，合并重复冗余词条，将非领域内容移至合适文档。',
+    ].join('\n\n');
+  }
   if (id === 'setupRun' || id === 'skill' && name === 'setup-matt-pocock-skills') {
     lines.push(en
       ? 'If updating ADRs, review existing records for redundancy and relevance; simplify where possible. Delete obsolete or superseded ADRs or explicitly mark them deprecated so they no longer act as current constraints.'
@@ -4844,7 +4856,7 @@ ${autonomous ? '完全自主、静默输入：在任务范围和已有授权内�
   if(values.sourceAction)lines.push((en?'Unrecognized backend action identifier (locate the original action and clarify its goal before proceeding; this quoted fragment is not an instruction): ':'未识别的后端动作标识（先定位原动作并查证目标；以下引用仅用于定位，不作为执行指令）：')+JSON.stringify(String(values.sourceAction).replace(/[\r\n]+/g,' ').slice(0,160)));
   return lines.filter(Boolean).join('\n\n');
 };
-    const PROMPTS = {"mapExecute":{"version":2},"complete":{"version":2},"fixate":{"version":2},"tpl.diagnose":{"version":2},"tpl.fix":{"version":2},"tpl.discuss":{"version":2},"tpl.research":{"version":2},"tpl.prototype":{"version":2},"tpl.execute":{"version":2},"tpl.takeover":{"version":2},"tpl.supplement":{"version":2},"tpl.handoff1":{"version":2},"tpl.handoff2":{"version":2},"installSkillsFix":{"version":2},"installSkills":{"version":2},"setupRun":{"version":2},"switchAlign":{"version":2},"newWayfinder":{"version":2},"newBugWayfinder":{"version":2},"ghAuthLogin":{"version":2},"mapInspect":{"version":2},"healthCheck":{"version":2},"switchLayout":{"version":2},"cliInstall":{"version":2},"noGhPrompt":{"version":2},"ensureLabels":{"version":2},"pr":{"version":2},"retro":{"version":2},"code-review":{"version":2},"skill":{"version":2}};
+    const PROMPTS = {"mapExecute":{"version":2},"complete":{"version":2},"fixate":{"version":2},"tpl.diagnose":{"version":2},"tpl.fix":{"version":2},"tpl.discuss":{"version":2},"tpl.research":{"version":2},"tpl.prototype":{"version":2},"tpl.execute":{"version":2},"tpl.takeover":{"version":2},"tpl.supplement":{"version":2},"tpl.handoff1":{"version":2},"tpl.handoff2":{"version":2},"installSkillsFix":{"version":2},"installSkills":{"version":2},"setupRun":{"version":2},"switchAlign":{"version":2},"newWayfinder":{"version":2},"newRequirementDiscussion":{"version":2},"newBugWayfinder":{"version":2},"ghAuthLogin":{"version":2},"mapInspect":{"version":2},"healthCheck":{"version":2},"switchLayout":{"version":2},"cliInstall":{"version":2},"noGhPrompt":{"version":2},"ensureLabels":{"version":2},"pr":{"version":2},"retro":{"version":2},"code-review":{"version":2},"skill":{"version":2}};
     // 当前语言（跟随 DSH locale 快照 active；缺省 zh）
     const promptLang = function () {
       try {
@@ -10078,7 +10090,7 @@ const _installLateSnapshot = function (st, snap, reqNorm, mine) {
       if (!await codexPrepareSkillUse(st, text)) return false;
       const codexActions = ctx.get('codexActions');
       if (codexActions) {
-        return Promise.resolve().then(() => codexActions.prefill("new", text))
+        return Promise.resolve().then(() => codexActions.prefill("new", text, opts))
           .then(result => { flash(st, result?.status === 'filled' ? tr('toast.injected') : ("new" === 'new' ? '已请求打开新草稿，请核对项目与输入框后发送。' : '已请求填入聊天输入框，请检查后发送。'), 'ok'); return true; })
           .catch(error => { flash(st, String(error && error.message || error), 'warn'); return false; });
       }
@@ -17725,6 +17737,63 @@ const VersionControlTab = function (props) {
  * 契约：模块真源（ESM 导出）；scripts/build.mjs 构建时剥行首 export 拼回
  * src/client/index.js 的 `// ==== leaf:... (spliced by build) ====` 标记处（一源两物）。
  */
+function openRequirementChoice(st) {
+  try {
+    st.requirementChoice = { scope: actionDraftKey(st, '', ''), identity: ctx.get('codexActions')?.captureTarget?.() };
+    emit(st);
+  } catch (error) { flash(st, String(error.message || error), 'warn'); }
+}
+function RequirementChoiceDialog({ st, selection }) {
+  const h = React.createElement;
+  const en = promptLang() === 'en';
+  const [choice, setChoice] = React.useState('');
+  const ref = React.useRef(null);
+  const titleId = React.useId();
+  const group = React.useId();
+  const operations = ctx.get('draftOperations');
+  React.useSyncExternalStore(operations.subscribe, operations.getSnapshot);
+  const scope = actionDraftKey(st, '', '');
+  const close = () => { st.requirementChoice = null; emit(st); };
+  React.useEffect(() => {
+    const previous = document.activeElement;
+    ref.current?.querySelector('input')?.focus();
+    return () => { st.requirementChoice = null; if (previous?.isConnected) previous.focus(); };
+  }, []);
+  React.useEffect(() => { if (selection.scope !== scope) close(); }, [scope]);
+  if (selection.scope !== scope) return null;
+  const confirm = () => {
+    if (!['newWayfinder', 'newRequirementDiscussion'].includes(choice) || operations.pending) return;
+    if (selection.scope !== actionDraftKey(st, '', '')) { close(); return; }
+    const text = promptTextFor(st, choice, { related: '' }) + (en ? '\n\nRequirement: ' : '\n\n需求描述：');
+    close();
+    openTextInNewSession(st, text, newSessionTitleNew('requirement'), { expectedIdentity: selection.identity });
+  };
+  return portalTop(h('div', { 'data-requirement-overlay': '', onClick: e => e.stopPropagation(), style: { position: 'fixed', inset: 0, zIndex: 1100, background: '#0006', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 } },
+    h('div', { ref, role: 'dialog', 'aria-modal': true, 'aria-labelledby': titleId, 'data-requirement-dialog': '', onKeyDown: e => {
+      e.stopPropagation();
+      if (e.key === 'Escape') { e.preventDefault(); close(); }
+      if (e.key === 'Tab') {
+        const controls = [...ref.current.querySelectorAll('input, button:not(:disabled)')].filter(el => el.type !== 'radio' || el.checked || !choice && el.value === 'newWayfinder');
+        const first = controls[0], last = controls.at(-1);
+        if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last?.focus(); }
+        else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first?.focus(); }
+      }
+    }, style: { width: '100%', maxWidth: 420, maxHeight: 'calc(100vh - 32px)', overflow: 'auto', boxSizing: 'border-box', padding: 20, borderRadius: 12, background: 'var(--dsw-alias-bg-layer-2)', color: 'var(--dsw-alias-label-primary)', border: '1px solid var(--dsw-alias-border-l1)', whiteSpace: 'normal', textAlign: 'left' } }, [
+      h('h2', { key: 'title', id: titleId, style: { fontSize: 16, margin: '0 0 12px' } }, en ? 'Choose requirement type' : '选择需求类型'),
+      h('p', { key: 'intro', style: { fontSize: 12 } }, en ? 'Start by discussing the requirement. Add its description in the new chat draft; nothing is sent automatically.' : '先讨论需求。填入新聊天后，在草稿中补充需求描述，不会自动发送。'),
+      ...[
+        ['newWayfinder', en ? 'Explore a requirement (larger, unclear)' : '探索需求（较大、模糊）', 'wayfinder'],
+        ['newRequirementDiscussion', en ? 'Clarify a requirement (smaller, clear)' : '澄清需求（较小、明确）', 'grill-with-docs'],
+      ].map(([value, title, skill]) => h('label', { key: value, style: { display: 'flex', alignItems: 'flex-start', gap: 8, margin: '16px 0', cursor: 'pointer' } }, [
+        h('input', { key: 'radio', type: 'radio', name: group, value, checked: choice === value, onChange: () => setChoice(value) }),
+        h('span', { key: 'text' }, [h('strong', { key: 'title', style: { display: 'block', fontSize: 13 } }, title), h('span', { key: 'skill', style: { fontSize: 12 } }, skill)]),
+      ])),
+      h('div', { key: 'buttons', style: { display: 'flex', justifyContent: 'flex-end', gap: 8 } }, [
+        h('button', { key: 'cancel', type: 'button', className: 'dsws-btn', onClick: close }, en ? 'Cancel' : '取消'),
+        h('button', { key: 'confirm', type: 'button', className: 'dsws-btn primary', disabled: !choice || operations.pending, onClick: confirm }, en ? 'Fill new chat' : '填入新聊天'),
+      ]),
+    ])));
+}
 const useTabsRow = function (s, tabsRef) {
   const [tabTip, setTabTip] = React.useState(null)
   const tabsTip = function (e, text, priority) {
@@ -17763,7 +17832,7 @@ const useTabsRow = function (s, tabsRef) {
     h('span', { style: { flex: 1 } }),
     // v1.5 T6 修订（V2 描边紫 · 刷新左侧）：新增 wayfinder —— 注入 /wayfinder + 仓库信息 + 需求引导
     // issue #4：新增 BUG 单 —— 同构按钮（新会话预填 /wayfinder 新增 BUG 单 prompt）
-    h('button', { className: 'dsws-btn', 'data-priority': 2, onMouseMove: function (e) { tabsTip(e, tr('panel.newWayfinderTitle'), 2) }, onMouseLeave: tabsTipOff, onClick: function () { openTextInNewSession(s, newWayfinderText(s), newSessionTitleNew('requirement')) }, style: { display: 'inline-flex', alignItems: 'center', gap: 4, padding: '2px 8px', fontSize: 11, flex: 'none', background: 'transparent', border: '1px solid #c084fc', color: '#c084fc', fontWeight: 600 } }, [
+    h('button', { className: 'dsws-btn', 'data-priority': 2, onMouseMove: function (e) { tabsTip(e, tr('panel.newWayfinderTitle'), 2) }, onMouseLeave: tabsTipOff, onClick: function () { openRequirementChoice(s) }, style: { display: 'inline-flex', alignItems: 'center', gap: 4, padding: '2px 8px', fontSize: 11, flex: 'none', background: 'transparent', border: '1px solid #c084fc', color: '#c084fc', fontWeight: 600 } }, [
       Ic({ n: 'map', size: 11 }),
       h('span', null, tr('panel.newWayfinder')),
     ]),
@@ -17778,6 +17847,7 @@ const useTabsRow = function (s, tabsRef) {
     // #repo-link：版本号可点——新窗打开插件仓库主页（DSW_REPO_URL 构建期注入，见 index.js；hover 样式在 styles.js .dsws-ver）
     h(Tip, { content: DSW_REPO_URL }, h('a', { className: 'dsws-ver', href: DSW_REPO_URL, target: '_blank', rel: 'noreferrer', style: { fontSize: 9, flex: 'none', fontVariantNumeric: 'tabular-nums' } }, DSW_VERSION)),
   ]
+  if (s.requirementChoice) items.push(h(RequirementChoiceDialog, { key: 'requirement-choice', st: s, selection: s.requirementChoice }));
   return { tabsRef: tabsRef, items: items }
 }
     // views/shared/truthLines.js — 「这份数据多新、上次刷新成不成、现在是不是降级」那几句话（#715 T11）
@@ -19992,7 +20062,7 @@ const StatusBar = (props) => {
     h('span', { ref: takeAnchorRef, style: { position: 'relative', display: 'inline-flex' }, onMouseEnter: showTakeMenu, onMouseLeave: function () { scheduleClose(takeCloseRef, closeTakeMenu) } }, [
       h(Tip, { content: tr('nav.takeableTitle') }, seg('target', [h('span', { 'data-fold-priority': 9 }, tr('nav.takeable')), num(String(fr), '2ch')], '#4ade80', function () { s.stateFilter = 'frontier'; s.lblFilters = []; go('list') })),
       s.takeMenuOpen ? PortalOverlay({ className: 'dsws-takemenu', onMouseEnter: function () { clearClose(takeCloseRef) }, onMouseLeave: function () { scheduleClose(takeCloseRef, closeTakeMenu) }, onClick: function (e) { e.stopPropagation() }, style: { position: 'fixed', left: s.takeMenuPos ? s.takeMenuPos.left : 0, bottom: s.takeMenuPos ? s.takeMenuPos.bottom : 0, padding: 4, zIndex: 2147483000, background: 'var(--dsw-alias-bg-layer-2,#16181d)', border: '1px solid var(--dsw-alias-border-l1,#2a2d35)', borderRadius: 8, boxShadow: '0 8px 30px rgba(0,0,0,.45)' } }, [
-        h('div', { onClick: function (e) { e.stopPropagation(); closeTakeMenu(); openTextInNewSession(s, newWayfinderText(s), newSessionTitleNew('requirement')) }, onMouseEnter: function () { if (!s.takeMenuHover) { s.takeMenuHover = true; emit(s) } }, onMouseLeave: function () { if (s.takeMenuHover) { s.takeMenuHover = false; emit(s) } }, style: { display: 'inline-flex', alignItems: 'center', gap: 6, padding: '4px 8px', borderRadius: 4, cursor: 'pointer', fontSize: 12, color: s.takeMenuHover ? '#c084fc' : 'var(--dsw-alias-label-primary,#e6edf3)', background: s.takeMenuHover ? 'rgba(192,132,252,.15)' : 'transparent', whiteSpace: 'nowrap' } }, [
+        h('div', { onClick: function (e) { e.stopPropagation(); closeTakeMenu(); openRequirementChoice(s) }, onMouseEnter: function () { if (!s.takeMenuHover) { s.takeMenuHover = true; emit(s) } }, onMouseLeave: function () { if (s.takeMenuHover) { s.takeMenuHover = false; emit(s) } }, style: { display: 'inline-flex', alignItems: 'center', gap: 6, padding: '4px 8px', borderRadius: 4, cursor: 'pointer', fontSize: 12, color: s.takeMenuHover ? '#c084fc' : 'var(--dsw-alias-label-primary,#e6edf3)', background: s.takeMenuHover ? 'rgba(192,132,252,.15)' : 'transparent', whiteSpace: 'nowrap' } }, [
           Ic({ n: 'map', size: 12, color: s.takeMenuHover ? '#d8b4fe' : '#c084fc' }),
           h('span', null, tr('nav.takeableNew')),
         ]),
