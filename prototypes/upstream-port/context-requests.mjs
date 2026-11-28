@@ -51,6 +51,14 @@ export function contextRequest(id, values = {}, language = 'zh') {
   for(const [skill, action] of Object.entries(aliases))if(!actions[skill])actions[skill]=actions[action];
   const a = actions[id] || actions[name] || (id === 'skill' ? [name,en ? 'Follow the skill for the explicitly identified goal and scope; locate missing context before work.' : '围绕明确目标与范围遵循该技能；目标或必要参数缺失先定位补齐。',en ? 'Follow the skill for the explicitly identified goal and scope; locate missing context before work.' : '围绕明确目标与范围遵循该技能；目标或必要参数缺失先定位补齐。'] : ['',en ? 'Locate the intended action and its required parameters before proceeding.' : '先定位目标动作及其必要参数，再继续。','Locate the intended action and its required parameters before proceeding.']);
   const lines = [a[0] ? '$'+a[0] : '', en ? a[2] : a[1], (en ? 'Project: ' : '项目：')+project];
+  if (id === 'setupRun' || id === 'skill' && name === 'setup-matt-pocock-skills') {
+    lines.push(en
+      ? 'If updating ADRs, review existing records for redundancy and relevance; simplify where possible. Delete obsolete or superseded ADRs or explicitly mark them deprecated so they no longer act as current constraints.'
+      : '涉及 ADR 更新时，审视现有 ADR 的冗余与时效性，优先精简；已失效或被取代的 ADR 应删除或明确标记为弃用，避免继续作为有效约束。');
+    lines.push(en
+      ? 'If updating GLOSSARY.md (regardless of filename case), first review whether existing entries belong to the project domain. Consolidate duplicate or redundant content and move non-domain content to suitable documentation to keep the glossary focused.'
+      : '涉及 GLOSSARY.md 更新时（文件名大小写均适用），先审视现有词条是否属于项目领域，精简重复或冗余内容，将非领域内容移至合适文档，避免术语表持续膨胀。');
+  }
   if(issue || map) lines.push((en ? 'Target: ' : '目标：')+v('url','{url}'), (en ? 'Scope: this target; related maps and tickets are context, not additional authorization.' : '范围：仅此目标；关联地图和票据仅作背景，不扩大授权。'));
   else lines.push(en ? 'Scope: only the identified project/object and this action; locate or clarify missing targets and parameters first.' : '范围：仅明确的项目／对象及本动作；缺目标或必要参数先定位查证，实质不明再澄清。');
   lines.push(en ? 'Read current sources before acting: verify completed work, respect new blockers, and do not silently change project, spec or scope.' : '处理前读取最新来源：已完成先核验，新阻塞先处理前置，不静默更换项目、规格或范围。');
