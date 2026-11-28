@@ -5,7 +5,7 @@
 import * as fs from "node:fs/promises";
 import path from "node:path";
 import { createHash } from 'node:crypto';
-import { MATT_SKILL_PROBE_NAMES } from '../../vendor/mattskills-1.8.0-rc.7/shared/matt-skills.js';
+import { MANAGED_SKILL_NAMES } from './managed-skill-catalog.mjs';
 
 const SKILL_NAME = /^[\p{L}0-9]+(?:-[\p{L}0-9]+)*$/u;
 const PROVIDER_NAME = "codex-port-skills";
@@ -58,7 +58,7 @@ function entryFrom(parsed, file) {
   };
 }
 
-export function createSkillsService({ bundledDir, managedBundledDir, workspaceRoot, resolveHostSkill, assessRequirements, managedNames = MATT_SKILL_PROBE_NAMES } = {}) {
+export function createSkillsService({ bundledDir, managedBundledDir, workspaceRoot, resolveHostSkill, assessRequirements, managedNames = MANAGED_SKILL_NAMES } = {}) {
   const names = [...new Set(managedNames)].filter(name => SKILL_NAME.test(name));
   const normalize = value => String(value).replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').split('\n').map(line => line.trimEnd()).join('\n').trim();
   const sameProject = async value => {
@@ -126,17 +126,18 @@ export function createSkillsService({ bundledDir, managedBundledDir, workspaceRo
     const resolution = await resolveBinding(name);
     const hostResolution = resolveHostSkill ? 'unavailable' : 'unknown';
     const host = resolution && await load(name, resolution.path);
+    const shared = Boolean(host && resolution.binding?.kind === 'shared-installed');
     const selected = host || bundled;
     if (!selected) return null;
     const { raw, ...entry } = selected;
-    const difference = host && bundled ? {
+    const difference = shared ? { kind: 'shared-canonical' } : host && bundled ? {
       kind: normalize(host.content) === normalize(bundled.content) ? 'equivalent' : 'review-behavior',
       hostBody: host.content, referenceBody: bundled.content,
     } : { kind: 'unavailable' };
     return {
-      ...entry, source: host ? 'host-resolved' : 'bundled-reference', provider: host ? 'codex-host-resolved' : PROVIDER_NAME,
-      sourceInfo: { kind: host ? 'host-resolved' : 'bundled-reference', path: entry.path,
-        hostResolution: host ? 'resolved' : hostResolution, actualLoad: 'unknown', difference,
+      ...entry, source: shared ? 'shared-installed' : host ? 'host-resolved' : 'bundled-reference', provider: shared ? 'codex-shared-library' : host ? 'codex-host-resolved' : PROVIDER_NAME,
+      sourceInfo: { kind: shared ? 'shared-installed' : host ? 'host-resolved' : 'bundled-reference', path: entry.path,
+        hostResolution: shared ? 'configured' : host ? 'resolved' : hostResolution, actualLoad: 'unknown', difference,
         sourceId: resolution?.sourceId ?? null,
         binding: resolution?.binding ?? null, hostPath: resolution?.path ?? null },
       execution: { ...await prerequisites(entry), mode: host ? 'host-rules' : 'bundled-readonly' },
@@ -152,7 +153,7 @@ export function createSkillsService({ bundledDir, managedBundledDir, workspaceRo
     if (!entry) return { ok: false, missing: true };
     return {
       ok: true, path: entry.path,
-      md: (entry.source === 'host-resolved' ? '来源：当前项目宿主已解析的规则；尚无实际加载证明。' : '来源：随包参考；当前项目的宿主来源与实际加载均未核验。') +
+      md: (entry.source === 'shared-installed' ? '来源：与 Codex 共用的已安装技能文件；当前聊天实际加载仍未知。' : entry.source === 'host-resolved' ? '来源：当前项目宿主已解析的规则；尚无实际加载证明。' : '来源：随包参考；当前项目的宿主来源与实际加载均未核验。') +
         '\n\n同名正文存在行为差异时，由 Agent 核对目标及用户明确规则；兼容差异自主继续，只有实质决策冲突才澄清。\n\n' + entry.execution.reasons.join('\n') + '\n\n---\n\n' + entry.content,
       mdZh: null, pathZh: null, source: entry.sourceInfo, execution: entry.execution,
     };
@@ -168,7 +169,7 @@ export function createSkillsService({ bundledDir, managedBundledDir, workspaceRo
       if (!entry) continue;
       states.set(id, entry);
       check.status = entry.execution.allowed ? 'pass' : 'pending';
-      check.detail = (entry.source === 'host-resolved' ? '宿主当前项目解析的规则' : '可读随包参考（非宿主安装或加载证明）') + '：' + entry.path;
+      check.detail = (entry.source === 'shared-installed' ? '与 Codex 共用的已安装技能文件' : entry.source === 'host-resolved' ? '宿主当前项目解析的规则' : '可读随包参考（非宿主安装或加载证明）') + '：' + entry.path;
       check.source = entry.sourceInfo;
       check.execution = entry.execution;
       check.hint = '';

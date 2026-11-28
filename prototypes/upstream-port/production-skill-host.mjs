@@ -37,8 +37,8 @@ async function atomic(file,value) {
  const temp=file+'.'+randomUUID()+'.tmp';
  await fs.writeFile(temp,JSON.stringify(value),{flag:'wx'}); await fs.rename(temp,file);
 }
-export function createProductionSkillHost({dataRoot,workspaceRoot,source=APPROVED}={}) {
- const identity={repository:source.repository,ref:source.ref,skillPrefix:source.skillPrefix,names:[...source.names]};
+export function createProductionSkillHost({dataRoot,workspaceRoot,source=APPROVED,targetRoot}={}) {
+ const identity={repository:source.repository,ref:source.ref,skillPrefix:source.skillPrefix,names:[...source.names],...(source.skillPaths?{skillPaths:source.skillPaths}:{})};
  const sourceId='git:'+identity.repository+'#'+identity.ref;
  const directory=path.resolve(dataRoot,'skill-source');
  let queue=Promise.resolve();
@@ -80,7 +80,11 @@ export function createProductionSkillHost({dataRoot,workspaceRoot,source=APPROVE
      const match=/^(\d+) blob ([a-f0-9]+)\s+(\d+)\t(.+)$/.exec(entry);
      if(!match) throw Error('invalid-source-tree');
      const [,mode,blob,sizeText,filename]=match;
-     const relative=filename.slice(identity.skillPrefix.length), parts=relative.split('/'), name=parts.shift();
+     const relative=filename.slice(identity.skillPrefix.length);
+     const skillPath=identity.skillPaths && Object.entries(identity.skillPaths).find(([,prefix])=>relative.startsWith(prefix+'/'));
+     if(identity.skillPaths&&!skillPath) continue;
+     const parts=(skillPath?relative.slice(skillPath[1].length+1):relative).split('/');
+     const name=skillPath?skillPath[0]:parts.shift();
      if(!identity.names.includes(name)) continue;
      if(mode!=='100644'&&mode!=='100755') throw Error('source-file-type');
      if(!parts.length||parts.some(p=>!p||p==='.'||p==='..'||/[\\:%\x00-\x1f<>"|?*#]/.test(p)||/[. ]$/.test(p)||/^(con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i.test(p))) throw Error('invalid-source-path');
@@ -105,14 +109,14 @@ export function createProductionSkillHost({dataRoot,workspaceRoot,source=APPROVE
     await fs.rm(resolvedRepository,{recursive:true,force:true});
    }
    } catch {sourceError='source-refresh-failed';}
-   return [{id:'approved-plugin-reference',sourceId,kind:'bundled',projectRoot:await fs.realpath(workspaceRoot),manifestUrl:pathToFileURL(manifestFile).href,...(sourceError?{sourceError}:{})}];
+   return [{id:'approved-plugin-reference',sourceId,kind:targetRoot?'host':'bundled',...(targetRoot?{targetRoot}:{}),projectRoot:await fs.realpath(workspaceRoot),manifestUrl:pathToFileURL(manifestFile).href,...(sourceError?{sourceError}:{})}];
   } finally {await release();}
  }
  return {
   getUpdateBindings(input) {
    const next=queue.then(()=>refresh(input)).catch(async error=>{
     if(error.message!=='maintenance-busy') throw error;
-    return [{id:'approved-plugin-reference',sourceId,kind:'bundled',projectRoot:await fs.realpath(workspaceRoot),manifestUrl:pathToFileURL(path.join(directory,'unavailable','manifest.json')).href,sourceError:'maintenance-busy'}];
+    return [{id:'approved-plugin-reference',sourceId,kind:targetRoot?'host':'bundled',...(targetRoot?{targetRoot}:{}),projectRoot:await fs.realpath(workspaceRoot),manifestUrl:pathToFileURL(path.join(directory,'unavailable','manifest.json')).href,sourceError:'maintenance-busy'}];
    });
    queue=next.catch(()=>{});return next;
   },

@@ -51,7 +51,7 @@ export function createRequestPreparation({ knownNames, prepareSkill, readSkillDo
         sourceId:source.sourceId || null,difference:source.difference?.kind || 'unknown',
         body:String(doc?.md || '').replace(/\r\n/g,'\n').trim(),execution:{allowed,mode:execution.mode || '',reasons:execution.reasons || [],files:execution.files || [],documentDigests:execution.documentDigests || []},
         update:{status:update?.status || 'unknown',latest:update?.latest === true,bindings}});
-      let notice = '技能 '+name+'：'+(source.kind === 'host-resolved' ? '当前项目宿主解析规则' : source.kind === 'bundled-reference' ? '随包参考规则' : '来源未核验')+
+      let notice = '技能 '+name+'：'+(source.kind === 'shared-installed' ? '与 Codex 共用的已安装规则' : source.kind === 'host-resolved' ? '当前项目宿主解析规则' : source.kind === 'bundled-reference' ? '随包参考规则' : '来源未核验')+
         '；路径：'+(doc?.path || source.path || '未提供')+'；实际加载：未核验。';
       if (source.kind === 'bundled-reference')notice += allowed ? ' 完整规则及必要条件已核验，可作只读备用；这不代表宿主加载。' : ' 参考正文可读不等于完整备用可用。';
       notice += checked ? ' 更新：已核验当前绑定版本。' : update?.status === 'source-unbound' ? ' 更新：来源未绑定，不能声称最新。' : ' 更新：未通过或无法核验（'+String(update?.status || 'unknown')+'），保留现有可用版本，不声称最新。';

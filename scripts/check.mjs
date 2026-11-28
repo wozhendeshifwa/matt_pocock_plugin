@@ -29,6 +29,8 @@ const tests = fs.readdirSync(sandbox).filter(name => name.endsWith('.test.mjs'))
 if (!tests.length) throw new Error('沙箱测试清单为空。');
 run('sandbox regressions', sandbox, ['--test', ...tests]);
 run('sidebar build', sidebar, ['build.mjs']);
+run('shared skill catalog', sidebar, ['verify-shared-skill-catalog.mjs']);
+run('skill transaction recovery', sidebar, ['--test', 'skill-recovery.test.mjs']);
 run('native visual foundation', sidebar, ['verify-native-visual-foundation.mjs']);
 run('native visual surfaces', sidebar, ['verify-native-visual-surfaces.mjs']);
 run('map execution mode dialog', sidebar, ['verify-map-mode-dialog.mjs']);

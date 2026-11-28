@@ -4,6 +4,8 @@
 
 ## 安装与健康检查
 
+本机 Matt Pocock 技能已启用 Codex/插件共用：`node ../../scripts/update-mattpocock-skills.mjs` 从官方库更新 `CODEX_HOME/skills` 的 31 项既定技能，技能栏完整显示全部 31 项并直接读取同一目录。旧版自动备份；未启用共用绑定的机器继续原有随包来源。详见 [共用来源与验证](../../docs/research/shared-skill-library-2026-11-28.md)。
+
 ```powershell
 node install.mjs --check        # 只检查，不写 Codex 配置
 node install.mjs --apply        # 安装/更新 ~/.codex/config.toml（自动备份）

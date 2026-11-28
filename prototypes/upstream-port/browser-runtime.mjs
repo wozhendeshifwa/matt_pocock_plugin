@@ -10,7 +10,7 @@ import { createSandboxTaskView } from "../sandbox-tasks/view.mjs";
 const SandboxTaskView = createSandboxTaskView(React);
 import { createRequestPreparation } from './request-preparation.mjs';
 import { createSidebarDraftOperations } from './sidebar-draft-operations.mjs';
-import { MATT_SKILL_PROBE_NAMES } from '../../vendor/mattskills-1.8.0-rc.7/shared/matt-skills.js';
+import { MANAGED_SKILL_NAMES } from './managed-skill-catalog.mjs';
 
 const requestPreparations = new WeakMap();
 const sidebarDraftOperations = new WeakMap();
@@ -125,7 +125,7 @@ window.MattSkillsCodex = {
       };
     }
     const requestPreparation = createRequestPreparation({
-      knownNames: MATT_SKILL_PROBE_NAMES,
+      knownNames: MANAGED_SKILL_NAMES,
       prepareSkill: async name => {
         if (!hostServices.skillPreparation) return { status:'source-unbound', bindings:[] };
         return hostServices.skillPreparation.prepare(name);

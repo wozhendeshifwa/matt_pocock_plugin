@@ -2,10 +2,10 @@ import * as fs from 'node:fs/promises';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { MATT_SKILL_PROBE_NAMES } from '../../vendor/mattskills-1.8.0-rc.7/shared/matt-skills.js';
+import { MANAGED_SKILL_NAMES } from './managed-skill-catalog.mjs';
 import { createSkillsService, parseSkillMarkdown } from './skills-service.mjs';
 
-const NAMES = new Set(MATT_SKILL_PROBE_NAMES);
+const NAMES = new Set(MANAGED_SKILL_NAMES);
 const LIMIT = 200000;
 const TOTAL_LIMIT = 8 * 1024 * 1024;
 const CONTROL = '.mattskills-maintenance';
@@ -53,7 +53,7 @@ async function bounded(url, limit) {
 }
 function manifestOf(bytes, binding) {
   const manifest = JSON.parse(bytes.toString('utf8'));
-  if (manifest.sourceId !== binding.sourceId || typeof manifest.revision !== 'string' || !manifest.revision || manifest.revision.length > 256 || !Array.isArray(manifest.skills) || !manifest.skills.length || manifest.skills.length > 27) throw new Error('invalid-manifest');
+  if (manifest.sourceId !== binding.sourceId || typeof manifest.revision !== 'string' || !manifest.revision || manifest.revision.length > 256 || !Array.isArray(manifest.skills) || !manifest.skills.length || manifest.skills.length > NAMES.size) throw new Error('invalid-manifest');
   const seen = new Set();
   let size = 0;
   for (const skill of manifest.skills) {
@@ -125,7 +125,7 @@ export function createSkillUpdateManager({ dataRoot, workspaceRoot, frozenBundle
     let target = null;
     try {
       await noLinks(path.parse(binding.targetRoot).root, path.join(binding.targetRoot, name));
-      target = await createSkillsService({ bundledDir: binding.targetRoot, workspaceRoot, assessRequirements }).inspectForUse(name);
+      target = await createSkillsService({ bundledDir: binding.targetRoot, workspaceRoot, managedNames: [...NAMES], assessRequirements }).inspectForUse(name);
     } catch { /* A rejected target must not be followed even for availability. */ }
     const fallback = frozenBundledDir && await createSkillsService({ bundledDir: frozenBundledDir, workspaceRoot, assessRequirements }).inspectForUse(name);
     return { name, targetReadable: Boolean(target), fallbackReadable: Boolean(fallback),
@@ -159,7 +159,7 @@ export function createSkillUpdateManager({ dataRoot, workspaceRoot, frozenBundle
     const file = path.join(control, 'transaction.json');
     if (!await exists(file)) return;
     const journal = await json(file);
-    if (!/^[a-f0-9-]{36}$/.test(journal.id) || !['switching', 'committed'].includes(journal.phase) || !Array.isArray(journal.operations) || journal.operations.length > 27 || new Set(journal.operations.map(op => op.name)).size !== journal.operations.length || journal.operations.some(op => !NAMES.has(op.name) || typeof op.hadOld !== 'boolean')) throw new Error('invalid-recovery-journal');
+    if (!/^[a-f0-9-]{36}$/.test(journal.id) || !['switching', 'committed'].includes(journal.phase) || !Array.isArray(journal.operations) || journal.operations.length > NAMES.size || new Set(journal.operations.map(op => op.name)).size !== journal.operations.length || journal.operations.some(op => !NAMES.has(op.name) || typeof op.hadOld !== 'boolean')) throw new Error('invalid-recovery-journal');
     if (journal.phase === 'committed') { await fs.unlink(file); return; }
     let failed = false;
     for (const op of journal.operations.slice().reverse()) {
@@ -252,7 +252,7 @@ export function createSkillUpdateManager({ dataRoot, workspaceRoot, frozenBundle
           }
           const parsed = parseSkillMarkdown(await fs.readFile(path.join(stageRoot, skill.name, 'SKILL.md'), 'utf8'));
           if (parsed?.name !== skill.name) throw new Error('skill-name-mismatch');
-          const entry = await createSkillsService({ bundledDir: stageRoot, workspaceRoot, assessRequirements: assessMaintenanceRequirements }).inspectForUse(skill.name);
+          const entry = await createSkillsService({ bundledDir: stageRoot, workspaceRoot, managedNames: [...NAMES], assessRequirements: assessMaintenanceRequirements }).inspectForUse(skill.name);
           if (!entry?.execution.allowed) throw new Error('update-prerequisites-unverified');
         }
         const operations = [];

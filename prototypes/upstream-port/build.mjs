@@ -1,5 +1,5 @@
 import { build } from "esbuild";
-import { readFile, readdir, mkdir, writeFile } from "node:fs/promises";
+import { readFile, mkdir, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import path from "node:path";
@@ -14,6 +14,8 @@ import { adaptSkillPreparation } from "./skill-preparation-client.mjs";
 import { adaptVersionControlPaths } from "./version-control-style-client.mjs";
 import { adaptDirectIssueActions } from "./direct-issue-actions-client.mjs";
 import { adaptNativeVisualSurfaces } from "./native-visual-surface-client.mjs";
+import { adaptSkillCatalog } from './skill-catalog-client.mjs';
+import { MANAGED_SKILL_NAMES } from './managed-skill-catalog.mjs';
 
 const runtime = await build({
   entryPoints: [new URL("browser-runtime.mjs", import.meta.url).pathname.replace(/^\/(\w:)/, "$1")],
@@ -31,9 +33,8 @@ adapted = adapted.replace(sandboxAnchor, sandboxAnchor + `
         if (sandbox) sandbox.setCurrentIssue(hasIssueDetail ? { number: topIssue, effortId: topEffort } : null);
       }, [topIssue, topEffort, hasIssueDetail]);
 `);
-const skillNames = (await readdir(new URL("../../vendor/mattskills-1.8.0-rc.7/bundled-skills/", import.meta.url), { withFileTypes: true }))
-  .filter(entry => entry.isDirectory()).map(entry => entry.name).sort();
-adapted = adaptSkillPrefixes(adapted, skillNames);
+adapted = adaptSkillCatalog(adapted);
+adapted = adaptSkillPrefixes(adapted, MANAGED_SKILL_NAMES);
 // Keep the reminder to inspect the destination before sending a scoped draft.
 adapted = adapted.replaceAll('在新会话打开，继承工作区并推进', '在新会话打开，核对项目后推进')
   .replaceAll('Open in new session to advance #{n}, carrying workspace', 'Open in new session to advance #{n}; check the project before sending')
