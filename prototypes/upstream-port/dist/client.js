@@ -4823,6 +4823,38 @@ ${autonomous ? '完全自主、静默输入：在任务范围和已有授权内�
   const aliases = { 'implement-spec':'tpl.execute', implement:'tpl.execute', research:'tpl.research', prototype:'tpl.prototype', handoff:'tpl.handoff1', 'grill-with-docs':'tpl.discuss', triage:'tpl.diagnose' };
   for(const [skill, action] of Object.entries(aliases))if(!actions[skill])actions[skill]=actions[action];
   const a = actions[id] || actions[name] || (id === 'skill' ? [name,en ? 'Follow the skill for the explicitly identified goal and scope; locate missing context before work.' : '围绕明确目标与范围遵循该技能；目标或必要参数缺失先定位补齐。',en ? 'Follow the skill for the explicitly identified goal and scope; locate missing context before work.' : '围绕明确目标与范围遵循该技能；目标或必要参数缺失先定位补齐。'] : ['',en ? 'Locate the intended action and its required parameters before proceeding.' : '先定位目标动作及其必要参数，再继续。','Locate the intended action and its required parameters before proceeding.']);
+  if (id === 'setupRun' || id === 'skill' && name === 'setup-matt-pocock-skills') {
+    const setupValue = key => String(values[key] || '').trim();
+    const trackerChoice = setupValue('trackerChoice') || (en ? 'not specified; verify the existing setup' : '未指定；先核验现有初始化');
+    const trackerLine = setupValue('trackerLine');
+    const contextLayout = setupValue('contextLayout');
+    const trackerHost = /GitHub/.test(trackerLine) ? (en ? 'GitHub repository' : 'GitHub 仓库')
+      : /GitLab/.test(trackerLine) ? (en ? 'GitLab repository' : 'GitLab 仓库')
+        : /本地文件/.test(trackerLine) ? (en ? 'local Markdown' : '本地 Markdown') : '';
+    const layout = contextLayout.includes('multi-context') ? 'multi' : contextLayout.includes('single-context') ? 'single' : '';
+    const layoutText = layout === 'single'
+      ? (en ? 'single-context; use `GLOSSARY.md` at the repo root and store ADRs in `docs/adr/`' : 'single-context，根目录使用 `GLOSSARY.md`，ADR 存放于 `docs/adr/`')
+      : layout === 'multi'
+        ? (en ? 'multi-context; use a root `GLOSSARY-MAP.md` pointing to each context’s `GLOSSARY.md`, with system ADRs in `docs/adr/`' : 'multi-context，根目录使用 `GLOSSARY-MAP.md` 指向各上下文的 `GLOSSARY.md`，系统级 ADR 存放于 `docs/adr/`')
+        : (en ? 'follow the existing `docs/agents/domain.md` layout and do not invent a new one' : '沿用现有 `docs/agents/domain.md` 记录的布局，不自行切换');
+    return [
+      '$' + a[0],
+      (en ? 'Project: `' : '项目：`') + project + '`',
+      en
+        ? 'Bootstrap or complete this repository’s skill configuration. Maintain only the issue tracker, triage labels and domain-doc layout; do not install or update skills.'
+        : '初始化或补齐仓库技能配置，仅维护 issue tracker、triage 标签和领域文档布局，不安装或更新技能。',
+      [
+        en ? '**Confirmed configuration**' : '**已确认配置**',
+        '',
+        '- ' + (en ? 'Issue tracker: ' : 'Issue tracker：') + trackerChoice + (trackerHost ? (en ? ' (' : '（') + trackerHost + (en ? ').' : '）。') : '.'),
+        '- ' + (en ? 'Triage: only when the triage skill is installed, keep the default five roles and add every label the skill requires.' : 'Triage：仅在已安装 triage 技能时，保留默认五角色并补齐技能所需标签。'),
+        '- ' + (en ? 'Domain layout: ' : '领域布局：') + layoutText + (en ? '.' : '。'),
+      ].join('\n'),
+      en
+        ? '**Requirements**\n\n1. Read the skill rules and repository state; check Git remotes, `AGENTS.md` / `CLAUDE.md`, `docs/agents/`, `GLOSSARY*.md`, `GLOSSARY-MAP.md` and `docs/adr/`.\n2. The confirmed configuration does not need more questions. Fill only gaps, align inconsistent records, preserve existing files, user edits and unrelated configuration, and keep a recoverable backup before changes.\n3. Follow the skill’s own flow to create or align `docs/agents/issue-tracker.md`, `triage-labels.md` (only when triage is installed) and `domain.md`; update the selected `AGENTS.md` or `CLAUDE.md` `## Agent skills` block without duplication.\n4. Add these persistent rules to the repository-root `AGENTS.md` so every future agent session follows them; merge and deduplicate equivalent existing rules:\n   - When updating ADRs, review redundancy and relevance, simplify first, and delete or explicitly deprecate obsolete or superseded ADRs so they no longer act as active constraints.\n   - When updating `GLOSSARY.md` (regardless of filename case), review the domain relevance of entries, simplify duplicates and redundant content, and move non-domain content to suitable documentation to prevent glossary bloat.\n\n   This run only writes the persistent rules; do not edit ADRs or glossaries now.\n5. Read back to verify, then report actual files changed, remaining gaps and the panel environment-check result. If everything already agrees, report only that no changes are needed and do not rewrite files.'
+        : '**执行要求**\n\n1. 读取技能规则及仓库现状，检查 Git 远端、`AGENTS.md` / `CLAUDE.md`、`docs/agents/`、`GLOSSARY*.md`、`GLOSSARY-MAP.md` 和 `docs/adr/`。\n2. 已确认配置无需重复询问。仅补齐缺失项、对齐不一致项，保留已有文件、用户改动及无关配置，修改前做好可恢复备份。\n3. 按技能自身流程生成或对齐 `docs/agents/` 下的 `issue-tracker.md`、`triage-labels.md`（仅当 triage 已安装）和 `domain.md`，更新所选 `AGENTS.md` 或 `CLAUDE.md` 的 `## Agent skills` 块，避免重复。\n4. 将以下长期规则写入仓库根目录 `AGENTS.md`，供后续所有 Agent 会话遵守，已有等价规则则合并去重：\n   - 更新 ADR 时，审查冗余与时效性，优先精简；删除或明确弃用已失效、被取代的 ADR，避免其继续作为有效约束。\n   - 更新 `GLOSSARY.md` 时（不区分文件名大小写），审查词条的领域相关性，精简重复、冗余内容，将非领域内容移至合适文档，避免术语表膨胀。\n\n   本次仅写入长期规则，不实际整理 ADR 或 GLOSSARY。\n5. 完成后回读验证，报告实际改动文件、剩余缺项及面板环境检查结果。若全部一致，仅报告“无需改动”，不重写文件。',
+    ].filter(Boolean).join('\n\n');
+  }
   const lines = [a[0] ? '$'+a[0] : '', en ? a[2] : a[1], (en ? 'Project: ' : '项目：')+project];
   if (['newWayfinder', 'newRequirementDiscussion'].includes(id)) {
     return [
@@ -4834,14 +4866,6 @@ ${autonomous ? '完全自主、静默输入：在任务范围和已有授权内�
         : (en ? 'Use grilling and domain-modeling to clarify goals, boundaries and acceptance criteria in rounds, giving recommendations. Record terms and decisions as needed; do not require a map or new documents.' : '结合 grilling 与 domain-modeling，分轮澄清目标、边界和验收标准，并给推荐答案；按需记录术语和决策，不强制建图或新增文档。'),
       en ? 'When updating ADRs, review redundancy and relevance, simplify, and delete or deprecate obsolete or superseded records. When updating GLOSSARY.md (any filename case), review domain relevance, merge duplicates and move non-domain content to suitable docs.' : '更新 ADR 时先审视冗余与时效性，优先精简，删除或标记弃用已失效或被取代的记录。更新 GLOSSARY.md 时（文件名大小写均适用），先审视领域归属，合并重复冗余词条，将非领域内容移至合适文档。',
     ].join('\n\n');
-  }
-  if (id === 'setupRun' || id === 'skill' && name === 'setup-matt-pocock-skills') {
-    lines.push(en
-      ? 'If updating ADRs, review existing records for redundancy and relevance; simplify where possible. Delete obsolete or superseded ADRs or explicitly mark them deprecated so they no longer act as current constraints.'
-      : '涉及 ADR 更新时，审视现有 ADR 的冗余与时效性，优先精简；已失效或被取代的 ADR 应删除或明确标记为弃用，避免继续作为有效约束。');
-    lines.push(en
-      ? 'If updating GLOSSARY.md (regardless of filename case), first review whether existing entries belong to the project domain. Consolidate duplicate or redundant content and move non-domain content to suitable documentation to keep the glossary focused.'
-      : '涉及 GLOSSARY.md 更新时（文件名大小写均适用），先审视现有词条是否属于项目领域，精简重复或冗余内容，将非领域内容移至合适文档，避免术语表持续膨胀。');
   }
   if(issue || map) lines.push((en ? 'Target: ' : '目标：')+v('url','{url}'), (en ? 'Scope: this target; related maps and tickets are context, not additional authorization.' : '范围：仅此目标；关联地图和票据仅作背景，不扩大授权。'));
   else lines.push(en ? 'Scope: only the identified project/object and this action; locate or clarify missing targets and parameters first.' : '范围：仅明确的项目／对象及本动作；缺目标或必要参数先定位查证，实质不明再澄清。');
