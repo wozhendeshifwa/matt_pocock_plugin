@@ -2835,7 +2835,7 @@ const L_CARDS = {
     // ============================================================
     const tr = (...args) => codexSkillText(codexOriginalTr(...args));
 function mapExecutionRequest(url = '<编号或链接>', mode = 'autonomous') {
-  const autonomous = mode === 'autonomous';
+  const autonomous = mode === 'autonomous' || mode === 'full';
   return `$wayfinder
 
 请自主推进主线地图：
@@ -4759,7 +4759,7 @@ function getWizardSteps(wizardAction) {
     //   TOOL_SECTION_ABSENT_IDS 两张表里，门禁按它们正反两向断言。要改这条规则，请连那两张表和这段注释一起改，
     //   不要再在文本里逐条拍脑袋（#779 全量加、#791 才发现与金样门禁打架，就是这么来的）。
 function mapExecutionRequest(url = '<编号或链接>', mode = 'autonomous') {
-  const autonomous = mode === 'autonomous';
+  const autonomous = mode === 'autonomous' || mode === 'full';
   return `$wayfinder
 
 请自主推进主线地图：

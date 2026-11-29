@@ -225,6 +225,7 @@ export function createWriteExecutor({
 } = {}) {
   if (typeof run !== 'function') throw new Error('run is required')
   if (!confirmations?.consume) throw new Error('confirmations is required')
+  if (typeof audit !== 'function') throw new Error('audit is required')
 
   return async function execute(plan, { confirmationId, signal } = {}) {
     if (!plan?.planHash) throw new Error('sealed plan is required')
@@ -244,7 +245,7 @@ export function createWriteExecutor({
     }
     let auditFailure
     try {
-      await audit?.({
+      await audit({
         operation: plan.operation,
         category: plan.category,
         projectRoot: plan.projectRoot,

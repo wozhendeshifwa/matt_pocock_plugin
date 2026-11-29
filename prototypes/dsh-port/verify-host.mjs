@@ -158,6 +158,10 @@ try {
     message: 'bounded commit',
   }))
   const broker = createConfirmationBroker()
+  assert.throws(() => createWriteExecutor({
+    confirmations: broker,
+    run: async () => ({ exitCode: 0 }),
+  }), /audit is required/)
   const confirmation = broker.issue(commit)
   let calls = 0
   const audits = []
@@ -418,6 +422,11 @@ try {
   assert.equal(status.update.status, 'enabled')
   assert.deepEqual(await service.describeCredential({ kind: 'api-key' }), { available: true, configured: true })
   await assert.rejects(service.updateSettings({ apiToken: 'secret' }), /ctx.credentials/)
+  await assert.rejects(service.updateSettings({ auth: 'secret' }), /ctx.credentials/)
+  await assert.rejects(service.updateSettings({ cookie: 'session' }), /ctx.credentials/)
+  await assert.rejects(service.updateSettings({ privateKey: 'secret' }), /ctx.credentials/)
+  await assert.rejects(service.updateSettings({ harmless: 'value' }), /unsupported setting/)
+  await assert.rejects(service.updateSettings({ layout: 42 }), /layout must be a string/)
   await assert.rejects(service.updateSettings({ backend: 'unknown' }), /unsupported tracker backend/)
   await service.updateSettings({ backend: 'markdown' })
   const unsupportedBackend = await rpc('snapshot', { cwd: stateRoot }, 'backend-1')
@@ -485,6 +494,13 @@ try {
   assert.equal(actionResponse.result.value.kind, 'execute')
   assert.equal(actionResponse.result.value.skill, 'wayfinder')
   assert.match(actionResponse.result.value.text, /按需交互/)
+  const fullActionResponse = await rpc('issueAction', {
+    cwd: stateRoot,
+    issue: { title: 'Map', labels: [{ name: 'wayfinder:map' }] },
+    url: 'https://github.com/owner/repo/issues/1',
+    mode: 'full',
+  }, 'action-full')
+  assert.match(fullActionResponse.result.value.text, /完全自主、静默输入/)
   const unknownResponse = await rpc('shellExec', { command: 'whoami' }, 'unknown-1')
   assert.equal(unknownResponse.result.ok, false)
   const callsBeforeServiceWrite = calls

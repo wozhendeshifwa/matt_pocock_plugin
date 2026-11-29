@@ -1,6 +1,6 @@
 // Shared by map actions on every host.
 export function mapExecutionRequest(url = '<编号或链接>', mode = 'autonomous') {
-  const autonomous = mode === 'autonomous';
+  const autonomous = mode === 'autonomous' || mode === 'full';
   return `$wayfinder
 
 请自主推进主线地图：

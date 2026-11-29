@@ -111,7 +111,10 @@ test('parses map sections and groups numeric frontier tickets', () => {
 
 test('preserves map execution modes', () => {
   assert.match(mapExecutionRequest('https://example.test/issues/9'), /完全自主、静默输入/)
+  assert.match(mapExecutionRequest('https://example.test/issues/9', 'autonomous'), /完全自主、静默输入/)
+  assert.match(mapExecutionRequest('https://example.test/issues/9', 'full'), /完全自主、静默输入/)
   assert.match(mapExecutionRequest('https://example.test/issues/9', 'review'), /按需交互/)
+  assert.match(mapExecutionRequest('https://example.test/issues/9', 'interactive'), /按需交互/)
 })
 
 test('exposes the complete versioned request catalog', () => {

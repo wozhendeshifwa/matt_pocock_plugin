@@ -102,7 +102,7 @@
 | 全局面板 | 可显示跨 Workspace 的地图/Issue 概览 | 没有 Session scope；必须显式选择 Workspace，不能自动跟随最近项目 |
 | Markdown 后端 | 读取和预览 | 不作为首版发布门槛；写入需后续验收 |
 | GitLab 后端 | 保留入口和兼容代码 | 不承诺稳定读写；状态显示“预览/未验收” |
-| 日志页 | 查看插件私有日志和 DSH 诊断路径 | 不假定 DSH 有统一第三方日志 UI |
+| 日志页 | 查看插件私有日志和 DSH 诊断路径 | 不假定 DSH 有统一第三方日志 UI；缺失入口必须显式显示 |
 
 ### 明确延后或降级
 
@@ -147,7 +147,7 @@
 
 | 验收面 | 自动门槛 | 原生桌面门槛 |
 | --- | --- | --- |
-| 包与构建 | 可重复打包；manifest/patch/client/host 入口齐全；校验 vendor 摘要 | DSH 插件页识别版本；启用后 Host 与 Client 两行加载 |
+| 包与构建 | 可重复打包；manifest/patch/client/host 入口齐全；校验 vendor 摘要 | DSH 插件页识别版本并显示启用中的包组件；Host ready 状态与 Client UI 均实际可见 |
 | 项目身份 | Workspace/cwd 一致、冲突、缺失、projectless 用例 | 同 Workspace 两 Session 共享项目；另一 Workspace 不串数据；未分组 fail closed |
 | 当前草稿 | keep/append/replace/applied/preserved/blocked 全矩阵 | 当前输入框出现目标文本；已有草稿按选择保留；不自动发送 |
 | 新草稿 | target Workspace、blank 复用/创建、失败通知 | 新 Session 打开到目标项目；草稿可见；仍停在未发送状态 |
@@ -161,6 +161,8 @@
 | PR | 开放/合并/空状态；只读操作；首屏评论可用，评论继续分页明确标为已知限制 | PR 页可打开，无关闭/合并按钮；不宣称完整评论读能力 |
 | 恢复 | profile manifest/lockfile 恢复、数据版本回滚 | import/启动失败由 DSH plugin manager 或原生 recovery 显示；插件成功运行后只负责自身数据 schema/备份/恢复；profile patch 有宿主备份 |
 | Codex 回归 | 现有 `npm run check` 全部通过；Windows symlink 用例按既有条件跳过 | 不在本次重复建立 Codex UI 验收，但必须保留现有用户改动与配置 |
+
+DSH `0.2.2-rc.5` 的插件管理器把 bundle 显示为一个“运行中”组件，不会稳定提供两个可点击的 Host/Client 行。因此该门槛以原生组件运行状态、Host `ready` 数据和 Client 面板实际挂载三者共同取证，不伪造不存在的 UI 行。
 
 ## 首批证据计划
 

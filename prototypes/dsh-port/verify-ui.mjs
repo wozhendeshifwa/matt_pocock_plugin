@@ -194,6 +194,10 @@ export async function verifyUi(sourcePath = fileURLToPath(new URL('./client/inde
   assert.equal(f.types[0].guide[0].title(), 'MattSkillsDeck')
   assert.equal(f.localeRegistrations[0].dictionaries.zh.issueTitle, '标题')
   assert.equal(f.localeRegistrations[0].dictionaries.en.issueTitle, 'Title')
+  assert.match(f.localeRegistrations[0].dictionaries.zh.logsNotice, /diagnostics/)
+  assert.match(f.localeRegistrations[0].dictionaries.zh.globalPanelDeferred, /首版延后/)
+  assert.match(f.localeRegistrations[0].dictionaries.en.logsNotice, /diagnostics/)
+  assert.match(f.localeRegistrations[0].dictionaries.en.globalPanelDeferred, /deferred/)
   const checks = f.registered.map((entry) => `${entry.name}:${entry.id || entry.key}`)
   for (const required of [
     'conversation.input.dock:mattskillsdeck-dsh',

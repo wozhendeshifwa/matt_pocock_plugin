@@ -104,6 +104,8 @@ window.__ModuleLoader__.load({
       skillLoaded: '已读取技能正文',
       settingsHelp: '设置按当前 DSH profile 隔离；外部写操作必须先预览并确认。',
       updateNotes: '更新由 DSH 插件管理器完成；此本地构建不会自动发布或自更新。',
+      logsNotice: '日志：可查看 DSH profile diagnostics；首版不提供独立第三方日志页。',
+      globalPanelDeferred: '全局面板：首版延后；必须显式选择 Workspace，不能冒充当前项目。',
       markdownPreview: 'Markdown 后端仅预览，首版不加载看板。',
       gitlabUnverified: 'GitLab 后端尚未完成稳定验收。',
       otherUnsupported: 'Other 后端不加载项目看板。',
@@ -205,6 +207,8 @@ window.__ModuleLoader__.load({
       skillLoaded: 'Skill instructions loaded',
       settingsHelp: 'Settings are isolated by DSH profile; external writes require preview and confirmation.',
       updateNotes: 'Updates are managed by DSH Plugin Manager; this local build does not publish or self-update.',
+      logsNotice: 'Logs: use DSH profile diagnostics; v1 does not expose a separate third-party log page.',
+      globalPanelDeferred: 'Global panel: deferred in v1; choose a Workspace explicitly instead of implying a current project.',
       markdownPreview: 'Markdown is preview-only; v1 does not load the board.',
       gitlabUnverified: 'GitLab has not passed stable acceptance.',
       otherUnsupported: 'Other does not load the project board.',
@@ -874,7 +878,7 @@ window.__ModuleLoader__.load({
 
     function DraftActions({ sessionId, workspaceId, issue, project, t }) {
       const [mode, setMode] = React.useState('append')
-      const [mapMode, setMapMode] = React.useState('full')
+      const [mapMode, setMapMode] = React.useState('autonomous')
       const [notice, setNotice] = React.useState('')
       const isMap = issue?.type === 'map' || (issue?.labels || []).some((label) => (typeof label === 'string' ? label : label?.name) === 'wayfinder:map')
       const fill = async (target) => {
@@ -915,8 +919,8 @@ window.__ModuleLoader__.load({
             onChange: (event) => setMapMode(event.target.value),
             'aria-label': 'map mode',
           },
-          React.createElement('option', { value: 'full' }, '完整自主'),
-          React.createElement('option', { value: 'review' }, '检查并报告')) : null),
+          React.createElement('option', { value: 'autonomous' }, '完整自主'),
+          React.createElement('option', { value: 'interactive' }, '检查并报告')) : null),
         React.createElement(Notice, { text: notice }))
     }
 
@@ -1242,6 +1246,8 @@ window.__ModuleLoader__.load({
           React.createElement('div', { className: 'msd-muted' }, `plugin: ${state.status.update?.status || 'unknown'}${state.status.update?.version ? ` ${state.status.update.version}` : ''}`),
           state.status.update?.error ? React.createElement('div', { className: 'msd-muted' }, state.status.update.error) : null,
           React.createElement('div', { className: 'msd-muted' }, t('updateNotes')),
+          React.createElement('div', { className: 'msd-muted' }, t('logsNotice')),
+          React.createElement('div', { className: 'msd-muted' }, t('globalPanelDeferred')),
           React.createElement('label', { className: 'msd-muted' }, t('backend'),
             React.createElement('select', {
               className: 'msd-select',
@@ -1267,7 +1273,7 @@ window.__ModuleLoader__.load({
           backend === 'gitlab' ? React.createElement('div', { className: 'msd-muted' }, t('gitlabUnverified')) : null,
           backend === 'other' ? React.createElement('div', { className: 'msd-muted' }, t('otherUnsupported')) : null,
           React.createElement(Notice, { text: notice }),
-          React.createElement('div', { className: 'msd-muted' }, 'Logs and recovery are managed by DSH; secrets and absolute paths are not shown here.')) : null)
+          React.createElement('div', { className: 'msd-muted' }, 'Recovery is managed by DSH; secrets and absolute paths are not shown here.')) : null)
     }
 
     function settingsPatch(backend, layout) {

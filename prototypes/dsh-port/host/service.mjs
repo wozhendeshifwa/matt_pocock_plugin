@@ -8,19 +8,21 @@ import { realpath } from 'node:fs/promises'
 import path from 'node:path'
 import { DSH_PACKAGE_NAME } from '../package-identity.mjs'
 
-const SETTING_KEY = /^[A-Za-z][A-Za-z0-9._-]{0,63}$/
-const SECRET_KEY = /(?:secret|token|password|passwd|credential|api[-_.]?key|authorization)/i
+const SETTING_KEYS = new Set(['backend', 'layout'])
+const SECRET_KEY = /(?:secret|token|password|passwd|credential|api[-_.]?key|authorization|auth|cookie|session|private[-_.]?key)/i
 
 function safeSettings(patch) {
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new Error('settings patch must be an object')
   const entries = Object.entries(patch)
   if (entries.length === 0 || entries.length > 32) throw new Error('settings patch size is invalid')
   for (const [key, value] of entries) {
-    if (!SETTING_KEY.test(key)) throw new Error(`invalid setting key '${key}'`)
-    if (SECRET_KEY.test(key)) throw new Error(`secret-like setting '${key}' must use ctx.credentials`)
+    if (!SETTING_KEYS.has(key)) {
+      if (SECRET_KEY.test(key)) throw new Error(`secret-like setting '${key}' must use ctx.credentials`)
+      throw new Error(`unsupported setting '${key}'`)
+    }
     if (key === 'backend' && !['github', 'markdown', 'gitlab', 'other'].includes(value)) throw new Error('unsupported tracker backend')
-    if (value !== null && !['string', 'number', 'boolean'].includes(typeof value)) throw new Error(`setting '${key}' must be scalar`)
-    if (typeof value === 'string' && value.length > 4096) throw new Error(`setting '${key}' is too long`)
+    if (key === 'layout' && typeof value !== 'string') throw new Error('setting layout must be a string')
+    if (typeof value === 'string' && value.length > 256) throw new Error(`setting '${key}' is too long`)
   }
   return Object.fromEntries(entries)
 }
