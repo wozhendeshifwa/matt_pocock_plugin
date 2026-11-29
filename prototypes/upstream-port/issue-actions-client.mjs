@@ -1,8 +1,8 @@
 import { createDraftReview } from './draft-review-client.mjs';
 import { mapExecutionRequest } from './map-execution-prompt.mjs';
+import { ISSUE_ACTION_COMMON } from '../../shared/mattskillsdeck/prompts.mjs';
 // Scenario policy is shared by the existing list and detail actions. Labels
 // describe facts; ambiguous combinations are handed to the agent, not ranked.
-const ISSUE_ACTION_COMMON = '先读取最新正文、全部评论、标签、认领、父子与阻塞关系及已有实施记录，已完成先核验，新阻塞先处理；关联地图仅作背景，不扩大本次范围。Issue 操作优先 deck_ 工具，先认领并及时用 deck_issue_report 上报。技能按实际可用来源读取规则，技能名注入不等于已加载。结束前把真实状态及未完成的下一步写入正文；完成才关闭，关闭时在所属地图 Decisions so far 追加票名、链接与一句话结论。';
 
 export function renderIssueActionRequest({ skill, target, goal, missing = [], facts = '' }) {
   if (skill === 'wayfinder' && !missing.length) return goal;

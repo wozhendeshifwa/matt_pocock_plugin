@@ -4,8 +4,9 @@ import { readFile, readdir } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  ISSUE_ACTION_KIND,
-  classifyIssueAction,
+  CONTEXT_REQUEST_IDS,
+  CONTEXT_REQUEST_VERSION,
+  contextRequest,
   deriveDeck,
   groupTickets,
   mapExecutionRequest,
@@ -25,7 +26,6 @@ test('normalizes a GitHub issue without inventing missing capability fields', ()
     url: 'https://example.test/issues/12',
     labels: { nodes: [{ name: 'wayfinder:map', color: '5319e7' }] },
     assignees: { nodes: [] },
-    dependenciesRead: { state: 'complete' },
     blockedBy: { nodes: [{ number: 3, title: 'Foundation', state: 'CLOSED' }] },
   })
 
@@ -34,9 +34,12 @@ test('normalizes a GitHub issue without inventing missing capability fields', ()
   assert.equal(issue.state, 'open')
   assert.equal(issue.parentKey, null)
   assert.deepEqual(issue.assignees, [])
-  assert.deepEqual(issue.dependenciesRead, { state: 'complete' })
+  assert.deepEqual(issue.comments, [])
   assert.deepEqual(issue.blockedBy, [{ key: '3', title: 'Foundation', state: 'closed' }])
-  assert.equal(issue.reviews, undefined)
+  assert.equal(issue.reason, '')
+  assert.equal(issue.isPullRequest, false)
+  assert.equal(issue.mergedAt, null)
+  assert.deepEqual(issue.reviews, [])
 })
 
 test('derives the map frontier from native dependency and claim facts', () => {
@@ -105,12 +108,19 @@ test('parses map sections and groups numeric frontier tickets', () => {
   assert.equal(parseProgress('## 进度：73%'), 73)
 })
 
-test('classifies issue actions and preserves map execution modes', () => {
-  assert.equal(classifyIssueAction(['wayfinder:research']).kind, ISSUE_ACTION_KIND.RESEARCH)
-  assert.equal(classifyIssueAction(['wayfinder:task', 'ready-for-agent']).kind, ISSUE_ACTION_KIND.EXECUTE_TASK)
-  assert.equal(classifyIssueAction(['wayfinder:research', 'wayfinder:grilling']).roleConflict, true)
+test('preserves map execution modes', () => {
   assert.match(mapExecutionRequest('https://example.test/issues/9'), /完全自主、静默输入/)
   assert.match(mapExecutionRequest('https://example.test/issues/9', 'review'), /按需交互/)
+})
+
+test('exposes the complete versioned request catalog', () => {
+  assert.equal(CONTEXT_REQUEST_VERSION, 2)
+  assert.equal(CONTEXT_REQUEST_IDS.length, 31)
+  for (const id of CONTEXT_REQUEST_IDS) {
+    const text = contextRequest(id, { project: 'owner/repo', url: 'https://example.test/issues/1' })
+    assert.equal(typeof text, 'string', id)
+    assert(text.length > 0, id)
+  }
 })
 
 test('uses the frozen vendor Git parsers through the shared boundary', () => {

@@ -11,10 +11,12 @@ import {
   writeFile,
 } from 'node:fs/promises'
 import path from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { fileURLToPath } from 'node:url'
+import {
+  DSH_PACKAGE_NAME,
+  DSH_PACKAGE_VERSION,
+} from './package-identity.mjs'
 
-export const DSH_PACKAGE_NAME = 'mattskillsdeck-dsh'
-export const DSH_PACKAGE_VERSION = '0.1.0-local.1'
 export const VENDOR_VERSION = '1.8.0-rc.7'
 
 const sourceDirectory = path.dirname(fileURLToPath(import.meta.url))
@@ -131,6 +133,7 @@ async function copyPackageSource(root, staging) {
   const vendorSource = path.join(root, 'vendor', `mattskills-${VENDOR_VERSION}`)
 
   await copyFile(path.join(packageSource, 'package.json'), path.join(staging, 'package.json'))
+  await copyFile(path.join(packageSource, 'package-identity.mjs'), path.join(staging, 'package-identity.mjs'))
   await copyFile(path.join(packageSource, 'cordis.patch.yml'), path.join(staging, 'cordis.patch.yml'))
   await copyFile(path.join(packageSource, 'README.md'), path.join(staging, 'README.md'))
   await copyFile(path.join(vendorSource, 'LICENSE'), path.join(staging, 'LICENSE'))

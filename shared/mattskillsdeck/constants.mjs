@@ -16,16 +16,3 @@ export const WAYFINDER_LABELS = Object.freeze({
   GRILLING: 'wayfinder:grilling',
   TASK: 'wayfinder:task',
 })
-
-export const ISSUE_ACTION_KIND = Object.freeze({
-  DIAGNOSE: 'diagnose',
-  SUPPLEMENT: 'supplement',
-  TAKEOVER: 'takeover',
-  DISCUSS: 'discuss',
-  RESEARCH: 'research',
-  PROTOTYPE: 'prototype',
-  EXECUTE_MAP: 'execute-map',
-  EXECUTE_TASK: 'execute-task',
-  FIX: 'fix',
-  EXECUTE: 'execute',
-})

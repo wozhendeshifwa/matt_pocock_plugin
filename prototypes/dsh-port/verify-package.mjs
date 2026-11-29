@@ -11,6 +11,10 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { buildDshPackage } from './build.mjs'
+import {
+  DSH_PACKAGE_NAME,
+  DSH_PACKAGE_VERSION,
+} from './package-identity.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
 const first = await buildDshPackage({ root })
@@ -23,8 +27,8 @@ assert.equal(second.build.artifact.packedFiles.join('\n'), first.build.artifact.
 const builtRoot = path.dirname(first.manifestPath)
 const packageRoot = path.join(builtRoot, 'package')
 const manifest = JSON.parse(await readFile(path.join(packageRoot, 'package.json'), 'utf8'))
-assert.equal(manifest.name, 'mattskillsdeck-dsh')
-assert.equal(manifest.version, '0.1.0-local.1')
+assert.equal(manifest.name, DSH_PACKAGE_NAME)
+assert.equal(manifest.version, DSH_PACKAGE_VERSION)
 assert.equal(manifest.main, 'host/index.mjs')
 assert.equal(manifest.exports['./client'], './client/index.mjs')
 assert.equal(manifest.dsh.bundle.patch, './cordis.patch.yml')
@@ -44,6 +48,7 @@ assert.equal(JSON.parse(packedVendor).version, '1.8.0-rc.7')
 const packedFiles = new Set(second.build.artifact.packedFiles)
 for (const required of [
   'package.json',
+  'package-identity.mjs',
   'cordis.patch.yml',
   'host/index.mjs',
   'client/index.mjs',
@@ -61,8 +66,10 @@ const shared = await import(`${pathToFileURL(path.join(packageRoot, 'shared', 'm
 let logged = 0
 host.default.apply({ logger: () => ({ debug: () => { logged += 1 } }) })
 client.default.apply({})
-assert.equal(host.default.name, 'mattskillsdeck-dsh')
-assert.equal(client.default.name, 'mattskillsdeck-dsh')
+assert.equal(host.default.name, DSH_PACKAGE_NAME)
+assert.equal(client.default.name, DSH_PACKAGE_NAME)
+assert.deepEqual(host.packageIdentity, { name: DSH_PACKAGE_NAME, version: DSH_PACKAGE_VERSION })
+assert.deepEqual(client.packageIdentity, host.packageIdentity)
 assert.equal(logged, 1)
 
 const deck = shared.deriveDeck({

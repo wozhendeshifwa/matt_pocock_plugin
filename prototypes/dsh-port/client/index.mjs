@@ -1,6 +1,11 @@
+import {
+  DSH_PACKAGE_NAME,
+  DSH_PACKAGE_VERSION,
+} from '../package-identity.mjs'
+
 export const packageIdentity = Object.freeze({
-  name: 'mattskillsdeck-dsh',
-  version: '0.1.0-local.1',
+  name: DSH_PACKAGE_NAME,
+  version: DSH_PACKAGE_VERSION,
 })
 
 export function apply() {}

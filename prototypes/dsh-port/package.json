@@ -15,6 +15,7 @@
     "./package.json": "./package.json"
   },
   "files": [
+    "package-identity.mjs",
     "host/",
     "client/",
     "shared/mattskillsdeck/",
