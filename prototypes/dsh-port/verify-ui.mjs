@@ -19,6 +19,7 @@ export async function captureClientPlugin(file = fileURLToPath(new URL('./client
   const source = await readFile(file, 'utf8')
   assert.match(source, /window\.__ModuleLoader__\.load\(/)
   assert.doesNotMatch(source, /^\s*export\s/m, 'DSH client bundles are classic scripts, not ES modules')
+  assert.doesNotMatch(source, /__MATTSKILLSDECK_PACKAGE_ID__/, 'package identity must be materialized by the build')
 
   let registration
   const styles = []
@@ -91,7 +92,10 @@ function fixtureContext() {
             }
           }
           if (request.method === 'issueDetail') return { ok: true, value: { issue: { key: '1', number: 1, title: 'Issue', comments: [] } } }
-          if (request.method === 'contextRequest') return { ok: true, value: '$triage\n\nIssue: #1' }
+          if (request.method === 'issueAction') {
+            assert.equal(request.payload.values.mode, 'full')
+            return { ok: true, value: { kind: 'triage', skill: 'triage', text: '$triage\n\nIssue: #1' } }
+          }
           return { ok: false, error: { message: `unexpected ${request.method}` } }
         },
       },
@@ -157,7 +161,15 @@ function fixtureContext() {
 export async function verifyUi(sourcePath = fileURLToPath(new URL('./client/index.mjs', import.meta.url))) {
   const { plugin, styles } = await captureClientPlugin(sourcePath)
   assert(styles.length === 0, 'styles are installed during apply, not factory creation')
-  assert.deepEqual([...plugin.inject], ['connection', 'slots', 'locale', 'workspaces', 'sessions'])
+  assert.deepEqual([...plugin.inject], [
+    'connection',
+    'slots',
+    'locale',
+    'workspaces',
+    'sessions',
+    'uiWorkspace',
+    'conversation',
+  ])
 
   const f = fixtureContext()
   f.services.sessions.list = {
@@ -198,9 +210,6 @@ export async function verifyUi(sourcePath = fileURLToPath(new URL('./client/inde
   assert.equal(model.maps.length, 1)
   assert.equal(model.pulls.length, 1)
   assert.equal(model.stats.frontier, 1)
-  assert.equal(test.actionForIssue({ labels: [{ name: 'wayfinder:task' }] }).id, 'tpl.execute')
-  assert.match(test.fallbackPrompt({ title: 'Map', url: 'https://example.test/3' }, { skill: 'wayfinder', kind: 'map' }, 'review'), /检查并报告/)
-
   const draftCalls = []
   const draftSession = { sessionId: 'session-a' }
   const draftReference = { binding: f.binding, ready: Promise.resolve(), release() {} }
@@ -234,7 +243,7 @@ export async function verifyUi(sourcePath = fileURLToPath(new URL('./client/inde
   assert.equal(draftCalls.at(-1)[1], draftSession)
   assert.equal(JSON.stringify(draftCalls.at(-1)[2]), JSON.stringify({ prompt: 'hello', whenDraftExists: 'append' }))
   draftCalls.length = 0
-  const freshResult = await draft.fresh('workspace-a', 'new text', 'replace')
+  const freshResult = await draft.prepareNewSessionDraft('workspace-a', 'new text', 'replace')
   assert.equal(freshResult.status, 'applied')
   assert.equal(freshResult.sessionId, 'new-session')
   assert.equal(draftCalls.length, 2)
@@ -265,7 +274,7 @@ export async function verifyUi(sourcePath = fileURLToPath(new URL('./client/inde
   })
   assert.equal((await statusDraft.current('session-a', 'keep me', 'keep')).status, 'preserved')
   draftStatus = 'blocked'
-  assert.equal((await statusDraft.fresh('workspace-a', 'never overwrite', 'replace')).status, 'blocked')
+  assert.equal((await statusDraft.prepareNewSessionDraft('workspace-a', 'never overwrite', 'replace')).status, 'blocked')
   assert.deepEqual(statusCalls, [['draft', 'keep'], ['draft', 'replace']])
   return { slots: checks.length }
 }

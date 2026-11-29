@@ -2,7 +2,7 @@ window.__ModuleLoader__.load({
   id: 'mattskillsdeck-dsh',
   factory(require) {
     const React = require('react')
-    const PACKAGE_ID = 'mattskillsdeck-dsh'
+    const PACKAGE_ID = __MATTSKILLSDECK_PACKAGE_ID__
     const TAB_ID = 'mattskillsdeck-dsh-tab'
     const LOCALE_NS = 'mattskillsdeck'
     const DRAFT_MODES = Object.freeze(['keep', 'append', 'replace'])
@@ -165,25 +165,6 @@ window.__ModuleLoader__.load({
       }
     }
 
-    function actionForIssue(issue) {
-      const labels = (issue?.labels || []).map((label) => typeof label === 'string' ? label : label?.name).filter(Boolean)
-      if (issue?.type === 'map' || labels.includes('wayfinder:map')) return { id: 'mapExecute', skill: 'wayfinder', kind: 'map' }
-      if (labels.includes('wayfinder:research')) return { id: 'tpl.research', skill: 'research', kind: 'research' }
-      if (labels.includes('wayfinder:prototype')) return { id: 'tpl.prototype', skill: 'prototype', kind: 'prototype' }
-      if (labels.includes('wayfinder:grilling')) return { id: 'tpl.discuss', skill: 'grill-with-docs', kind: 'discuss' }
-      if (labels.includes('wayfinder:task')) return { id: 'tpl.execute', skill: 'implement-spec', kind: 'execute' }
-      if (labels.includes('bug')) return { id: 'tpl.fix', skill: 'diagnosing-bugs', kind: 'fix' }
-      return { id: 'tpl.diagnose', skill: 'triage', kind: 'triage' }
-    }
-
-    function fallbackPrompt(issue, action, mode) {
-      const title = String(issue?.title || issue?.number || 'Issue')
-      const url = String(issue?.url || '')
-      const body = String(issue?.body || '')
-      const extra = action.kind === 'map' ? `\n\n地图执行模式：${mode === 'review' ? '检查并报告下一步' : '完整自主推进'}` : ''
-      return `$${action.skill}\n\n目标：${title}\nIssue：${url}\n\n${body}${extra}\n\n先读取最新正文、评论、标签、认领、父子与阻塞关系；关联地图仅作背景，不扩大范围。`
-    }
-
     function buildBoardModel(snapshot) {
       const data = snapshot?.value && snapshot.value.ok !== undefined ? snapshot.value : snapshot
       const issues = Array.isArray(data?.issues) ? data.issues : []
@@ -237,7 +218,7 @@ window.__ModuleLoader__.load({
             target.release?.()
           }
         },
-        async fresh(workspaceId, text, mode = 'append') {
+        async prepareNewSessionDraft(workspaceId, text, mode = 'append') {
           if (!uiWorkspace || typeof uiWorkspace.connectWorkspace !== 'function') {
             throw new Error('DSH Workspace 服务不可用')
           }
@@ -265,13 +246,12 @@ window.__ModuleLoader__.load({
     }
 
     function useObservable(store) {
-      const read = React.useCallback
-        ? React.useCallback(() => storeSnapshot(store), [store])
-        : () => storeSnapshot(store)
-      const subscribe = React.useCallback
-        ? React.useCallback((listener) => typeof store?.subscribe === 'function' ? store.subscribe(listener) : () => {}, [store])
-        : (listener) => typeof store?.subscribe === 'function' ? store.subscribe(listener) : () => {}
-      return React.useSyncExternalStore ? React.useSyncExternalStore(subscribe, read, read) : read()
+      const read = React.useCallback(() => storeSnapshot(store), [store])
+      const subscribe = React.useCallback(
+        (listener) => typeof store?.subscribe === 'function' ? store.subscribe(listener) : () => {},
+        [store],
+      )
+      return React.useSyncExternalStore(subscribe, read, read)
     }
 
     function useProject(sessionId) {
@@ -344,27 +324,31 @@ window.__ModuleLoader__.load({
         }).catch((error) => { if (!cancelled) setFailure(String(error?.message || error)) })
         return () => { cancelled = true }
       }, [issue.key, project.cwd])
-      const action = actionForIssue(detail)
       const createPrompt = async () => {
         const values = {
           project: project.workspacePath,
           url: detail.url || issue.url,
           title: detail.title || issue.title,
           body: detail.body || issue.body || '',
+          mode: mapMode,
         }
-        try {
-          const text = await hostCall('contextRequest', { id: action.id, values, language: 'zh' })
-          return typeof text === 'string' && text.trim() ? text : fallbackPrompt(detail, action, mapMode)
-        } catch {
-          return fallbackPrompt(detail, action, mapMode)
+        const request = await hostCall('issueAction', {
+          issue: detail,
+          url: values.url,
+          cwd: project.cwd,
+          values,
+        })
+        if (!request || typeof request.text !== 'string' || !request.text.trim()) {
+          throw new Error('Host 未返回可用的动作提示词')
         }
+        return request.text
       }
       const fill = async (target) => {
         setNotice(t('loading'))
         try {
           const text = await createPrompt()
           const result = target === 'new'
-            ? await runtime.draft.fresh(project.workspaceId, text, mode)
+            ? await runtime.draft.prepareNewSessionDraft(project.workspaceId, text, mode)
             : await runtime.draft.current(sessionId, text, mode)
           setNotice(t(result.status || 'requested'))
         } catch (error) {
@@ -386,7 +370,7 @@ window.__ModuleLoader__.load({
               style: { marginLeft: 6 },
             },
             DRAFT_MODES.map((value) => React.createElement('option', { key: value, value }, t(value))))),
-          action.kind === 'map' ? React.createElement('select', {
+          (detail.type === 'map' || (detail.labels || []).some((label) => (typeof label === 'string' ? label : label?.name) === 'wayfinder:map')) ? React.createElement('select', {
             className: 'msd-select',
             value: mapMode,
             onChange: (event) => setMapMode(event.target.value),
@@ -549,7 +533,7 @@ window.__ModuleLoader__.load({
     }
 
     const plugin = {
-      inject: ['connection', 'slots', 'locale', 'workspaces', 'sessions'],
+      inject: ['connection', 'slots', 'locale', 'workspaces', 'sessions', 'uiWorkspace', 'conversation'],
       apply(ctx) {
         const slots = ctx.get('slots')
         const locale = ctx.locale || ctx.get('locale')
@@ -563,7 +547,6 @@ window.__ModuleLoader__.load({
           t,
           draft: createDraftPort({
             sessions: ctx.get('sessions'),
-            workspaces: ctx.get('workspaces'),
             uiWorkspace: ctx.get('uiWorkspace'),
             conversation: ctx.get('conversation'),
           }),
@@ -591,10 +574,8 @@ window.__ModuleLoader__.load({
         registerRightTab(ctx, slots)
       },
       __test: {
-        actionForIssue,
         buildBoardModel,
         createDraftPort,
-        fallbackPrompt,
         normalizePath,
         resolveProject,
       },

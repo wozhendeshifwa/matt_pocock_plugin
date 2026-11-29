@@ -18,6 +18,7 @@ import {
 } from './package-identity.mjs'
 
 export const VENDOR_VERSION = '1.8.0-rc.7'
+const PACKAGE_ID_TOKEN = '__MATTSKILLSDECK_PACKAGE_ID__'
 
 const sourceDirectory = path.dirname(fileURLToPath(import.meta.url))
 const defaultRoot = path.resolve(sourceDirectory, '..', '..')
@@ -156,6 +157,15 @@ async function normalizeStagedText(staging) {
   }
 }
 
+async function materializeClientIdentity(staging) {
+  const file = path.join(staging, 'client', 'index.mjs')
+  const source = await readFile(file, 'utf8')
+  if (source.split(PACKAGE_ID_TOKEN).length !== 2) {
+    throw new Error('DSH client must contain exactly one package identity token')
+  }
+  await writeFile(file, source.replace(PACKAGE_ID_TOKEN, JSON.stringify(DSH_PACKAGE_NAME)))
+}
+
 async function packageFiles(staging) {
   const files = await filesUnder(staging)
   const hashes = []
@@ -231,6 +241,7 @@ export async function buildDshPackage({ root = defaultRoot, clean = true } = {})
     const vendor = await verifyVendor(root)
     await mkdir(staging, { recursive: true })
     await copyPackageSource(root, staging)
+    await materializeClientIdentity(staging)
     await normalizeStagedText(staging)
 
     const manifest = JSON.parse(await readFile(path.join(staging, 'package.json'), 'utf8'))
