@@ -1,5 +1,6 @@
 import { readFile, realpath } from 'node:fs/promises'
 import path from 'node:path'
+import { DSH_PACKAGE_NAME } from '../package-identity.mjs'
 
 export const VENDOR_SKILL_NAMES = Object.freeze([
   'ask-matt',
@@ -106,7 +107,7 @@ async function discover(directory, names, source, rank, options) {
         ...(parsed.whenToUse ? { whenToUse: parsed.whenToUse } : {}),
         invocation: parsed.invocation,
         source,
-        provider: 'mattskillsdeck-dsh',
+        provider: DSH_PACKAGE_NAME,
         rank,
         locator: actual,
         resourceBase: { kind: 'directory', path: path.dirname(actual) },
@@ -157,7 +158,7 @@ export function createSkillCatalog({
   }
 
   return {
-    name: 'mattskillsdeck-dsh',
+    name: DSH_PACKAGE_NAME,
     async list(options) {
       const result = await observation(options)
       return { candidates: result.candidates, complete: result.complete }

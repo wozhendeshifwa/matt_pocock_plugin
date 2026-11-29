@@ -1,4 +1,5 @@
 import { fileURLToPath } from 'node:url'
+import os from 'node:os'
 import path from 'node:path'
 import {
   DSH_PACKAGE_NAME,
@@ -20,7 +21,14 @@ export function apply(ctx = {}, config) {
   return activate(ctx, config)
 }
 
-export const inject = ['skills', 'connection', 'subprocess', 'timer']
+export const inject = ['skills', 'connection', 'subprocess', 'timer', 'workspaceRegistry']
+
+export const Config = await import('@deepseek-ai/schemastery')
+  .then(module => module.default.object({
+    supplementalSkillsDir: module.default.string(),
+    writeTimeoutMs: module.default.natural().min(1000).max(600_000).default(120_000),
+  }))
+  .catch(() => undefined)
 
 function validConfig(config = {}) {
   if (!config || typeof config !== 'object' || Array.isArray(config)) throw new Error('plugin config must be an object')
@@ -33,6 +41,12 @@ function validConfig(config = {}) {
     supplementalSkillsDir: config.supplementalSkillsDir || null,
     writeTimeoutMs: config.writeTimeoutMs || 120_000,
   })
+}
+
+function defaultSupplementalSkillsDir(config) {
+  if (config.supplementalSkillsDir) return path.resolve(config.supplementalSkillsDir)
+  const codexHome = String(process.env.CODEX_HOME || path.join(os.homedir(), '.codex'))
+  return path.join(codexHome, 'skills')
 }
 
 async function activate(ctx, rawConfig) {
@@ -50,32 +64,32 @@ async function activate(ctx, rawConfig) {
   const dataStore = data.store
   if (data.warning) logger?.warn?.('storage-domain-fallback', { reason: data.warning })
   const vendorSkillsDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'vendor', 'mattskills-1.8.0-rc.7', 'bundled-skills')
-  const supplementalSkillsDir = config.supplementalSkillsDir ? path.resolve(config.supplementalSkillsDir) : null
+  const supplementalSkillsDir = defaultSupplementalSkillsDir(config)
   const skillCatalog = createSkillCatalog({ vendorSkillsDir, supplementalSkillsDir })
   const subprocess = ctx.get?.('subprocess')
   const timer = ctx.get?.('timer')
   const runner = createSubprocessRunner({ subprocess, timer, timeoutMs: config.writeTimeoutMs })
-  const readRpc = runner
-    ? createReadRpc({ ctx, run: runner, logger })
-    : { dispose: () => {}, available: false, reason: 'subprocess service is unavailable' }
-
-  let disposeSkills
-  if (ctx.skills?.registerProvider) {
-    disposeSkills = ctx.skills.registerProvider(control => {
-      service?.setSkillControl(control)
-      return skillCatalog
-    })
-  } else {
-    logger?.warn?.('skills-service-unavailable')
-  }
-
   const service = createHostService({
     ctx,
     dataStore,
     skillCatalog,
     run: runner,
+    workspaceRegistry: ctx.get?.('workspaceRegistry'),
     dataWarning: data.warning,
   })
+  const readRpc = runner
+    ? createReadRpc({ ctx, run: runner, logger, service })
+    : { dispose: () => {}, available: false, reason: 'subprocess service is unavailable' }
+
+  let disposeSkills
+  if (ctx.skills?.registerProvider) {
+    disposeSkills = ctx.skills.registerProvider(control => {
+      service.setSkillControl(control)
+      return skillCatalog
+    })
+  } else {
+    logger?.warn?.('skills-service-unavailable')
+  }
 
   let disposeService
   ctx.effect?.(() => {

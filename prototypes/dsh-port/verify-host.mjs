@@ -171,6 +171,22 @@ try {
   assert.equal(audits.length, 1)
   assert.equal(audits[0].ok, true)
 
+  const tamperPlan = sealPlan(prepareWrite('git.commit', {
+    projectRoot: stateRoot,
+    message: 'original',
+  }))
+  const tamperBroker = createConfirmationBroker()
+  const tamperConfirmation = tamperBroker.issue(tamperPlan)
+  const tamperExecute = createWriteExecutor({
+    confirmations: tamperBroker,
+    audit: async () => {},
+    run: async () => assert.fail('tampered plan must not execute'),
+  })
+  await assert.rejects(tamperExecute({
+    ...tamperPlan,
+    argv: ['commit', '-m', 'changed'],
+  }, { confirmationId: tamperConfirmation.id }), /modified/)
+
   const failingPlan = sealPlan(prepareWrite('git.commit', {
     projectRoot: stateRoot,
     message: 'must fail once',
@@ -220,7 +236,9 @@ try {
     ['issue.reopen', { projectRoot: stateRoot, repo: 'owner/repo', issue: 1 }],
     ['issue.create', { projectRoot: stateRoot, repo: 'owner/repo', title: 'Title', body: 'Body' }],
     ['issue.parent', { projectRoot: stateRoot, repo: 'owner/repo', issue: 2, parent: 1 }],
+    ['issue.parent.remove', { projectRoot: stateRoot, repo: 'owner/repo', issue: 2 }],
     ['issue.dependency.add', { projectRoot: stateRoot, repo: 'owner/repo', blockedIssue: 2, blockerDatabaseId: 10 }],
+    ['issue.dependency.remove', { projectRoot: stateRoot, repo: 'owner/repo', blockedIssue: 2, blockerIssue: 1 }],
     ['git.stage', { projectRoot: stateRoot, paths: ['README.md'] }],
     ['git.unstage', { projectRoot: stateRoot, paths: ['README.md'] }],
     ['git.fetch', { projectRoot: stateRoot, remote: 'origin' }],
@@ -233,7 +251,7 @@ try {
   }
 
   const host = await import(`${pathToFileURL(path.join(packageRoot, 'host', 'index.mjs')).href}?host-test`)
-  assert.deepEqual(host.inject, ['skills', 'connection', 'subprocess', 'timer'])
+  assert.deepEqual(host.inject, ['skills', 'connection', 'subprocess', 'timer', 'workspaceRegistry'])
   let providerFactory
   let provided
   let effectDispose
@@ -258,13 +276,42 @@ try {
                 assignees: [],
               }])
             }
-            if (argv[0] === 'gh' && argv[1] === 'pr' && argv[2] === 'list') stdout = '[]'
-            if (argv[0] === 'gh' && argv[1] === 'issue' && argv[2] === 'view') {
+            if (argv[0] === 'gh' && argv[1] === 'pr' && argv[2] === 'list') {
+              stdout = JSON.stringify([{
+                number: 7,
+                title: 'Read-only pull',
+                state: 'CLOSED',
+                body: 'PR body',
+                url: 'https://github.com/owner/repo/pull/7',
+                labels: [],
+                assignees: [],
+                mergedAt: '2026-11-30T00:00:00Z',
+              }])
+            }
+            if (argv[0] === 'gh' && argv[1] === 'pr' && argv[2] === 'view') {
               stdout = JSON.stringify({
-                number: 1, title: 'Map', state: 'OPEN', stateReason: '', body: '## Destination\nShip',
-                url: 'https://github.com/owner/repo/issues/1',
-                labels: [{ name: 'wayfinder:map', color: '5319e7' }],
+                number: 7,
+                title: 'Read-only pull',
+                state: 'CLOSED',
+                body: 'PR body',
+                url: 'https://github.com/owner/repo/pull/7',
+                labels: [],
+                assignees: [],
+                comments: [],
+                mergedAt: '2026-11-30T00:00:00Z',
+              })
+            }
+            if (argv[0] === 'gh' && argv[1] === 'issue' && argv[2] === 'view') {
+              const issueNumber = Number(argv[3])
+              stdout = JSON.stringify({
+                number: issueNumber, title: issueNumber === 1 ? 'Map' : 'Ticket', state: 'OPEN', stateReason: '',
+                body: issueNumber === 1 ? '## Destination\nShip' : 'Ticket body',
+                url: `https://github.com/owner/repo/issues/${issueNumber}`,
+                labels: issueNumber === 1 ? [{ name: 'wayfinder:map', color: '5319e7' }] : [],
                 assignees: [], comments: [],
+                ...(issueNumber === 1
+                  ? { subIssues: { nodes: [{ number: 2, title: 'Ticket', state: 'OPEN', url: 'https://github.com/owner/repo/issues/2' }] } }
+                  : { blockedBy: { nodes: [] } }),
               })
             }
             return {
@@ -279,6 +326,7 @@ try {
         }
       }
       if (name === 'timer') return { timeout: () => ({ cancel() {} }) }
+      if (name === 'workspaceRegistry') return { list: () => [{ path: stateRoot }] }
       if (name === 'connection') return {
         fetch: {
           register(registration) {
@@ -325,6 +373,12 @@ try {
   assert.equal(status.update.status, 'enabled')
   assert.deepEqual(await service.describeCredential({ kind: 'api-key' }), { available: true, configured: true })
   await assert.rejects(service.updateSettings({ apiToken: 'secret' }), /ctx.credentials/)
+  await assert.rejects(service.requestWrite('issue.comment', {
+    projectRoot: stateRoot,
+    repo: 'other/repo',
+    issue: 1,
+    body: 'must not run',
+  }), /project origin/)
   async function rpc(method, payload, rpcId = 'rpc-1') {
     const response = await rpcRegistration.fetch(new Request('http://local/api/dsws', {
       method: 'POST',
@@ -342,10 +396,25 @@ try {
   assert.equal(snapshotResponse.result.ok, true)
   assert.equal(snapshotResponse.result.value.issues.length, 0)
   assert.equal(snapshotResponse.result.value.maps.length, 1)
+  assert.equal(snapshotResponse.result.value.pullRequests.length, 1)
+  assert.equal(snapshotResponse.result.value.maps[0].tickets.length, 1)
+  assert.equal(snapshotResponse.result.value.deck.stats.frontier, 1)
   const detailResponse = await rpc('wf.issueDetail', { cwd: stateRoot, number: 1 }, 'detail-1')
   assert.equal(detailResponse.result.value.value.issue.title, 'Map')
+  const pullResponse = await rpc('wf.issueDetail', { cwd: stateRoot, number: 7, isPullRequest: true }, 'pull-1')
+  assert.equal(pullResponse.result.value.value.issue.isPullRequest, true)
+  assert.equal(pullResponse.result.value.value.issue.mergedAt, '2026-11-30T00:00:00Z')
   const promptResponse = await rpc('contextRequest', { id: 'tpl.research', values: { project: 'owner/repo', url: 'https://github.com/owner/repo/issues/1' } }, 'prompt-1')
   assert.match(promptResponse.result.value, /^\$research/m)
+  const actionResponse = await rpc('issueAction', {
+    cwd: stateRoot,
+    issue: { title: 'Map', labels: [{ name: 'wayfinder:map' }] },
+    url: 'https://github.com/owner/repo/issues/1',
+    mode: 'review',
+  }, 'action-1')
+  assert.equal(actionResponse.result.value.kind, 'execute')
+  assert.equal(actionResponse.result.value.skill, 'wayfinder')
+  assert.match(actionResponse.result.value.text, /按需交互/)
   const unknownResponse = await rpc('shellExec', { command: 'whoami' }, 'unknown-1')
   assert.equal(unknownResponse.result.ok, false)
   const callsBeforeServiceWrite = calls

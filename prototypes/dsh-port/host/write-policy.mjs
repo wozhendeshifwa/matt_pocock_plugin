@@ -17,7 +17,9 @@ export const WRITE_OPERATIONS = Object.freeze({
   'issue.reopen': { category: 'external-github', confirmation: 'required', destructive: false },
   'issue.create': { category: 'external-github', confirmation: 'required', destructive: false },
   'issue.parent': { category: 'external-github', confirmation: 'required', destructive: false },
+  'issue.parent.remove': { category: 'external-github', confirmation: 'required', destructive: false },
   'issue.dependency.add': { category: 'external-github', confirmation: 'required', destructive: false },
+  'issue.dependency.remove': { category: 'external-github', confirmation: 'required', destructive: false },
   'git.stage': { category: 'git-write', confirmation: 'required', destructive: false },
   'git.unstage': { category: 'git-write', confirmation: 'required', destructive: false },
   'git.commit': { category: 'git-write', confirmation: 'required', destructive: false },
@@ -148,6 +150,11 @@ export function prepareWrite(operation, input = {}) {
     const parent = issueNumber(args.parent)
     return { ...common, argv: ['issue', 'edit', String(issue), '--repo', targetRepo, '--parent', String(parent)] }
   }
+  if (operation === 'issue.parent.remove') {
+    const targetRepo = repo(args.repo)
+    const issue = issueNumber(args.issue)
+    return { ...common, argv: ['issue', 'edit', String(issue), '--repo', targetRepo, '--remove-parent'] }
+  }
   if (operation === 'issue.dependency.add') {
     const targetRepo = repo(args.repo)
     const blocked = issueNumber(args.blockedIssue)
@@ -156,6 +163,15 @@ export function prepareWrite(operation, input = {}) {
     return {
       ...common,
       argv: ['api', '--method', 'POST', `repos/${targetRepo}/issues/${blocked}/dependencies/blocked_by`, '-F', `issue_id=${blockerDatabaseId}`],
+    }
+  }
+  if (operation === 'issue.dependency.remove') {
+    const targetRepo = repo(args.repo)
+    const blocked = issueNumber(args.blockedIssue)
+    const blocker = issueNumber(args.blockerIssue)
+    return {
+      ...common,
+      argv: ['issue', 'edit', String(blocked), '--repo', targetRepo, '--remove-blocked-by', String(blocker)],
     }
   }
   if (operation === 'git.stage') return { ...common, argv: ['add', '--', ...paths(projectRoot, args.paths)] }
@@ -179,6 +195,11 @@ export function sealPlan(plan) {
     planHash: hash(plan),
   })
   return frozen
+}
+
+function verifyPlanHash(plan) {
+  const { planHash, ...content } = plan
+  if (!planHash || hash(content) !== planHash) throw new Error('write plan was modified after confirmation')
 }
 
 export function createConfirmationBroker({ now = () => Date.now(), ttlMs = 120_000 } = {}) {
@@ -211,6 +232,7 @@ export function createWriteExecutor({
 
   return async function execute(plan, { confirmationId, signal } = {}) {
     if (!plan?.planHash) throw new Error('sealed plan is required')
+    verifyPlanHash(plan)
     confirmations.consume(confirmationId, plan)
     let result
     let failure
@@ -224,14 +246,19 @@ export function createWriteExecutor({
     } catch (error) {
       failure = error
     }
-    await audit?.({
-      operation: plan.operation,
-      projectRoot: plan.projectRoot,
-      planHash: plan.planHash,
-      confirmation: 'confirmed-once',
-      ok: !failure,
-      errorKind: failure?.code || (failure ? 'command-failed' : ''),
-    })
+    try {
+      await audit?.({
+        operation: plan.operation,
+        category: plan.category,
+        projectRoot: plan.projectRoot,
+        planHash: plan.planHash,
+        confirmation: 'confirmed-once',
+        ok: !failure,
+        errorKind: failure?.code || (failure ? 'command-failed' : ''),
+      })
+    } catch (auditError) {
+      console.error('write-audit-skipped', String(auditError?.message || auditError))
+    }
     if (failure) throw failure
     return result
   }

@@ -5,6 +5,7 @@ import {
   open,
   readFile,
   rename,
+  stat,
 } from 'node:fs/promises'
 import path from 'node:path'
 
@@ -84,7 +85,10 @@ export async function openFileDataStore({ root, now = () => new Date() } = {}) {
 
   let queue = Promise.resolve()
   let closed = false
-  let auditBytes = 0
+  let auditBytes = await stat(auditPath).then(result => result.size).catch(error => {
+    if (error?.code !== 'ENOENT') throw error
+    return 0
+  })
 
   function enqueue(operation) {
     if (closed) return Promise.reject(new Error('data store is closed'))
@@ -131,6 +135,7 @@ export async function openFileDataStore({ root, now = () => new Date() } = {}) {
         const safe = {
           ts: now().toISOString(),
           operation: String(record?.operation || ''),
+          category: String(record?.category || ''),
           projectHash: hash(record?.projectRoot || ''),
           planHash: hash(record?.planHash || ''),
           confirmation: String(record?.confirmation || ''),

@@ -4,6 +4,9 @@ import {
   prepareWrite,
   sealPlan,
 } from './write-policy.mjs'
+import { realpath } from 'node:fs/promises'
+import path from 'node:path'
+import { DSH_PACKAGE_NAME } from '../package-identity.mjs'
 
 const SETTING_KEY = /^[A-Za-z][A-Za-z0-9._-]{0,63}$/
 const SECRET_KEY = /(?:secret|token|password|passwd|credential|api[-_.]?key|authorization)/i
@@ -21,11 +24,47 @@ function safeSettings(patch) {
   return Object.fromEntries(entries)
 }
 
+function samePath(left, right) {
+  const normalize = value => {
+    const text = path.resolve(String(value))
+    return /^[A-Za-z]:/.test(text) ? text.toLowerCase() : text
+  }
+  return normalize(left) === normalize(right)
+}
+
+function githubRepository(raw) {
+  const text = String(raw || '').trim()
+  const match = /^(?:https?:\/\/github\.com\/|git@github\.com:)([^/]+)\/([^/]+?)(?:\.git)?$/u.exec(text)
+  if (!match) throw new Error('project origin is not a GitHub repository')
+  return `${match[1]}/${match[2]}`
+}
+
+async function assertCanonicalPath(root, requested) {
+  const canonicalRoot = await realpath(root)
+  let candidate = path.resolve(canonicalRoot, String(requested))
+  while (true) {
+    try {
+      const canonical = await realpath(candidate)
+      const relative = path.relative(canonicalRoot, canonical)
+      if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) {
+        throw new Error('write path escapes project root')
+      }
+      return
+    } catch (error) {
+      if (error?.code !== 'ENOENT') throw error
+      const parent = path.dirname(candidate)
+      if (parent === candidate) throw new Error('write path escapes project root')
+      candidate = parent
+    }
+  }
+}
+
 export function createHostService({
   ctx,
   dataStore,
   skillCatalog,
   run,
+  workspaceRegistry,
   dataWarning = null,
   now = () => Date.now(),
 } = {}) {
@@ -37,6 +76,31 @@ export function createHostService({
     ? createWriteExecutor({ run, confirmations, audit: dataStore.audit })
     : null
   let skillControl
+
+  async function validateProject(projectRoot, targetRepo) {
+    if (!workspaceRegistry || typeof workspaceRegistry.list !== 'function') {
+      throw new Error('workspace identity service is unavailable')
+    }
+    const canonical = await realpath(projectRoot)
+    const workspaces = workspaceRegistry.list()
+    const allowed = await Promise.all((Array.isArray(workspaces) ? workspaces : []).map(async workspace => {
+      try {
+        return await realpath(workspace.path)
+      } catch {
+        return null
+      }
+    }))
+    if (!allowed.some(candidate => candidate && samePath(candidate, canonical))) {
+      throw new Error('projectRoot is not a registered Workspace')
+    }
+    if (targetRepo) {
+      if (!run) throw new Error('subprocess service is unavailable')
+      const result = await run('git', ['config', '--get', 'remote.origin.url'], { cwd: canonical })
+      if (result?.exitCode !== undefined && result.exitCode !== 0) throw new Error('project has no GitHub origin')
+      if (githubRepository(result?.stdout) !== targetRepo) throw new Error('repo does not match the project origin')
+    }
+    return canonical
+  }
 
   return {
     data: dataStore,
@@ -51,7 +115,7 @@ export function createHostService({
       if (manager && typeof manager.listBundles === 'function') {
         try {
           const bundles = await manager.listBundles()
-          const entry = bundles?.find?.(bundle => bundle.name === 'mattskillsdeck-dsh')
+          const entry = bundles?.find?.(bundle => bundle.name === DSH_PACKAGE_NAME)
           update = entry
             ? { status: entry.error ? 'error' : entry.enabled ? 'enabled' : 'disabled', version: entry.version || null, error: entry.error || null }
             : { status: 'not-installed' }
@@ -74,7 +138,12 @@ export function createHostService({
     },
     async requestWrite(operation, input) {
       if (dataStore.status.status !== 'ready') throw new Error(`data store is ${dataStore.status.status}`)
-      const plan = sealPlan(prepareWrite(operation, input))
+      const candidate = prepareWrite(operation, input)
+      const projectRoot = await validateProject(candidate.projectRoot, candidate.category === 'external-github' ? input.repo : undefined)
+      if (Array.isArray(input.paths)) {
+        for (const target of input.paths) await assertCanonicalPath(projectRoot, target)
+      }
+      const plan = sealPlan({ ...candidate, projectRoot })
       return {
         plan,
         confirmation: confirmations.issue(plan),

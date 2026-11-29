@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { mkdir, open } from 'node:fs/promises'
+import { mkdir, open, rename, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { openFileDataStore } from './data-store.mjs'
 
@@ -52,7 +52,23 @@ export async function openDomainDataStore({
   await mkdir(directory, { recursive: true })
   let closed = false
   let queue = Promise.resolve()
-  let auditBytes = 0
+  let auditBytes = await stat(auditPath).then(result => result.size).catch(error => {
+    if (error?.code !== 'ENOENT') throw error
+    return 0
+  })
+
+  async function backup(value) {
+    const temporary = path.join(directory, `state.backup.tmp-${process.pid}-${Date.now()}`)
+    const target = path.join(directory, 'state.backup.json')
+    const handle = await open(temporary, 'w', 0o600)
+    try {
+      await handle.writeFile(JSON.stringify(value, null, 2) + '\n', 'utf8')
+      await handle.sync()
+    } finally {
+      await handle.close()
+    }
+    await rename(temporary, target)
+  }
 
   function current() {
     return table.get('current') || {
@@ -85,6 +101,7 @@ export async function openDomainDataStore({
         const next = await mutator(structuredClone(current()))
         const parsed = schema.safeParse(next)
         if (!parsed.success) throw new Error(`invalid domain state: ${parsed.error?.message || 'schema rejected'}`)
+        await backup(current())
         await table.put('current', next)
         return structuredClone(next)
       })
@@ -94,6 +111,7 @@ export async function openDomainDataStore({
         const safe = {
           ts: now().toISOString(),
           operation: String(record?.operation || ''),
+          category: String(record?.category || ''),
           projectHash: hashText(record?.projectRoot),
           planHash: hashText(record?.planHash),
           confirmation: String(record?.confirmation || ''),
@@ -102,6 +120,13 @@ export async function openDomainDataStore({
         }
         const line = JSON.stringify(safe) + '\n'
         auditBytes += Buffer.byteLength(line)
+        if (auditBytes > 5 * 1024 * 1024) {
+          const rotated = path.join(directory, `write-audit.${Date.now()}.jsonl`)
+          await rename(auditPath, rotated).catch(error => {
+            if (error?.code !== 'ENOENT') throw error
+          })
+          auditBytes = Buffer.byteLength(line)
+        }
         const handle = await open(auditPath, 'a', 0o600)
         try {
           await handle.writeFile(line, 'utf8')
