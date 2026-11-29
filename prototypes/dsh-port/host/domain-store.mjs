@@ -38,7 +38,15 @@ export async function openDomainDataStore({
       writeGeneration: z.number().int().nonnegative(),
     })
   }
-  const genericSchema = { safeParse: value => schema.safeParse(value) }
+  const genericSchema = {
+    parse: value => {
+      if (typeof schema.parse === 'function') return schema.parse(value)
+      const parsed = schema.safeParse(value)
+      if (!parsed.success) throw new Error(parsed.error?.message || 'schema rejected value')
+      return parsed.data
+    },
+    safeParse: value => schema.safeParse(value),
+  }
   const domain = await storageDomain.open({
     name: DOMAIN_NAME,
     version: 1,

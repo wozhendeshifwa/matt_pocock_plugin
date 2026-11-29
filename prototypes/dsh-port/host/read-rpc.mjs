@@ -6,7 +6,7 @@ const RPC_ID = /^[A-Za-z0-9_-]{1,128}$/
 const ENDPOINT = /^(snapshot|issueDetail|issueComments|issueAction|contextRequest|gitRead|skillsList|skillsGet|status|settingsGet|settingsUpdate|writeRequest|writeConfirm|refreshSkills)$/
 
 function failure(message) {
-  return { ok: false, error: { code: 'internal', message: String(message) } }
+  return { ok: false, error: { code: 'internal', message: String(message), details: {} } }
 }
 
 function envelope(rpcId, result) {
@@ -41,6 +41,19 @@ function samePath(left, right) {
     return /^[A-Za-z]:/.test(text) ? text.toLowerCase() : text
   }
   return normalize(left) === normalize(right)
+}
+
+async function mapLimit(items, limit, operation) {
+  const results = new Array(items.length)
+  let next = 0
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) {
+      const index = next++
+      results[index] = await operation(items[index], index)
+    }
+  })
+  await Promise.all(workers)
+  return results
 }
 
 export function createReadRpc({ ctx, run, logger, service } = {}) {
@@ -90,29 +103,33 @@ export function createReadRpc({ ctx, run, logger, service } = {}) {
     ], cwd), 'gh issue list')
     const pullJson = output(await read('gh', [
       'pr', 'list', '--repo', repo, '--state', 'all', '--limit', '100',
-      '--json', 'number,title,state,body,url,labels,assignees,author,createdAt,updatedAt,closedAt,mergedAt,parent,blockedBy',
+      '--json', 'number,title,state,body,url,labels,assignees,author,createdAt,updatedAt,closedAt,mergedAt',
     ], cwd), 'gh pr list')
     const rawIssues = JSON.parse(issueJson)
     const rawPulls = JSON.parse(pullJson)
     const tracker = await sharedModule('tracker.mjs')
     const map = await sharedModule('map.mjs')
     const normalizedIssues = rawIssues.map(issue => tracker.normalizeIssue(issue))
+    const issueByKey = new Map(normalizedIssues.map(issue => [issue.key, issue]))
     const pullRequests = rawPulls.map(pull => ({ ...tracker.normalizeIssue(pull), isPullRequest: true }))
     const maps = []
     const mapTicketKeys = new Set()
-    for (const issue of normalizedIssues.filter(candidate => candidate.type === 'map')) {
-      const rawMap = JSON.parse(output(await read('gh', [
+    const mapIssues = normalizedIssues.filter(candidate => candidate.type === 'map')
+    const mapPayloads = await mapLimit(mapIssues, 3, issue => read('gh', [
         'issue', 'view', String(issue.key), '--repo', repo,
         '--json', 'number,title,state,stateReason,body,url,labels,assignees,author,comments,createdAt,updatedAt,closedAt,subIssues',
-      ], cwd), 'gh issue view'))
+      ], cwd))
+    for (let mapIndex = 0; mapIndex < mapIssues.length; mapIndex += 1) {
+      const issue = mapIssues[mapIndex]
+      const rawMap = JSON.parse(output(mapPayloads[mapIndex], 'gh issue view'))
       const nodes = rawMap?.subIssues?.nodes || []
       const tickets = []
       for (const node of nodes) {
-        const rawTicket = JSON.parse(output(await read('gh', [
-          'issue', 'view', String(node.number), '--repo', repo,
+        const key = String(node.number)
+        const ticket = issueByKey.get(key) || tracker.normalizeIssue(JSON.parse(output(await read('gh', [
+          'issue', 'view', key, '--repo', repo,
           '--json', 'number,title,state,stateReason,body,url,labels,assignees,author,createdAt,updatedAt,closedAt,blockedBy,parent',
-        ], cwd), 'gh issue view'))
-        const ticket = tracker.normalizeIssue(rawTicket)
+        ], cwd), 'gh issue view')))
         tickets.push(ticket)
         mapTicketKeys.add(ticket.key)
       }

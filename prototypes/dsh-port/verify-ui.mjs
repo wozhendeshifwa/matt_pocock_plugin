@@ -154,6 +154,7 @@ function fixtureContext() {
     registered,
     types,
     effects,
+    localeRegistrations,
     get injected() { return injected },
     services,
     session,
@@ -185,7 +186,11 @@ export async function verifyUi(sourcePath = fileURLToPath(new URL('./client/inde
   plugin.apply(f.ctx)
   assert.equal(f.types.length, 1)
   assert.equal(f.types[0].id, 'mattskillsdeck-dsh-tab')
+  assert.equal(f.types[0].title(), 'MattSkillsDeck')
   assert.equal(f.types[0].guide[0].id, f.types[0].id)
+  assert.equal(f.types[0].guide[0].title(), 'MattSkillsDeck')
+  assert.equal(f.localeRegistrations[0].dictionaries.zh.issueTitle, '标题')
+  assert.equal(f.localeRegistrations[0].dictionaries.en.issueTitle, 'Title')
   const checks = f.registered.map((entry) => `${entry.name}:${entry.id || entry.key}`)
   for (const required of [
     'conversation.input.dock:mattskillsdeck-dsh',
@@ -211,6 +216,11 @@ export async function verifyUi(sourcePath = fileURLToPath(new URL('./client/inde
     { plan: preview.plan, confirmationId: 'once-1' },
   ]])
   assert.equal(test.normalizePath('C:\\Project\\Repo\\'), 'c:/project/repo')
+  assert.equal(test.tabNeedsSnapshot('board'), true)
+  assert.equal(test.tabNeedsSnapshot('maps'), true)
+  assert.equal(test.tabNeedsSnapshot('pulls'), true)
+  assert.equal(test.tabNeedsSnapshot('skills'), false)
+  assert.equal(test.tabNeedsSnapshot('git'), false)
   assert.equal(test.resolveProject('session-a', { byId: { 'session-a': f.session } }, { items: [f.workspace] }).project.workspaceId, 'workspace-a')
   assert.equal(test.resolveProject('missing', { byId: {} }, { items: [f.workspace] }).reason, 'missing-cwd')
   assert.equal(test.resolveProject('session-a', { byId: { 'session-a': { id: 'session-a', cwd: 'C:\\Else' } } }, { items: [f.workspace] }).reason, 'projectless')

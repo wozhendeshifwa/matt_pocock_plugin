@@ -118,6 +118,13 @@ try {
     storageDomain: {
       async open(spec) {
         assert.equal(spec.name, 'mattskillsdeck_state')
+        assert.equal(typeof spec.tables.state.valueSchema.parse, 'function')
+        assert.equal(spec.tables.state.valueSchema.parse({
+          schemaVersion: 1,
+          settings: {},
+          backends: {},
+          writeGeneration: 0,
+        }).schemaVersion, 1)
         return {
           table() {
             return {
@@ -258,6 +265,7 @@ try {
   let invalidated = 0
   let rpcRegistration
   let readRpcDisposed = 0
+  let issueViewCount = 0
   const ctx = {
     get(name) {
       if (name === 'profileContext') return { home: stateRoot, dir: path.join(stateRoot, 'profile') }
@@ -273,14 +281,25 @@ try {
             if (argv[0] === 'git' && argv[1] === 'log') stdout = 'abc1234 2026-11-30 commit\n'
             if (argv[0] === 'git' && argv[1] === 'branch') stdout = 'feature origin/feature\n'
             if (argv[0] === 'gh' && argv[1] === 'issue' && argv[2] === 'list') {
-              stdout = JSON.stringify([{
-                number: 1, title: 'Map', state: 'OPEN', body: '## Destination\nShip',
-                url: 'https://github.com/owner/repo/issues/1',
-                labels: [{ name: 'wayfinder:map', color: '5319e7' }],
-                assignees: [],
-              }])
+              stdout = JSON.stringify([
+                {
+                  number: 1, title: 'Map', state: 'OPEN', body: '## Destination\nShip',
+                  url: 'https://github.com/owner/repo/issues/1',
+                  labels: [{ name: 'wayfinder:map', color: '5319e7' }],
+                  assignees: [],
+                },
+                {
+                  number: 2, title: 'Ticket', state: 'OPEN', body: 'Ticket body',
+                  url: 'https://github.com/owner/repo/issues/2',
+                  labels: [],
+                  assignees: [],
+                },
+              ])
             }
             if (argv[0] === 'gh' && argv[1] === 'pr' && argv[2] === 'list') {
+              const jsonFields = argv[argv.indexOf('--json') + 1].split(',')
+              assert.equal(jsonFields.includes('parent'), false)
+              assert.equal(jsonFields.includes('blockedBy'), false)
               stdout = JSON.stringify([{
                 number: 7,
                 title: 'Read-only pull',
@@ -306,6 +325,7 @@ try {
               })
             }
             if (argv[0] === 'gh' && argv[1] === 'issue' && argv[2] === 'view') {
+              issueViewCount += 1
               const issueNumber = Number(argv[3])
               stdout = JSON.stringify({
                 number: issueNumber, title: issueNumber === 1 ? 'Map' : 'Ticket', state: 'OPEN', stateReason: '',
@@ -381,6 +401,7 @@ try {
   await service.updateSettings({ backend: 'markdown' })
   const unsupportedBackend = await rpc('snapshot', { cwd: stateRoot }, 'backend-1')
   assert.equal(unsupportedBackend.result.ok, false)
+  assert.deepEqual(unsupportedBackend.result.error.details, {})
   assert.match(unsupportedBackend.result.error.message, /preview-only/)
   await service.updateSettings({ backend: 'github' })
   await assert.rejects(service.requestWrite('issue.comment', {
@@ -409,6 +430,7 @@ try {
   assert.equal(snapshotResponse.result.value.pullRequests.length, 1)
   assert.equal(snapshotResponse.result.value.maps[0].tickets.length, 1)
   assert.equal(snapshotResponse.result.value.deck.stats.frontier, 1)
+  assert.equal(issueViewCount, 1, 'map tickets already present in issue list must not be fetched again')
   const detailResponse = await rpc('wf.issueDetail', { cwd: stateRoot, number: 1 }, 'detail-1')
   assert.equal(detailResponse.result.value.value.issue.title, 'Map')
   const pullResponse = await rpc('wf.issueDetail', { cwd: stateRoot, number: 7, isPullRequest: true }, 'pull-1')

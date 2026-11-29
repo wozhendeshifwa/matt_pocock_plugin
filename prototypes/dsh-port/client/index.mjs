@@ -65,7 +65,7 @@ window.__ModuleLoader__.load({
       writeSuccess: '写操作已完成。',
       writeFailed: '写操作失败；未自动重试。',
       comment: '评论',
-      title: '标题',
+      issueTitle: '标题',
       labels: '标签（逗号分隔）',
       assignee: '认领人',
       parentNumber: '父票编号',
@@ -164,7 +164,7 @@ window.__ModuleLoader__.load({
       writeSuccess: 'Write completed.',
       writeFailed: 'Write failed; it was not retried automatically.',
       comment: 'Comment',
-      title: 'Title',
+      issueTitle: 'Title',
       labels: 'Labels (comma separated)',
       assignee: 'Assignee',
       parentNumber: 'Parent issue number',
@@ -587,8 +587,8 @@ window.__ModuleLoader__.load({
           t,
           onDone,
         }) : null,
-        React.createElement('h4', null, t('title')),
-        field(title, setTitle, 'title', t('title')),
+        React.createElement('h4', null, t('issueTitle')),
+        field(title, setTitle, 'title', t('issueTitle')),
         title.trim() && title !== issue.title ? React.createElement(WriteAction, {
           operation: 'issue.edit',
           input: { ...root, title },
@@ -662,8 +662,8 @@ window.__ModuleLoader__.load({
         React.createElement('input', {
           className: 'msd-input',
           value: title,
-          placeholder: t('title'),
-          'aria-label': t('title'),
+          placeholder: t('issueTitle'),
+          'aria-label': t('issueTitle'),
           onChange: (event) => setTitle(event.target.value),
         }),
         React.createElement('textarea', {
@@ -980,6 +980,10 @@ window.__ModuleLoader__.load({
         map.fog?.length ? React.createElement(React.Fragment, null, React.createElement('h4', null, t('fog')), React.createElement('ul', null, map.fog.map((item, index) => React.createElement('li', { key: index }, item)))) : null)
     }
 
+    function tabNeedsSnapshot(id) {
+      return id === 'board' || id === 'maps' || id === 'pulls'
+    }
+
     function DeckPane(props) {
       const { sessionId, t } = props
       const project = useProject(sessionId)
@@ -1008,7 +1012,11 @@ window.__ModuleLoader__.load({
       }
       const tabButton = (id, label) => React.createElement(Button, { active: tab === id, onClick: () => setTab(id) }, label)
       let body
-      if (snapshotState.phase === 'loading' || snapshotState.phase === 'unavailable') {
+      if (tab === 'skills') {
+        body = React.createElement(SkillsPage, { sessionId, t })
+      } else if (tab === 'git') {
+        body = React.createElement(GitPanel, { project: project.project, t })
+      } else if (snapshotState.phase === 'loading' || snapshotState.phase === 'unavailable') {
         body = React.createElement('div', { className: 'msd-muted' }, t('loading'))
       } else if (snapshotState.phase === 'error') {
         body = React.createElement('div', { role: 'alert' }, snapshotState.error || t('failed'))
@@ -1034,10 +1042,6 @@ window.__ModuleLoader__.load({
             onClick: () => setSelected(pull),
           }, pull.title || `#${pull.key || pull.number}`), React.createElement('div', { className: 'msd-muted' }, pull.mergedAt ? 'merged' : String(pull.state || '').toLowerCase()))))
           : React.createElement('div', { className: 'msd-muted' }, t('noPulls'))
-      } else if (tab === 'skills') {
-        body = React.createElement(SkillsPage, { sessionId, t })
-      } else if (tab === 'git') {
-        body = React.createElement(GitPanel, { project: project.project, t })
       } else {
         const issueList = issueListState(model.issues, filter, showClosed, page)
         body = React.createElement(React.Fragment, null,
@@ -1079,7 +1083,7 @@ window.__ModuleLoader__.load({
             onClick: () => setFilter(value),
           }, t(value))),
           React.createElement(Button, { onClick: refresh }, t('refresh'))) : null,
-        React.createElement(Notice, { text: snapshotState.snapshot?.ok === false ? snapshotState.snapshot.error || t('failed') : '' }),
+        React.createElement(Notice, { text: tabNeedsSnapshot(tab) && snapshotState.snapshot?.ok === false ? snapshotState.snapshot.error || t('failed') : '' }),
         tab === 'board' ? React.createElement(NewIssuePanel, {
           project: project.project,
           repo: model.data.repo || '',
@@ -1097,7 +1101,7 @@ window.__ModuleLoader__.load({
       const model = buildBoardModel(snapshotState.snapshot)
       const stats = model.stats
       return React.createElement('div', { className: 'msd-status', 'data-msd-status': 'ready' },
-        React.createElement('span', null, t('title')),
+        React.createElement('span', null, t('issueTitle')),
         React.createElement('span', null, `${t('statusOpen')} ${stats.open ?? model.issues.filter((issue) => String(issue.state).toLowerCase() === 'open').length}`),
         React.createElement('span', null, `${t('statusFrontier')} ${stats.frontier ?? 0}`),
         React.createElement('span', null, `${t('statusClaimed')} ${stats.claimed ?? 0}`),
@@ -1279,6 +1283,7 @@ window.__ModuleLoader__.load({
         executeConfirmedWrite,
         normalizePath,
         resolveProject,
+        tabNeedsSnapshot,
       },
     }
     return plugin
