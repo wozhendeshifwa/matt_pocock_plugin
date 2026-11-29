@@ -6,6 +6,8 @@ import { spawnSync } from 'node:child_process';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const sandbox = path.join(root, 'prototypes/sandbox-tasks');
 const sidebar = path.join(root, 'prototypes/upstream-port');
+const dsh = path.join(root, 'prototypes/dsh-port');
+const shared = path.join(root, 'shared');
 function run(label, cwd, args, quiet = false) {
   if (!quiet) console.log(`\n[check] ${label}`);
   const result = spawnSync(process.execPath, args, { cwd, stdio: 'inherit', windowsHide: true, timeout: 120000 });
@@ -15,20 +17,30 @@ function run(label, cwd, args, quiet = false) {
   }
 }
 if (Number(process.versions.node.split('.')[0]) < 26) throw new Error('检查需要Node.js 26或更新版本。');
+function sourceFiles(directory) {
+  return fs.readdirSync(directory, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name)).flatMap((entry) => {
+    const target = path.join(directory, entry.name);
+    if (entry.isDirectory()) return entry.name === 'node_modules' ? [] : sourceFiles(target);
+    return /\.(mjs|js)$/.test(entry.name) ? [target] : [];
+  });
+}
 let syntaxFiles = 0;
 console.log('[check] Checking JavaScript syntax');
-for (const directory of [path.join(root, 'scripts'), sandbox, sidebar]) {
-  for (const name of fs.readdirSync(directory).sort()) {
-    if (/\.(mjs|js)$/.test(name)) { run(`syntax ${path.relative(root, path.join(directory, name))}`, directory, ['--check', name], true); syntaxFiles++; }
+for (const directory of [path.join(root, 'scripts'), shared, sandbox, sidebar, dsh]) {
+  for (const file of sourceFiles(directory)) {
+    run(`syntax ${path.relative(root, file)}`, root, ['--check', file], true);
+    syntaxFiles++;
   }
 }
 console.log(`[check] PASS syntax (${syntaxFiles} files)`);
 run('same-chat MCP refresh recovery', root, ['--test', 'scripts/mcp-refresh-recovery.test.mjs']);
 run('same-chat connector recovery handoff', root, ['--test', 'scripts/mcp-refresh-connector-recovery.test.mjs']);
+run('shared MattSkillsDeck logic', root, ['--test', 'shared/mattskillsdeck/shared.test.mjs']);
 const tests = fs.readdirSync(sandbox).filter(name => name.endsWith('.test.mjs')).sort();
 if (!tests.length) throw new Error('沙箱测试清单为空。');
 run('sandbox regressions', sandbox, ['--test', ...tests]);
 run('sidebar build', sidebar, ['build.mjs']);
+run('DSH package build and deterministic artifact', root, ['prototypes/dsh-port/verify-package.mjs']);
 run('shared skill catalog', sidebar, ['verify-shared-skill-catalog.mjs']);
 run('skill transaction recovery', sidebar, ['--test', 'skill-recovery.test.mjs']);
 run('native visual foundation', sidebar, ['verify-native-visual-foundation.mjs']);

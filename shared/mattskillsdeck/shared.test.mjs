@@ -1,0 +1,149 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFile, readdir } from 'node:fs/promises'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import {
+  ISSUE_ACTION_KIND,
+  classifyIssueAction,
+  deriveDeck,
+  groupTickets,
+  mapExecutionRequest,
+  normalizeIssue,
+  parseLog,
+  parseMapBody,
+  parseProgress,
+  parseStatus,
+} from './index.mjs'
+
+test('normalizes a GitHub issue without inventing missing capability fields', () => {
+  const issue = normalizeIssue({
+    number: 12,
+    title: 'Map',
+    state: 'OPEN',
+    body: '## Destination\nThe bounded result.',
+    url: 'https://example.test/issues/12',
+    labels: { nodes: [{ name: 'wayfinder:map', color: '5319e7' }] },
+    assignees: { nodes: [] },
+    dependenciesRead: { state: 'complete' },
+    blockedBy: { nodes: [{ number: 3, title: 'Foundation', state: 'CLOSED' }] },
+  })
+
+  assert.equal(issue.key, '12')
+  assert.equal(issue.type, 'map')
+  assert.equal(issue.state, 'open')
+  assert.equal(issue.parentKey, null)
+  assert.deepEqual(issue.assignees, [])
+  assert.deepEqual(issue.dependenciesRead, { state: 'complete' })
+  assert.deepEqual(issue.blockedBy, [{ key: '3', title: 'Foundation', state: 'closed' }])
+  assert.equal(issue.reviews, undefined)
+})
+
+test('derives the map frontier from native dependency and claim facts', () => {
+  const deck = deriveDeck({
+    maps: [{
+      key: '1',
+      type: 'map',
+      state: 'open',
+      tickets: [
+        {
+          key: '2',
+          type: 'issue',
+          state: 'open',
+          assignees: [],
+          blockedBy: [{ key: '3', state: 'open' }],
+        },
+        {
+          key: '3',
+          type: 'issue',
+          state: 'open',
+          assignees: [],
+          blockedBy: [],
+        },
+        {
+          key: '4',
+          type: 'issue',
+          state: 'closed',
+          assignees: [],
+          blockedBy: [],
+        },
+      ],
+    }],
+    issues: [],
+  })
+
+  assert.equal(deck.stats.total, 3)
+  assert.equal(deck.stats.open, 2)
+  assert.equal(deck.stats.closed, 1)
+  assert.equal(deck.stats.frontier, 1)
+  assert.equal(deck.stats.blocked, 1)
+  assert.equal(deck.stats.levelOf['3'], 0)
+  assert.equal(deck.stats.levelOf['2'], 1)
+})
+
+test('parses map sections and groups numeric frontier tickets', () => {
+  const parsed = parseMapBody([
+    '## Destination',
+    'Ship the bounded result.',
+    '',
+    '## Decisions so far',
+    '- [Decision](https://example.test/1): done',
+    '',
+    '## Not yet specified',
+    '- Unknown packaging detail.',
+  ].join('\n'))
+  assert.equal(parsed.destination, 'Ship the bounded result.')
+  assert.equal(parsed.decisions[0].title, 'Decision')
+
+  const grouped = groupTickets([
+    { number: 1, state: 'OPEN', claimedBy: '', blockedBy: [] },
+    { number: 2, state: 'OPEN', claimedBy: '', blockedBy: [1] },
+  ])
+  assert.equal(grouped.frontier, 1)
+  assert.equal(grouped.blocked, 1)
+  assert.deepEqual(grouped.levelOf, { 1: 0, 2: 1 })
+  assert.equal(parseProgress('## 进度：73%'), 73)
+})
+
+test('classifies issue actions and preserves map execution modes', () => {
+  assert.equal(classifyIssueAction(['wayfinder:research']).kind, ISSUE_ACTION_KIND.RESEARCH)
+  assert.equal(classifyIssueAction(['wayfinder:task', 'ready-for-agent']).kind, ISSUE_ACTION_KIND.EXECUTE_TASK)
+  assert.equal(classifyIssueAction(['wayfinder:research', 'wayfinder:grilling']).roleConflict, true)
+  assert.match(mapExecutionRequest('https://example.test/issues/9'), /完全自主、静默输入/)
+  assert.match(mapExecutionRequest('https://example.test/issues/9', 'review'), /按需交互/)
+})
+
+test('uses the frozen vendor Git parsers through the shared boundary', () => {
+  const oid = 'a'.repeat(40)
+  const log = parseLog([
+    oid,
+    'aaaaaaa',
+    'Author',
+    'author@example.test',
+    '2026-11-30T00:00:00Z',
+    '2026-11-30T00:00:01Z',
+    'subject',
+    '',
+    '',
+  ].join('\0'))
+  assert.equal(log.ok, true)
+  assert.equal(log.commits[0].oid, oid)
+
+  const status = parseStatus([
+    '# branch.head main',
+    `# branch.oid ${oid}`,
+    '? shared/file.mjs',
+    '',
+  ].join('\0'))
+  assert.equal(status.ok, true)
+  assert.equal(status.entries[0].path, 'shared/file.mjs')
+})
+
+test('keeps the shared layer free of Codex MCP and DSH Cordis imports', async () => {
+  const directory = path.dirname(fileURLToPath(import.meta.url))
+  const files = (await readdir(directory)).filter((name) => name.endsWith('.mjs') && !name.endsWith('.test.mjs'))
+  for (const file of files) {
+    const source = await readFile(path.join(directory, file), 'utf8')
+    assert.doesNotMatch(source, /@deepseek-ai|codexActions|openai\/message|MCP Apps/i, file)
+  }
+})
