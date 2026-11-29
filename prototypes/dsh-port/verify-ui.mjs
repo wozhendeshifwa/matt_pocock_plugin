@@ -210,6 +210,21 @@ export async function verifyUi(sourcePath = fileURLToPath(new URL('./client/inde
   assert.equal(model.maps.length, 1)
   assert.equal(model.pulls.length, 1)
   assert.equal(model.stats.frontier, 1)
+  const list = test.issueListState([
+    { key: '10', state: 'open', parentKey: null },
+    { key: '11', state: 'open', parentKey: '10' },
+    { key: '12', state: 'closed', parentKey: null },
+  ], 'all', false, 0)
+  assert.equal(list.visible.length, 1)
+  assert.equal(list.visible[0].key, '10')
+  assert.equal(list.childCounts.get('10'), 1)
+  assert.equal(list.closedCount, 1)
+  const paged = test.issueListState(Array.from({ length: 25 }, (_, index) => ({
+    key: String(index + 1),
+    state: 'open',
+  })), 'open', false, 1)
+  assert.equal(paged.pageCount, 2)
+  assert.equal(paged.visible.length, 5)
   const draftCalls = []
   const draftSession = { sessionId: 'session-a' }
   const draftReference = { binding: f.binding, ready: Promise.resolve(), release() {} }
