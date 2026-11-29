@@ -15,6 +15,7 @@ import {
   DSH_PACKAGE_NAME,
   DSH_PACKAGE_VERSION,
 } from './package-identity.mjs'
+import { verifyUi } from './verify-ui.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
 const first = await buildDshPackage({ root })
@@ -60,17 +61,15 @@ for (const required of [
 assert(!second.build.artifact.packedFiles.some((file) => file.endsWith('.test.mjs')), 'tests must not be packed')
 
 const host = await import(`${pathToFileURL(path.join(packageRoot, 'host', 'index.mjs')).href}?first`)
-const client = await import(`${pathToFileURL(path.join(packageRoot, 'client', 'index.mjs')).href}?first`)
 const shared = await import(`${pathToFileURL(path.join(packageRoot, 'shared', 'mattskillsdeck', 'index.mjs')).href}?first`)
 
 let logged = 0
 host.default.apply({ logger: () => ({ debug: () => { logged += 1 } }) })
-client.default.apply({})
 assert.equal(host.default.name, DSH_PACKAGE_NAME)
-assert.equal(client.default.name, DSH_PACKAGE_NAME)
 assert.deepEqual(host.packageIdentity, { name: DSH_PACKAGE_NAME, version: DSH_PACKAGE_VERSION })
-assert.deepEqual(client.packageIdentity, host.packageIdentity)
 assert.equal(logged, 1)
+const ui = await verifyUi(path.join(packageRoot, 'client', 'index.mjs'))
+assert(ui.slots >= 5)
 
 const deck = shared.deriveDeck({
   maps: [{
