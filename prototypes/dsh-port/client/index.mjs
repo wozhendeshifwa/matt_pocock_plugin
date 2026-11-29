@@ -317,7 +317,11 @@ window.__ModuleLoader__.load({
       const [notice, setNotice] = React.useState('')
       React.useEffect(() => {
         let cancelled = false
-        hostCall('wf.issueDetail', { number: Number(issue.key || issue.number), cwd: project.cwd }).then((response) => {
+        hostCall('wf.issueDetail', {
+          number: Number(issue.key || issue.number),
+          cwd: project.cwd,
+          isPullRequest: issue.isPullRequest === true,
+        }).then((response) => {
           if (cancelled) return
           const next = response?.issue || response?.value?.issue || response?.value
           if (next && typeof next === 'object') setDetail(next)
@@ -356,13 +360,14 @@ window.__ModuleLoader__.load({
         }
       }
       const comments = Array.isArray(detail.comments) ? detail.comments : []
+      const isPull = detail.isPullRequest === true || issue.isPullRequest === true
       return React.createElement('section', { className: 'msd-detail', 'aria-label': t('detail') },
         React.createElement('div', { className: 'msd-actions' },
           React.createElement(Button, { onClick: onBack }, `← ${t('back')}`),
-          React.createElement(Button, { onClick: () => fill('active'), primary: true }, t('currentDraft')),
-          React.createElement(Button, { onClick: () => fill('new'), primary: true }, t('newDraft'))),
+          isPull ? null : React.createElement(Button, { onClick: () => fill('active'), primary: true }, t('currentDraft')),
+          isPull ? null : React.createElement(Button, { onClick: () => fill('new'), primary: true }, t('newDraft'))),
         React.createElement('div', { className: 'msd-actions' },
-          React.createElement('label', { className: 'msd-muted' }, t('draftMode'),
+          isPull ? null : React.createElement('label', { className: 'msd-muted' }, t('draftMode'),
             React.createElement('select', {
               className: 'msd-select',
               value: mode,
