@@ -237,7 +237,7 @@ try {
     ['issue.create', { projectRoot: stateRoot, repo: 'owner/repo', title: 'Title', body: 'Body' }],
     ['issue.parent', { projectRoot: stateRoot, repo: 'owner/repo', issue: 2, parent: 1 }],
     ['issue.parent.remove', { projectRoot: stateRoot, repo: 'owner/repo', issue: 2 }],
-    ['issue.dependency.add', { projectRoot: stateRoot, repo: 'owner/repo', blockedIssue: 2, blockerDatabaseId: 10 }],
+    ['issue.dependency.add', { projectRoot: stateRoot, repo: 'owner/repo', blockedIssue: 2, blockerIssue: 10 }],
     ['issue.dependency.remove', { projectRoot: stateRoot, repo: 'owner/repo', blockedIssue: 2, blockerIssue: 1 }],
     ['git.stage', { projectRoot: stateRoot, paths: ['README.md'] }],
     ['git.unstage', { projectRoot: stateRoot, paths: ['README.md'] }],
@@ -268,6 +268,10 @@ try {
             calls += 1
             let stdout = ''
             if (argv[0] === 'git' && argv[1] === 'config') stdout = 'https://github.com/owner/repo.git\n'
+            if (argv[0] === 'git' && argv[1] === 'status') stdout = '## feature...origin/feature\n'
+            if (argv[0] === 'git' && argv[1] === 'diff') stdout = ' package.json | 1 +\n'
+            if (argv[0] === 'git' && argv[1] === 'log') stdout = 'abc1234 2026-11-30 commit\n'
+            if (argv[0] === 'git' && argv[1] === 'branch') stdout = 'feature origin/feature\n'
             if (argv[0] === 'gh' && argv[1] === 'issue' && argv[2] === 'list') {
               stdout = JSON.stringify([{
                 number: 1, title: 'Map', state: 'OPEN', body: '## Destination\nShip',
@@ -406,6 +410,23 @@ try {
   assert.equal(pullResponse.result.value.value.issue.mergedAt, '2026-11-30T00:00:00Z')
   const promptResponse = await rpc('contextRequest', { id: 'tpl.research', values: { project: 'owner/repo', url: 'https://github.com/owner/repo/issues/1' } }, 'prompt-1')
   assert.match(promptResponse.result.value, /^\$research/m)
+  const gitReadResponse = await rpc('gitRead', { cwd: stateRoot, action: 'status' }, 'git-read-1')
+  assert.match(gitReadResponse.result.value.text, /feature/)
+  const skillsListResponse = await rpc('skillsList', {}, 'skills-list-1')
+  assert.equal(skillsListResponse.result.value.candidates.length, 31)
+  const skillsGetResponse = await rpc('skillsGet', { name: 'research' }, 'skills-get-1')
+  assert.match(skillsGetResponse.result.value.content, /research/i)
+  const writePreviewResponse = await rpc('writeRequest', {
+    operation: 'issue.comment',
+    input: { projectRoot: stateRoot, repo: 'owner/repo', issue: 1, body: 'reviewed comment' },
+  }, 'write-preview-1')
+  assert.equal(writePreviewResponse.result.ok, true)
+  assert.equal(writePreviewResponse.result.value.plan.operation, 'issue.comment')
+  const writeConfirmResponse = await rpc('writeConfirm', {
+    plan: writePreviewResponse.result.value.plan,
+    confirmationId: writePreviewResponse.result.value.confirmation.id,
+  }, 'write-confirm-1')
+  assert.equal(writeConfirmResponse.result.ok, true)
   const actionResponse = await rpc('issueAction', {
     cwd: stateRoot,
     issue: { title: 'Map', labels: [{ name: 'wayfinder:map' }] },

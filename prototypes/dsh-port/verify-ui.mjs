@@ -20,6 +20,10 @@ export async function captureClientPlugin(file = fileURLToPath(new URL('./client
   assert.match(source, /window\.__ModuleLoader__\.load\(/)
   assert.doesNotMatch(source, /^\s*export\s/m, 'DSH client bundles are classic scripts, not ES modules')
   assert.doesNotMatch(source, /__MATTSKILLSDECK_PACKAGE_ID__/, 'package identity must be materialized by the build')
+  for (const contract of ['writeRequest', 'writeConfirm', 'gitRead', 'skillsList', 'skillsGet', 'settingsUpdate']) {
+    assert.match(source, new RegExp(`hostCall\\('${contract}'`), `client must use ${contract}`)
+  }
+  assert.doesNotMatch(source, /\.submit\s*\(/, 'draft actions must not submit')
 
   let registration
   const styles = []

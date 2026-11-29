@@ -1,9 +1,9 @@
 window.__ModuleLoader__.load({
-  id: 'mattskillsdeck-dsh',
+  id: __MATTSKILLSDECK_PACKAGE_ID__,
   factory(require) {
     const React = require('react')
     const PACKAGE_ID = __MATTSKILLSDECK_PACKAGE_ID__
-    const TAB_ID = 'mattskillsdeck-dsh-tab'
+    const TAB_ID = PACKAGE_ID + '-tab'
     const LOCALE_NS = 'mattskillsdeck'
     const DRAFT_MODES = Object.freeze(['keep', 'append', 'replace'])
 
@@ -56,7 +56,51 @@ window.__ModuleLoader__.load({
       blockedBy: '阻塞',
       parent: '父票',
       loadMoreComments: '加载更多评论',
-      settingsHelp: '看板按当前 Session 的 Workspace 隔离。设置与后端详情在本票之后接入。',
+      skills: '技能',
+      git: '版本管理',
+      settings: '设置',
+      preview: '预览待执行操作',
+      confirm: '确认执行',
+      noPreview: '尚未选择写操作。',
+      writeSuccess: '写操作已完成。',
+      writeFailed: '写操作失败；未自动重试。',
+      comment: '评论',
+      title: '标题',
+      labels: '标签（逗号分隔）',
+      assignee: '认领人',
+      parentNumber: '父票编号',
+      dependencyNumber: '依赖票编号',
+      createIssue: '新建 Issue',
+      body: '正文',
+      addLabel: '添加标签',
+      removeLabel: '移除标签',
+      assign: '认领',
+      saveTitle: '保存标题',
+      closeIssue: '关闭 Issue',
+      reopenIssue: '重开 Issue',
+      setParent: '设置父票',
+      removeParent: '移除父票',
+      addDependency: '添加依赖',
+      removeDependency: '移除依赖',
+      statusRefresh: '读取状态',
+      diff: '差异统计',
+      log: '提交历史',
+      branches: '分支',
+      stage: '暂存',
+      unstage: '取消暂存',
+      commit: '提交',
+      fetch: '获取远端',
+      pull: '拉取',
+      push: '推送',
+      paths: '路径（逗号分隔）',
+      message: '提交信息',
+      localBranch: '本地分支',
+      remoteBranch: '远端分支',
+      saveSettings: '保存设置',
+      backend: '任务源',
+      layout: '布局',
+      skillLoaded: '已读取技能正文',
+      settingsHelp: '设置按当前 DSH profile 隔离；外部写操作必须先预览并确认。',
     }
     const en = {
       title: 'MattSkillsDeck',
@@ -107,7 +151,51 @@ window.__ModuleLoader__.load({
       blockedBy: 'Blocked by',
       parent: 'Parent',
       loadMoreComments: 'Load more comments',
-      settingsHelp: 'The board is isolated by the current Session Workspace. Settings and backend details follow in a later ticket.',
+      skills: 'Skills',
+      git: 'Version control',
+      settings: 'Settings',
+      preview: 'Preview pending operation',
+      confirm: 'Confirm',
+      noPreview: 'No write operation selected.',
+      writeSuccess: 'Write completed.',
+      writeFailed: 'Write failed; it was not retried automatically.',
+      comment: 'Comment',
+      title: 'Title',
+      labels: 'Labels (comma separated)',
+      assignee: 'Assignee',
+      parentNumber: 'Parent issue number',
+      dependencyNumber: 'Dependency issue number',
+      createIssue: 'Create Issue',
+      body: 'Body',
+      addLabel: 'Add label',
+      removeLabel: 'Remove label',
+      assign: 'Assign',
+      saveTitle: 'Save title',
+      closeIssue: 'Close issue',
+      reopenIssue: 'Reopen issue',
+      setParent: 'Set parent',
+      removeParent: 'Remove parent',
+      addDependency: 'Add dependency',
+      removeDependency: 'Remove dependency',
+      statusRefresh: 'Read status',
+      diff: 'Diff summary',
+      log: 'Commit history',
+      branches: 'Branches',
+      stage: 'Stage',
+      unstage: 'Unstage',
+      commit: 'Commit',
+      fetch: 'Fetch',
+      pull: 'Pull',
+      push: 'Push',
+      paths: 'Paths (comma separated)',
+      message: 'Commit message',
+      localBranch: 'Local branch',
+      remoteBranch: 'Remote branch',
+      saveSettings: 'Save settings',
+      backend: 'Tracker',
+      layout: 'Layout',
+      skillLoaded: 'Skill instructions loaded',
+      settingsHelp: 'Settings are isolated by DSH profile; external writes require preview and confirmation.',
     }
 
     const styles = `
@@ -138,6 +226,21 @@ window.__ModuleLoader__.load({
         color: var(--dsw-text-on-accent, #fff);
       }
       .msd-button:focus-visible, .msd-select:focus-visible { outline: 2px solid var(--dsw-accent-primary, #7187ff); outline-offset: 2px; }
+      .msd-input, .msd-textarea {
+        border: 1px solid var(--dsw-border-default, currentColor);
+        border-radius: 7px;
+        background: var(--dsw-surface-secondary, transparent);
+        color: inherit;
+        font: inherit;
+        min-width: 0;
+        padding: 6px 8px;
+        width: 100%;
+      }
+      .msd-textarea { min-height: 72px; resize: vertical; }
+      .msd-form { display: grid; gap: 7px; min-width: 0; }
+      .msd-write { border: 1px solid var(--dsw-border-default, currentColor); border-radius: 9px; padding: 9px; }
+      .msd-danger { border-color: var(--dsw-danger, #c8402a); color: var(--dsw-danger, #c8402a); }
+      .msd-preview { font-family: ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11px; }
       .msd-list { display: grid; gap: 7px; margin: 0; padding: 0; list-style: none; }
       .msd-row { border: 1px solid var(--dsw-border-muted, color-mix(in srgb, currentColor 13%, transparent)); border-radius: 9px; padding: 9px; min-width: 0; }
       .msd-row-title { font-weight: 650; line-height: 1.4; overflow-wrap: anywhere; }
@@ -359,6 +462,306 @@ window.__ModuleLoader__.load({
       return text ? React.createElement('div', { className: 'msd-notice', role: 'status' }, text) : null
     }
 
+    function WriteAction({ operation, input, label, t, onDone, danger }) {
+      const [pending, setPending] = React.useState(null)
+      const [busy, setBusy] = React.useState(false)
+      const [notice, setNotice] = React.useState('')
+      const preview = async () => {
+        setBusy(true)
+        setNotice('')
+        try {
+          setPending(await hostCall('writeRequest', { operation, input }))
+        } catch (error) {
+          setNotice(`${t('writeFailed')} ${String(error?.message || error)}`)
+        } finally {
+          setBusy(false)
+        }
+      }
+      const confirm = async () => {
+        if (!pending?.plan || !pending?.confirmation?.id) return
+        setBusy(true)
+        try {
+          await hostCall('writeConfirm', {
+            plan: pending.plan,
+            confirmationId: pending.confirmation.id,
+          })
+          setPending(null)
+          setNotice(t('writeSuccess'))
+          onDone?.()
+        } catch (error) {
+          setNotice(`${t('writeFailed')} ${String(error?.message || error)}`)
+        } finally {
+          setBusy(false)
+        }
+      }
+      return React.createElement('div', { className: 'msd-write' },
+        React.createElement('div', { className: 'msd-actions' },
+          React.createElement(Button, {
+            onClick: preview,
+            disabled: busy,
+            primary: true,
+          }, label),
+          pending ? React.createElement(Button, { onClick: confirm, disabled: busy, primary: true }, t('confirm')) : null,
+          pending ? React.createElement(Button, { onClick: () => setPending(null), disabled: busy }, t('back')) : null),
+        pending ? React.createElement('div', { className: 'msd-preview', 'data-msd-write-preview': '' },
+          `${pending.plan.operation} · ${pending.plan.category}${pending.plan.destructive ? ' · destructive' : ''}\n` +
+          pending.preview?.argv?.join(' ') || '') : null,
+        React.createElement(Notice, { text: notice }))
+    }
+
+    function IssueWriteControls({ sessionId, issue, project, repo, t, onDone }) {
+      const [comment, setComment] = React.useState('')
+      const [label, setLabel] = React.useState('')
+      const [assignee, setAssignee] = React.useState('')
+      const [title, setTitle] = React.useState(issue.title || '')
+      const [parent, setParent] = React.useState('')
+      const [dependency, setDependency] = React.useState('')
+      const number = Number(issue.key || issue.number)
+      const root = { projectRoot: project.cwd, repo, issue: number }
+      const field = (value, onChange, name, placeholder, multiline) => React.createElement(multiline ? 'textarea' : 'input', {
+        className: multiline ? 'msd-textarea' : 'msd-input',
+        value,
+        name,
+        placeholder,
+        onChange: (event) => onChange(event.target.value),
+        'aria-label': placeholder,
+      })
+      return React.createElement('div', { className: 'msd-write' },
+        React.createElement('h4', null, t('comment')),
+        field(comment, setComment, 'comment', t('comment'), true),
+        comment.trim() ? React.createElement(WriteAction, {
+          operation: 'issue.comment',
+          input: { ...root, body: comment },
+          label: t('comment'),
+          t,
+          onDone,
+        }) : null,
+        React.createElement('h4', null, t('labels')),
+        field(label, setLabel, 'label', t('labels')),
+        label.trim() ? React.createElement(React.Fragment, null,
+          React.createElement(WriteAction, {
+            operation: 'issue.labels.add',
+            input: { ...root, labels: [label] },
+            label: t('addLabel'),
+            t,
+            onDone,
+          }),
+          React.createElement(WriteAction, {
+            operation: 'issue.labels.remove',
+            input: { ...root, labels: [label] },
+            label: t('removeLabel'),
+            t,
+            onDone,
+          })) : null,
+        React.createElement('h4', null, t('assignee')),
+        field(assignee, setAssignee, 'assignee', t('assignee')),
+        assignee.trim() ? React.createElement(WriteAction, {
+          operation: 'issue.assign',
+          input: { ...root, assignees: [assignee] },
+          label: t('assign'),
+          t,
+          onDone,
+        }) : null,
+        React.createElement('h4', null, t('title')),
+        field(title, setTitle, 'title', t('title')),
+        title.trim() && title !== issue.title ? React.createElement(WriteAction, {
+          operation: 'issue.edit',
+          input: { ...root, title },
+          label: t('saveTitle'),
+          t,
+          onDone,
+        }) : null,
+        React.createElement('div', { className: 'msd-actions' },
+          React.createElement(WriteAction, {
+            operation: issue.state === 'closed' ? 'issue.reopen' : 'issue.close',
+            input: root,
+            label: issue.state === 'closed' ? t('reopenIssue') : t('closeIssue'),
+            t,
+            onDone,
+            danger: issue.state !== 'closed',
+          })),
+        React.createElement('h4', null, t('parentNumber')),
+        field(parent, setParent, 'parent', t('parentNumber')),
+        parent ? React.createElement(React.Fragment, null,
+          React.createElement(WriteAction, {
+            operation: 'issue.parent',
+            input: { ...root, parent: Number(parent) },
+            label: t('setParent'),
+            t,
+            onDone,
+          }),
+          React.createElement(WriteAction, {
+            operation: 'issue.parent.remove',
+            input: root,
+            label: t('removeParent'),
+            t,
+            onDone,
+          })) : null,
+        React.createElement('h4', null, t('dependencyNumber')),
+        field(dependency, setDependency, 'dependency', t('dependencyNumber')),
+        dependency ? React.createElement(React.Fragment, null,
+          React.createElement(WriteAction, {
+            operation: 'issue.dependency.add',
+            input: {
+              ...root,
+              blockedIssue: number,
+              blockerIssue: Number(dependency),
+            },
+            label: t('addDependency'),
+            t,
+            onDone,
+          }),
+          React.createElement(WriteAction, {
+            operation: 'issue.dependency.remove',
+            input: { ...root, blockedIssue: number, blockerIssue: Number(dependency) },
+            label: t('removeDependency'),
+            t,
+            onDone,
+          })) : null)
+    }
+
+    function NewIssuePanel({ project, repo, t, onDone }) {
+      const [title, setTitle] = React.useState('')
+      const [body, setBody] = React.useState('')
+      return React.createElement('div', { className: 'msd-write' },
+        React.createElement('h4', null, t('createIssue')),
+        React.createElement('input', {
+          className: 'msd-input',
+          value: title,
+          placeholder: t('title'),
+          'aria-label': t('title'),
+          onChange: (event) => setTitle(event.target.value),
+        }),
+        React.createElement('textarea', {
+          className: 'msd-textarea',
+          value: body,
+          placeholder: t('body'),
+          'aria-label': t('body'),
+          onChange: (event) => setBody(event.target.value),
+        }),
+        title.trim() ? React.createElement(WriteAction, {
+          operation: 'issue.create',
+          input: { projectRoot: project.cwd, repo, title, body },
+          label: t('createIssue'),
+          t,
+          onDone,
+        }) : null)
+    }
+
+    function GitPanel({ project, t }) {
+      const [readAction, setReadAction] = React.useState('status')
+      const [output, setOutput] = React.useState('')
+      const [paths, setPaths] = React.useState('')
+      const [message, setMessage] = React.useState('')
+      const [localBranch, setLocalBranch] = React.useState('')
+      const [remoteBranch, setRemoteBranch] = React.useState('')
+      const root = { projectRoot: project.cwd }
+      const read = async (action) => {
+        setReadAction(action)
+        setOutput(t('loading'))
+        try {
+          const result = await hostCall('gitRead', { cwd: project.cwd, action })
+          setOutput(result?.text || '')
+        } catch (error) {
+          setOutput(String(error?.message || error))
+        }
+      }
+      const pathList = paths.split(',').map(value => value.trim()).filter(Boolean)
+      return React.createElement('div', { className: 'msd-write' },
+        React.createElement('div', { className: 'msd-actions' },
+          ['status', 'diff', 'log', 'branches'].map((action) => React.createElement(Button, {
+            key: action,
+            active: readAction === action,
+            onClick: () => read(action),
+          }, t(action === 'status' ? 'statusRefresh' : action)))),
+        output ? React.createElement('pre', { className: 'msd-preview', 'data-msd-git-output': readAction }, output) : null,
+        React.createElement('input', {
+          className: 'msd-input',
+          value: paths,
+          placeholder: t('paths'),
+          'aria-label': t('paths'),
+          onChange: (event) => setPaths(event.target.value),
+        }),
+        pathList.length ? React.createElement(React.Fragment, null,
+          React.createElement(WriteAction, { operation: 'git.stage', input: { ...root, paths: pathList }, label: t('stage'), t }),
+          React.createElement(WriteAction, { operation: 'git.unstage', input: { ...root, paths: pathList }, label: t('unstage'), t })) : null,
+        React.createElement('textarea', {
+          className: 'msd-textarea',
+          value: message,
+          placeholder: t('message'),
+          'aria-label': t('message'),
+          onChange: (event) => setMessage(event.target.value),
+        }),
+        message.trim() ? React.createElement(WriteAction, { operation: 'git.commit', input: { ...root, message }, label: t('commit'), t }) : null,
+        React.createElement('div', { className: 'msd-actions' },
+          React.createElement(WriteAction, { operation: 'git.fetch', input: root, label: t('fetch'), t }),
+          React.createElement(WriteAction, { operation: 'git.pull', input: root, label: t('pull'), t })),
+        React.createElement('div', { className: 'msd-actions' },
+          React.createElement(WriteAction, { operation: 'git.push', input: { ...root, localBranch: localBranch || 'main', remoteBranch: remoteBranch || localBranch || 'main' }, label: t('push'), t }),
+          localBranch || remoteBranch ? null : React.createElement('span', { className: 'msd-muted' }, 'default: main')),
+        React.createElement('input', {
+          className: 'msd-input',
+          value: localBranch,
+          placeholder: t('localBranch'),
+          'aria-label': t('localBranch'),
+          onChange: (event) => setLocalBranch(event.target.value),
+        }),
+        React.createElement('input', {
+          className: 'msd-input',
+          value: remoteBranch,
+          placeholder: t('remoteBranch'),
+          'aria-label': t('remoteBranch'),
+          onChange: (event) => setRemoteBranch(event.target.value),
+        }))
+    }
+
+    function SkillsPage({ sessionId, t }) {
+      const [state, setState] = React.useState({ items: [], complete: false, loading: true, error: '' })
+      const [selected, setSelected] = React.useState(null)
+      const [notice, setNotice] = React.useState('')
+      React.useEffect(() => {
+        let cancelled = false
+        hostCall('skillsList', {}).then((result) => {
+          if (!cancelled) setState({ items: result?.candidates || [], complete: result?.complete === true, loading: false, error: '' })
+        }).catch((error) => {
+          if (!cancelled) setState({ items: [], complete: false, loading: false, error: String(error?.message || error) })
+        })
+        return () => { cancelled = true }
+      }, [])
+      const load = async (item) => {
+        setNotice(t('loading'))
+        try {
+          const result = await hostCall('skillsGet', { name: item.name })
+          setSelected(result)
+          setNotice(t('skillLoaded'))
+        } catch (error) {
+          setNotice(String(error?.message || error))
+        }
+      }
+      const draft = async (item) => {
+        try {
+          const result = await runtime.draft.current(sessionId, `$${item.name}`, 'append')
+          setNotice(t(result.status || 'requested'))
+        } catch (error) {
+          setNotice(String(error?.message || error))
+        }
+      }
+      return React.createElement('div', { className: 'msd-write' },
+        React.createElement('h3', null, t('skills')),
+        state.loading ? React.createElement('div', { className: 'msd-muted' }, t('loading')) : null,
+        state.error ? React.createElement('div', { role: 'alert' }, state.error) : null,
+        state.items.length ? React.createElement('ul', { className: 'msd-list' }, state.items.map((item) => React.createElement('li', {
+          className: 'msd-row',
+          key: item.name,
+        }, React.createElement('div', { className: 'msd-row-title' }, item.name), React.createElement('div', { className: 'msd-muted' }, `${item.description || ''} · ${item.source || ''}`), React.createElement('div', { className: 'msd-actions' },
+          React.createElement(Button, { onClick: () => load(item) }, t('detail')),
+          React.createElement(Button, { onClick: () => draft(item) }, t('currentDraft')))))) : null,
+        React.createElement(Notice, { text: notice }),
+        selected ? React.createElement(React.Fragment, null,
+          React.createElement('h4', null, selected.name),
+          React.createElement('pre', { className: 'msd-preview' }, selected.content || '')) : null)
+    }
+
     function DraftActions({ sessionId, workspaceId, issue, project, t }) {
       const [mode, setMode] = React.useState('append')
       const [mapMode, setMapMode] = React.useState('full')
@@ -407,12 +810,13 @@ window.__ModuleLoader__.load({
         React.createElement(Notice, { text: notice }))
     }
 
-    function IssueDetail({ sessionId, issue, project, t, onBack, onSelect }) {
+    function IssueDetail({ sessionId, issue, project, repo, t, onBack, onSelect, onChanged }) {
       const [detail, setDetail] = React.useState(issue)
       const [failure, setFailure] = React.useState('')
       const [comments, setComments] = React.useState([])
       const [commentPage, setCommentPage] = React.useState(1)
       const [hasMoreComments, setHasMoreComments] = React.useState(false)
+      const [detailRevision, setDetailRevision] = React.useState(0)
       React.useEffect(() => {
         let cancelled = false
         hostCall('wf.issueDetail', {
@@ -431,7 +835,11 @@ window.__ModuleLoader__.load({
           }
         }).catch((error) => { if (!cancelled) setFailure(String(error?.message || error)) })
         return () => { cancelled = true }
-      }, [issue.key, project.cwd])
+      }, [issue.key, project.cwd, detailRevision])
+      const changed = () => {
+        setDetailRevision((value) => value + 1)
+        onChanged?.()
+      }
       const loadComments = async () => {
         try {
           const nextPage = commentPage + 1
@@ -471,6 +879,14 @@ window.__ModuleLoader__.load({
         detail.parentKey ? React.createElement('div', { className: 'msd-muted' }, `${t('parent')} #${detail.parentKey}`) : null,
         blockedBy.length ? React.createElement('div', { className: 'msd-muted' }, `${t('blockedBy')}: ${blockedBy.map((item) => `#${item.key}`).join(', ')}`) : null,
         React.createElement(Notice, { text: failure }),
+        isPull ? null : React.createElement(IssueWriteControls, {
+          sessionId,
+          issue: detail,
+          project,
+          repo,
+          t,
+          onDone: changed,
+        }),
         React.createElement('div', { className: 'msd-prose' }, detail.body || issue.body || ''),
         subIssues.length ? React.createElement(React.Fragment, null,
           React.createElement('h4', null, `${t('childIssues')} (${subIssues.length})`),
@@ -545,9 +961,11 @@ window.__ModuleLoader__.load({
           issue: selected,
           map: selected,
           project: project.project,
+          repo: model.data.repo || '',
           t,
           onBack: () => setSelected(null),
           onSelect: setSelected,
+          onChanged: refresh,
         }))
       }
       const tabButton = (id, label) => React.createElement(Button, { active: tab === id, onClick: () => setTab(id) }, label)
@@ -578,6 +996,10 @@ window.__ModuleLoader__.load({
             onClick: () => setSelected(pull),
           }, pull.title || `#${pull.key || pull.number}`), React.createElement('div', { className: 'msd-muted' }, pull.mergedAt ? 'merged' : String(pull.state || '').toLowerCase()))))
           : React.createElement('div', { className: 'msd-muted' }, t('noPulls'))
+      } else if (tab === 'skills') {
+        body = React.createElement(SkillsPage, { sessionId, t })
+      } else if (tab === 'git') {
+        body = React.createElement(GitPanel, { project: project.project, t })
       } else {
         const issueList = issueListState(model.issues, filter, showClosed, page)
         body = React.createElement(React.Fragment, null,
@@ -609,14 +1031,23 @@ window.__ModuleLoader__.load({
         React.createElement('div', { className: 'msd-tabs', role: 'tablist' },
           tabButton('board', t('board')),
           tabButton('maps', t('maps')),
-          tabButton('pulls', t('pulls'))),
+          tabButton('pulls', t('pulls')),
+          tabButton('skills', t('skills')),
+          tabButton('git', t('git'))),
         tab === 'board' ? React.createElement('div', { className: 'msd-actions' },
           ['open', 'closed', 'all'].map((value) => React.createElement(Button, {
             key: value,
             active: filter === value,
             onClick: () => setFilter(value),
-          }, t(value)))) : null,
+          }, t(value))),
+          React.createElement(Button, { onClick: refresh }, t('refresh'))) : null,
         React.createElement(Notice, { text: snapshotState.snapshot?.ok === false ? snapshotState.snapshot.error || t('failed') : '' }),
+        tab === 'board' ? React.createElement(NewIssuePanel, {
+          project: project.project,
+          repo: model.data.repo || '',
+          t,
+          onDone: refresh,
+        }) : null,
         body)
     }
 
@@ -637,9 +1068,80 @@ window.__ModuleLoader__.load({
 
     function SettingsPage(props) {
       const { t } = props
+      const [state, setState] = React.useState({ loading: true, status: null, settings: {}, skills: null, error: '' })
+      const [backend, setBackend] = React.useState('github')
+      const [layout, setLayout] = React.useState('')
+      const [notice, setNotice] = React.useState('')
+      const load = async () => {
+        try {
+          const [status, settings, skills] = await Promise.all([
+            hostCall('status', {}),
+            hostCall('settingsGet', {}),
+            hostCall('skillsList', {}),
+          ])
+          setState({ loading: false, status, settings, skills, error: '' })
+          setBackend(settings?.backend || 'github')
+          setLayout(settings?.layout || '')
+        } catch (error) {
+          setState({ loading: false, status: null, settings: {}, skills: null, error: String(error?.message || error) })
+        }
+      }
+      React.useEffect(() => { void load() }, [])
+      const save = async () => {
+        try {
+          const patch = { backend }
+          if (layout.trim()) patch.layout = layout.trim()
+          await hostCall('settingsUpdate', { patch })
+          setNotice(t('writeSuccess'))
+          await load()
+        } catch (error) {
+          setNotice(String(error?.message || error))
+        }
+      }
+      const refreshSkills = async () => {
+        try {
+          await hostCall('refreshSkills', {})
+          setNotice(t('writeSuccess'))
+          await load()
+        } catch (error) {
+          setNotice(String(error?.message || error))
+        }
+      }
       return React.createElement('div', { 'data-msd-root': '', 'data-msd-settings': '' },
         React.createElement('h3', null, t('title')),
-        React.createElement('p', { className: 'msd-muted' }, t('settingsHelp')))
+        React.createElement('p', { className: 'msd-muted' }, t('settingsHelp')),
+        state.loading ? React.createElement('div', { className: 'msd-muted' }, t('loading')) : null,
+        state.error ? React.createElement('div', { role: 'alert' }, state.error) : null,
+        state.status ? React.createElement('div', { className: 'msd-write' },
+          React.createElement('div', { className: 'msd-row-title' }, `${t('backend')}: ${state.settings.backend || 'github'}`),
+          React.createElement('div', { className: 'msd-muted' }, `data: ${state.status.data?.status || 'unknown'} · ${state.status.data?.backend || ''}`),
+          state.status.data?.warning ? React.createElement('div', { className: 'msd-muted' }, state.status.data.warning) : null,
+          React.createElement('div', { className: 'msd-muted' }, `skills: ${state.skills?.candidates?.length || 0}/31 · complete=${state.skills?.complete === true}`),
+          React.createElement('div', { className: 'msd-muted' }, `plugin: ${state.status.update?.status || 'unknown'}${state.status.update?.version ? ` ${state.status.update.version}` : ''}`),
+          state.status.update?.error ? React.createElement('div', { className: 'msd-muted' }, state.status.update.error) : null,
+          React.createElement('label', { className: 'msd-muted' }, t('backend'),
+            React.createElement('select', {
+              className: 'msd-select',
+              value: backend,
+              onChange: (event) => setBackend(event.target.value),
+              style: { marginLeft: 6 },
+            },
+            React.createElement('option', { value: 'github' }, 'GitHub'),
+            React.createElement('option', { value: 'markdown' }, 'Markdown · preview'),
+            React.createElement('option', { value: 'gitlab' }, 'GitLab · unverified'),
+            React.createElement('option', { value: 'other' }, 'Other'))),
+          React.createElement('input', {
+            className: 'msd-input',
+            value: layout,
+            placeholder: t('layout'),
+            'aria-label': t('layout'),
+            onChange: (event) => setLayout(event.target.value),
+          }),
+          React.createElement('div', { className: 'msd-actions' },
+            React.createElement(Button, { onClick: save, primary: true }, t('saveSettings')),
+            React.createElement(Button, { onClick: refreshSkills }, t('skills'))),
+          React.createElement(Notice, { text: notice }),
+          React.createElement('div', { className: 'msd-muted' }, 'Logs and recovery are managed by DSH; secrets and absolute paths are not shown here.')) : null)
     }
 
     function titleComponent(props) {

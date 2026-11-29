@@ -158,12 +158,8 @@ export function prepareWrite(operation, input = {}) {
   if (operation === 'issue.dependency.add') {
     const targetRepo = repo(args.repo)
     const blocked = issueNumber(args.blockedIssue)
-    const blockerDatabaseId = Number(args.blockerDatabaseId)
-    if (!Number.isSafeInteger(blockerDatabaseId) || blockerDatabaseId <= 0) throw new Error('resolved blocker database id is required')
-    return {
-      ...common,
-      argv: ['api', '--method', 'POST', `repos/${targetRepo}/issues/${blocked}/dependencies/blocked_by`, '-F', `issue_id=${blockerDatabaseId}`],
-    }
+    const blocker = issueNumber(args.blockerIssue)
+    return { ...common, argv: ['issue', 'edit', String(blocked), '--repo', targetRepo, '--add-blocked-by', String(blocker)] }
   }
   if (operation === 'issue.dependency.remove') {
     const targetRepo = repo(args.repo)

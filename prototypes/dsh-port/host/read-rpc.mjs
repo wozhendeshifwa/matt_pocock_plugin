@@ -3,7 +3,7 @@ import path from 'node:path'
 
 export const READ_RPC_ROUTE = '/api/dsws'
 const RPC_ID = /^[A-Za-z0-9_-]{1,128}$/
-const ENDPOINT = /^(snapshot|issueDetail|issueComments|issueAction|contextRequest|status|settingsGet|settingsUpdate|writeRequest|writeConfirm|refreshSkills)$/
+const ENDPOINT = /^(snapshot|issueDetail|issueComments|issueAction|contextRequest|gitRead|skillsList|skillsGet|status|settingsGet|settingsUpdate|writeRequest|writeConfirm|refreshSkills)$/
 
 function failure(message) {
   return { ok: false, error: { code: 'internal', message: String(message) } }
@@ -52,7 +52,7 @@ export function createReadRpc({ ctx, run, logger, service } = {}) {
     return run(command, argv, { cwd })
   }
 
-  async function target(cwd) {
+  async function target(cwd, { github = true } = {}) {
     const requested = String(cwd || '')
     if (!requested) throw new Error('cwd is required')
     const directory = await realpath(requested)
@@ -69,6 +69,7 @@ export function createReadRpc({ ctx, run, logger, service } = {}) {
     if (!allowed.some(candidate => candidate && samePath(candidate, directory))) {
       throw new Error('cwd is not a registered Workspace')
     }
+    if (!github) return { repo: null, cwd: directory }
     const remote = parseGithubRemote(output(await read('git', ['config', '--get', 'remote.origin.url'], directory), 'git config'))
     return { repo: remote, cwd: directory }
   }
@@ -182,11 +183,58 @@ export function createReadRpc({ ctx, run, logger, service } = {}) {
   }
 
   async function issueAction(payload) {
-    const { cwd } = await target(payload?.cwd)
+    const { cwd } = await target(payload?.cwd, { github: false })
     const actions = await sharedModule('issue-actions.mjs')
     return actions.issueActionRequest(payload?.issue || {}, payload?.url || payload?.issue?.url || '', {
       mode: payload?.mode || payload?.values?.mode || 'autonomous',
     })
+  }
+
+  async function gitRead(payload) {
+    const { cwd } = await target(payload?.cwd, { github: false })
+    const action = String(payload?.action || 'status')
+    const outputs = {
+      status: ['status', '--short', '--branch'],
+      diff: ['diff', '--stat'],
+      log: ['log', '--format=%h %ad %s', '--date=short', '-n', '50', '--'],
+      branches: ['branch', '--list', '--format=%(refname:short) %(upstream:short)'],
+    }
+    const argv = outputs[action]
+    if (!argv) throw new Error('unsupported git read action')
+    const result = await read('git', argv, cwd)
+    return { action, text: output(result, `git ${action}`).slice(0, 500_000) }
+  }
+
+  async function skillsList() {
+    const result = await service.skillCatalog.list()
+    return {
+      complete: result.complete === true,
+      candidates: result.candidates.map(candidate => ({
+        name: candidate.name,
+        description: candidate.description,
+        source: candidate.source,
+        provider: candidate.provider,
+        metadata: candidate.metadata,
+      })),
+    }
+  }
+
+  async function skillsGet(payload) {
+    const name = String(payload?.name || '')
+    if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name)) throw new Error('invalid skill name')
+    const result = await service.skillCatalog.list()
+    const candidate = result.candidates.find(item => item.name === name)
+    if (!candidate) throw new Error('skill not found')
+    const loaded = await service.skillCatalog.get(candidate)
+    if (!loaded) throw new Error('skill could not be loaded')
+    return {
+      name: loaded.name,
+      description: loaded.description,
+      source: loaded.source,
+      provider: loaded.provider,
+      metadata: loaded.metadata,
+      content: loaded.content,
+    }
   }
 
   const handlers = new Map([
@@ -195,6 +243,9 @@ export function createReadRpc({ ctx, run, logger, service } = {}) {
     ['issueComments', issueComments],
     ['issueAction', issueAction],
     ['contextRequest', contextRequest],
+    ['gitRead', gitRead],
+    ['skillsList', skillsList],
+    ['skillsGet', skillsGet],
     ['status', () => service.status()],
     ['settingsGet', () => service.getSettings()],
     ['settingsUpdate', (payload, signal) => service.updateSettings(payload?.patch, { signal })],

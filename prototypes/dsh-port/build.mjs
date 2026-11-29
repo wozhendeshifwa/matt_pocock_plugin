@@ -160,10 +160,10 @@ async function normalizeStagedText(staging) {
 async function materializeClientIdentity(staging) {
   const file = path.join(staging, 'client', 'index.mjs')
   const source = await readFile(file, 'utf8')
-  if (source.split(PACKAGE_ID_TOKEN).length !== 2) {
-    throw new Error('DSH client must contain exactly one package identity token')
+  if (source.split(PACKAGE_ID_TOKEN).length !== 3) {
+    throw new Error('DSH client must contain exactly two package identity tokens')
   }
-  await writeFile(file, source.replace(PACKAGE_ID_TOKEN, JSON.stringify(DSH_PACKAGE_NAME)))
+  await writeFile(file, source.replaceAll(PACKAGE_ID_TOKEN, JSON.stringify(DSH_PACKAGE_NAME)))
 }
 
 async function packageFiles(staging) {
