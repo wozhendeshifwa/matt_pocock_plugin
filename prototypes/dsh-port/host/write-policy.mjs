@@ -242,6 +242,7 @@ export function createWriteExecutor({
     } catch (error) {
       failure = error
     }
+    let auditFailure
     try {
       await audit?.({
         operation: plan.operation,
@@ -253,7 +254,13 @@ export function createWriteExecutor({
         errorKind: failure?.code || (failure ? 'command-failed' : ''),
       })
     } catch (auditError) {
-      console.error('write-audit-skipped', String(auditError?.message || auditError))
+      auditFailure = auditError
+    }
+    if (auditFailure) {
+      const outcome = failure ? 'failed' : 'completed'
+      throw new Error(`write command ${outcome}, but its audit record could not be persisted; inspect the target before retrying`, {
+        cause: auditFailure,
+      })
     }
     if (failure) throw failure
     return result

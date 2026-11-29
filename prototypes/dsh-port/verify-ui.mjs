@@ -65,6 +65,7 @@ function fixtureContext() {
   const localeRegistrations = []
   const effects = []
   let injected
+  let snapshotCalls = 0
   const session = { id: 'session-a', cwd: 'C:\\Project\\Repo' }
   const workspace = { workspaceId: 'workspace-a', path: 'c:/project/repo' }
   const binding = { sessionId: session.id, marker: 'binding-a' }
@@ -81,6 +82,7 @@ function fixtureContext() {
           assert.equal(channel, '/api')
           assert.equal(endpoint, 'dsws')
           if (request.method === 'snapshot') {
+            snapshotCalls += 1
             return {
               ok: true,
               value: {
@@ -156,6 +158,7 @@ function fixtureContext() {
     effects,
     localeRegistrations,
     get injected() { return injected },
+    get snapshotCalls() { return snapshotCalls },
     services,
     session,
     workspace,
@@ -221,6 +224,16 @@ export async function verifyUi(sourcePath = fileURLToPath(new URL('./client/inde
   assert.equal(test.tabNeedsSnapshot('pulls'), true)
   assert.equal(test.tabNeedsSnapshot('skills'), false)
   assert.equal(test.tabNeedsSnapshot('git'), false)
+  assert.deepEqual(JSON.parse(JSON.stringify(test.settingsPatch('github', '  compact  '))), { backend: 'github', layout: 'compact' })
+  assert.deepEqual(JSON.parse(JSON.stringify(test.settingsPatch('github', '   '))), { backend: 'github', layout: '' })
+  const sharedProject = {
+    status: 'ready',
+    project: { sessionId: 'session-a', workspaceId: 'workspace-a', workspacePath: 'C:\\Project\\Repo', cwd: 'C:\\Project\\Repo' },
+  }
+  const snapshotStore = test.snapshotStoreFor(sharedProject)
+  const beforeSnapshot = f.snapshotCalls
+  await Promise.all([snapshotStore.load(sharedProject), snapshotStore.load(sharedProject)])
+  assert.equal(f.snapshotCalls, beforeSnapshot + 1, 'same-project snapshot consumers share one in-flight request')
   assert.equal(test.resolveProject('session-a', { byId: { 'session-a': f.session } }, { items: [f.workspace] }).project.workspaceId, 'workspace-a')
   assert.equal(test.resolveProject('missing', { byId: {} }, { items: [f.workspace] }).reason, 'missing-cwd')
   assert.equal(test.resolveProject('session-a', { byId: { 'session-a': { id: 'session-a', cwd: 'C:\\Else' } } }, { items: [f.workspace] }).reason, 'projectless')
@@ -243,11 +256,16 @@ export async function verifyUi(sourcePath = fileURLToPath(new URL('./client/inde
     { key: '10', state: 'open', parentKey: null },
     { key: '11', state: 'open', parentKey: '10' },
     { key: '12', state: 'closed', parentKey: null },
+    { key: '20', title: 'Spec', state: 'closed', parentKey: null, labels: [{ name: 'spec' }] },
+    { key: '21', title: 'Spec child done', state: 'closed', parentKey: '20' },
+    { key: '22', title: 'Spec child open', state: 'open', parentKey: '20' },
   ], 'all', false, 0)
-  assert.equal(list.visible.length, 1)
+  assert.equal(list.visible.length, 2)
   assert.equal(list.visible[0].key, '10')
+  assert.equal(list.visible[1].key, '20')
   assert.equal(list.childCounts.get('10'), 1)
   assert.equal(list.closedCount, 1)
+  assert.deepEqual(JSON.parse(JSON.stringify(list.specProgress.get('20'))), { closed: 1, total: 2 })
   const paged = test.issueListState(Array.from({ length: 25 }, (_, index) => ({
     key: String(index + 1),
     state: 'open',

@@ -47,6 +47,7 @@ window.__ModuleLoader__.load({
       showClosed: '展开已关闭',
       hideClosed: '收起已关闭',
       childIssues: '子 Issue',
+      specProgress: '规格子票',
       destination: '目的地',
       decisions: '决策',
       fog: '迷雾',
@@ -63,7 +64,7 @@ window.__ModuleLoader__.load({
       confirm: '确认执行',
       noPreview: '尚未选择写操作。',
       writeSuccess: '写操作已完成。',
-      writeFailed: '写操作失败；未自动重试。',
+      writeFailed: '写操作未确认；未自动重试。',
       comment: '评论',
       issueTitle: '标题',
       labels: '标签（逗号分隔）',
@@ -102,6 +103,7 @@ window.__ModuleLoader__.load({
       layout: '布局',
       skillLoaded: '已读取技能正文',
       settingsHelp: '设置按当前 DSH profile 隔离；外部写操作必须先预览并确认。',
+      updateNotes: '更新由 DSH 插件管理器完成；此本地构建不会自动发布或自更新。',
       markdownPreview: 'Markdown 后端仅预览，首版不加载看板。',
       gitlabUnverified: 'GitLab 后端尚未完成稳定验收。',
       otherUnsupported: 'Other 后端不加载项目看板。',
@@ -146,6 +148,7 @@ window.__ModuleLoader__.load({
       showClosed: 'Show closed',
       hideClosed: 'Hide closed',
       childIssues: 'Child Issues',
+      specProgress: 'Spec sub-issues',
       destination: 'Destination',
       decisions: 'Decisions',
       fog: 'Fog',
@@ -162,7 +165,7 @@ window.__ModuleLoader__.load({
       confirm: 'Confirm',
       noPreview: 'No write operation selected.',
       writeSuccess: 'Write completed.',
-      writeFailed: 'Write failed; it was not retried automatically.',
+      writeFailed: 'Write outcome is unconfirmed; it was not retried automatically.',
       comment: 'Comment',
       issueTitle: 'Title',
       labels: 'Labels (comma separated)',
@@ -201,6 +204,7 @@ window.__ModuleLoader__.load({
       layout: 'Layout',
       skillLoaded: 'Skill instructions loaded',
       settingsHelp: 'Settings are isolated by DSH profile; external writes require preview and confirmation.',
+      updateNotes: 'Updates are managed by DSH Plugin Manager; this local build does not publish or self-update.',
       markdownPreview: 'Markdown is preview-only; v1 does not load the board.',
       gitlabUnverified: 'GitLab has not passed stable acceptance.',
       otherUnsupported: 'Other does not load the project board.',
@@ -325,17 +329,35 @@ window.__ModuleLoader__.load({
     function issueListState(allIssues, filter, showClosed, page, pageSize = 20) {
       const issueByKey = new Map(allIssues.map((issue) => [String(issue.key || issue.number), issue]))
       const topLevel = allIssues.filter((issue) => !issue.parentKey || !issueByKey.has(String(issue.parentKey)))
-      const open = topLevel.filter((issue) => String(issue.state || '').toLowerCase() === 'open')
-      const closed = topLevel.filter((issue) => String(issue.state || '').toLowerCase() === 'closed')
+      const children = new Map()
+      for (const issue of allIssues) {
+        const parent = String(issue.parentKey || '')
+        if (!parent) continue
+        if (!children.has(parent)) children.set(parent, [])
+        children.get(parent).push(issue)
+      }
+      const isSpec = (issue) => {
+        const labels = Array.isArray(issue?.labels) ? issue.labels : []
+        return labels.some((label) => (typeof label === 'string' ? label : label?.name) === 'spec')
+      }
+      const openChildren = (issue) => (children.get(String(issue.key || issue.number)) || [])
+        .some((child) => String(child.state || '').toLowerCase() === 'open')
+      const open = topLevel.filter((issue) => String(issue.state || '').toLowerCase() === 'open' || (isSpec(issue) && openChildren(issue)))
+      const closed = topLevel.filter((issue) => String(issue.state || '').toLowerCase() === 'closed' && !(isSpec(issue) && openChildren(issue)))
       const visibleSet = filter === 'open' ? open : filter === 'closed' ? closed : [...open, ...(showClosed ? closed : [])]
       const pageCount = Math.max(1, Math.ceil(visibleSet.length / pageSize))
       const boundedPage = Math.min(Math.max(Number(page) || 0, 0), pageCount - 1)
+      const specProgress = new Map(topLevel.filter(isSpec).map((issue) => {
+        const childIssues = children.get(String(issue.key || issue.number)) || []
+        return [String(issue.key || issue.number), {
+          closed: childIssues.filter((child) => String(child.state || '').toLowerCase() === 'closed').length,
+          total: childIssues.length,
+        }]
+      }))
       return {
         closedCount: closed.length,
-        childCounts: new Map(topLevel.map((issue) => [
-          String(issue.key || issue.number),
-          allIssues.filter((candidate) => String(candidate.parentKey || '') === String(issue.key || issue.number)).length,
-        ])),
+        childCounts: new Map(topLevel.map((issue) => [String(issue.key || issue.number), (children.get(String(issue.key || issue.number)) || []).length])),
+        specProgress,
         page: boundedPage,
         pageCount,
         visible: visibleSet.slice(boundedPage * pageSize, (boundedPage + 1) * pageSize),
@@ -435,30 +457,73 @@ window.__ModuleLoader__.load({
       })
     }
 
-    function useProjectSnapshot(project) {
-      const [state, setState] = React.useState({ phase: project.status === 'ready' ? 'loading' : 'unavailable', snapshot: null, error: '' })
-      const [revision, setRevision] = React.useState(0)
-      React.useEffect(() => {
-        if (project.status !== 'ready') {
-          setState({ phase: 'unavailable', snapshot: null, error: project.reason })
-          return undefined
-        }
-        let cancelled = false
-        setState((previous) => ({ phase: previous.snapshot ? 'ready' : 'loading', snapshot: previous.snapshot, error: '' }))
-        hostCall('wf.snapshot', { cwd: project.project.cwd }).then((snapshot) => {
-          if (!cancelled) setState({ phase: snapshot?.ok === false ? 'error' : 'ready', snapshot, error: snapshot?.error?.message || '' })
-        }).catch((error) => {
-          if (!cancelled) setState({ phase: 'error', snapshot: null, error: String(error?.message || error) })
-        })
-        return () => { cancelled = true }
-      }, [project.status, project.project?.workspacePath, revision])
-      return [state, () => setRevision((value) => value + 1)]
+    const snapshotStores = new Map()
+
+    function createSnapshotStore() {
+      let state = { phase: 'loading', snapshot: null, error: '' }
+      let inFlight = null
+      const listeners = new Set()
+      const publish = (next) => {
+        state = next
+        for (const listener of listeners) listener()
+      }
+      return {
+        getSnapshot: () => state,
+        subscribe(listener) {
+          listeners.add(listener)
+          return () => listeners.delete(listener)
+        },
+        load(project, force = false) {
+          if (project.status !== 'ready') {
+            publish({ phase: 'unavailable', snapshot: null, error: project.reason || '' })
+            return Promise.resolve()
+          }
+          if (!force && (state.phase === 'ready' || state.phase === 'error')) return Promise.resolve()
+          if (inFlight) return inFlight
+          publish({ phase: 'loading', snapshot: state.snapshot, error: '' })
+          inFlight = hostCall('wf.snapshot', { cwd: project.project.cwd }).then((snapshot) => {
+            publish({
+              phase: snapshot?.ok === false ? 'error' : 'ready',
+              snapshot,
+              error: snapshot?.error?.message || '',
+            })
+            return snapshot
+          }).catch((error) => {
+            publish({ phase: 'error', snapshot: null, error: String(error?.message || error) })
+            return null
+          }).finally(() => {
+            inFlight = null
+          })
+          return inFlight
+        },
+      }
     }
 
-    function Button({ children, onClick, active, primary, disabled, title }) {
+    function snapshotStoreFor(project) {
+      const key = project.status === 'ready'
+        ? `${normalizePath(project.project.workspacePath)}|${normalizePath(project.project.cwd)}`
+        : `unavailable:${project.reason || ''}`
+      let store = snapshotStores.get(key)
+      if (!store) {
+        store = createSnapshotStore()
+        snapshotStores.set(key, store)
+      }
+      return store
+    }
+
+    function useProjectSnapshot(project) {
+      const store = snapshotStoreFor(project)
+      const state = useObservable(store)
+      React.useEffect(() => {
+        store.load(project).catch(() => {})
+      }, [store, project.status, project.project?.workspacePath, project.project?.cwd])
+      return [state, () => store.load(project, true)]
+    }
+
+    function Button({ children, onClick, active, primary, disabled, title, danger }) {
       return React.createElement('button', {
         type: 'button',
-        className: 'msd-button' + (primary ? ' primary' : ''),
+        className: 'msd-button' + (primary ? ' primary' : '') + (danger ? ' msd-danger' : ''),
         'aria-pressed': active ? 'true' : undefined,
         disabled,
         title,
@@ -519,9 +584,10 @@ window.__ModuleLoader__.load({
             onClick: preview,
             disabled: busy,
             primary: true,
+            danger,
             title: danger ? 'Destructive operation' : undefined,
           }, label),
-          pending ? React.createElement(Button, { onClick: confirm, disabled: busy, primary: true }, t('confirm')) : null,
+          pending ? React.createElement(Button, { onClick: confirm, disabled: busy, primary: true, danger }, t('confirm')) : null,
           pending ? React.createElement(Button, { onClick: () => setPending(null), disabled: busy }, t('back')) : null),
         pending ? React.createElement('div', { className: 'msd-preview', 'data-msd-write-preview': '' },
           [
@@ -533,7 +599,7 @@ window.__ModuleLoader__.load({
         React.createElement(Notice, { text: notice }))
     }
 
-    function IssueWriteControls({ sessionId, issue, project, repo, t, onDone }) {
+    function IssueWriteControls({ issue, project, repo, t, onDone }) {
       const [comment, setComment] = React.useState('')
       const [label, setLabel] = React.useState('')
       const [assignee, setAssignee] = React.useState('')
@@ -753,15 +819,21 @@ window.__ModuleLoader__.load({
     }
 
     function SkillsPage({ sessionId, t }) {
-      const [state, setState] = React.useState({ items: [], complete: false, loading: true, error: '' })
+      const [state, setState] = React.useState({ items: [], missing: [], complete: false, loading: true, error: '' })
       const [selected, setSelected] = React.useState(null)
       const [notice, setNotice] = React.useState('')
       React.useEffect(() => {
         let cancelled = false
         hostCall('skillsList', {}).then((result) => {
-          if (!cancelled) setState({ items: result?.candidates || [], complete: result?.complete === true, loading: false, error: '' })
+          if (!cancelled) setState({
+            items: result?.candidates || [],
+            missing: result?.missing || [],
+            complete: result?.complete === true,
+            loading: false,
+            error: '',
+          })
         }).catch((error) => {
-          if (!cancelled) setState({ items: [], complete: false, loading: false, error: String(error?.message || error) })
+          if (!cancelled) setState({ items: [], missing: [], complete: false, loading: false, error: String(error?.message || error) })
         })
         return () => { cancelled = true }
       }, [])
@@ -918,7 +990,6 @@ window.__ModuleLoader__.load({
         blockedBy.length ? React.createElement('div', { className: 'msd-muted' }, `${t('blockedBy')}: ${blockedBy.map((item) => `#${item.key}`).join(', ')}`) : null,
         React.createElement(Notice, { text: failure }),
         isPull ? null : React.createElement(IssueWriteControls, {
-          sessionId,
           issue: detail,
           project,
           repo,
@@ -1050,7 +1121,9 @@ window.__ModuleLoader__.load({
           }, showClosed ? t('hideClosed') : `${t('showClosed')} (${issueList.closedCount})`) : null,
           issueList.visible.length
             ? React.createElement('ul', { className: 'msd-list' }, issueList.visible.map((issue) => {
+              const issueKey = String(issue.key || issue.number)
               const childCount = issueList.childCounts.get(String(issue.key || issue.number)) || 0
+              const specProgress = issueList.specProgress.get(issueKey)
               return React.createElement('li', {
                 key: issue.key || issue.number || issue.title,
                 className: 'msd-row',
@@ -1058,7 +1131,7 @@ window.__ModuleLoader__.load({
                 type: 'button',
                 className: 'msd-button',
                 onClick: () => setSelected(issue),
-              }, issue.title || `#${issue.key || issue.number}`), React.createElement('div', { className: 'msd-muted' }, `#${issue.key || issue.number} · ${String(issue.state || '').toLowerCase()}${childCount ? ` · ${t('childIssues')} ${childCount}` : ''}`))
+              }, issue.title || `#${issue.key || issue.number}`), React.createElement('div', { className: 'msd-muted' }, `#${issue.key || issue.number} · ${String(issue.state || '').toLowerCase()}${childCount ? ` · ${t('childIssues')} ${childCount}` : ''}${specProgress ? ` · ${t('specProgress')} ${specProgress.closed}/${specProgress.total}` : ''}`))
             }))
             : React.createElement('div', { className: 'msd-muted' }, t('noIssues')),
           issueList.pageCount > 1 ? React.createElement('div', { className: 'msd-actions' },
@@ -1098,6 +1171,12 @@ window.__ModuleLoader__.load({
       const project = useProject(sessionId)
       const [snapshotState] = useProjectSnapshot(project)
       if (project.status !== 'ready') return React.createElement('div', { className: 'msd-status', 'data-msd-status': 'unavailable' }, t('noProject'))
+      if (snapshotState.phase === 'loading' || snapshotState.phase === 'unavailable') {
+        return React.createElement('div', { className: 'msd-status', 'data-msd-status': 'loading' }, t('loading'))
+      }
+      if (snapshotState.phase === 'error') {
+        return React.createElement('div', { className: 'msd-status', 'data-msd-status': 'error' }, snapshotState.error || t('failed'))
+      }
       const model = buildBoardModel(snapshotState.snapshot)
       const stats = model.stats
       return React.createElement('div', { className: 'msd-status', 'data-msd-status': 'ready' },
@@ -1131,8 +1210,7 @@ window.__ModuleLoader__.load({
       React.useEffect(() => { void load() }, [])
       const save = async () => {
         try {
-          const patch = { backend }
-          if (layout.trim()) patch.layout = layout.trim()
+          const patch = settingsPatch(backend, layout)
           await hostCall('settingsUpdate', { patch })
           setNotice(t('writeSuccess'))
           await load()
@@ -1163,6 +1241,7 @@ window.__ModuleLoader__.load({
           state.skills?.missing?.length ? React.createElement('div', { className: 'msd-muted' }, `missing skills: ${state.skills.missing.join(', ')}`) : null,
           React.createElement('div', { className: 'msd-muted' }, `plugin: ${state.status.update?.status || 'unknown'}${state.status.update?.version ? ` ${state.status.update.version}` : ''}`),
           state.status.update?.error ? React.createElement('div', { className: 'msd-muted' }, state.status.update.error) : null,
+          React.createElement('div', { className: 'msd-muted' }, t('updateNotes')),
           React.createElement('label', { className: 'msd-muted' }, t('backend'),
             React.createElement('select', {
               className: 'msd-select',
@@ -1189,6 +1268,10 @@ window.__ModuleLoader__.load({
           backend === 'other' ? React.createElement('div', { className: 'msd-muted' }, t('otherUnsupported')) : null,
           React.createElement(Notice, { text: notice }),
           React.createElement('div', { className: 'msd-muted' }, 'Logs and recovery are managed by DSH; secrets and absolute paths are not shown here.')) : null)
+    }
+
+    function settingsPatch(backend, layout) {
+      return { backend, layout: String(layout || '').trim() }
     }
 
     function titleComponent(props) {
@@ -1283,6 +1366,8 @@ window.__ModuleLoader__.load({
         executeConfirmedWrite,
         normalizePath,
         resolveProject,
+        settingsPatch,
+        snapshotStoreFor,
         tabNeedsSnapshot,
       },
     }

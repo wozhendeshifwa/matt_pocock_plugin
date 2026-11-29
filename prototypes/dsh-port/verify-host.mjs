@@ -178,6 +178,27 @@ try {
   assert.equal(audits.length, 1)
   assert.equal(audits[0].ok, true)
 
+  const auditFailurePlan = sealPlan(prepareWrite('git.commit', {
+    projectRoot: stateRoot,
+    message: 'committed without durable audit',
+  }))
+  const auditFailureBroker = createConfirmationBroker()
+  const auditFailureConfirmation = auditFailureBroker.issue(auditFailurePlan)
+  let auditFailureCalls = 0
+  const auditFailureExecute = createWriteExecutor({
+    confirmations: auditFailureBroker,
+    audit: async () => { throw new Error('audit storage unavailable') },
+    run: async () => {
+      auditFailureCalls += 1
+      return { exitCode: 0 }
+    },
+  })
+  await assert.rejects(
+    auditFailureExecute(auditFailurePlan, { confirmationId: auditFailureConfirmation.id }),
+    /completed, but its audit record could not be persisted/,
+  )
+  assert.equal(auditFailureCalls, 1)
+
   const tamperPlan = sealPlan(prepareWrite('git.commit', {
     projectRoot: stateRoot,
     message: 'original',
