@@ -1209,7 +1209,7 @@ window.__ModuleLoader__.load({
           kind: TAB_ID,
           title: () => runtime.t('title'),
           priority: 'builtin',
-          guide: [{ order: 60, title: () => runtime.t('title') }],
+          guide: [{ id: TAB_ID, order: 60, title: () => runtime.t('title') }],
         })
         slots.inject('sidebar.right.pane.tab', () => slots.register({
           name: 'sidebar.right.pane.tab',

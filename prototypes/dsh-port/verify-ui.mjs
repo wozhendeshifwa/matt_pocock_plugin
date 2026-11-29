@@ -185,6 +185,7 @@ export async function verifyUi(sourcePath = fileURLToPath(new URL('./client/inde
   plugin.apply(f.ctx)
   assert.equal(f.types.length, 1)
   assert.equal(f.types[0].id, 'mattskillsdeck-dsh-tab')
+  assert.equal(f.types[0].guide[0].id, f.types[0].id)
   const checks = f.registered.map((entry) => `${entry.name}:${entry.id || entry.key}`)
   for (const required of [
     'conversation.input.dock:mattskillsdeck-dsh',
