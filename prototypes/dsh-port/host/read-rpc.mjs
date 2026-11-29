@@ -3,7 +3,7 @@ import path from 'node:path'
 
 export const READ_RPC_ROUTE = '/api/dsws'
 const RPC_ID = /^[A-Za-z0-9_-]{1,128}$/
-const ENDPOINT = /^(snapshot|issueDetail|issueAction|contextRequest|status|settingsGet|settingsUpdate|writeRequest|writeConfirm|refreshSkills)$/
+const ENDPOINT = /^(snapshot|issueDetail|issueComments|issueAction|contextRequest|status|settingsGet|settingsUpdate|writeRequest|writeConfirm|refreshSkills)$/
 
 function failure(message) {
   return { ok: false, error: { code: 'internal', message: String(message) } }
@@ -77,11 +77,11 @@ export function createReadRpc({ ctx, run, logger, service } = {}) {
     const { repo, cwd } = await target(payload?.cwd)
     const issueJson = output(await read('gh', [
       'issue', 'list', '--repo', repo, '--state', 'all', '--limit', '200',
-      '--json', 'number,title,state,body,url,labels,assignees,author,createdAt,updatedAt,closedAt',
+      '--json', 'number,title,state,body,url,labels,assignees,author,createdAt,updatedAt,closedAt,parent,blockedBy',
     ], cwd), 'gh issue list')
     const pullJson = output(await read('gh', [
       'pr', 'list', '--repo', repo, '--state', 'all', '--limit', '100',
-      '--json', 'number,title,state,body,url,labels,assignees,author,createdAt,updatedAt,closedAt,mergedAt',
+      '--json', 'number,title,state,body,url,labels,assignees,author,createdAt,updatedAt,closedAt,mergedAt,parent,blockedBy',
     ], cwd), 'gh pr list')
     const rawIssues = JSON.parse(issueJson)
     const rawPulls = JSON.parse(pullJson)
@@ -90,6 +90,7 @@ export function createReadRpc({ ctx, run, logger, service } = {}) {
     const normalizedIssues = rawIssues.map(issue => tracker.normalizeIssue(issue))
     const pullRequests = rawPulls.map(pull => ({ ...tracker.normalizeIssue(pull), isPullRequest: true }))
     const maps = []
+    const mapTicketKeys = new Set()
     for (const issue of normalizedIssues.filter(candidate => candidate.type === 'map')) {
       const rawMap = JSON.parse(output(await read('gh', [
         'issue', 'view', String(issue.key), '--repo', repo,
@@ -102,12 +103,20 @@ export function createReadRpc({ ctx, run, logger, service } = {}) {
           'issue', 'view', String(node.number), '--repo', repo,
           '--json', 'number,title,state,stateReason,body,url,labels,assignees,author,createdAt,updatedAt,closedAt,blockedBy,parent',
         ], cwd), 'gh issue view'))
-        tickets.push(tracker.normalizeIssue(rawTicket))
+        const ticket = tracker.normalizeIssue(rawTicket)
+        tickets.push(ticket)
+        mapTicketKeys.add(ticket.key)
       }
       const parsed = map.parseMapBody(issue.body)
-      maps.push({ ...issue, ...parsed, tickets })
+      const viewTickets = tickets.map(ticket => ({
+        number: Number(ticket.key),
+        state: String(ticket.state).toUpperCase(),
+        claimedBy: ticket.assignees?.[0]?.login || '',
+        blockedBy: (ticket.blockedBy || []).map(blocker => Number(blocker.key)).filter(Number.isSafeInteger),
+      }))
+      maps.push({ ...issue, ...parsed, tickets, grouping: map.groupTickets(viewTickets) })
     }
-    const issues = normalizedIssues.filter(issue => issue.type !== 'map')
+    const issues = normalizedIssues.filter(issue => issue.type !== 'map' && !mapTicketKeys.has(issue.key))
     const deck = tracker.deriveDeck({ maps, issues })
     return { ok: true, repo, issues, maps, pullRequests, deck }
   }
@@ -124,11 +133,45 @@ export function createReadRpc({ ctx, run, logger, service } = {}) {
         ]
       : [
           'issue', 'view', String(number), '--repo', repo,
-          '--json', 'number,title,state,stateReason,body,url,labels,assignees,author,comments,createdAt,updatedAt,closedAt',
+          '--json', 'number,title,state,stateReason,body,url,labels,assignees,author,comments,createdAt,updatedAt,closedAt,subIssues,blockedBy,parent',
         ], cwd), pull ? 'gh pr view' : 'gh issue view')
     const tracker = await sharedModule('tracker.mjs')
-    const issue = tracker.normalizeIssue(JSON.parse(raw))
+    const parsed = JSON.parse(raw)
+    const issue = tracker.normalizeIssue(parsed)
+    if (Array.isArray(parsed?.subIssues?.nodes)) {
+      issue.subIssues = parsed.subIssues.nodes.map(node => ({
+        key: String(node.number),
+        title: String(node.title || ''),
+        state: String(node.state || 'OPEN').toLowerCase(),
+        url: String(node.url || ''),
+      }))
+    }
     return { ok: true, value: { issue: pull ? { ...issue, isPullRequest: true } : issue } }
+  }
+
+  async function issueComments(payload) {
+    const { repo, cwd } = await target(payload?.cwd)
+    const number = Number(payload?.number)
+    const page = Number(payload?.page || 1)
+    const pageSize = Number(payload?.pageSize || 20)
+    if (!Number.isSafeInteger(number) || number <= 0) throw new Error('issue number is required')
+    if (!Number.isSafeInteger(page) || page <= 0) throw new Error('comment page is required')
+    if (!Number.isSafeInteger(pageSize) || pageSize < 1 || pageSize > 100) throw new Error('comment page size is invalid')
+    const raw = JSON.parse(output(await read('gh', [
+      'api', `repos/${repo}/issues/${number}/comments`,
+      '-f', `per_page=${pageSize + 1}`,
+      '-f', `page=${page}`,
+    ], cwd), 'gh api comments'))
+    return {
+      comments: raw.slice(0, pageSize).map(comment => ({
+        id: String(comment.id || ''),
+        body: String(comment.body || ''),
+        author: { login: String(comment.user?.login || ''), ...(comment.user?.avatar_url ? { avatarUrl: comment.user.avatar_url } : {}) },
+      })),
+      page,
+      pageSize,
+      hasMore: raw.length > pageSize,
+    }
   }
 
   async function contextRequest(payload) {
@@ -149,6 +192,7 @@ export function createReadRpc({ ctx, run, logger, service } = {}) {
   const handlers = new Map([
     ['snapshot', snapshot],
     ['issueDetail', issueDetail],
+    ['issueComments', issueComments],
     ['issueAction', issueAction],
     ['contextRequest', contextRequest],
     ['status', () => service.status()],
