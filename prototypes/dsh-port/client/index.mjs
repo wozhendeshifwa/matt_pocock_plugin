@@ -1,5 +1,5 @@
 window.__ModuleLoader__.load({
-  id: 'mattskillsdeck-dsh',
+  id: __MATTSKILLSDECK_PACKAGE_ID__,
   factory(require) {
     const React = require('react')
     const PACKAGE_ID = __MATTSKILLSDECK_PACKAGE_ID__
