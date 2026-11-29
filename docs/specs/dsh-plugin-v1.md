@@ -1,7 +1,8 @@
 # MattSkillsDeck DSH 首版规格与验收矩阵
 
-状态：已决定，可实施  
-决定日期：2026-11-30  
+状态：已决定，可实施
+
+决定日期：2026-11-30
 对应决策票：[决策：确定 DSH 首版能力对齐、降级与验收矩阵](https://github.com/wozhendeshifwa/matt_pocock_plugin/issues/121)
 
 ## 决策来源
