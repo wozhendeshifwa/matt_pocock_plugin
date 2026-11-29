@@ -10,7 +10,7 @@ import {
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { buildDshPackage } from './build.mjs'
+import { buildDshPackage, textHashVariants } from './build.mjs'
 import {
   DSH_PACKAGE_NAME,
   DSH_PACKAGE_VERSION,
@@ -24,6 +24,17 @@ const second = await buildDshPackage({ root })
 assert.equal(second.build.artifact.sha256, first.build.artifact.sha256, 'tarball SHA-256 must be deterministic')
 assert.equal(second.build.sourceTreeSha256, first.build.sourceTreeSha256, 'source tree SHA-256 must be deterministic')
 assert.equal(second.build.artifact.packedFiles.join('\n'), first.build.artifact.packedFiles.join('\n'))
+
+const lineEndingRoot = await mkdtemp(path.join(os.tmpdir(), 'mattskillsdeck-line-endings-'))
+try {
+  const lfPath = path.join(lineEndingRoot, 'lf.txt')
+  const crlfPath = path.join(lineEndingRoot, 'crlf.txt')
+  await writeFile(lfPath, 'alpha\nbeta\n')
+  await writeFile(crlfPath, 'alpha\r\nbeta\r\n')
+  assert.deepEqual(await textHashVariants(lfPath), await textHashVariants(crlfPath))
+} finally {
+  await rm(lineEndingRoot, { recursive: true, force: true })
+}
 
 const builtRoot = path.dirname(first.manifestPath)
 const packageRoot = path.join(builtRoot, 'package')

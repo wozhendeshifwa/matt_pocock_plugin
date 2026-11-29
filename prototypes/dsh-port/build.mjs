@@ -61,7 +61,7 @@ async function hashFile(file) {
   return sha256(await readFile(file))
 }
 
-async function textHashVariants(file) {
+export async function textHashVariants(file) {
   const text = (await readFile(file, 'utf8')).replace(/\r\n/g, '\n')
   return {
     lf: sha256(text),

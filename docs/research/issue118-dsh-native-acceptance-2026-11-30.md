@@ -89,7 +89,7 @@ DSH 启动时会报告既有 `dsh-codex-subscription@3.2.6` 与 `0.2.2-rc.5` 不
 
 `.scratch/issue126/backup-20261130-0155/`
 
-该目录包含 `package.json`、`pnpm-lock.yaml`、`cordis.patch.yml`、`cordis.yml`、`pnpm-workspace.yaml`、旧 MattSkills cache 和 `manifest.sha256`。验收结束后按备份恢复 profile；候选 tarball 与构建元数据仍保留，便于重新安装。
+该目录包含 `package.json`、`pnpm-lock.yaml`、`cordis.patch.yml`、`cordis.yml`、`pnpm-workspace.yaml`、旧 MattSkills cache 和 `manifest.sha256`。验收结束后已逐文件恢复并核对上述 manifest 哈希，另把安装候选期间的 profile 保存到 `.scratch/issue126/with-candidate-20261130-1830/`。完整停止 DSH 后重新启动，插件管理页不再列出本地候选，原有会话和工作区恢复可用；临时 `native-write-repo` Workspace 已从 registry 移除，原始 registry 备份为 `.scratch/issue126/workspace-with-test-20261130.json`。候选自有的 `.dsh/plugin-data/wozhendeshifwa.mattskillsdeck` 已完整移出活动 profile，保留在 `.scratch/issue126/plugin-data-after-native-20261130/`。候选 tarball 与构建元数据仍保留，便于重新安装。
 
 ## 未测或明确限制
 
