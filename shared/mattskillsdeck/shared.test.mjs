@@ -9,6 +9,7 @@ import {
   contextRequest,
   deriveDeck,
   groupTickets,
+  issueActionRequest,
   mapExecutionRequest,
   normalizeIssue,
   parseLog,
@@ -121,6 +122,29 @@ test('exposes the complete versioned request catalog', () => {
     assert.equal(typeof text, 'string', id)
     assert(text.length > 0, id)
   }
+})
+
+test('preserves issue action classification across hosts', () => {
+  const research = issueActionRequest({
+    title: 'Research',
+    labels: ['wayfinder:research'],
+  }, 'https://example.test/issues/1')
+  assert.equal(research.kind, 'research')
+  assert.equal(research.skill, 'research')
+  assert.match(research.text, /^\$research/)
+
+  const conflict = issueActionRequest({
+    title: 'Map and research',
+    labels: ['wayfinder:map', 'wayfinder:research'],
+  }, 'https://example.test/issues/2')
+  assert.equal(conflict.roleConflict, true)
+  assert.equal(conflict.skill, 'grilling')
+
+  const map = issueActionRequest({
+    title: 'Map',
+    labels: ['wayfinder:map'],
+  }, 'https://example.test/issues/3', { mode: 'review' })
+  assert.match(map.text, /按需交互/)
 })
 
 test('uses the frozen vendor Git parsers through the shared boundary', () => {
