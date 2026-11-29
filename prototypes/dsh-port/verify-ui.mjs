@@ -21,7 +21,7 @@ export async function captureClientPlugin(file = fileURLToPath(new URL('./client
   assert.doesNotMatch(source, /^\s*export\s/m, 'DSH client bundles are classic scripts, not ES modules')
   assert.doesNotMatch(source, /__MATTSKILLSDECK_PACKAGE_ID__/, 'package identity must be materialized by the build')
   for (const contract of ['writeRequest', 'writeConfirm', 'gitRead', 'skillsList', 'skillsGet', 'settingsUpdate']) {
-    assert.match(source, new RegExp(`hostCall\\('${contract}'`), `client must use ${contract}`)
+    assert.match(source, new RegExp(`(?:hostCall|call)\\('${contract}'`), `client must use ${contract}`)
   }
   assert.doesNotMatch(source, /\.submit\s*\(/, 'draft actions must not submit')
 
@@ -195,6 +195,20 @@ export async function verifyUi(sourcePath = fileURLToPath(new URL('./client/inde
   ]) assert(checks.includes(required), `missing slot ${required}`)
 
   const test = plugin.__test
+  const confirmCalls = []
+  await assert.rejects(test.executeConfirmedWrite({}, async () => {}), /incomplete/)
+  const preview = {
+    plan: { operation: 'git.commit', planHash: 'sealed' },
+    confirmation: { id: 'once-1', expiresAt: 123 },
+  }
+  await test.executeConfirmedWrite(preview, async (method, payload) => {
+    confirmCalls.push([method, payload])
+    return { ok: true }
+  })
+  assert.deepEqual(JSON.parse(JSON.stringify(confirmCalls)), [[
+    'writeConfirm',
+    { plan: preview.plan, confirmationId: 'once-1' },
+  ]])
   assert.equal(test.normalizePath('C:\\Project\\Repo\\'), 'c:/project/repo')
   assert.equal(test.resolveProject('session-a', { byId: { 'session-a': f.session } }, { items: [f.workspace] }).project.workspaceId, 'workspace-a')
   assert.equal(test.resolveProject('missing', { byId: {} }, { items: [f.workspace] }).reason, 'missing-cwd')

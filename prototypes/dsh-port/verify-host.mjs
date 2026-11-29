@@ -377,6 +377,12 @@ try {
   assert.equal(status.update.status, 'enabled')
   assert.deepEqual(await service.describeCredential({ kind: 'api-key' }), { available: true, configured: true })
   await assert.rejects(service.updateSettings({ apiToken: 'secret' }), /ctx.credentials/)
+  await assert.rejects(service.updateSettings({ backend: 'unknown' }), /unsupported tracker backend/)
+  await service.updateSettings({ backend: 'markdown' })
+  const unsupportedBackend = await rpc('snapshot', { cwd: stateRoot }, 'backend-1')
+  assert.equal(unsupportedBackend.result.ok, false)
+  assert.match(unsupportedBackend.result.error.message, /preview-only/)
+  await service.updateSettings({ backend: 'github' })
   await assert.rejects(service.requestWrite('issue.comment', {
     projectRoot: stateRoot,
     repo: 'other/repo',

@@ -18,6 +18,7 @@ function safeSettings(patch) {
   for (const [key, value] of entries) {
     if (!SETTING_KEY.test(key)) throw new Error(`invalid setting key '${key}'`)
     if (SECRET_KEY.test(key)) throw new Error(`secret-like setting '${key}' must use ctx.credentials`)
+    if (key === 'backend' && !['github', 'markdown', 'gitlab', 'other'].includes(value)) throw new Error('unsupported tracker backend')
     if (value !== null && !['string', 'number', 'boolean'].includes(typeof value)) throw new Error(`setting '${key}' must be scalar`)
     if (typeof value === 'string' && value.length > 4096) throw new Error(`setting '${key}' is too long`)
   }
@@ -123,7 +124,17 @@ export function createHostService({
           update = { status: 'unknown', error: String(error?.message || error) }
         }
       }
-      return { data: { ...dataStore.status, warning: dataWarning || '' }, skills, update }
+      return {
+        data: {
+          ...dataStore.status,
+          warning: dataWarning || '',
+          storageLabel: 'profile plugin-data/wozhendeshifwa.mattskillsdeck',
+          auditLabel: 'write-audit.jsonl',
+          logLabel: 'DSH profile diagnostics',
+        },
+        skills,
+        update,
+      }
     },
     getSettings() {
       return structuredClone(dataStore.snapshot()?.settings || {})

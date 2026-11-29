@@ -75,6 +75,14 @@ export function createReadRpc({ ctx, run, logger, service } = {}) {
   }
 
   async function snapshot(payload) {
+    const backend = String(service.getSettings()?.backend || 'github')
+    if (backend !== 'github') {
+      throw new Error(backend === 'markdown'
+        ? 'Markdown backend is preview-only in v1'
+        : backend === 'gitlab'
+          ? 'GitLab backend is not verified in v1'
+          : 'Choose GitHub to load the project board')
+    }
     const { repo, cwd } = await target(payload?.cwd)
     const issueJson = output(await read('gh', [
       'issue', 'list', '--repo', repo, '--state', 'all', '--limit', '200',
@@ -195,7 +203,7 @@ export function createReadRpc({ ctx, run, logger, service } = {}) {
     const action = String(payload?.action || 'status')
     const outputs = {
       status: ['status', '--short', '--branch'],
-      diff: ['diff', '--stat'],
+      diff: ['diff', '--no-ext-diff', '--no-textconv', '--'],
       log: ['log', '--format=%h %ad %s', '--date=short', '-n', '50', '--'],
       branches: ['branch', '--list', '--format=%(refname:short) %(upstream:short)'],
     }
@@ -206,9 +214,14 @@ export function createReadRpc({ ctx, run, logger, service } = {}) {
   }
 
   async function skillsList() {
-    const result = await service.skillCatalog.list()
+    const [result, summary] = await Promise.all([
+      service.skillCatalog.list(),
+      service.skillCatalog.summary(),
+    ])
     return {
       complete: result.complete === true,
+      counts: summary.counts,
+      missing: summary.missing,
       candidates: result.candidates.map(candidate => ({
         name: candidate.name,
         description: candidate.description,

@@ -72,6 +72,7 @@ window.__ModuleLoader__.load({
       dependencyNumber: '依赖票编号',
       createIssue: '新建 Issue',
       body: '正文',
+      saveBody: '保存正文',
       addLabel: '添加标签',
       removeLabel: '移除标签',
       assign: '认领',
@@ -101,6 +102,9 @@ window.__ModuleLoader__.load({
       layout: '布局',
       skillLoaded: '已读取技能正文',
       settingsHelp: '设置按当前 DSH profile 隔离；外部写操作必须先预览并确认。',
+      markdownPreview: 'Markdown 后端仅预览，首版不加载看板。',
+      gitlabUnverified: 'GitLab 后端尚未完成稳定验收。',
+      otherUnsupported: 'Other 后端不加载项目看板。',
     }
     const en = {
       title: 'MattSkillsDeck',
@@ -167,6 +171,7 @@ window.__ModuleLoader__.load({
       dependencyNumber: 'Dependency issue number',
       createIssue: 'Create Issue',
       body: 'Body',
+      saveBody: 'Save body',
       addLabel: 'Add label',
       removeLabel: 'Remove label',
       assign: 'Assign',
@@ -196,6 +201,9 @@ window.__ModuleLoader__.load({
       layout: 'Layout',
       skillLoaded: 'Skill instructions loaded',
       settingsHelp: 'Settings are isolated by DSH profile; external writes require preview and confirmation.',
+      markdownPreview: 'Markdown is preview-only; v1 does not load the board.',
+      gitlabUnverified: 'GitLab has not passed stable acceptance.',
+      otherUnsupported: 'Other does not load the project board.',
     }
 
     const styles = `
@@ -462,12 +470,26 @@ window.__ModuleLoader__.load({
       return text ? React.createElement('div', { className: 'msd-notice', role: 'status' }, text) : null
     }
 
+    async function executeConfirmedWrite(preview, call) {
+      if (!preview?.plan || !preview?.confirmation?.id) throw new Error('write preview is incomplete')
+      return call('writeConfirm', {
+        plan: preview.plan,
+        confirmationId: preview.confirmation.id,
+      })
+    }
+
     function WriteAction({ operation, input, label, t, onDone, danger }) {
       const [pending, setPending] = React.useState(null)
       const [busy, setBusy] = React.useState(false)
       const [notice, setNotice] = React.useState('')
+      const inputKey = JSON.stringify(input)
+      React.useEffect(() => {
+        setPending(null)
+        setNotice('')
+      }, [operation, inputKey])
       const preview = async () => {
         setBusy(true)
+        setPending(null)
         setNotice('')
         try {
           setPending(await hostCall('writeRequest', { operation, input }))
@@ -481,10 +503,7 @@ window.__ModuleLoader__.load({
         if (!pending?.plan || !pending?.confirmation?.id) return
         setBusy(true)
         try {
-          await hostCall('writeConfirm', {
-            plan: pending.plan,
-            confirmationId: pending.confirmation.id,
-          })
+          await executeConfirmedWrite(pending, hostCall)
           setPending(null)
           setNotice(t('writeSuccess'))
           onDone?.()
@@ -500,12 +519,17 @@ window.__ModuleLoader__.load({
             onClick: preview,
             disabled: busy,
             primary: true,
+            title: danger ? 'Destructive operation' : undefined,
           }, label),
           pending ? React.createElement(Button, { onClick: confirm, disabled: busy, primary: true }, t('confirm')) : null,
           pending ? React.createElement(Button, { onClick: () => setPending(null), disabled: busy }, t('back')) : null),
         pending ? React.createElement('div', { className: 'msd-preview', 'data-msd-write-preview': '' },
-          `${pending.plan.operation} · ${pending.plan.category}${pending.plan.destructive ? ' · destructive' : ''}\n` +
-          pending.preview?.argv?.join(' ') || '') : null,
+          [
+            `${pending.plan.operation} · ${pending.plan.category}${pending.plan.destructive ? ' · destructive' : ''}`,
+            `project: ${pending.preview?.projectRoot || ''}`,
+            `expires: ${pending.confirmation?.expiresAt || ''}`,
+            pending.preview?.argv?.join(' ') || '',
+          ].join('\n')) : null,
         React.createElement(Notice, { text: notice }))
     }
 
@@ -514,6 +538,7 @@ window.__ModuleLoader__.load({
       const [label, setLabel] = React.useState('')
       const [assignee, setAssignee] = React.useState('')
       const [title, setTitle] = React.useState(issue.title || '')
+      const [body, setBody] = React.useState(issue.body || '')
       const [parent, setParent] = React.useState('')
       const [dependency, setDependency] = React.useState('')
       const number = Number(issue.key || issue.number)
@@ -541,14 +566,14 @@ window.__ModuleLoader__.load({
         label.trim() ? React.createElement(React.Fragment, null,
           React.createElement(WriteAction, {
             operation: 'issue.labels.add',
-            input: { ...root, labels: [label] },
+            input: { ...root, labels: label.split(',').map(value => value.trim()).filter(Boolean) },
             label: t('addLabel'),
             t,
             onDone,
           }),
           React.createElement(WriteAction, {
             operation: 'issue.labels.remove',
-            input: { ...root, labels: [label] },
+            input: { ...root, labels: label.split(',').map(value => value.trim()).filter(Boolean) },
             label: t('removeLabel'),
             t,
             onDone,
@@ -571,6 +596,15 @@ window.__ModuleLoader__.load({
           t,
           onDone,
         }) : null,
+        React.createElement('h4', null, t('body')),
+        field(body, setBody, 'body', t('body'), true),
+        body.trim() && body !== issue.body ? React.createElement(WriteAction, {
+          operation: 'issue.edit',
+          input: { ...root, body },
+          label: t('saveBody'),
+          t,
+          onDone,
+        }) : null,
         React.createElement('div', { className: 'msd-actions' },
           React.createElement(WriteAction, {
             operation: issue.state === 'closed' ? 'issue.reopen' : 'issue.close',
@@ -582,24 +616,24 @@ window.__ModuleLoader__.load({
           })),
         React.createElement('h4', null, t('parentNumber')),
         field(parent, setParent, 'parent', t('parentNumber')),
-        parent ? React.createElement(React.Fragment, null,
+        parent.trim() || issue.parentKey ? React.createElement(React.Fragment, null,
           React.createElement(WriteAction, {
-            operation: 'issue.parent',
-            input: { ...root, parent: Number(parent) },
-            label: t('setParent'),
-            t,
-            onDone,
-          }),
-          React.createElement(WriteAction, {
-            operation: 'issue.parent.remove',
-            input: root,
-            label: t('removeParent'),
+            operation: issue.parentKey ? 'issue.parent.remove' : 'issue.parent',
+            input: issue.parentKey ? root : { ...root, parent: Number(parent) },
+            label: issue.parentKey ? t('removeParent') : t('setParent'),
             t,
             onDone,
           })) : null,
+        parent.trim() && issue.parentKey ? React.createElement(WriteAction, {
+          operation: 'issue.parent',
+          input: { ...root, parent: Number(parent) },
+          label: t('setParent'),
+          t,
+          onDone,
+        }) : null,
         React.createElement('h4', null, t('dependencyNumber')),
         field(dependency, setDependency, 'dependency', t('dependencyNumber')),
-        dependency ? React.createElement(React.Fragment, null,
+        dependency.trim() ? React.createElement(React.Fragment, null,
           React.createElement(WriteAction, {
             operation: 'issue.dependency.add',
             input: {
@@ -639,7 +673,7 @@ window.__ModuleLoader__.load({
           'aria-label': t('body'),
           onChange: (event) => setBody(event.target.value),
         }),
-        title.trim() ? React.createElement(WriteAction, {
+        title.trim() && body.trim() ? React.createElement(WriteAction, {
           operation: 'issue.create',
           input: { projectRoot: project.cwd, repo, title, body },
           label: t('createIssue'),
@@ -696,9 +730,6 @@ window.__ModuleLoader__.load({
         React.createElement('div', { className: 'msd-actions' },
           React.createElement(WriteAction, { operation: 'git.fetch', input: root, label: t('fetch'), t }),
           React.createElement(WriteAction, { operation: 'git.pull', input: root, label: t('pull'), t })),
-        React.createElement('div', { className: 'msd-actions' },
-          React.createElement(WriteAction, { operation: 'git.push', input: { ...root, localBranch: localBranch || 'main', remoteBranch: remoteBranch || localBranch || 'main' }, label: t('push'), t }),
-          localBranch || remoteBranch ? null : React.createElement('span', { className: 'msd-muted' }, 'default: main')),
         React.createElement('input', {
           className: 'msd-input',
           value: localBranch,
@@ -712,7 +743,13 @@ window.__ModuleLoader__.load({
           placeholder: t('remoteBranch'),
           'aria-label': t('remoteBranch'),
           onChange: (event) => setRemoteBranch(event.target.value),
-        }))
+        }),
+        localBranch.trim() ? React.createElement(WriteAction, {
+          operation: 'git.push',
+          input: { ...root, localBranch, remoteBranch: remoteBranch || localBranch },
+          label: t('push'),
+          t,
+        }) : React.createElement('div', { className: 'msd-muted' }, 'Enter an explicit local branch before push'))
     }
 
     function SkillsPage({ sessionId, t }) {
@@ -750,6 +787,7 @@ window.__ModuleLoader__.load({
         React.createElement('h3', null, t('skills')),
         state.loading ? React.createElement('div', { className: 'msd-muted' }, t('loading')) : null,
         state.error ? React.createElement('div', { role: 'alert' }, state.error) : null,
+        React.createElement('div', { className: 'msd-muted' }, `complete=${state.complete} · ${state.items.length}/31${state.missing?.length ? ` · missing: ${state.missing.join(', ')}` : ''}`),
         state.items.length ? React.createElement('ul', { className: 'msd-list' }, state.items.map((item) => React.createElement('li', {
           className: 'msd-row',
           key: item.name,
@@ -1115,8 +1153,10 @@ window.__ModuleLoader__.load({
         state.status ? React.createElement('div', { className: 'msd-write' },
           React.createElement('div', { className: 'msd-row-title' }, `${t('backend')}: ${state.settings.backend || 'github'}`),
           React.createElement('div', { className: 'msd-muted' }, `data: ${state.status.data?.status || 'unknown'} · ${state.status.data?.backend || ''}`),
+          React.createElement('div', { className: 'msd-muted' }, `${state.status.data?.storageLabel || ''} · ${state.status.data?.auditLabel || ''} · ${state.status.data?.logLabel || ''}`),
           state.status.data?.warning ? React.createElement('div', { className: 'msd-muted' }, state.status.data.warning) : null,
           React.createElement('div', { className: 'msd-muted' }, `skills: ${state.skills?.candidates?.length || 0}/31 · complete=${state.skills?.complete === true}`),
+          state.skills?.missing?.length ? React.createElement('div', { className: 'msd-muted' }, `missing skills: ${state.skills.missing.join(', ')}`) : null,
           React.createElement('div', { className: 'msd-muted' }, `plugin: ${state.status.update?.status || 'unknown'}${state.status.update?.version ? ` ${state.status.update.version}` : ''}`),
           state.status.update?.error ? React.createElement('div', { className: 'msd-muted' }, state.status.update.error) : null,
           React.createElement('label', { className: 'msd-muted' }, t('backend'),
@@ -1140,6 +1180,9 @@ window.__ModuleLoader__.load({
           React.createElement('div', { className: 'msd-actions' },
             React.createElement(Button, { onClick: save, primary: true }, t('saveSettings')),
             React.createElement(Button, { onClick: refreshSkills }, t('skills'))),
+          backend === 'markdown' ? React.createElement('div', { className: 'msd-muted' }, t('markdownPreview')) : null,
+          backend === 'gitlab' ? React.createElement('div', { className: 'msd-muted' }, t('gitlabUnverified')) : null,
+          backend === 'other' ? React.createElement('div', { className: 'msd-muted' }, t('otherUnsupported')) : null,
           React.createElement(Notice, { text: notice }),
           React.createElement('div', { className: 'msd-muted' }, 'Logs and recovery are managed by DSH; secrets and absolute paths are not shown here.')) : null)
     }
@@ -1233,6 +1276,7 @@ window.__ModuleLoader__.load({
         buildBoardModel,
         createDraftPort,
         issueListState,
+        executeConfirmedWrite,
         normalizePath,
         resolveProject,
       },
