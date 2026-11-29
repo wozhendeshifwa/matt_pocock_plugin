@@ -61,8 +61,12 @@ async function hashFile(file) {
   return sha256(await readFile(file))
 }
 
-async function hashCanonicalText(file) {
-  return sha256((await readFile(file, 'utf8')).replace(/\r\n/g, '\n'))
+async function textHashVariants(file) {
+  const text = (await readFile(file, 'utf8')).replace(/\r\n/g, '\n')
+  return {
+    lf: sha256(text),
+    crlf: sha256(text.replace(/\n/g, '\r\n')),
+  }
 }
 
 function assertSafeOutput(root, output) {
@@ -98,22 +102,22 @@ async function verifyVendor(root) {
   for (const entry of expected) {
     const file = path.join(vendorDirectory, entry.path)
     const rawHash = await hashFile(file)
-    const canonicalHash = await hashCanonicalText(file)
+    const canonical = await textHashVariants(file)
     // The frozen manifest was captured across mixed line-ending states, so a
-    // matching raw or line-ending-canonical hash both prove the pinned bytes
-    // or their checkout-equivalent form.
+    // matching raw byte hash proves the pinned checkout, while an LF or CRLF
+    // normalized hash proves the same pinned text under another checkout.
     const pinnedHash = VENDOR_OVERRIDES.get(entry.path) || entry.sha256
-    if (pinnedHash !== rawHash && pinnedHash !== canonicalHash) {
+    if (pinnedHash !== rawHash && pinnedHash !== canonical.lf && pinnedHash !== canonical.crlf) {
       throw new Error(`Vendor integrity mismatch: ${entry.path}`)
     }
-    verified.push({ path: entry.path, sha256: canonicalHash })
+    verified.push({ path: entry.path, sha256: canonical.lf })
   }
   for (const entry of VENDOR_SUPPLEMENTAL) {
-    const actualHash = await hashCanonicalText(path.join(vendorDirectory, entry.path))
-    if (actualHash !== entry.sha256) {
+    const canonical = await textHashVariants(path.join(vendorDirectory, entry.path))
+    if (canonical.lf !== entry.sha256 && canonical.crlf !== entry.sha256) {
       throw new Error(`Vendor supplemental integrity mismatch: ${entry.path}`)
     }
-    verified.push({ path: entry.path, sha256: actualHash })
+    verified.push({ path: entry.path, sha256: canonical.lf })
   }
   verified.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0)
   const digest = sha256(verified.map((entry) => `${entry.path}\0${entry.sha256}\n`).join(''))
@@ -123,7 +127,7 @@ async function verifyVendor(root) {
     integrityFileCount: integrity.files.length,
     overriddenFiles: [...VENDOR_OVERRIDES.keys()].sort(),
     supplementalFiles: VENDOR_SUPPLEMENTAL.map((entry) => entry.path),
-    integritySha256: await hashCanonicalText(integrityPath),
+    integritySha256: (await textHashVariants(integrityPath)).lf,
     treeSha256: digest,
   }
 }
