@@ -12,7 +12,11 @@ node <插件安装根>/scripts/identity-helper.mjs
 
 项目读取每次都要求当前调用的 PreToolUse hook 从宿主环境独立查询 ConversationService，核对会话、项目、工作区并生成一次性、5 秒有效的读证明。App-only 调用没有 hook，或 hook 环境缺少会话、项目、语言服务器地址或 CSRF 时，读取会拒绝。切换宿主上下文会清空面板和撤销旧 view token。手动打开时仍可看公共说明并选择显示项目，但选择本身不授予读取权限。
 
-此构建只提供只读视图。当前会话、新会话、双项目、视图撤销与宿主 hook 时序必须做 Antigravity 原生验收，测试通过不代表已在宿主中确认。
+## 版本说明与重装
+
+0.1.1 包含项目读视图、提示词确认发送、受控写入、31 项任务技能和七项编排 profile。面板的技能页显示包内来源与构建摘要、受管理技能库的实际状态及可用备份；设置与诊断页显示受限的数据目录和备份。自动化测试不等于 Antigravity 原生验收，未在宿主中验证的能力须按验收矩阵保留待验。
+
+重装时从已核实的本地目录或 GitHub URL 使用 Antigravity 的插件安装入口，先核对目标版本和来源，再按宿主提示重新发现插件。不要把源代码工作树当成已安装包。重装不会自动恢复 `${PLUGIN_DATA}` 中的设置或技能库；先保留该目录的备份，安装后从设置或技能页读回实际状态。技能库和本地配置的恢复须在面板中预览、确认，并以读回结果为准。
 
 从旧的 `deck` MCP server 更新到 0.1.1 时，宿主可能仍保留旧工具 schema。重新发现插件后应看到 `mattskills-antigravity_deck_binding`，其 `open_mattskillsdeck` 参数包含 `bridgeToken`；旧的 `mattskills-antigravity_deck` 不具备绑定参数，不能用于验收。若宿主仍只显示旧 schema，应通过 Customizations 的插件启停或新会话刷新注册，再读回工具定义；复制插件文件本身不证明宿主已重新加载。
 

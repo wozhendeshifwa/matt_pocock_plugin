@@ -6,22 +6,25 @@
   <meta name="color-scheme" content="light dark">
   <title>MattSkillsDeck</title>
   <style>
-    :root { font-family: system-ui, sans-serif; color-scheme: light dark; }
+    :root { font-family: var(--font-family, system-ui, sans-serif); color-scheme: light dark;
+      --deck-bg: var(--color-background-primary, Canvas); --deck-fg: var(--color-text-primary, CanvasText);
+      --deck-surface: var(--color-background-secondary, var(--deck-bg));
+      --deck-border: var(--color-border-primary, color-mix(in srgb, CanvasText 24%, Canvas)); }
     [hidden] { display: none !important; }
-    body { margin: 0; padding: 20px; background: Canvas; color: CanvasText; }
+    body { margin: 0; padding: 16px; background: var(--deck-bg); color: var(--deck-fg); }
     main { max-width: 64rem; margin: 0 auto; }
     h1 { font-size: 1.15rem; margin: 0 0 20px; }
-    .state { border: 1px solid color-mix(in srgb, CanvasText 24%, Canvas); border-radius: 12px; padding: 16px; }
+    .state { border: 1px solid var(--deck-border); border-radius: 12px; padding: 16px; background: var(--deck-surface); }
     .state strong { display: block; margin-bottom: 8px; }
     .state p { margin: 0; line-height: 1.5; }
     nav { display: flex; flex-wrap: wrap; gap: 6px; margin: 14px 0; }
-    button { font: inherit; padding: 6px 10px; border: 1px solid color-mix(in srgb, CanvasText 24%, Canvas); border-radius: 8px; background: Canvas; color: CanvasText; cursor: pointer; }
+    button { font: inherit; padding: 6px 10px; border: 1px solid var(--deck-border); border-radius: 8px; background: var(--deck-surface); color: var(--deck-fg); cursor: pointer; }
     button:focus-visible { outline: 2px solid Highlight; }
     .item { display: block; width: 100%; text-align: left; margin: 6px 0; }
     pre { white-space: pre-wrap; overflow-wrap: anywhere; }
     .filters { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
     input, select { font: inherit; padding: 6px; min-width: 8rem; }
-    .prompt-editor { margin: 16px 0; border: 1px solid color-mix(in srgb, CanvasText 24%, Canvas); border-radius: 12px; padding: 12px; }
+    .prompt-editor { margin: 16px 0; border: 1px solid var(--deck-border); border-radius: 12px; padding: 12px; }
     .prompt-editor label { display: grid; gap: 4px; margin: 8px 0; }
     .prompt-editor textarea { box-sizing: border-box; width: 100%; min-height: 9rem; resize: vertical; font: inherit; }
     .prompt-actions { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -29,7 +32,7 @@
     .prompt-editor dialog::backdrop { background: rgb(0 0 0 / 50%); }
     .prompt-destination { overflow-wrap: anywhere; }
     .prompt-editor pre { max-height: 45vh; overflow: auto; user-select: text; }
-    .write-panel { margin: 16px 0; border: 1px solid color-mix(in srgb, CanvasText 24%, Canvas); border-radius: 12px; padding: 12px; }
+    .write-panel { margin: 16px 0; border: 1px solid var(--deck-border); border-radius: 12px; padding: 12px; }
     .write-panel label { display: grid; gap: 4px; margin: 8px 0; }
     .write-panel input, .write-panel select, .write-panel textarea { box-sizing: border-box; max-width: 100%; min-width: 0; font: inherit; }
     .write-panel textarea { width: 100%; min-height: 5rem; resize: vertical; }
@@ -38,11 +41,18 @@
     .write-panel dialog::backdrop { background: rgb(0 0 0 / 50%); }
     .write-panel p { overflow-wrap: anywhere; }
     .write-panel pre { max-height: 45vh; overflow: auto; }
+    .managed-path, .managed-backup p { overflow-wrap: anywhere; }
+    .skill-item { border-top: 1px solid var(--deck-border); padding: 8px 0; }
+    .skill-item summary { cursor: pointer; }
+    .managed-backup { border-top: 1px solid var(--deck-border); padding: 8px 0; }
+    .language-control { display: block; margin: 0 0 12px; }
+    @media (max-width: 420px) { body { padding: 8px; } .state { padding: 10px; } input, select { min-width: 0; max-width: 100%; } }
   </style>
 </head>
 <body>
   <main>
     <h1>MattSkillsDeck</h1>
+    <label class="language-control">语言 / Language <select class="language-choice" aria-label="语言 / Language"><option value="zh">简体中文</option><option value="en">English</option></select></label>
     <section class="state" aria-live="polite">
       <strong>未绑定项目</strong>
       <p>连接项目后可查看看板与地图。</p>

@@ -3,6 +3,8 @@ import { issueActionRequest } from '../../../shared/mattskillsdeck/issue-actions
 import { mountPromptComposer } from './prompt-composer.mjs'
 import { readSendBinding, sameBinding } from './prompt-send.mjs'
 import { mountWritePanel } from './write-panel.mjs'
+import { renderManagement } from './management.mjs'
+import { localizeDocument, resolveLocale, setLocale } from './locale.mjs'
 
 const app = new App({ name: 'MattSkillsDeck', version: '0.1.1' }, {})
 const state = document.querySelector('.state')
@@ -12,13 +14,30 @@ const nav = document.querySelector('nav')
 const filters = document.querySelector('.filters')
 const content = document.querySelector('.content')
 const publicSection = document.querySelector('.public')
-const views = ['board', 'map', 'issues', 'prs', 'git', 'diff', 'skills', 'settings']
-const labels = { board: '看板', map: '地图', issues: 'Issue', prs: 'PR', git: 'Git', diff: 'Diff', skills: '技能', settings: '设置' }
+const views = ['board', 'map', 'issues', 'prs', 'git', 'diff', 'skills', 'settings', 'diagnostics']
+const labels = { board: '看板', map: '地图', issues: 'Issue', prs: 'PR', git: 'Git', diff: 'Diff', skills: '技能', settings: '设置', diagnostics: '诊断' }
 let viewToken = null
 let epoch = 0
 let readSequence = 0
 let listState = null
 let hostBinding = null
+let manualLocale = false
+let hostLocale = 'zh'
+let currentManagement = null
+const language = document.querySelector('.language-choice')
+language.onchange = () => {
+  manualLocale = true
+  setLocale(language.value)
+  if (currentManagement) renderManagement(content, currentManagement.kind, currentManagement.data)
+  localizeDocument()
+}
+let localizeQueued = false
+new MutationObserver(() => {
+  if (localizeQueued) return
+  localizeQueued = true
+  queueMicrotask(() => { localizeQueued = false; localizeDocument() })
+}).observe(document.body, { childList: true, characterData: true, subtree: true })
+localizeDocument()
 const writePanel = mountWritePanel({ app, nextToken: randomToken, refresh: load })
 const composer = mountPromptComposer({
   app,
@@ -43,6 +62,11 @@ async function verifySendBinding() {
 function applyHostContext(context) {
   if (context?.theme) applyDocumentTheme(context.theme)
   if (context?.styles?.variables) applyHostStyleVariables(context.styles.variables)
+  hostLocale = resolveLocale(context?.locale)
+  if (!manualLocale) {
+    language.value = hostLocale
+    setLocale(hostLocale)
+  }
 }
 
 function unbound(message = '在当前会话运行插件身份助手，再调用 open_mattskillsdeck；手动打开的视图保持未绑定。') {
@@ -75,6 +99,11 @@ function filtersFromForm() {
 
 function display(data, kind) {
   content.replaceChildren()
+  currentManagement = ['skills', 'settings', 'diagnostics'].includes(kind) ? { kind, data } : null
+  if (currentManagement) {
+    renderManagement(content, kind, data)
+    return
+  }
   if (data.readUnavailable) {
     content.textContent = data.readUnavailable
     return
@@ -157,6 +186,10 @@ async function load(kind, extra = {}) {
     if (currentEpoch !== epoch || token !== viewToken || requestSequence !== readSequence) return false
     if (response.isError || response.structuredContent?.status !== 'ok') throw new Error('读取失败，请重新绑定。')
     const data = response.structuredContent.data
+    if (kind === 'settings' && !manualLocale && data.locale !== 'auto') {
+      language.value = resolveLocale(data.locale)
+      setLocale(data.locale)
+    }
     display(data, kind)
     writePanel.setView(scope, kind, extra, data)
     return true

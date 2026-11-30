@@ -1,0 +1,66 @@
+import assert from 'node:assert/strict'
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import test from 'node:test'
+import { readProject } from '../scripts/project-read.mjs'
+import { resolveLocale } from '../ui/locale.mjs'
+
+test('skills view derives packaged groups, actual managed state, and recoverable backups', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'antigravity-management-'))
+  const previousRoot = process.env.PLUGIN_ROOT
+  const previousData = process.env.PLUGIN_DATA
+  try {
+    const plugin = path.join(root, 'plugin')
+    const data = path.join(root, 'data')
+    await mkdir(plugin)
+    await mkdir(data)
+    const taskSkills = Array.from({ length: 31 }, (_, i) => `task-${i}`)
+    const orchestrationProfiles = Array.from({ length: 7 }, (_, i) => `profile-${i}`)
+    await writeFile(path.join(plugin, 'skill-catalog.json'), JSON.stringify({ taskSkills, orchestrationProfiles,
+      descriptions: {}, sources: { baseline: 'frozen', supplemental: [] } }))
+    await writeFile(path.join(plugin, 'build-info.json'), JSON.stringify({ sha256: 'digest', sourceCommit: 'source', vendorSha256: 'vendor' }))
+    await writeFile(path.join(plugin, 'plugin.json'), JSON.stringify({ version: '0.1.1' }))
+    process.env.PLUGIN_ROOT = plugin
+    process.env.PLUGIN_DATA = data
+    const view = { workspace: root }
+    const absent = await readProject(view, { kind: 'skills' })
+    assert.equal(absent.installation.status, 'absent')
+    assert.equal(absent.catalog.taskSkills.length, 31)
+    assert.equal(absent.catalog.orchestrationProfiles.length, 7)
+    assert.equal(absent.build.sha256, 'digest')
+    const library = path.join(data, 'skill-library')
+    await mkdir(library)
+    await mkdir(path.join(library, 'task-0'))
+    assert.equal((await readProject(view, { kind: 'skills' })).installation.status, 'incomplete')
+    await writeFile(path.join(library, 'task-0', 'SKILL.md'), 'actual managed file')
+    const key = 'a'.repeat(64)
+    await mkdir(path.join(data, `skill-library.bak-${key}`))
+    const partial = await readProject(view, { kind: 'skills' })
+    assert.deepEqual(partial.installation.installed, ['task-0'])
+    assert.deepEqual(partial.backups.map(entry => entry.key), [key])
+    await writeFile(path.join(data, 'settings.json'), JSON.stringify({ locale: 'en', theme: 'dark' }))
+    await writeFile(path.join(data, `settings.json.bak-${key}`), '{}')
+    const settings = await readProject(view, { kind: 'settings' })
+    assert.equal(settings.locale, 'en')
+    assert.deepEqual(settings.backups.map(entry => entry.key), [key])
+    assert.equal(settings.paths.settings, path.join(data, 'settings.json'))
+    await mkdir(path.join(data, `logs.bak-${key}`))
+    const diagnostics = await readProject(view, { kind: 'diagnostics' })
+    assert.equal(diagnostics.build.sha256, 'digest')
+    assert.deepEqual(diagnostics.logBackups.map(entry => entry.key), [key])
+  } finally {
+    if (previousRoot === undefined) delete process.env.PLUGIN_ROOT
+    else process.env.PLUGIN_ROOT = previousRoot
+    if (previousData === undefined) delete process.env.PLUGIN_DATA
+    else process.env.PLUGIN_DATA = previousData
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('unknown locale falls back to Chinese; supported English variants select English', () => {
+  assert.equal(resolveLocale('en-US'), 'en')
+  assert.equal(resolveLocale('zh-CN'), 'zh')
+  assert.equal(resolveLocale('fr-FR'), 'zh')
+  assert.equal(resolveLocale(undefined), 'zh')
+})

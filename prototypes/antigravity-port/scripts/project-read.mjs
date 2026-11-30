@@ -64,6 +64,33 @@ async function github(repo, endpoint) {
   return JSON.parse(await run('gh', ['api', `repos/${repo}/${endpoint}`]))
 }
 
+async function managedEntries(root, prefix, directory) {
+  const entries = await readdir(root, { withFileTypes: true }).catch(error => {
+    if (error.code === 'ENOENT') return []
+    throw error
+  })
+  return entries.filter(entry => entry.name.startsWith(`${prefix}.bak-`)
+    && /^[a-f0-9]{64}$/.test(entry.name.slice(prefix.length + 5))
+    && (directory ? entry.isDirectory() : entry.isFile()))
+    .map(entry => ({ key: entry.name.slice(prefix.length + 5), path: path.join(root, entry.name) }))
+    .sort((a, b) => a.key.localeCompare(b.key))
+}
+
+async function packageMetadata(pluginRoot) {
+  const [catalog, build, manifest] = await Promise.all([
+    readFile(path.join(pluginRoot, 'skill-catalog.json'), 'utf8').then(JSON.parse),
+    readFile(path.join(pluginRoot, 'build-info.json'), 'utf8').then(JSON.parse),
+    readFile(path.join(pluginRoot, 'plugin.json'), 'utf8').then(JSON.parse),
+  ])
+  if (!Array.isArray(catalog.taskSkills) || catalog.taskSkills.length !== 31
+    || !Array.isArray(catalog.orchestrationProfiles) || catalog.orchestrationProfiles.length !== 7
+    || typeof build.sha256 !== 'string' || typeof manifest.version !== 'string') {
+    throw new Error('Packaged metadata incomplete')
+  }
+  return { catalog, build: { sha256: build.sha256, sourceCommit: build.sourceCommit,
+    vendorSha256: build.vendorSha256 }, version: manifest.version }
+}
+
 async function relations(repo, number, githubClient) {
   try {
     const blockedBy = await githubClient(repo, `issues/${number}/dependencies/blocked_by?per_page=100&page=1`)
@@ -113,19 +140,43 @@ export async function readProject(view, args, { runner = run, githubClient = git
   }
   if (kind === 'skills') {
     const pluginRoot = process.env.PLUGIN_ROOT || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-    const names = await readdir(path.join(pluginRoot, 'skills')).catch(error => {
-      if (error.code === 'ENOENT') return []
+    const metadata = await packageMetadata(pluginRoot)
+    const dataRoot = process.env.PLUGIN_DATA
+    if (!dataRoot || !path.isAbsolute(dataRoot)) throw new Error('Plugin data unavailable')
+    const library = path.join(dataRoot, 'skill-library')
+    const entries = await readdir(library, { withFileTypes: true }).catch(error => {
+      if (error.code === 'ENOENT') return null
       throw error
     })
-    return { skills: names.filter(name => /^[a-z0-9-]+$/.test(name)).sort() }
+    const installed = entries ? (await Promise.all(entries.filter(entry => entry.isDirectory()).map(async entry => {
+      const skill = await readFile(path.join(library, entry.name, 'SKILL.md'), 'utf8').catch(() => null)
+      return skill ? entry.name : null
+    }))).filter(Boolean) : []
+    const expected = metadata.catalog.taskSkills
+    return { ...metadata, paths: { pluginRoot, packagedSkills: path.join(pluginRoot, 'skills'),
+      readme: path.join(pluginRoot, 'README.md'), library },
+      installation: entries === null ? { status: 'absent', installed: [] }
+        : { status: installed.length === expected.length && expected.every(name => installed.includes(name)) ? 'present' : 'incomplete', installed },
+      backups: await managedEntries(dataRoot, 'skill-library', true) }
   }
   if (kind === 'settings') {
     if (!process.env.PLUGIN_DATA || !path.isAbsolute(process.env.PLUGIN_DATA)) throw new Error('Plugin data unavailable')
-    const settings = await readFile(path.join(process.env.PLUGIN_DATA, 'settings.json'), 'utf8').then(JSON.parse).catch(error => {
+    const dataRoot = process.env.PLUGIN_DATA
+    const settings = await readFile(path.join(dataRoot, 'settings.json'), 'utf8').then(JSON.parse).catch(error => {
       if (error.code === 'ENOENT') return {}
       throw error
     })
-    return { locale: settings.locale ?? 'auto', theme: settings.theme ?? 'auto' }
+    const backups = await managedEntries(dataRoot, 'settings.json', false)
+    return { locale: settings.locale ?? 'auto', theme: settings.theme ?? 'auto',
+      paths: { dataRoot, settings: path.join(dataRoot, 'settings.json'), logs: path.join(dataRoot, 'logs') }, backups }
+  }
+  if (kind === 'diagnostics') {
+    if (!process.env.PLUGIN_DATA || !path.isAbsolute(process.env.PLUGIN_DATA)) throw new Error('Plugin data unavailable')
+    const dataRoot = process.env.PLUGIN_DATA
+    const pluginRoot = process.env.PLUGIN_ROOT || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+    return { build: (await packageMetadata(pluginRoot)).build,
+      paths: { dataRoot, logs: path.join(dataRoot, 'logs') },
+      logBackups: await managedEntries(dataRoot, 'logs', true) }
   }
   const repo = await repository(root, runner)
   if (!repo) return { repo: null, readUnavailable: '当前工作区没有 GitHub origin。可在 Git 页查看仓库状态和首次发布前置。' }
