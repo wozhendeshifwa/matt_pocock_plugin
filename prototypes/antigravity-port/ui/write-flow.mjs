@@ -56,7 +56,7 @@ export function createWriteFlow({ callTool, nextToken, now = Date.now }) {
       invalidate()
       const version = revision
       try {
-        const response = await callTool('mattskills_app_write_preview', args(context.viewToken, { request }))
+        const response = await callTool('app_write_preview', args(context.viewToken, { request }))
         if (version !== revision) return stale
         if (response?.status === 'blocked' && response.operation === request.operation &&
             typeof response.target === 'string' && response.target) {
@@ -84,7 +84,7 @@ export function createWriteFlow({ callTool, nextToken, now = Date.now }) {
       const origin = context
       saving = true
       try {
-        const response = await callTool('mattskills_app_write_confirm', args(origin.viewToken, {
+        const response = await callTool('app_write_confirm', args(origin.viewToken, {
           confirmationToken: confirmed.confirmationToken, planHash: confirmed.planHash,
         }))
         if (response?.operation === confirmed.operation && response.target === confirmed.target) {
@@ -92,7 +92,7 @@ export function createWriteFlow({ callTool, nextToken, now = Date.now }) {
             if (confirmed.operation === 'git.retryPush' && recovery?.operation === 'git.push' && recovery.operationId) {
               const original = recovery
               try {
-                const readback = await callTool('mattskills_app_write_reconcile', args(origin.viewToken, { operationId: original.operationId }))
+                const readback = await callTool('app_write_reconcile', args(origin.viewToken, { operationId: original.operationId }))
                 if (readback?.status === 'verified' && readback.operation === 'git.push') recovery = undefined
               } catch { /* Keep the old write lock until its readback is verified. */ }
             }
@@ -124,7 +124,7 @@ export function createWriteFlow({ callTool, nextToken, now = Date.now }) {
         if (!recovery.operationId) {
           // The operation ID may be unavailable after a lost response. Query the read-only
           // preview endpoint only to discover a persistent recovery lock.
-          const response = await callTool('mattskills_app_write_preview', args(scope.viewToken, { request: recovery.request }))
+          const response = await callTool('app_write_preview', args(scope.viewToken, { request: recovery.request }))
           if (context !== scope) return stale
           if (response?.operation !== recovery.operation || response.target !== recovery.target) return unavailable
           if (response.status === 'blocked') {
@@ -137,7 +137,7 @@ export function createWriteFlow({ callTool, nextToken, now = Date.now }) {
           } else return unavailable
         }
         const id = recovery.operationId
-        const response = await callTool('mattskills_app_write_reconcile', args(scope.viewToken, {
+        const response = await callTool('app_write_reconcile', args(scope.viewToken, {
           operationId: id, ...(observedUrl ? { observedUrl } : {}),
         }))
         if (context !== scope) return stale

@@ -118,8 +118,8 @@ test('call_mcp_tool wrapper claims only this plugin and probe never records toke
 }))
 
 test('Agent hook rejects App-only tools even when invoked through the MCP wrapper', async () => {
-  const names = ['mattskills_app_read', 'mattskills_app_send_binding',
-    'mattskills_app_write_preview', 'mattskills_app_write_confirm', 'mattskills_app_write_reconcile']
+  const names = ['mattskills_app_read', 'app_send_binding',
+    'app_write_preview', 'app_write_confirm', 'app_write_reconcile']
   for (const name of names) {
     const direct = { toolCall: { name: `mcp_mattskills-antigravity_deck_binding_${name}`, args: {} } }
     const wrapped = { toolCall: { name: 'call_mcp_tool', args: {
@@ -133,6 +133,17 @@ test('Agent hook rejects App-only tools even when invoked through the MCP wrappe
   assert.equal((await checkHook({ toolCall: { name: 'call_mcp_tool', args: {
     ServerName: 'another-plugin', ToolName: names[0], Arguments: {},
   } } })).decision, 'allow')
+})
+
+test('every namespaced plugin tool fits Antigravity registration limit', async () => {
+  const manifest = JSON.parse(await readFile(new URL('../plugin.json', import.meta.url)))
+  const config = JSON.parse(await readFile(new URL('../mcp_config.json', import.meta.url)))
+  const [server] = Object.keys(config.mcpServers)
+  const { tools } = await handle({ method: 'tools/list' })
+  for (const tool of tools) {
+    const registered = `mcp_${manifest.name}_${server}_${tool.name}`
+    assert.match(registered, /^[a-zA-Z0-9_-]{1,64}$/, `${tool.name} becomes ${registered.length} characters`)
+  }
 })
 
 test('verified opener permits one app-only project read without an Agent PreToolUse event', async () => fixture(async ({ data, a, b }) => {
@@ -262,12 +273,12 @@ test('an app send revalidates its view without Agent PreToolUse and fails after 
   sender.edit({ text: 'First conversation', target: 'current' })
   assert.ok(sender.preview())
   assert.equal((await sender.confirm()).status, 'sent')
-  assert.deepEqual(toolNames, ['mattskills_app_send_binding'])
+  assert.deepEqual(toolNames, ['app_send_binding'])
   sender.edit({ text: 'Do not send from a revoked panel', target: 'current' })
   assert.ok(sender.preview())
   await revoke({ root, token: viewToken })
   assert.deepEqual(await sender.confirm(), { status: 'unverified' })
-  assert.deepEqual(toolNames, ['mattskills_app_send_binding', 'mattskills_app_send_binding'])
+  assert.deepEqual(toolNames, ['app_send_binding', 'app_send_binding'])
   assert.deepEqual(sent, [{ role: 'user', content: [{ type: 'text', text: 'First conversation' }] }])
 }))
 
@@ -278,7 +289,7 @@ test('app send binding proof is one-use and cannot carry a project or conversati
     cwd: a, toolCallId: 'open' })
   const { viewToken } = await bind({ root, token: pending.bridgeToken })
   const call = (token, requestToken, extra = {}) => handle({ method: 'tools/call', params: {
-    name: 'mattskills_app_send_binding', arguments: { viewToken: token, requestToken, ...extra },
+    name: 'app_send_binding', arguments: { viewToken: token, requestToken, ...extra },
   } }, { root })
   const requestToken = newToken()
   const result = await call(viewToken, requestToken)

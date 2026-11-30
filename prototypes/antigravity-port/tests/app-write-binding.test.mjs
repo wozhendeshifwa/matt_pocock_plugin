@@ -27,7 +27,7 @@ test('a verified App view previews and confirms once without Agent PreToolUse', 
     }
     const call = (name, args) => handle({ method: 'tools/call', params: { name, arguments: args } }, { root, runner })
     const listed = (await handle({ method: 'tools/list' })).tools
-    for (const name of ['mattskills_app_write_preview', 'mattskills_app_write_confirm', 'mattskills_app_write_reconcile']) {
+    for (const name of ['app_write_preview', 'app_write_confirm', 'app_write_reconcile']) {
       assert.deepEqual(listed.find(tool => tool.name === name)?._meta?.ui?.visibility, ['app'])
     }
     const appReadToken = newToken()
@@ -37,22 +37,22 @@ test('a verified App view previews and confirms once without Agent PreToolUse', 
     await claimAppWrite({ root, viewToken, requestToken: appWriteToken })
     await assert.rejects(consumeReadClaim({ root, viewToken, requestToken: appWriteToken, source: 'bound-view' }), /mismatch/)
     const request = { operation: 'issue.edit', input: { issue: 7, title: 'After' } }
-    const preview = (await call('mattskills_app_write_preview', { viewToken, requestToken: newToken(), request })).structuredContent
+    const preview = (await call('app_write_preview', { viewToken, requestToken: newToken(), request })).structuredContent
     assert.equal(preview.target, 'example/write-fixture#7')
     assert.equal(writes, 0)
     const confirmation = { viewToken, requestToken: newToken(),
       confirmationToken: preview.confirmationToken, planHash: preview.planHash }
-    const confirmed = (await call('mattskills_app_write_confirm', confirmation)).structuredContent
+    const confirmed = (await call('app_write_confirm', confirmation)).structuredContent
     assert.equal(confirmed.status, 'verified')
     assert.equal(issue.title, 'After')
     assert.equal(writes, 1)
-    await assert.rejects(call('mattskills_app_write_confirm', { ...confirmation, requestToken: newToken() }))
+    await assert.rejects(call('app_write_confirm', { ...confirmation, requestToken: newToken() }))
     await assert.rejects(call('mattskills_write_preview', { viewToken, requestToken: newToken(), request }))
-    await assert.rejects(call('mattskills_app_write_preview', { viewToken: newToken(), requestToken: newToken(), request }))
-    await assert.rejects(call('mattskills_app_write_preview', { viewToken, requestToken: newToken(), request, projectId: 'project-b' }), /scope|argument/i)
+    await assert.rejects(call('app_write_preview', { viewToken: newToken(), requestToken: newToken(), request }))
+    await assert.rejects(call('app_write_preview', { viewToken, requestToken: newToken(), request, projectId: 'project-b' }), /scope|argument/i)
     await assert.rejects(claimAppWrite({ root, viewToken, requestToken: newToken(), now: Date.now() + 600_001 }), /expired/)
     await revoke({ root, token: viewToken })
-    await assert.rejects(call('mattskills_app_write_preview', { viewToken, requestToken: newToken(), request }), /revoked/)
+    await assert.rejects(call('app_write_preview', { viewToken, requestToken: newToken(), request }), /revoked/)
     assert.equal(writes, 1)
     const audit = await readFile(path.join(root, 'audit/write-audit.jsonl'), 'utf8')
     assert.equal(JSON.parse(audit).status, 'verified')

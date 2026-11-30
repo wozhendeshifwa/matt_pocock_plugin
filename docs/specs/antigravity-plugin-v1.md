@@ -18,6 +18,8 @@
 3. 在 Windows 一次性环境验证宿主绑定、资源可见性、发送和插件安装契约。核对项目和会话一致性、视图撤销与新会话 bootstrap。若某项未证实，则保持降级并报告首版门槛缺口。采用 ADR-0005 已选候选方案：shell identity helper 读取并用 ConversationService 核验会话及项目，签发一次性 bridge token；opener 携 token 发起工具调用，PreToolUse hook 原子 claim 并记录 toolCall、conversation、project、workspace、cwd；MCP server 消费且复验 claim 后签发可撤销 view token。每次 App-only 工具调用重新验证 token、作用域和时效。冲突、重放、并发失败、过期或缺项均拒绝项目敏感能力。客户端仅渲染、请求和显示结果。
 4. 完成读视图、明确发送、写操作和回滚，再接入技能与原生协作。先做跨宿主回归和受控测试，再进入原生及隔离外部写入验收。将证据附于同一构建摘要和提交。
 
+Antigravity 2.36 注册 MCP 工具时会拼接 `mcp_<插件名>_<服务键>_<工具名>`，完整名称须符合 `[a-zA-Z0-9_-]{1,64}`。全部 `tools/list` 名称在测试中按实际 manifest 与服务键校验；App-only 工具也必须满足此限制，否则宿主会在调用前拒绝。
+
 架构边界见 [ADR-0003](../adr/0003-shared-core-host-adapters.md)、[ADR-0005](../adr/0005-antigravity-verified-binding-and-explicit-send.md) 和 [第三宿主架构决策](https://github.com/wozhendeshifwa/matt_pocock_plugin/issues/135)。
 
 ## 产品能力与降级

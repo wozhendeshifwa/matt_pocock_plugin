@@ -5,7 +5,7 @@ import { writeInput, writeOperations } from '../ui/write-fields.mjs'
 import { safeFailureKind } from '../ui/write-panel.mjs'
 
 test('preview diagnostics classify host failures without exposing tool arguments or tokens', () => {
-  assert.equal(safeFailureKind(new Error('tool mattskills_app_write_preview is not enabled for server')),
+  assert.equal(safeFailureKind(new Error('tool app_write_preview is not enabled for server')),
     '宿主未开放此工具')
   assert.equal(safeFailureKind(new Error('MCP_SERVER_STATUS_ERROR: token=secret')),
     'MCP 服务未就绪')
@@ -25,8 +25,8 @@ function fixture({ answer, preview = async () => plan, reconcile } = {}) {
   const flow = createWriteFlow({
     async callTool(name, args) {
       calls.push({ name, args })
-      if (name === 'mattskills_app_write_preview') return preview()
-      if (name === 'mattskills_app_write_reconcile') return reconcile?.()
+      if (name === 'app_write_preview') return preview()
+      if (name === 'app_write_reconcile') return reconcile?.()
       return answer ? answer() : { status: 'verified', operation: plan.operation, target: plan.target, evidence: { readbackHash: 'readback' } }
     },
     nextToken: () => String(calls.length + 1),
@@ -42,11 +42,11 @@ test('review exposes the server preview and submits one fresh scoped confirmatio
     status: 'preview', operation: 'issue.comment', target: 'fixture/repo#7',
     changes: { comment: 'Fixture' }, expiresAt: 100, destructive: false,
   })
-  assert.deepEqual(calls, [{ name: 'mattskills_app_write_preview', args: { viewToken: 'view-a', requestToken: '1', request } }])
+  assert.deepEqual(calls, [{ name: 'app_write_preview', args: { viewToken: 'view-a', requestToken: '1', request } }])
   const submitting = flow.confirm()
   assert.deepEqual(await flow.confirm(), { status: 'stale' })
   assert.equal((await submitting).status, 'verified')
-  assert.deepEqual(calls[1], { name: 'mattskills_app_write_confirm', args: {
+  assert.deepEqual(calls[1], { name: 'app_write_confirm', args: {
     viewToken: 'view-a', requestToken: '2', confirmationToken: 'one-time', planHash: 'hash',
   } })
 })
@@ -65,7 +65,7 @@ test('unbound, cancelled, retargeted and expired previews do not dispatch a writ
   await flow.preview(request)
   advance()
   assert.deepEqual(await flow.confirm(), { status: 'expired' })
-  assert.ok(calls.every(call => call.name === 'mattskills_app_write_preview'))
+  assert.ok(calls.every(call => call.name === 'app_write_preview'))
 })
 
 test('a preview arriving after navigation cannot arm confirmation', async () => {
@@ -117,8 +117,8 @@ test('an unknown push can be explicitly retried with its scoped operation ID and
     nextToken: () => String(calls.length + 1), now: () => 0,
     async callTool(name, args) {
       calls.push({ name, args })
-      if (name === 'mattskills_app_write_preview') return { operation: args.request.operation, target: '/work/a', confirmationToken: 'token', planHash: 'hash', expiresAt: 100, changes: {}, destructive: true }
-      if (name === 'mattskills_app_write_reconcile') return { status: 'verified', operation: 'git.push', operationId: 'a'.repeat(64), target: '/work/a' }
+      if (name === 'app_write_preview') return { operation: args.request.operation, target: '/work/a', confirmationToken: 'token', planHash: 'hash', expiresAt: 100, changes: {}, destructive: true }
+      if (name === 'app_write_reconcile') return { status: 'verified', operation: 'git.push', operationId: 'a'.repeat(64), target: '/work/a' }
       if (args.requestToken === '2') return { status: 'unknown', operation: 'git.push', target: '/work/a', operationId: 'a'.repeat(64) }
       return { status: 'verified', operation: 'git.retryPush', target: '/work/a' }
     },
@@ -131,7 +131,7 @@ test('an unknown push can be explicitly retried with its scoped operation ID and
   assert.equal((await flow.preview(retry)).status, 'preview')
   assert.equal((await flow.confirm()).status, 'verified')
   assert.equal(flow.recovery(), null)
-  assert.equal(calls.at(-1).name, 'mattskills_app_write_reconcile')
+  assert.equal(calls.at(-1).name, 'app_write_reconcile')
 })
 
 test('contextual entry points constrain issue number, preserve Git paths and omit PR writes', () => {
@@ -183,11 +183,11 @@ test('a fresh panel detects the persistent lock and only a verified readback unl
   status = 'verified'
   assert.equal((await flow.reconcile('https://github.com/fixture/repo/issues/7#issuecomment-8')).status, 'verified')
   assert.equal(flow.canPreview(), true)
-  assert.deepEqual(calls.at(-1), { name: 'mattskills_app_write_reconcile', args: {
+  assert.deepEqual(calls.at(-1), { name: 'app_write_reconcile', args: {
     viewToken: 'view-a', requestToken: '3', operationId: 'saved-operation',
     observedUrl: 'https://github.com/fixture/repo/issues/7#issuecomment-8',
   } })
-  assert.ok(calls.every(call => call.name !== 'mattskills_app_write_confirm'))
+  assert.ok(calls.every(call => call.name !== 'app_write_confirm'))
 })
 
 test('a lock owned by another conversation exposes no receipt or reconciliation controls', async () => {

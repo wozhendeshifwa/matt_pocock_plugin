@@ -43,11 +43,11 @@ export function mountWritePanel({ app, nextToken, refresh }) {
       try {
         result = await app.callServerTool({ name, arguments: args }, { timeout: name.endsWith('_confirm') ? 60_000 : 12_000 })
       } catch (error) {
-        if (name === 'mattskills_app_write_preview') previewFailure = `宿主调用失败：${safeFailureKind(error)}`
+        if (name === 'app_write_preview') previewFailure = `宿主调用失败：${safeFailureKind(error)}`
         throw error
       }
       if (result?.isError) {
-        if (name === 'mattskills_app_write_preview') previewFailure = `服务端拒绝：${safeFailureKind(result.content?.find(item => item.type === 'text')?.text)}`
+        if (name === 'app_write_preview') previewFailure = `服务端拒绝：${safeFailureKind(result.content?.find(item => item.type === 'text')?.text)}`
         throw new Error('Host tool failed')
       }
       return result?.structuredContent
