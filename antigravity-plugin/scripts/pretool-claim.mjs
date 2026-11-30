@@ -20,6 +20,7 @@ export function resolveMcpCall(input) {
   const name = input?.toolCall?.name ?? ''
   const args = object(input?.toolCall?.args)
   if (/open_mattskillsdeck$/.test(name)) return { action: 'open', args }
+  if (/mattskills_app_(read|send_binding|write_preview|write_confirm|write_reconcile)$/.test(name)) return { action: 'app-only', args: {} }
   if (/mattskills_(read|write_preview|write_confirm|write_reconcile)$/.test(name)) return { action: 'read', args }
   if (name !== 'call_mcp_tool') return { action: null, args: {} }
   const server = args.ServerName ?? args.serverName ?? args.server_name ?? args.server
@@ -27,6 +28,7 @@ export function resolveMcpCall(input) {
   if (server !== serverName) return { action: null, args: {} }
   const parameters = object(args.Arguments ?? args.arguments ?? args.parameters ?? args.toolArgs ?? args.tool_args ?? args.args)
   if (tool === 'open_mattskillsdeck') return { action: 'open', args: parameters }
+  if (/^mattskills_app_(read|send_binding|write_preview|write_confirm|write_reconcile)$/.test(tool)) return { action: 'app-only', args: {} }
   if (/^mattskills_(read|write_preview|write_confirm|write_reconcile)$/.test(tool)) return { action: 'read', args: parameters }
   return { action: null, args: {} }
 }
@@ -66,6 +68,7 @@ export async function checkHook(input, env = process.env) {
   await probe(input, env).catch(() => {})
   const call = resolveMcpCall(input)
   if (!call.action) return { decision: 'allow' }
+  if (call.action === 'app-only') return { decision: 'deny', reason: 'MattSkillsDeck App-only tool cannot be called by an Agent.' }
   if (call.action === 'open' && !call.args.bridgeToken) return { decision: 'allow' }
   try {
     // The helper verifies ConversationService before issuing the pending record.
