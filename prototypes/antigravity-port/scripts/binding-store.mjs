@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { mkdir, open, readFile, realpath, stat } from 'node:fs/promises'
 import path from 'node:path'
+import os from 'node:os'
 
 const BRIDGE_MS = 60_000
 const VIEW_MS = 10 * 60_000
@@ -10,8 +11,12 @@ export const hashToken = token => createHash('sha256').update(token).digest('hex
 export const newToken = () => randomBytes(32).toString('hex')
 
 export function dataRoot(env = process.env) {
-  if (!env.PLUGIN_DATA || !path.isAbsolute(env.PLUGIN_DATA)) throw new Error('PLUGIN_DATA unavailable')
-  return path.resolve(env.PLUGIN_DATA, 'binding-v1')
+  // Agent shell commands do not receive PLUGIN_DATA, while plugin hooks and MCP servers do.
+  // The fallback is the Antigravity 2.36 user plugin-data location; native acceptance must
+  // verify it resolves to the same directory as the host-provided PLUGIN_DATA.
+  const pluginData = env.PLUGIN_DATA || path.join(os.homedir(), '.gemini', 'antigravity', 'plugin_data', 'mattskills-antigravity')
+  if (!path.isAbsolute(pluginData)) throw new Error('PLUGIN_DATA unavailable')
+  return path.resolve(pluginData, 'binding-v1')
 }
 
 export async function canonical(p) {

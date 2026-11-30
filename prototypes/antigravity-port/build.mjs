@@ -8,7 +8,7 @@ import { build } from 'esbuild'
 const source = path.dirname(fileURLToPath(import.meta.url))
 const defaultRoot = path.resolve(source, '..', '..')
 const packageFiles = [
-  'plugin.json', 'mcp_config.json', 'hooks.json',
+  'plugin.json', 'mcp_config.json', 'hooks.json', 'README.md',
   'scripts/mcp-server.mjs', 'scripts/binding-store.mjs', 'scripts/identity-helper.mjs',
   'scripts/pretool-claim.mjs', 'scripts/project-read.mjs',
 ]

@@ -12,8 +12,8 @@ async function run(command, args) {
   return stdout
 }
 
-async function repository(root) {
-  const remote = (await run('git', ['-C', root, 'remote', 'get-url', 'origin'])).trim()
+async function repository(root, runner) {
+  const remote = (await runner('git', ['-C', root, 'remote', 'get-url', 'origin'])).trim()
   const match = remote.match(/^(?:https:\/\/github\.com\/|git@github\.com:)([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?$/)
   if (!match) throw new Error('GitHub origin unavailable')
   return `${match[1]}/${match[2]}`
@@ -35,7 +35,17 @@ async function github(repo, endpoint) {
   return JSON.parse(await run('gh', ['api', `repos/${repo}/${endpoint}`]))
 }
 
-export async function readProject(view, args, { runner = run } = {}) {
+async function relations(repo, number, githubClient) {
+  try {
+    const blockedBy = await githubClient(repo, `issues/${number}/dependencies/blocked_by?per_page=100&page=1`)
+    if (!Array.isArray(blockedBy)) throw new Error('Invalid dependency response')
+    return { known: true, blockedBy: blockedBy.map(item => ({ number: item.number, title: item.title, state: item.state })) }
+  } catch {
+    return { known: false, blockedBy: null }
+  }
+}
+
+export async function readProject(view, args, { runner = run, githubClient = github } = {}) {
   const root = view.workspace
   const kind = args.kind
   if (kind === 'binding') return { conversationId: view.conversationId, projectId: view.projectId, workspace: root }
@@ -62,9 +72,21 @@ export async function readProject(view, args, { runner = run } = {}) {
     })
     return { locale: settings.locale ?? 'auto', theme: settings.theme ?? 'auto' }
   }
-  const repo = await repository(root)
+  const repo = await repository(root, runner)
+  if (kind === 'map' && args.number !== undefined) {
+    const number = issueNumber(args.number)
+    const parent = await githubClient(repo, `issues/${number}`)
+    if (parent.pull_request || !parent.labels?.some(label => label.name === 'wayfinder:map')) throw new Error('Not a map issue')
+    const children = await githubClient(repo, `issues/${number}/sub_issues?per_page=30&page=${page(args.page)}`)
+    if (!Array.isArray(children)) throw new Error('Map children unavailable')
+    const tickets = await Promise.all(children.map(async child => ({
+      number: child.number, title: child.title, state: child.state, url: child.html_url,
+      dependencies: await relations(repo, child.number, githubClient),
+    })))
+    return { repo, page: page(args.page), map: { number, title: parent.title, body: parent.body, url: parent.html_url }, tickets }
+  }
   if (kind === 'board' || kind === 'issues' || kind === 'map') {
-    const issues = (await github(repo, `issues?state=all&per_page=30&page=${page(args.page)}`))
+    const issues = (await githubClient(repo, `issues?state=all&per_page=30&page=${page(args.page)}`))
       .filter(issue => !issue.pull_request)
       .map(issue => ({ number: issue.number, title: issue.title, state: issue.state, url: issue.html_url,
         labels: issue.labels?.map(label => label.name) ?? [], assignees: issue.assignees?.map(user => user.login) ?? [] }))
@@ -72,19 +94,20 @@ export async function readProject(view, args, { runner = run } = {}) {
   }
   if (kind === 'issue') {
     const number = issueNumber(args.number)
-    const issue = await github(repo, `issues/${number}`)
+    const issue = await githubClient(repo, `issues/${number}`)
     if (issue.pull_request) throw new Error('Number belongs to a pull request')
-    const comments = await github(repo, `issues/${number}/comments?per_page=30&page=${page(args.page)}`)
+    const comments = await githubClient(repo, `issues/${number}/comments?per_page=30&page=${page(args.page)}`)
     return { repo, issue: { number, title: issue.title, body: issue.body, state: issue.state,
       url: issue.html_url, labels: issue.labels?.map(label => label.name) ?? [],
-      assignees: issue.assignees?.map(user => user.login) ?? [] }, comments, page: page(args.page) }
+      assignees: issue.assignees?.map(user => user.login) ?? [] },
+      dependencies: await relations(repo, number, githubClient), comments, page: page(args.page) }
   }
   if (kind === 'prs') {
-    const prs = await github(repo, `pulls?state=all&per_page=30&page=${page(args.page)}`)
+    const prs = await githubClient(repo, `pulls?state=all&per_page=30&page=${page(args.page)}`)
     return { repo, page: page(args.page), prs: prs.map(pr => ({ number: pr.number, title: pr.title, state: pr.state, url: pr.html_url, draft: pr.draft })) }
   }
   if (kind === 'pr') {
-    const pr = await github(repo, `pulls/${issueNumber(args.number)}`)
+    const pr = await githubClient(repo, `pulls/${issueNumber(args.number)}`)
     return { repo, pr: { number: pr.number, title: pr.title, body: pr.body, state: pr.state,
       url: pr.html_url, draft: pr.draft, base: pr.base?.ref, head: pr.head?.ref, merged: pr.merged } }
   }

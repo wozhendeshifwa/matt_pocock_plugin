@@ -28,7 +28,7 @@ function display(data, kind) {
       const button = document.createElement('button')
       button.className = 'item'
       button.textContent = `#${row.number} ${row.title} · ${row.state}`
-      button.onclick = () => load(data.prs ? 'pr' : 'issue', { number: row.number })
+      button.onclick = () => load(data.prs ? 'pr' : kind === 'map' ? 'map' : 'issue', { number: row.number })
       content.append(button)
     }
     const next = document.createElement('button')

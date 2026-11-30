@@ -7,6 +7,7 @@ import { authorize, bind, claim, prepare, revoke } from '../scripts/binding-stor
 import { getConversation } from '../scripts/identity-helper.mjs'
 import { checkHook } from '../scripts/pretool-claim.mjs'
 import { handle } from '../scripts/mcp-server.mjs'
+import { readProject } from '../scripts/project-read.mjs'
 
 async function fixture(run) {
   const home = await mkdtemp(path.join(os.tmpdir(), 'antigravity-binding-'))
@@ -73,4 +74,33 @@ test('helper verifies ConversationService identity; hook denies mismatched bindi
   const read = await handle({ method: 'tools/call', params: { name: 'mattskills_read', arguments: { viewToken: opened.structuredContent.binding.viewToken, kind: 'binding' } } },
     { root: path.join(data, 'binding-v1'), reader: view => ({ projectId: view.projectId }) })
   assert.equal(read.structuredContent.data.projectId, 'pa')
+}))
+
+test('project reads use verified root and fixed read-only GitHub endpoints', async () => fixture(async ({ a }) => {
+  const calls = []
+  const runner = async (command, args) => {
+    calls.push({ command, args })
+    if (args.includes('get-url')) return 'https://github.com/example/test.git\n'
+    return '## test\n'
+  }
+  const githubClient = async (repo, endpoint) => {
+    calls.push({ repo, endpoint })
+    if (endpoint.startsWith('issues?')) return [
+      { number: 4, title: 'Map', state: 'open', labels: [{ name: 'wayfinder:map' }] },
+      { number: 5, title: 'PR', pull_request: { url: 'x' } },
+    ]
+    if (endpoint === 'issues/4') return { number: 4, title: 'Map', state: 'open', labels: [{ name: 'wayfinder:map' }] }
+    if (endpoint.startsWith('issues/4/sub_issues?')) return [{ number: 6, title: 'Task', state: 'open' }]
+    if (endpoint.startsWith('issues/6/dependencies/blocked_by?')) return [{ number: 3, title: 'Gate', state: 'open' }]
+    throw new Error('Unexpected endpoint')
+  }
+  const view = { workspace: a, conversationId: 'c', projectId: 'p' }
+  const result = await readProject(view, { kind: 'map', page: 2 }, { runner, githubClient })
+  assert.equal(result.repo, 'example/test')
+  assert.deepEqual(result.issues.map(issue => issue.number), [4])
+  assert.deepEqual(calls.map(call => call.endpoint).filter(Boolean), ['issues?state=all&per_page=30&page=2'])
+  const detail = await readProject(view, { kind: 'map', number: 4 }, { runner, githubClient })
+  assert.equal(detail.tickets[0].dependencies.blockedBy[0].number, 3)
+  await assert.rejects(readProject(view, { kind: 'issue', number: '../5' }, { runner, githubClient }), /Invalid issue number/)
+  await assert.rejects(readProject(view, { kind: 'map', page: -1 }, { runner, githubClient }), /Invalid page/)
 }))

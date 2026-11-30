@@ -49,8 +49,12 @@ export async function handle(request, { root = null, reader = readProject } = {}
       const args = request.params?.arguments ?? {}
       if (name === 'open_mattskillsdeck') {
         if (!args.bridgeToken) return { content: [{ type: 'text', text: 'MattSkillsDeck 已打开。未绑定项目。' }], structuredContent: { status: 'unbound' } }
-        const binding = await bind({ root: root ?? dataRoot(), token: args.bridgeToken })
-        return { content: [{ type: 'text', text: 'MattSkillsDeck 已打开，项目绑定已验证。' }], structuredContent: { status: 'bound', binding } }
+        try {
+          const binding = await bind({ root: root ?? dataRoot(), token: args.bridgeToken })
+          return { content: [{ type: 'text', text: 'MattSkillsDeck 已打开，项目绑定已验证。' }], structuredContent: { status: 'bound', binding } }
+        } catch {
+          return { content: [{ type: 'text', text: 'MattSkillsDeck 已打开；项目绑定未通过验证。' }], structuredContent: { status: 'unbound' } }
+        }
       }
       if (name === 'mattskills_read') {
         const view = await authorize({ root: root ?? dataRoot(), token: args.viewToken })
