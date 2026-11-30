@@ -1,5 +1,5 @@
 {
-  "sourceCommit": "61092288763c0bebdedc29bebcf741e75c4d433a",
+  "sourceCommit": "0de83bf085b562973c38d8b92d336d3752d16bb0",
   "vendorSha256": "67077c0222aa8ff1b1b53c70158ffbaa12d3842566390a7bcc709369f377418e",
   "files": {
     "ui/panel.html": "74ee7a6e890b5fc1c15f1f8d9d33e85a0c199a42417b51718620c10fec624dd0",
@@ -12,8 +12,8 @@
     "scripts/identity-helper.mjs": "48b4e6e2ac835ef7ac6e027542a85904345a3c8a91f4fec0e40b899131e8a816",
     "scripts/pretool-claim.mjs": "ebed9b7602cd2ddd49c8c75284071371346154dcee2cf9ff2ba5e008577733ae",
     "scripts/project-read.mjs": "a0a2cef009c1b5ed3f557a9340a72ae91486139af1e82e225794e2e5f4a02532",
-    "scripts/orchestration.mjs": "071b7e32a253f56d2b8b1735767c8a6a1b2c2ea8af37b1ebb06196126aff2b51",
-    "host-adaptation.md": "ed1b054a007ba1ad07cdf09282540a9c6588c0e89193a62f2ea49cc43cb0b700",
+    "scripts/orchestration.mjs": "db7c64dff1369620f78e2cc2ba191ce58e0cddb50cd4e927221eec9a06a99a33",
+    "host-adaptation.md": "8a2ed671656bc0e3f3fbcb29346736b9045ab36e53e4a0f822fa547b797055e0",
     "skills/ask-matt/agents/openai.yaml": "bdffbc5a0a99ed1b6ef3253d251d755fd18162b9845972e380007f844b09b05c",
     "skills/ask-matt/PHASE-BOUNDARIES.md": "a8aa20158609ef39e2b308b6ba0660c91066838d07a867202e63a7744a88a3ed",
     "skills/ask-matt/SKILL.md": "32b3c71d6dbb5a7c15147e8a503a9df28e9a567f45eba6a6bb42aa903225c6ff",
@@ -129,7 +129,7 @@
     "skills/scaffold-exercises/SKILL.md": "75f5c9d771606fb9762f16522efc954df11c324f87148d8ff069bce166257de9",
     "skills/setup-pre-commit/agents/openai.yaml": "acf41db398c5c43afe504008bb7d615a97b6498b0f1f6c5b2395254c0bfb57d1",
     "skills/setup-pre-commit/SKILL.md": "c9819d7f1e3b198064edc1faa3154224ed67395e9f07f5d3cea4b67cf0a11a98",
-    "skills/swarm-orchestrator/SKILL.md": "9a71635f5c78d7b19100f7c32123296d9a7cbd91bbf16d71e812bdd7cb3a16ff",
+    "skills/swarm-orchestrator/SKILL.md": "825c9a7d444b68514ed0b7841186b180809cdee8e0505b6beb5420ae4d5b14f7",
     "skills/swarm-researcher/SKILL.md": "c14959958fb8f23c80ea8833c0a84f62ae75facccbca51ac855c69b0ab09a2e8",
     "skills/swarm-implementer/SKILL.md": "b6bcb1555e76599bfc22d2d3d453e511e98db0edd48dc6405901fafaa130e6f7",
     "skills/swarm-verifier/SKILL.md": "779a269a60bc8923b7d0932cb1fd57fe55ec65c687e1428a4ed18d435611eb28",
@@ -139,5 +139,5 @@
     "LICENSE": "0e7ac423bf2c6e223b7c5b156f8cf72da49d748e56a1641402c31f22ad07dbb5",
     "skill-catalog.json": "d3111a1549c7878a80bcf3302725bb33535114baeacdbc3175b7e8497735717d"
   },
-  "sha256": "13964e571071fee9f4f3879c6d13e4bc4ceb4d141c586eefba9a2104db4f585e"
+  "sha256": "9d58b9812f8ebb3509757db6114433a33bf78240b1287f78df1af18bbf2c5793"
 }
