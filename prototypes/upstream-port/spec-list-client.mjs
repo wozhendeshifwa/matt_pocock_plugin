@@ -16,7 +16,7 @@ function buildSpecIndex(st, extras) {
   const specs = new Map();
   const mapChildren = new Set();
   const childrenOf = new Map();
-  for (const row of byId.values()) if (specTagged(row)) {
+  for (const row of byId.values()) if (row.type !== 'map' && !((Array.isArray(row.labels) ? row.labels : row.labels?.nodes || []).some(label => label.name === 'wayfinder:map')) && (specTagged(row) || (row.children || []).length || row.childrenRead?.total > 0)) {
     specs.set(specIdentity(row), row);
     childrenOf.set(specIdentity(row), new Set((row.children || []).map(specIdentity)));
   }
@@ -40,8 +40,8 @@ function specFor(st, row) {
   return specIndex(st).specs.get(specIdentity({ key: row.parentKey, effortId: row.effortId })) || null;
 }
 function specInfo(st, row) {
-  if (!specTagged(row)) return null;
-  return specIndex(st).specs.get(specIdentity(row)) || row;
+  if (!row || row.type === 'map' || (Array.isArray(row.labels) ? row.labels : row.labels?.nodes || []).some(label => label.name === 'wayfinder:map')) return null;
+  return specIndex(st).specs.get(specIdentity(row)) || (specTagged(row) ? row : null);
 }
 function specDependenciesUnknown(st, row) {
   const current = specIndex(st).byId.get(specIdentity(row)) || row;
@@ -74,7 +74,7 @@ function specListRows(st, rows) {
   specIndexes.set(st, index);
   const pool = index.pool;
   const listedIds = new Set(rows.map(specIdentity));
-  const base = rows.concat(pool.filter(row => (specTagged(row) || specFor(st, row)) && (!index.mapChildren.has(specIdentity(row)) || listedIds.has(specIdentity(row)))));
+  const base = rows.concat(pool.filter(row => (specInfo(st, row) || specFor(st, row)) && (!index.mapChildren.has(specIdentity(row)) || listedIds.has(specIdentity(row)))));
   const seen = new Set();
   const query = String(st.specSearch || '').trim().toLowerCase();
   return (query ? pool : base).filter(row => {
@@ -82,13 +82,10 @@ function specListRows(st, rows) {
     if (seen.has(id) || row.isPullRequest === true) return false;
     seen.add(id);
     if (query) return ('#' + row.number + ' ' + row.title).toLowerCase().includes(query);
-    // Only an actual list/paged row may enter requested closed history. Map
-    // payload children remain available for search and map detail, not the list.
-    const closedHistoryRow = row.state === 'CLOSED' && listedIds.has(id);
-    if (!specTagged(row) && index.mapChildren.has(id) && !closedHistoryRow) return false;
+    if (!specInfo(st, row) && index.mapChildren.has(id)) return false;
     const parent = specFor(st, row);
     const info = parent && specInfo(st, parent);
-    return closedHistoryRow || !specComplete(info) || !index.childrenOf.get(specIdentity(info))?.has(id);
+    return !info || !index.childrenOf.get(specIdentity(info))?.has(id);
   });
 }
 
@@ -109,16 +106,16 @@ export function adaptSpecList(source) {
       // KPI 行 + 环境提示（v18-30：可接/占用 = 列表 open issue 口径）`);
   replace("      const subNodes = (src.subIssues && src.subIssues.nodes) ? src.subIssues.nodes : []", "      const spec = specInfo(st, src)\n      const parentSpec = specFor(st, snapIssue || src)\n      const subNodes = spec ? (spec.children || []) : ((src.subIssues && src.subIssues.nodes) ? src.subIssues.nodes : [])");
   replace("      const subTotal = (src.subIssues && typeof src.subIssues.totalCount === 'number') ? src.subIssues.totalCount : subNodes.length", "      const subTotal = spec ? (spec.childrenRead && spec.childrenRead.total) : ((src.subIssues && typeof src.subIssues.totalCount === 'number') ? src.subIssues.totalCount : subNodes.length)");
-  replace('        // sub-issues', `        parentSpec ? h('div', { 'data-parent-spec': 1, style: { padding: '6px 0', fontSize: 12 } }, ['所属规格：', h('a', { href: '#', onClick: function(e) { e.preventDefault(); pushNav(st, 'issue', parentSpec.number, effortOf(parentSpec)) } }, '#' + parentSpec.number + ' ' + parentSpec.title)]) : null,
+  replace('        // sub-issues', `        parentSpec ? h('div', { 'data-parent-spec': 1, style: { padding: '6px 0', fontSize: 12 } }, [specTagged(parentSpec) ? '所属规格：' : '所属父票：', h('a', { href: '#', onClick: function(e) { e.preventDefault(); pushNav(st, 'issue', parentSpec.number, effortOf(parentSpec)) } }, '#' + parentSpec.number + ' ' + parentSpec.title)]) : null,
         // sub-issues`);
   replace("        subNodes.length || subTotal ? h('div', { style: { padding: '6px 0' } }, [", "        (spec || subTotal > 0) ? h('div', { 'data-spec-children': spec ? 1 : undefined, style: { padding: '6px 0' } }, [");
   replace("'子票 ' + subTotal + (subNodes.length ? '' : '（无加载）')", "spec ? specCount(spec) : ('子票 ' + subTotal + (subNodes.length ? '' : '（无加载）'))");
   replace('      const labels = x.labels || []', "      const labels = specInfo(st, x) ? (x.labels || []).filter(label => label.name === 'spec').concat((x.labels || []).filter(label => label.name !== 'spec')) : (x.labels || [])");
   const labelRow = "return h('span', { key: i, className: 'dsws-chip', style: { fontSize: 10, background: hexA(l.color, 0.18) || 'rgba(188,140,255,.16)', color: l.color ? '#' + l.color : '#bc8cff', border: '1px solid ' + (darken(l.color, 0.16) || 'rgba(188,140,255,.6)') } }, l.name)";
   replace(labelRow, labelRow.replace("key: i, className:", "key: i, 'data-spec-count': l.name === 'spec' && specInfo(st, x) ? 1 : undefined, title: l.name === 'spec' && specInfo(st, x) ? specCount(specInfo(st, x)) : undefined, 'aria-label': l.name === 'spec' && specInfo(st, x) ? 'spec · ' + specCount(specInfo(st, x)) : undefined, className:").replace('}, l.name)', "}, l.name === 'spec' && specInfo(st, x) ? specLabel(specInfo(st, x)) : l.name)"));
-  replace("          (isMap && mapObj && mapObj.stats && !mapClosed) ? ringOf(mapObj.stats) : null,", `          specInfo(st, x) && !specComplete(specInfo(st, x)) ? h('span', { style: { fontSize: 11 } }, specCount(specInfo(st, x))) : null,
+  replace("          (isMap && mapObj && mapObj.stats && !mapClosed) ? ringOf(mapObj.stats) : null,", `          specInfo(st, x) && (!specTagged(x) || !specComplete(specInfo(st, x))) ? h('span', { 'data-child-count': 1, style: { fontSize: 11 } }, specCount(specInfo(st, x))) : null,
           specOpenWork(st, x) && x.state === 'CLOSED' ? h('span', { 'data-spec-status': 1, style: { fontSize: 11 } }, specStateText(st, x)) : null,
-          specFor(st, x) ? h('span', { 'data-spec-owner': 1, style: { fontSize: 11, flex: 'none' } }, '所属规格 #' + specFor(st, x).number) : null,
+          specFor(st, x) ? h('span', { 'data-spec-owner': 1, style: { fontSize: 11, flex: 'none' } }, (specTagged(specFor(st, x)) ? '所属规格 #' : '所属父票 #') + specFor(st, x).number) : null,
           specDependenciesUnknown(st, x) ? h('span', { 'data-dependencies-unknown': 1, style: { fontSize: 11 } }, '依赖读取未知 · 暂停执行') : null,
           !specDependenciesUnknown(st, x) && specExecutionHeld(st, x) ? h('span', { 'data-dependencies-blocked': 1, style: { fontSize: 11 } }, '被阻塞 · ' + (x.dependenciesRead?.openKeys || []).map(key => '#' + key).join('、')) : null,
           (isMap && mapObj && mapObj.stats && !mapClosed) ? ringOf(mapObj.stats) : null,`);

@@ -22107,7 +22107,7 @@ const IssueDetail = function (props) {
           h('div', { style: { fontSize: 11, fontWeight: 600, color: 'var(--dsw-alias-label-secondary,#a1a1aa)', marginBottom: 4 } }, '描述'),
           bodySlot,
         ]),
-        parentSpec ? h('div', { 'data-parent-spec': 1, style: { padding: '6px 0', fontSize: 12 } }, ['所属规格：', h('a', { href: '#', onClick: function(e) { e.preventDefault(); pushNav(st, 'issue', parentSpec.number, effortOf(parentSpec)) } }, '#' + parentSpec.number + ' ' + parentSpec.title)]) : null,
+        parentSpec ? h('div', { 'data-parent-spec': 1, style: { padding: '6px 0', fontSize: 12 } }, [specTagged(parentSpec) ? '所属规格：' : '所属父票：', h('a', { href: '#', onClick: function(e) { e.preventDefault(); pushNav(st, 'issue', parentSpec.number, effortOf(parentSpec)) } }, '#' + parentSpec.number + ' ' + parentSpec.title)]) : null,
         // sub-issues
         (spec || subTotal > 0) ? h('div', { 'data-spec-children': spec ? 1 : undefined, style: { padding: '6px 0' } }, [
           h('div', { style: { fontSize: 11, fontWeight: 600, color: 'var(--dsw-alias-label-secondary,#a1a1aa)', marginBottom: 6 } }, spec ? specCount(spec) : ('子票 ' + subTotal + (subNodes.length ? '' : '（无加载）'))),
@@ -22795,9 +22795,9 @@ const listIssueRow = function (h, st, x, isOpen, narrow, blockOf, colorOf, multi
             truthWriteWindowOpen(st.writeAt && (st.writeAt[String(x.number)] || st.writeAt[idOf(x)]), Date.now()) ? h('span', { className: 'dsws-chip dsws-writing', style: { fontSize: 9, lineHeight: 1.5, padding: '0 4px', flex: 'none', opacity: 0.75, background: 'rgba(88,166,255,.10)', color: '#58a6ff', border: '1px dashed rgba(88,166,255,.45)' } }, tr('truth.writing')) : null,
           ]),
           h('span', { style: { flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 6 } }, [h(Tip, { content: h('div', { style: { display: 'flex', flexDirection: 'column', gap: 2 } }, [h('div', { style: { fontSize: 10, color: '#8b8b95', lineHeight: '14px' } }, tr('tip.header.fullTitle')), h('div', { style: { fontSize: 11, color: '#e6edf3', lineHeight: '16px', wordBreak: 'break-word', whiteSpace: 'normal' } }, x.title)]) }, h('span', { className: 'dsws-tt-wrap', style: { flex: 1, minWidth: 0, fontWeight: isMap ? 600 : undefined, color: isOpen ? undefined : 'var(--dsw-alias-label-secondary,#a1a1aa)' } }, x.title)), (x.author && x.author.login && x.author.login !== ((st.snapshot && (st.snapshot.viewer && st.snapshot.viewer.login || st.snapshot.viewerLogin)) || '')) ? (x.author.avatarUrl ? h(Tip, { content: (x.author.name ? x.author.name + ' (@' + x.author.login + ')' : '@' + x.author.login) }, h('img', { src: x.author.avatarUrl, style: { width: 16, height: 16, borderRadius: '50%', border: '2px solid ' + authorColor(x.author.login), flex: 'none' }, alt: x.author.login })) : h(Tip, { content: (x.author.name ? x.author.name + ' (@' + x.author.login + ')' : '@' + x.author.login) }, h('span', { style: { width: 16, height: 16, borderRadius: '50%', background: hexA(authorColor(x.author.login), 0.18), border: '2px solid ' + authorColor(x.author.login), display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flex: 'none' } }, [Ic({ n: 'person', size: 10 })]))) : null]),
-          specInfo(st, x) && !specComplete(specInfo(st, x)) ? h('span', { style: { fontSize: 11 } }, specCount(specInfo(st, x))) : null,
+          specInfo(st, x) && (!specTagged(x) || !specComplete(specInfo(st, x))) ? h('span', { 'data-child-count': 1, style: { fontSize: 11 } }, specCount(specInfo(st, x))) : null,
           specOpenWork(st, x) && x.state === 'CLOSED' ? h('span', { 'data-spec-status': 1, style: { fontSize: 11 } }, specStateText(st, x)) : null,
-          specFor(st, x) ? h('span', { 'data-spec-owner': 1, style: { fontSize: 11, flex: 'none' } }, '所属规格 #' + specFor(st, x).number) : null,
+          specFor(st, x) ? h('span', { 'data-spec-owner': 1, style: { fontSize: 11, flex: 'none' } }, (specTagged(specFor(st, x)) ? '所属规格 #' : '所属父票 #') + specFor(st, x).number) : null,
           specDependenciesUnknown(st, x) ? h('span', { 'data-dependencies-unknown': 1, style: { fontSize: 11 } }, '依赖读取未知 · 暂停执行') : null,
           !specDependenciesUnknown(st, x) && specExecutionHeld(st, x) ? h('span', { 'data-dependencies-blocked': 1, style: { fontSize: 11 } }, '被阻塞 · ' + (x.dependenciesRead?.openKeys || []).map(key => '#' + key).join('、')) : null,
           (isMap && mapObj && mapObj.stats && !mapClosed) ? ringOf(mapObj.stats) : null,
@@ -22892,7 +22892,7 @@ function buildSpecIndex(st, extras) {
   const specs = new Map();
   const mapChildren = new Set();
   const childrenOf = new Map();
-  for (const row of byId.values()) if (specTagged(row)) {
+  for (const row of byId.values()) if (row.type !== 'map' && !((Array.isArray(row.labels) ? row.labels : row.labels?.nodes || []).some(label => label.name === 'wayfinder:map')) && (specTagged(row) || (row.children || []).length || row.childrenRead?.total > 0)) {
     specs.set(specIdentity(row), row);
     childrenOf.set(specIdentity(row), new Set((row.children || []).map(specIdentity)));
   }
@@ -22916,8 +22916,8 @@ function specFor(st, row) {
   return specIndex(st).specs.get(specIdentity({ key: row.parentKey, effortId: row.effortId })) || null;
 }
 function specInfo(st, row) {
-  if (!specTagged(row)) return null;
-  return specIndex(st).specs.get(specIdentity(row)) || row;
+  if (!row || row.type === 'map' || (Array.isArray(row.labels) ? row.labels : row.labels?.nodes || []).some(label => label.name === 'wayfinder:map')) return null;
+  return specIndex(st).specs.get(specIdentity(row)) || (specTagged(row) ? row : null);
 }
 function specDependenciesUnknown(st, row) {
   const current = specIndex(st).byId.get(specIdentity(row)) || row;
@@ -22950,7 +22950,7 @@ function specListRows(st, rows) {
   specIndexes.set(st, index);
   const pool = index.pool;
   const listedIds = new Set(rows.map(specIdentity));
-  const base = rows.concat(pool.filter(row => (specTagged(row) || specFor(st, row)) && (!index.mapChildren.has(specIdentity(row)) || listedIds.has(specIdentity(row)))));
+  const base = rows.concat(pool.filter(row => (specInfo(st, row) || specFor(st, row)) && (!index.mapChildren.has(specIdentity(row)) || listedIds.has(specIdentity(row)))));
   const seen = new Set();
   const query = String(st.specSearch || '').trim().toLowerCase();
   return (query ? pool : base).filter(row => {
@@ -22958,13 +22958,10 @@ function specListRows(st, rows) {
     if (seen.has(id) || row.isPullRequest === true) return false;
     seen.add(id);
     if (query) return ('#' + row.number + ' ' + row.title).toLowerCase().includes(query);
-    // Only an actual list/paged row may enter requested closed history. Map
-    // payload children remain available for search and map detail, not the list.
-    const closedHistoryRow = row.state === 'CLOSED' && listedIds.has(id);
-    if (!specTagged(row) && index.mapChildren.has(id) && !closedHistoryRow) return false;
+    if (!specInfo(st, row) && index.mapChildren.has(id)) return false;
     const parent = specFor(st, row);
     const info = parent && specInfo(st, parent);
-    return closedHistoryRow || !specComplete(info) || !index.childrenOf.get(specIdentity(info))?.has(id);
+    return !info || !index.childrenOf.get(specIdentity(info))?.has(id);
   });
 }
 const ListTab = ({ st, narrow }) => {
