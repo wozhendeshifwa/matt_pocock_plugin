@@ -23,7 +23,7 @@ const readTool = {
   name: 'mattskills_read', title: 'Read MattSkillsDeck project',
   description: 'Read the verified project bound to this panel. Requires the view token from the opener.',
   inputSchema: { type: 'object', required: ['viewToken', 'requestToken', 'kind'], properties: {
-    viewToken: { type: 'string' }, requestToken: { type: 'string' }, kind: { type: 'string', enum: ['binding', 'board', 'map', 'issues', 'issue', 'prs', 'pr', 'git', 'diff', 'skills', 'settings'] },
+    viewToken: { type: 'string' }, requestToken: { type: 'string' }, kind: { type: 'string', enum: ['binding', 'board', 'map', 'issues', 'issue', 'prs', 'pr', 'git', 'diff', 'skills', 'settings', 'diagnostics'] },
     page: { type: 'integer', minimum: 1, maximum: 100 }, number: { type: 'integer', minimum: 1 }, state: { type: 'string', enum: ['all', 'open', 'closed'] }, label: { type: 'string' },
   }, additionalProperties: false },
   annotations: { readOnlyHint: true },
