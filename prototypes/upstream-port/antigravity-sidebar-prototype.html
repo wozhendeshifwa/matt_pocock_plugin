@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<title>MattSkillsDeck · Antigravity 交互原型</title>
+<style>
+:root{color-scheme:light dark;font:14px/1.5 system-ui,sans-serif;--line:color-mix(in srgb,CanvasText 19%,Canvas);--shade:color-mix(in srgb,CanvasText 5%,Canvas);--accent:light-dark(#194da9,#a6c8ff)}
+*{box-sizing:border-box}body{margin:0;background:var(--shade);color:CanvasText}h1,h2,h3,p{margin:0 0 12px}h1{font-size:22px}h2{font-size:19px}h3{font-size:15px}small,dt{color:light-dark(#4d5664,#bdc5d1)}button,select,textarea{font:inherit;color:inherit}button,select{padding:7px 10px;border:1px solid var(--line);border-radius:7px;background:Canvas;cursor:pointer}button:disabled{cursor:default;opacity:.55}button[aria-pressed="true"],.primary{border-color:var(--accent);color:var(--accent)}button:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--accent);outline-offset:2px}textarea{width:100%;min-height:96px;padding:8px;background:Canvas;border:1px solid var(--line);border-radius:7px;resize:vertical}
+main{padding:20px;max-width:1080px;margin:auto}.controls,nav,.actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.controls{margin-bottom:14px}.pane{container-type:inline-size;max-width:100%;min-width:0;min-height:450px;background:Canvas;border:1px solid var(--line);border-radius:12px}.pane header,section{padding:14px}.pane header{border-bottom:1px solid var(--line)}nav{margin-top:10px}.detail,.split{display:grid;gap:12px}.rows{display:grid;gap:8px;padding:0;margin:0;list-style:none}.rows button{text-align:left;width:100%}.rows span{display:block;font-size:12px}.summary{background:var(--shade);border-radius:8px;padding:10px;margin:8px 0;overflow-wrap:anywhere}.notice{padding:10px 14px;border-bottom:1px solid var(--line);margin:0;min-height:42px}.trail{margin:8px 0 0;padding-left:20px}.field{display:grid;gap:6px;margin-bottom:12px}dialog{max-width:min(400px,calc(100vw - 24px));padding:16px;border:1px solid var(--line);border-radius:10px;background:Canvas;color:CanvasText}dialog::backdrop{background:#1118}pre{white-space:pre-wrap;overflow-wrap:anywhere}.tabular{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:4px 10px}.tabular dd{margin:0;overflow-wrap:anywhere}[hidden]{display:none!important}.mode-checklist .rows button{border-style:dashed}
+@container (min-width:550px){.mode-split.split{grid-template-columns:minmax(160px,1fr) minmax(0,1.7fr)}.mode-split .detail{border-left:1px solid var(--line);padding-left:14px}}
+@container (max-width:549px){.mode-split .list:has(+.detail:not([hidden])){display:none}}
+</style>
+<main>
+  <h1>MattSkillsDeck · Antigravity 侧栏原型</h1>
+  <p>比较侧栏导航和确认流程。这里使用内存夹具，所有发送、写入和结果均为模拟。</p>
+  <div class="controls">
+    <label>布局 <select id="layout">
+      <option value="stack">列表 → 详情</option><option value="split">列表与详情并排</option><option value="checklist">地图工作队列</option>
+    </select></label>
+    <label>栏宽 <select id="width"><option value="320">320 px</option><option value="420">420 px</option><option value="760" selected>760 px</option></select></label>
+    <label>入口 <select id="binding"><option value="bound">会话侧栏：已绑定</option><option value="unbound">全局 / 手动侧栏：未绑定</option><option value="bootstrap">新会话：待初始化</option></select></label>
+    <label>夹具结果 <select id="outcome"><option value="ok">读回成功</option><option value="expired">计划已过期</option><option value="unknown">写入结果暂未知</option></select></label>
+  </div>
+  <article id="pane" class="pane" aria-label="MattSkillsDeck 模拟侧栏">
+    <header><strong>MattSkillsDeck</strong><p id="scope" class="summary"></p>
+      <nav aria-label="侧栏视图"><button id="board">项目看板</button><button id="map">Wayfinder 地图</button></nav>
+    </header>
+    <p id="notice" class="notice" role="status"></p>
+    <section id="content" class="split">
+      <div id="list" class="list"><h2 id="list-title"></h2><ul id="rows" class="rows"></ul></div>
+      <div id="detail" class="detail" hidden>
+        <div><button id="back">返回列表</button><h2 id="issue-title"></h2><p id="issue-body"></p></div>
+        <div class="actions"><button id="draft">编辑提示词</button><button id="preview">预览关闭 Issue</button></div>
+        <div id="editor" hidden>
+          <label class="field">提示词 <textarea id="prompt"></textarea></label>
+          <label class="field">发送目标 <select id="target"><option value="current">当前会话</option><option value="new">同一项目的新会话</option></select></label>
+          <button id="send-preview" class="primary">检查发送内容</button>
+        </div>
+        <div id="history" hidden><h3>模拟操作记录</h3><ol id="trail" class="trail"></ol></div>
+        <button id="reconcile" hidden>重新读取结果</button>
+      </div>
+    </section>
+  </article>
+  <dialog id="confirm" aria-labelledby="confirm-title">
+    <h2 id="confirm-title"></h2><dl class="tabular" id="metadata"></dl><pre id="payload"></pre>
+    <div class="actions"><button id="cancel">取消</button><button id="submit" class="primary"></button></div>
+  </dialog>
+</main>
+<script>
+const fixtures = [
+  { id: 18, name: '补全更新失败后的恢复入口', note: '管理页需提供可重试的状态检查。', blocker: null },
+  { id: 21, name: '验证绑定变更后的项目隔离', note: '用两个隔离项目验证已打开面板的绑定状态。', blocker: null },
+  { id: 22, name: '整合首轮验收证据', note: '验证票关闭后进入整合。', blocker: 21 }
+]
+const el = id => document.getElementById(id)
+const params = new URLSearchParams(location.search)
+const validLayouts = ['stack', 'split', 'checklist']
+const state = {
+  drafts: new Map(), layout: validLayouts.includes(params.get('variant')) ? params.get('variant') : 'stack',
+  view: 'board', binding: 'bound', issue: null, closed: new Set(), log: [], pending: null, unknown: null
+}
+const project = 'demo-org/antigravity-fixture'
+let previewInvoker
+el('layout').value = state.layout
+
+function display(text) {
+  el('notice').textContent = text
+}
+function projectAvailable() {
+  return state.binding === 'bound'
+}
+function render() {
+  const bound = projectAvailable()
+  const active = state.issue
+  const split = state.layout === 'split'
+  el('pane').style.width = el('width').value + 'px'
+  el('content').className = 'split mode-' + state.layout
+  el('scope').textContent = bound
+    ? '项目 ' + project + ' · 会话已绑定'
+    : state.binding === 'bootstrap' ? '新会话待初始化 · 项目能力暂不可用' : '未绑定 · 仅显示入口状态'
+  el('board').setAttribute('aria-pressed', state.view === 'board')
+  el('map').setAttribute('aria-pressed', state.view === 'map')
+  el('board').disabled = !bound
+  el('map').disabled = !bound
+  el('list').hidden = !bound || Boolean(active && !split)
+  el('detail').hidden = !bound || !active
+  el('list-title').textContent = state.view === 'map' ? '交付准备地图' : '项目看板'
+  el('rows').replaceChildren()
+  if (!bound) return
+  const items = state.layout === 'checklist' && state.view === 'map'
+    ? [...fixtures].sort((a, b) => Number(Boolean(a.blocker)) - Number(Boolean(b.blocker)))
+    : fixtures
+  for (const item of items) {
+    const row = document.createElement('li')
+    const button = document.createElement('button')
+    button.textContent = item.name
+    button.setAttribute('aria-pressed', active?.id === item.id)
+    const status = document.createElement('span')
+    const blocked = item.blocker && !state.closed.has(item.blocker)
+    status.textContent = state.closed.has(item.id) ? '已关闭' : blocked && state.view === 'map'
+      ? '受阻 · 等待「验证绑定变更后的项目隔离」' : '开放'
+    button.append(status)
+    button.onclick = () => {
+      state.issue = item
+      el('editor').hidden = true
+      display('')
+      render()
+      el('back').focus()
+    }
+    row.append(button)
+    el('rows').append(row)
+  }
+  if (!active) return
+  el('issue-title').textContent = active.name
+  el('issue-body').textContent = (state.closed.has(active.id) ? '已关闭 · ' : '开放 · ') + active.note
+  el('preview').disabled = state.closed.has(active.id) || Boolean(state.unknown)
+  el('reconcile').hidden = !state.unknown || state.unknown.id !== active.id
+  el('history').hidden = state.log.length === 0
+  el('trail').replaceChildren(...state.log.map(message => {
+    const row = document.createElement('li')
+    row.textContent = message
+    return row
+  }))
+}
+function switchView(view) {
+  state.issue = null
+  state.view = view
+  display('')
+  render()
+}
+function openConfirmation(kind, invoker) {
+  if (!projectAvailable() || !state.issue) return
+  const send = kind === 'send'
+  const text = el('prompt').value.trim()
+  if (send && !text) {
+    display('先填写提示词。')
+    el('prompt').focus()
+    return
+  }
+  const plan = {
+    kind, issue: state.issue, target: el('target').value,
+    payload: send ? text : '将 Issue 从开放改为关闭。'
+  }
+  state.pending = plan
+  previewInvoker = invoker
+  el('confirm-title').textContent = send ? '确认发送模拟消息' : '确认模拟写入'
+  const fields = send
+    ? [['项目',project],['会话',plan.target === 'new' ? '同一项目的新会话' : '当前会话'],['行为','宿主合同为发送真实消息']]
+    : [['仓库',project],['Issue',plan.issue.name],['预计变更','开放 → 已关闭']]
+  el('metadata').replaceChildren(...fields.flatMap(([label,value]) => {
+    const term = document.createElement('dt')
+    const definition = document.createElement('dd')
+    term.textContent = label
+    definition.textContent = value
+    return [term,definition]
+  }))
+  el('payload').textContent = plan.payload
+  el('submit').textContent = send ? '确认并发送（模拟）' : '确认关闭（模拟）'
+  el('confirm').showModal()
+  el('cancel').focus()
+}
+function confirmPlan() {
+  const plan = state.pending
+  state.pending = null
+  el('confirm').close()
+  if (!plan || !projectAvailable() || plan.issue !== state.issue) return
+  if (plan.kind === 'send') {
+    const next = plan.target === 'new'
+    state.drafts.delete(plan.issue.id)
+    state.log.push(next ? '已模拟发往同项目新会话。' : '已模拟发往当前会话。')
+    el('editor').hidden = true
+    if (next) {
+      el('binding').value = state.binding = 'bootstrap'
+      state.issue = null
+    }
+    display(next ? '模拟发送成功。新会话需要先完成初始化，项目能力才可用。' : '模拟发送成功。')
+  } else if (el('outcome').value === 'expired') {
+    display('预览已过期。请重新预览，确认后再提交。')
+  } else if (el('outcome').value === 'unknown') {
+    state.unknown = plan.issue
+    state.log.push('提交后未能读回状态。')
+    display('结果暂未知。请先重新读取，重复写入入口已锁定。')
+  } else {
+    state.closed.add(plan.issue.id)
+    state.log.push('写后读回：' + plan.issue.name + '已关闭。')
+    display('夹具读回已关闭。')
+  }
+  render()
+}
+el('layout').onchange = event => {
+  state.layout = event.target.value
+  render()
+}
+el('width').onchange = render
+el('binding').onchange = event => {
+  state.binding = event.target.value
+  state.issue = null
+  render()
+  display(projectAvailable() ? '夹具会话已绑定。' : '当前入口没有已验证的项目与会话。')
+}
+el('board').onclick = () => switchView('board')
+el('map').onclick = () => switchView('map')
+el('back').onclick = () => {
+  switchView(state.view)
+  el('rows').querySelector('button')?.focus()
+}
+el('draft').onclick = () => {
+  el('editor').hidden = false
+  el('prompt').value = state.drafts.get(state.issue.id) ?? '请检查「' + state.issue.name + '」并记录验证证据。'
+  el('prompt').focus()
+}
+el('prompt').oninput = () => state.drafts.set(state.issue.id, el('prompt').value)
+el('send-preview').onclick = event => openConfirmation('send',event.currentTarget)
+el('preview').onclick = event => openConfirmation('write',event.currentTarget)
+el('cancel').onclick = () => el('confirm').close()
+el('confirm').onclose = () => {
+  state.pending = null
+  if (previewInvoker?.offsetParent && !previewInvoker.disabled) previewInvoker.focus()
+}
+el('submit').onclick = confirmPlan
+el('reconcile').onclick = () => {
+  state.closed.add(state.unknown.id)
+  state.unknown = null
+  state.log.push('重新读取夹具状态：Issue 已关闭。')
+  display('已确认前一次写入关闭了 Issue。')
+  render()
+  el('back').focus()
+}
+render()
+</script>
+</html>
