@@ -340,6 +340,22 @@ test('absent rollback refuses a reference changed after preview without locking 
   assert.match((await previewWrite({ root: bindingRoot, view, request: rollbackRequest })).confirmationToken, /^[a-f0-9]{64}$/)
 }))
 
+test('absent rollback stops scanning a skill directory at the entry limit', async () => fixture(async ({ root, view }) => {
+  const bindingRoot = path.join(root, 'binding-v1')
+  const first = await previewWrite({ root: bindingRoot, view, request: { operation: 'skill.maintain' } })
+  const installed = await confirmWrite({ root: bindingRoot, view,
+    confirmationToken: first.confirmationToken, planHash: first.planHash })
+  const many = path.join(root, 'skill-library', 'ask-matt', 'many-references')
+  await mkdir(many)
+  for (let start = 0; start < 2_001; start += 64) {
+    await Promise.all(Array.from({ length: Math.min(64, 2_001 - start) }, (_, offset) =>
+      writeFile(path.join(many, String(start + offset)), 'reference')))
+  }
+  await assert.rejects(previewWrite({ root: bindingRoot, view,
+    request: { operation: 'skill.rollback', input: { backupKey: installed.backupPath.split('.bak-').at(-1) } } }),
+  /too many entries/)
+}))
+
 test('absent rollback reconciliation requires this operation to have backed up the removed library', async () => fixture(async ({ root, view }) => {
   const bindingRoot = path.join(root, 'binding-v1')
   const library = path.join(root, 'skill-library')

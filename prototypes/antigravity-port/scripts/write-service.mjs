@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
-import { appendFile, cp, copyFile, lstat, mkdir, open, readFile, realpath, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { appendFile, cp, copyFile, lstat, mkdir, open, opendir, readFile, realpath, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
@@ -125,7 +125,12 @@ async function skillTreeHash(directory) {
   let totalBytes = 0
   async function visit(current, relative, depth) {
     if (depth > 16) throw new Error('Skill library is too deep')
-    const entries = (await readdir(current, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name))
+    const entries = []
+    for await (const entry of await opendir(current)) {
+      if (files.length + entries.length >= 2_000) throw new Error('Skill library has too many entries')
+      entries.push(entry)
+    }
+    entries.sort((a, b) => a.name.localeCompare(b.name))
     for (const entry of entries) {
       if (files.length >= 2_000) throw new Error('Skill library has too many entries')
       const name = relative ? `${relative}/${entry.name}` : entry.name
