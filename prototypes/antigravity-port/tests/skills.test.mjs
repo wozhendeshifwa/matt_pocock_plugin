@@ -60,11 +60,13 @@ test('swarm admission and worker composition fail closed', () => {
     workspace: 'branch', files: ['src/a.mjs'], brief: 'Implement ticket 1 in src/a.mjs and report tests on main.' }
   assert.equal(validateWorkerPlan(valid).profile, 'swarm-implementer')
   assert.deepEqual(validateWorkerPlan({ ...valid, files: ['src/../src/a.mjs'] }).files, ['src/a.mjs'])
+  assert.deepEqual(validateWorkerPlan({ ...valid, files: ['Src/../SRC/A.mjs'] }).files, ['SRC/A.mjs'])
   assert.throws(() => validateWorkerPlan({ ...valid, profile: 'swarm-orchestrator' }), /coordinator-only/)
   assert.throws(() => validateWorkerPlan({ ...valid, profile: 'toString' }), /coordinator-only/)
   assert.throws(() => validateWorkerPlan({ ...valid, taskSkills: ['wayfinder'] }), /Incompatible/)
   assert.throws(() => validateWorkerPlan({ ...valid, taskSkills: ['implement'] }), /Incompatible/)
   assert.throws(() => validateWorkerPlan({ ...valid, taskSkills: ['research'] }), /Incompatible/)
+  assert.throws(() => validateWorkerPlan({ ...valid, taskSkills: ['diagnosing-bugs'] }), /Incompatible/)
   assert.throws(() => validateWorkerPlan({ ...valid, workspace: 'inherit' }), /Workspace mode/)
   assert.throws(() => validateWorkerPlan({ ...valid, nested: true }), /nested/)
   const reader = { ...valid, profile: 'swarm-standards-reviewer', taskSkills: [], workspace: 'inherit', files: [] }

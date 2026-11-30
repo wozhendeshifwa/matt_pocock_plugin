@@ -18,7 +18,7 @@ export const ORCHESTRATION_PROFILES = Object.freeze([
 
 const compatible = Object.freeze({
   'swarm-researcher': new Set(),
-  'swarm-implementer': new Set(['tdd', 'diagnosing-bugs', 'migrate-to-shoehorn', 'scaffold-exercises', 'setup-pre-commit']),
+  'swarm-implementer': new Set(['tdd', 'migrate-to-shoehorn', 'scaffold-exercises', 'setup-pre-commit']),
   'swarm-verifier': new Set(),
   'swarm-standards-reviewer': new Set(),
   'swarm-spec-reviewer': new Set(),
@@ -36,7 +36,7 @@ function ownedPath(value) {
   const normalized = path.posix.normalize(slash)
   assert(normalized !== '.' && normalized !== '..' && !normalized.startsWith('../'),
     'File ownership must stay within the workspace')
-  return normalized.toLowerCase()
+  return normalized
 }
 
 function overlaps(first, second) {
@@ -46,11 +46,14 @@ function overlaps(first, second) {
 function checkedFiles(files) {
   assert(Array.isArray(files), 'Owned files must be an array')
   const checked = []
+  const keys = []
   for (const file of files) {
     const normalized = ownedPath(file)
-    assert(!checked.some(existing => overlaps(existing, normalized)),
+    const key = normalized.toLowerCase()
+    assert(!keys.some(existing => overlaps(existing, key)),
       `File ownership overlaps: ${normalized}`)
     checked.push(normalized)
+    keys.push(key)
   }
   return checked
 }
@@ -69,8 +72,9 @@ export function validateSwarmAdmission({ authorized, decided, editingStreams, ve
   for (const stream of editingStreams) {
     assert(stream && Array.isArray(stream.files) && stream.files.length > 0, 'Every editing stream needs owned files')
     for (const file of checkedFiles(stream.files)) {
-      assert(!owned.some(existing => overlaps(existing, file)), `Editing streams overlap: ${file}`)
-      owned.push(file)
+      const key = file.toLowerCase()
+      assert(!owned.some(existing => overlaps(existing, key)), `Editing streams overlap: ${file}`)
+      owned.push(key)
     }
   }
   return Object.freeze({ admitted: true, streamCount: editingStreams.length })
