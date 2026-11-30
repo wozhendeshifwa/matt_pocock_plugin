@@ -3,6 +3,7 @@ import { promisify } from 'node:util'
 import { readFile, readdir, realpath } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { boardFrontier, classifyBoardIssue } from '../../../shared/mattskillsdeck/board.mjs'
 
 const execFileAsync = promisify(execFile)
 const MAX_OUTPUT = 2_000_000
@@ -152,20 +153,10 @@ export async function readProject(view, args, { runner = run, githubClient = git
         labels: issue.labels?.map(label => label.name) ?? [], assignees: issue.assignees?.map(user => user.login) ?? [] }))
     const filtered = issues.filter(issue => requiredLabels.every(required => issue.labels.includes(required)))
     if (kind !== 'board') return { repo, page: page(args.page), hasMore: raw.length === 30, filters: { state, label }, issues: filtered }
-    const enriched = await mapLimited(filtered, 4, async issue => {
-      if (issue.state !== 'open') return { ...issue, recommendation: '已完成', executable: false }
-      const dependencies = await relations(repo, issue.number, githubClient)
-      if (!dependencies.known) return { ...issue, dependencies, recommendation: '依赖未核实', executable: false }
-      if (dependencies.blockedBy.some(item => item.state !== 'closed')) return { ...issue, dependencies, recommendation: '等待依赖', executable: false }
-      if (issue.labels.includes('wontfix')) return { ...issue, dependencies, recommendation: '不处理', executable: false }
-      if (issue.labels.includes('needs-info')) return { ...issue, dependencies, recommendation: '等待补充信息', executable: false }
-      if (issue.labels.includes('ready-for-human')) return { ...issue, dependencies, recommendation: '需要真人处理', executable: false }
-      if (issue.labels.includes('needs-triage')) return { ...issue, dependencies, recommendation: '先分流', executable: false }
-      if (!issue.labels.includes('ready-for-agent')) return { ...issue, dependencies, recommendation: '核对可执行状态', executable: false }
-      return { ...issue, dependencies, recommendation: issue.assignees.length ? '继续执行' : '可认领执行', executable: true }
-    })
+    const enriched = await mapLimited(filtered, 4, async issue => classifyBoardIssue(issue,
+      issue.state === 'open' ? await relations(repo, issue.number, githubClient) : undefined))
     return { repo, page: page(args.page), hasMore: raw.length === 30, filters: { state, label }, issues: enriched,
-      frontier: enriched.filter(issue => issue.executable).map(issue => issue.number) }
+      frontier: boardFrontier(enriched) }
   }
   if (kind === 'issue') {
     const number = issueNumber(args.number)

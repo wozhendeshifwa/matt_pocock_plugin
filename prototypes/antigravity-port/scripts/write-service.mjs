@@ -5,6 +5,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { TASK_SKILLS } from './orchestration.mjs'
+import { replaceProgressSection } from '../../../shared/mattskillsdeck/tracker.mjs'
 
 const executeFile = promisify(execFile)
 const tokenPattern = /^[a-f0-9]{64}$/
@@ -25,29 +26,6 @@ const identity = view => `${view.conversationId}\0${view.projectId}\0${view.work
 const scopeKey = (view, plan) => digest(`${view.projectId}\0${view.workspace}\0${plan.operation}\0${plan.target}`)
 const blockedByNodes = relation => Array.isArray(relation.blockedBy?.nodes) ? relation.blockedBy.nodes :
   Array.isArray(relation.blockedBy) ? relation.blockedBy : []
-
-// Keep the Deck issue_patch progress-section contract in the self-contained package.
-function replaceProgressSection(body, progress) {
-  const src = typeof body === 'string' ? body : ''
-  const clean = progress.replace(/\s*$/, '')
-  const block = `## 进度\n\n${clean}\n\n`
-  const fieldAhead = '^\\s*(?:Status|Type|Blocked\\s+by|Labels)\\s*[:\\uFF1A]'
-  const pattern = '^##\\s*(?:进度|Progress)(?:\\s*[：:]\\s*\\d{1,3}\\s*%?)?\\s*$[\\s\\S]*?(?=^##\\s|' + fieldAhead + '|$(?![\\s\\S]))'
-  if (!new RegExp(pattern, 'mi').test(src)) {
-    const marker = new RegExp(fieldAhead, 'im').exec(src) ?? /^##\s*(?:Comments|Answer)\s*$/im.exec(src)
-    if (!marker) return (src.replace(/\s*$/, '') + '\n\n' + block).replace(/^\n+/, '').replace(/(?:\r?\n){3,}/g, '\n\n')
-    const before = src.slice(0, marker.index).replace(/\s*$/, '')
-    const after = src.slice(marker.index).replace(/^\s*/, '')
-    return (before + '\n\n' + block + after).replace(/^\n+/, '').replace(/(?:\r?\n){3,}/g, '\n\n')
-  }
-  let first = true
-  const out = src.replace(new RegExp(pattern, 'gmi'), () => {
-    if (!first) return ''
-    first = false
-    return block
-  })
-  return out.replace(/([^\n])\n## /g, '$1\n\n## ').replace(/(?:\r?\n){3,}/g, '\n\n')
-}
 
 function names(values, pattern = labelPattern) {
   if (!Array.isArray(values) || !values.length || values.length > 20 || values.some(value => typeof value !== 'string' || !pattern.test(value))) throw new Error('Invalid names')

@@ -5,11 +5,24 @@ import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { Script } from 'node:vm'
 import { buildPlugin } from '../build.mjs'
 
 const root = fileURLToPath(new URL('../../../', import.meta.url))
+
+async function packagePaths(directory, prefix = '') {
+  const paths = []
+  for (const entry of await readdir(directory, { withFileTypes: true })) {
+    const relative = path.posix.join(prefix, entry.name)
+    if (entry.isDirectory()) paths.push(...await packagePaths(path.join(directory, entry.name), relative))
+    else {
+      assert.equal(entry.isFile(), true, `Unexpected package entry: ${relative}`)
+      paths.push(relative)
+    }
+  }
+  return paths.sort()
+}
 
 async function exchange(server, request) {
   const response = new Promise((resolve, reject) => {
@@ -71,6 +84,21 @@ test('built package opens a read-only Antigravity MCP App resource', async () =>
       'README.md', 'build-info.json', 'hooks.json', 'host-adaptation.md', 'LICENSE',
       'mcp_config.json', 'plugin.json', 'scripts', 'skill-catalog.json', 'skills', 'ui',
     ].sort())
+    const info = JSON.parse(await readFile(path.join(output, 'build-info.json'), 'utf8'))
+    assert.deepEqual(await packagePaths(output), [...Object.keys(info.files), 'build-info.json'].sort())
+    for (const [relative, expected] of Object.entries(info.files)) {
+      const actual = createHash('sha256').update(await readFile(path.join(output, relative))).digest('hex')
+      assert.equal(actual, expected, `Package file changed after build: ${relative}`)
+    }
+    for (const relative of ['scripts/project-read.mjs', 'scripts/write-service.mjs']) {
+      const source = await readFile(path.join(output, relative), 'utf8')
+      assert.doesNotMatch(source, /from\s*["'](?:\.\.\/|.*(?:shared|vendor)\/)/)
+      assert.doesNotMatch(source, /import\s*["'](?:\.\.\/|.*(?:shared|vendor)\/)/)
+    }
+    const packagedRead = await import(pathToFileURL(path.join(output, 'scripts/project-read.mjs')).href)
+    const packagedWrite = await import(pathToFileURL(path.join(output, 'scripts/write-service.mjs')).href)
+    assert.equal((await packagedRead.readProject({ workspace: 'fixture', conversationId: 'c', projectId: 'p' }, { kind: 'binding' })).projectId, 'p')
+    assert.equal(typeof packagedWrite.previewWrite, 'function')
   } finally {
     server?.kill()
     await rm(output, { recursive: true, force: true })

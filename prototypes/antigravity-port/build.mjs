@@ -16,6 +16,7 @@ const packageFiles = [
   'scripts/write-service.mjs',
   'scripts/orchestration.mjs', 'host-adaptation.md',
 ]
+const sharedServiceScripts = new Set(['scripts/project-read.mjs', 'scripts/write-service.mjs'])
 
 async function walk(directory, prefix = '') {
   const entries = await readdir(directory, { withFileTypes: true })
@@ -96,8 +97,17 @@ export async function buildPlugin({ root = defaultRoot, output = path.join(root,
   const html = shell.replace('<!-- APP_SCRIPT -->', () => `<script>${script}</script>`)
   if (html === shell) throw new Error('Missing app bundle marker')
   const files = { 'ui/panel.html': sha256(html) }
+  const serviceBundles = {}
+  for (const relative of sharedServiceScripts) {
+    const result = await build({
+      entryPoints: [path.join(source, relative)],
+      bundle: true, write: false, format: 'esm', platform: 'node', target: 'node26',
+      minify: true,
+    })
+    serviceBundles[relative] = result.outputFiles[0].text
+  }
   for (const relative of packageFiles) {
-    files[relative] = sha256(await normalizedSource(relative))
+    files[relative] = sha256(serviceBundles[relative] ?? await normalizedSource(relative))
   }
   const entries = await skillFiles()
   for (const entry of entries) files[entry.output] = sha256(await normalizedSource(entry.source))
@@ -129,7 +139,7 @@ export async function buildPlugin({ root = defaultRoot, output = path.join(root,
   await mkdir(path.join(output, 'ui'), { recursive: true })
   await writeFile(path.join(output, 'ui/panel.html'), html)
   const sourceCommit = execFileSync('git', [
-    'log', '-1', '--format=%H', '--', 'prototypes/antigravity-port',
+    'log', '-1', '--format=%H', '--', 'prototypes/antigravity-port', 'shared/mattskillsdeck',
   ], { cwd: root, encoding: 'utf8' }).trim()
   const info = {
     sourceCommit,
@@ -140,7 +150,7 @@ export async function buildPlugin({ root = defaultRoot, output = path.join(root,
   await mkdir(output, { recursive: true })
   for (const relative of packageFiles) {
     await mkdir(path.dirname(path.join(output, relative)), { recursive: true })
-    await writeFile(path.join(output, relative), await normalizedSource(relative))
+    await writeFile(path.join(output, relative), serviceBundles[relative] ?? await normalizedSource(relative))
   }
   for (const entry of entries) {
     await mkdir(path.dirname(path.join(output, entry.output)), { recursive: true })
