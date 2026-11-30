@@ -57,7 +57,10 @@ test('built package opens a read-only Antigravity MCP App resource', async () =>
     assert.match(call.result.content[0].text, /未绑定项目/)
     const rejected = await exchange(server, { method: 'tools/call', params: { name: 'write_issue', arguments: {} } })
     assert.match(rejected.error.message, /Unknown tool/)
-    assert.deepEqual((await readdir(output)).sort(), ['build-info.json', 'mcp_config.json', 'plugin.json', 'scripts', 'ui'])
+    assert.deepEqual((await readdir(output)).sort(), [
+      'build-info.json', 'host-adaptation.md', 'mcp_config.json', 'plugin.json',
+      'scripts', 'skill-catalog.json', 'skills', 'ui',
+    ])
   } finally {
     server?.kill()
     await rm(output, { recursive: true, force: true })
