@@ -4,7 +4,7 @@ const shared = relative => new URL(`../../shared/mattskillsdeck/${relative}`, im
 const plain = source => source.replace(/\r\n/g, '\n').replace(/^import .*\n/gm, '').replace(/^export /gm, '')
 
 export async function adaptPrGitContent(client) {
-  const sources = await Promise.all(['project-view.mjs', 'git-identity.mjs', 'project-content.mjs']
+  const sources = await Promise.all(['project-view.mjs', 'git-identity.mjs', 'project-detail-content.mjs', 'project-content.mjs']
     .map(async file => plain(await readFile(shared(file), 'utf8'))))
   const prAnchor = 'const PrTab = function (props) {'
   if (client.split(prAnchor).length !== 2) throw new Error('PR content boundary changed')

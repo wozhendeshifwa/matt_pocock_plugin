@@ -6,6 +6,7 @@ import { createProjectRelations } from './project-relations.mjs'
 import { createProjectComment } from './project-comment.mjs'
 import { createProjectRow } from './project-row.mjs'
 import { createGitIdentity } from './git-identity.mjs'
+import { createProjectDetailContent } from './project-detail-content.mjs'
 
 // React is supplied by each host so a single renderer can run in Codex/DSH
 // and in the self-contained Antigravity MCP App without crossing host runtimes.
@@ -18,6 +19,7 @@ export function createProjectContent(React) {
   const ProjectComment = createProjectComment(React)
   const { ProjectRow, ProjectRowHeader, ProjectRowFooter } = createProjectRow(React)
   const GitIdentity = createGitIdentity(React)
+  const Details = createProjectDetailContent(React)
   const prColors = { open: '#3fb950', closed: '#8b949e', merged: '#c084fc', draft: '#8b949e' }
   const hexColor = value => /^[0-9a-f]{6}$/i.test(String(value || '').replace(/^#/, ''))
     ? `#${String(value).replace(/^#/, '')}` : ''
@@ -135,15 +137,63 @@ export function createProjectContent(React) {
 
   return function ProjectContent({ kind, data, onOpen, onNext, onNextChildren, renderActions, labels = {}, labelColors = {}, ...hostProps }) {
     if (kind === 'list-row') return renderListRow({ data, onOpen, ...hostProps })
+    if (kind === 'map-detail') return Details.mapDetail({ data, ui: hostProps.ui, labels })
+    if (kind === 'issue-detail') return Details.issueDetail({ data, ui: hostProps.ui, labels })
+    if (kind === 'issue-comments') return Details.issueComments({ data, ui: hostProps.ui, labels })
+    if (kind === 'issue-relations') {
+      const ui = hostProps.ui || {}
+      const styles = { section: { padding: '6px 0' },
+        heading: { fontSize: 11, fontWeight: 600, color: 'var(--dsw-alias-label-secondary,#a1a1aa)', marginBottom: 6 },
+        list: { display: 'flex', flexDirection: 'column', gap: 4 },
+        row: { cursor: 'pointer', padding: '6px 8px' },
+        content: { display: 'flex', alignItems: 'center', gap: 6 },
+        title: { flex: 1, fontSize: 12 } }
+      const classes = { section: 'dsws-relation', heading: 'dsws-relation-heading', list: 'dsws-relation-list',
+        row: 'dsws-aggrow', number: 'dsws-idnum', title: 'dsws-tt-wrap' }
+      return [
+        h(ProjectRelations, { key: 'children', label: labels.children || '子票',
+          items: data.children || [], total: data.childrenTotal,
+          showEmpty: !!data.childrenHeading, headingText: data.childrenHeading,
+          unavailableText: labels.unavailable || '（无加载）',
+          attributes: { 'data-spec-children': data.childrenHeading ? 1 : undefined },
+          footer: data.childrenFooter ? h('div', { style: { fontSize: 11, color: 'var(--dsw-alias-label-caption,#8b8b95)', marginTop: 6 } }, [
+            h('span', { key: 'count' }, data.childrenFooter.text),
+            data.childrenFooter.url
+              ? h('a', { key: 'link', href: data.childrenFooter.url, target: '_blank', rel: 'noreferrer' }, data.childrenFooter.label)
+              : h('span', { key: 'fallback' }, data.childrenFooter.fallbackLabel || '可在跟踪器查看全部'),
+          ]) : null,
+          headingAs: 'div', classNames: classes, onOpen: ui.onOpen,
+          renderTitle: ui.renderTitle,
+          renderState: ui.renderState,
+          styles: { ...styles, number: item => { const color = item.state === 'CLOSED' ? '#3fb950' : '#8b8b95'; return { color, borderColor: color, fontSize: 11 } } },
+        }),
+        h(ProjectRelations, { key: 'blockers', label: labels.blockers || '阻塞关系',
+          items: data.blockers || [], headingAs: 'div', classNames: classes,
+          onOpen: ui.onOpen, renderTitle: ui.renderTitle, renderLeading: ui.renderBlockerIcon,
+          styles: { ...styles, number: { color: '#f0883e', borderColor: '#f0883e', fontSize: 11 } },
+        }),
+      ]
+    }
     const view = projectView(kind, data)
     if (view.unavailable) return h('p', { className: 'msd-content-unavailable' }, view.unavailable)
+    if (kind === 'map' && data.map) return h('div', { className: 'msd-content', 'data-msd-view': kind },
+      h(Details.mapDetail, { data: {
+        map: { ...data.map, destination: data.map.destination ?? data.map.body },
+        layers: view.layers,
+        currentLayer: Math.max(0, view.layers.findIndex(layer => layer.tickets.some(ticket => ticket.state !== 'CLOSED'))),
+      }, labels: { ...labels, noDestination: labels.empty || '无', destination: labels.destination || '目标' },
+      ui: { onTicketOpen: ticket => onOpen?.(ticket.type || 'issue', ticket.number, ...(ticket.effortId ? [ticket.effortId] : [])) } }),
+      view.hasMore ? h('button', { type: 'button', onClick: () => onNext?.(view.page + 1) }, labels.nextTickets ?? '下一页子票') : null)
     const sections = view.sections.map((section, index) => h('section', {
       key: `section-${index}`, className: 'msd-content-section',
     }, h('h3', null, labels[section.label] ?? section.label),
     (index === 0 && (kind === 'issue' || kind === 'map'))
       ? h(ProjectBody, { body: section.body, emptyText: labels.empty || '无', emptyWhenBlank: false })
       : h(kind === 'git' || kind === 'diff' ? 'pre' : 'p', null, section.body || labels.empty || '无')))
-    const comments = view.comments?.length ? h('section', { className: 'msd-content-comments' },
+    const comments = kind === 'issue' ? h('section', { className: 'msd-content-comments' },
+      h(Details.issueComments, { data: { comments: view.comments || [], loaded: Array.isArray(data.comments),
+        loadingText: '尚未取得' }, labels }))
+      : view.comments?.length ? h('section', { className: 'msd-content-comments' },
       h('h3', null, labels.comments ?? '评论'),
       view.comments.map((comment, index) => h(ProjectComment, { key: `comment-${index}`,
         comment, className: 'msd-content-comment', unknownAuthor: labels.unknownAuthor || '未知作者',
@@ -214,13 +264,18 @@ export function createProjectContent(React) {
         name: labels.gitName ?? 'Git',
         branch: String(data.status || '').match(/^## (.+)/m)?.[1]?.split('...')[0]?.trim() ?? '',
       }) : null,
-      view.title ? h('header', { className: 'msd-content-heading' },
+      kind === 'issue' ? h(Details.issueDetail, { data: {
+        issue: data.issue || {}, labels: data.issue?.labels || [], open: String(data.issue?.state || '').toUpperCase() === 'OPEN',
+        stateColor: String(data.issue?.state || '').toUpperCase() === 'OPEN' ? '#3fb950' : '#8b949e',
+        stateLabel: data.issue?.state || '', bodyLoaded: true,
+      }, labels: { ...labels, body: labels.body || '正文' } })
+        : view.title ? h('header', { className: 'msd-content-heading' },
         h(ProjectIdentity, { as: 'h2', number: view.number, title: view.title, showNumber: true }),
         view.state ? h('p', null, kind === 'pr' ? (labels.prStates?.[view.state] ?? view.state) : view.state) : null,
         view.labels?.length ? h('p', { className: 'msd-content-labels' }, view.labels.join(' · ')) : null) : null,
       view.frontierCount != null ? h('p', { className: 'msd-content-frontier' },
         (labels.frontier ?? '本页可执行：{count}；依赖未知的条目不计入可执行。').replace('{count}', String(view.frontierCount))) : null,
-      sections,
+      kind === 'issue' ? null : sections,
       relations,
       comments,
       kind === 'map' && data.map && rows.length ? h(ProjectHierarchy, {

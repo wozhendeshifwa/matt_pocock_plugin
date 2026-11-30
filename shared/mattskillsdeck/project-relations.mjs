@@ -32,7 +32,7 @@ export function createProjectRelations(React) {
             h('div', { className: classNames.content, style: styles.content },
               renderLeading?.(item) ?? null,
               h(Identity, { as: 'span', number: item.number, title: '', showNumber: true,
-                className: classNames.number, style: styles.number?.(item) ?? styles.number }),
+                className: classNames.number, style: typeof styles.number === 'function' ? styles.number(item) : styles.number }),
               renderTitle ? renderTitle(item, title) : h(Identity, { title,
                 className: classNames.title, style: styles.title }),
               renderState?.(item) ?? null))

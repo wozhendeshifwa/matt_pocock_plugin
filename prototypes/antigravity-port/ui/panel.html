@@ -44,6 +44,23 @@
     .msd-layer-heading { display: flex; align-items: center; gap: 8px; font-weight: 600; }
     .msd-layer-number { opacity: .7; }
     .msd-layer-tickets { display: grid; gap: 6px; }
+    .msd-content [data-msd-map-detail], .msd-content [data-msd-issue-detail] { display: grid; gap: 8px; min-width: 0; }
+    .msd-content [data-msd-map-detail] .dsws-layers { padding: 8px 0; border-block: 1px solid var(--deck-border); }
+    .msd-content [data-msd-map-detail] .segs { display: flex; gap: 4px; margin: 6px 0; }
+    .msd-content [data-msd-map-detail] .seg { flex: 1; min-width: 8px; height: 5px; border-radius: 3px; background: var(--deck-border); }
+    .msd-content [data-msd-map-detail] .seg.past, .msd-content [data-msd-map-detail] .seg.curr { background: var(--color-text-link, Highlight); }
+    .msd-content [data-msd-map-detail] .row2 { display: flex; justify-content: space-between; font-size: .85rem; opacity: .8; }
+    .msd-content [data-msd-map-detail] .dsws-layerbox { border-top: 1px solid var(--deck-border); padding-top: 10px; margin-top: 10px; }
+    .msd-content [data-msd-map-detail] .dsws-layerTag { display: flex; gap: 6px; font-weight: 600; margin-bottom: 6px; }
+    .msd-content [data-msd-map-detail] .dsws-layer { display: grid; gap: 6px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); }
+    .msd-content [data-msd-map-detail] .msd-map-ticket .row1 { display: flex; gap: 6px; }
+    .msd-content [data-msd-map-detail] .msd-map-ticket .tt { font-weight: 600; overflow-wrap: anywhere; }
+    .msd-content [data-msd-map-detail] .msd-map-ticket .sub { font-size: .8rem !important; }
+    .msd-content [data-msd-map-detail] .dsws-gate { text-align: center; opacity: .6; }
+    .msd-content [data-msd-map-detail] .dsws-dest { display: grid; justify-items: center; gap: 4px; margin: 14px 0; }
+    .msd-content [data-msd-map-detail] .dsws-dest .ring { display: none; }
+    .msd-content [data-msd-map-detail] .dsws-dest .title { font-weight: 600; }
+    .msd-content [data-msd-map-detail] details { overflow-wrap: anywhere; }
     .msd-content [data-msd-relation] { border-top: 1px solid var(--deck-border); margin-top: 12px; padding-top: 8px; }
     .msd-content [data-msd-relation] h3 { font-size: .95rem; margin: 4px 0; }
     .msd-content [data-msd-relation] [role="button"] { cursor: pointer; padding: 4px 0; }

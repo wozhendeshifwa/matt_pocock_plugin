@@ -216,6 +216,72 @@ test('map hierarchy follows known dependency depth and leaves unknown edges sepa
     { kind: 'map', data: { ...data, page: 1, hasMore: true } })), /全图未汇总/)
 })
 
+test('the shared map detail composes semantic layers, blockers and host actions', async () => {
+  const dom = new JSDOM('<main id="content"></main>')
+  const previous = { window: globalThis.window, document: globalThis.document,
+    act: globalThis.IS_REACT_ACT_ENVIRONMENT }
+  globalThis.window = dom.window
+  globalThis.document = dom.window.document
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true
+  const root = createRoot(dom.window.document.getElementById('content'))
+  const calls = []
+  try {
+    await act(async () => root.render(React.createElement(ProjectContent, {
+      kind: 'map-detail', data: { map: { number: 1, title: 'Roadmap', destination: 'Destination', notes: 'Notes' },
+        currentLayer: 0, layers: [
+          { number: 1, title: '第 1 层', gate: 'open', current: true, tickets: [{ item: { number: 2, title: 'Ready', state: 'OPEN' } }] },
+          { number: 2, title: '第 2 层', gate: 'lock', tickets: [{ item: { number: 3, title: 'Blocked', state: 'OPEN' }, blocked: true, fog: true, blockerText: '#2' }] },
+        ] },
+      ui: { onTicketOpen: item => calls.push(['open', item.number]),
+        renderTicketActions: item => item.number === 2 ? React.createElement('button', { type: 'button', onClick: event => {
+          event.stopPropagation(); calls.push(['action', item.number])
+        } }, 'Advance') : null,
+        renderGateIcon: layer => layer.gate,
+        renderBlocked: () => 'blocked by #2' },
+    })))
+    const mount = dom.window.document.getElementById('content')
+    assert.equal(mount.querySelectorAll('.dsws-layerbox').length, 2)
+    assert.match(mount.textContent, /blocked by #2/)
+    assert.equal(mount.querySelector('.dsws-gate .lock').textContent, 'lock')
+    await act(async () => mount.querySelector('button').click())
+    await act(async () => mount.querySelector('[aria-label="#3 Blocked"]').dispatchEvent(
+      new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+    assert.deepEqual(calls, [['action', 2], ['open', 3]])
+  } finally {
+    await act(async () => root.unmount())
+    globalThis.window = previous.window
+    globalThis.document = previous.document
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous.act
+    dom.window.close()
+  }
+})
+
+test('shared Issue detail and comments use semantic records while host owns input actions', () => {
+  const detail = renderToStaticMarkup(React.createElement(ProjectContent, {
+    kind: 'issue-detail', data: { issue: { number: 7, title: 'Task', body: '**Body**', state: 'OPEN' },
+      bodyLoaded: true, open: true, stateColor: '#3fb950', stateLabel: 'Open',
+      labels: [{ name: 'ready-for-agent' }], parentMap: { number: 1, title: 'Roadmap' } },
+  }))
+  assert.match(detail, /Task/)
+  assert.match(detail, /ready-for-agent/)
+  assert.match(detail, /\*\*Body\*\*/)
+  assert.match(detail, /#1 Roadmap/)
+  const comments = renderToStaticMarkup(React.createElement(ProjectContent, {
+    kind: 'issue-comments', data: { loaded: true, confirmedIndex: 0,
+      comments: [{ author: { login: 'reviewer' }, body: 'Review', createdAt: '2026-12-01' }] },
+  }))
+  assert.match(comments, /@reviewer/)
+  assert.match(comments, /dsws-row-added/)
+  assert.doesNotMatch(comments, /textarea/)
+  const relations = renderToStaticMarkup(React.createElement(ProjectContent, {
+    kind: 'issue-relations', data: { children: [{ number: 8, title: 'Child', state: 'OPEN' }],
+      childrenTotal: 1, blockers: [{ number: 9, title: 'Blocker' }] },
+  }))
+  assert.match(relations, /#8/)
+  assert.match(relations, /#9/)
+  assert.match(relations, /阻塞关系/)
+})
+
 test('shared relation rows preserve keyboard navigation and comment cards show loaded content', async () => {
   const Relations = createProjectRelations(React)
   const Comment = createProjectComment(React)
