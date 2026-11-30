@@ -13,8 +13,8 @@ current/new Session draft actions. Draft initialization uses `append` by
 default, preserves explicit `keep`/`replace`, and never submits a message.
 
 The Host half supplies the repository identity, Issue/map/PR snapshot shapes,
-spec child completeness, skill provider, persistent data, write authorization
-and recovery expected by those shared views.
+spec child completeness, skill provider, persistent data, write authorization,
+recovery, and the same structured version-control reads used by Codex.
 
 Build:
 

@@ -1,9 +1,10 @@
 import { realpath } from 'node:fs/promises'
 import path from 'node:path'
+import { createVersionControlAdapter } from './version-control.mjs'
 
 export const READ_RPC_ROUTE = '/api/dsws'
 const RPC_ID = /^[A-Za-z0-9_-]{1,128}$/
-const ENDPOINT = /^(snapshot|refresh|detect|chain|selection|bindings|registry|cwd|probe|issuesPage|mapTickets|listLabels|setupLayout|openFolder|openPath|logExport|logClear|namingPlan|namingResult|handoffLatest|handoffResolve|focus|issueDetail|issueComments|issueAction|contextRequest|gitRead|skillsList|skillsGet|status|settingsGet|settingsUpdate|writeRequest|writeConfirm|refreshSkills)$/
+const ENDPOINT = /^(snapshot|refresh|detect|chain|selection|bindings|registry|cwd|probe|issuesPage|mapTickets|listLabels|setupLayout|openFolder|openPath|logExport|logClear|namingPlan|namingResult|handoffLatest|handoffResolve|focus|issueDetail|issueComments|issueAction|contextRequest|gitRead|gitStatus|gitDiff|gitLog|skillsList|skillsGet|status|settingsGet|settingsUpdate|writeRequest|writeConfirm|refreshSkills)$/
 
 function failure(message) {
   return { ok: false, error: { code: 'internal', message: String(message), details: {} } }
@@ -160,6 +161,8 @@ export function createReadRpc({ ctx, run, logger, service } = {}) {
     const remote = parseGithubRemote(output(await read('git', ['config', '--get', 'remote.origin.url'], directory), 'git config'))
     return { repo: remote, cwd: directory }
   }
+
+  const versionControl = createVersionControlAdapter({ ctx, logger, target })
 
   async function snapshot(payload) {
     if (!String(payload?.cwd || '').trim()) {
@@ -584,6 +587,9 @@ export function createReadRpc({ ctx, run, logger, service } = {}) {
     ['issueAction', issueAction],
     ['contextRequest', contextRequest],
     ['gitRead', gitRead],
+    ['gitStatus', payload => versionControl.gitStatus(payload)],
+    ['gitDiff', payload => versionControl.gitDiff(payload)],
+    ['gitLog', payload => versionControl.gitLog(payload)],
     ['skillsList', skillsList],
     ['skillsGet', skillsGet],
     ['status', () => service.status()],

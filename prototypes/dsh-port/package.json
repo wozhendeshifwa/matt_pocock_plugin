@@ -1,6 +1,6 @@
 {
   "name": "mattskillsdeck-dsh",
-  "version": "0.1.0-local.17",
+  "version": "0.1.0-local.18",
   "description": "MattSkillsDeck DSH host adapter built on the frozen 1.8.0-rc.7 compatibility baseline.",
   "private": true,
   "type": "module",

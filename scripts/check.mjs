@@ -42,6 +42,7 @@ run('sandbox regressions', sandbox, ['--test', ...tests]);
 run('sidebar build', sidebar, ['build.mjs']);
 run('DSH package build and deterministic artifact', root, ['prototypes/dsh-port/verify-package.mjs']);
 run('shared visual parity', root, ['prototypes/dsh-port/verify-visual-parity.mjs']);
+run('DSH version-control RPC', root, ['prototypes/dsh-port/verify-version-control.mjs']);
 run('DSH host skills, data, writes and recovery', root, ['prototypes/dsh-port/verify-host.mjs']);
 run('shared skill catalog', sidebar, ['verify-shared-skill-catalog.mjs']);
 run('skill transaction recovery', sidebar, ['--test', 'skill-recovery.test.mjs']);
