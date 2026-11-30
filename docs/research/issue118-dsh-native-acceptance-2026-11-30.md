@@ -6,7 +6,7 @@
 
 候选 `mattskillsdeck-dsh@0.1.0-local.10` 已在 Windows 上的 DeepSeek Harness `desktop` profile 实际安装、启动并重新完成受版本变更影响的代表性原生交互。自动化检查、真实 GitHub 只读数据、项目/草稿隔离、设置、125% 受控布局、主题、locale、技能详情、隔离 Git 写入和 PR 只读均有实际证据。
 
-当前仍有 **一个 P0 原生写入门槛未完成**：没有在测试 GitHub 仓库真实提交评论或标签。`.10` 已重新生成完整预览，固定为测试仓库 Issue #3 的 `api repos/wozhendeshifwa/deck-remote-acceptance-44/issues/3/comments --method POST`；最终确认仍需动作时确认。预览不等于外部写入成功。
+真实 GitHub 写门槛已完成：用户在动作时明确确认后，`.10` 通过 DSH 原生界面执行固定预览，向 `wozhendeshifwa/deck-remote-acceptance-44` Issue #3 成功创建[公开评论](https://github.com/wozhendeshifwa/deck-remote-acceptance-44/issues/3#issuecomment-7267605075)。`gh` 独立读回正文、目标与作者一致；原项目 `wozhendeshifwa/matt_pocock_plugin#100` 仍为 5 条评论且更新时间未变；审计新增 `issue.comment · external-github · confirmed-once · ok:true`。当前只剩 profile 恢复与重启验证。
 
 ## 候选与环境
 
@@ -38,6 +38,8 @@ DSH 启动时会报告既有 `dsh-codex-subscription@3.2.6` 与 `0.2.2-rc.5` 不
 - [`.10` 当前草稿 replace](../assets/dsh-issue118-native/draft-replace-local10.jpg)
 - [`.10` 技能详情正文](../assets/dsh-issue118-native/skill-detail-local10.jpg)
 - [`.10` 宿主无原生缩放菜单](../assets/dsh-issue118-native/native-zoom-unavailable-local10.jpg)
+- [`.10` GitHub 写预览](../assets/dsh-issue118-native/github-write-preview-local10.jpg)
+- [`.10` GitHub 写成功](../assets/dsh-issue118-native/github-write-success-local10.jpg)
 
 ## 自动检查
 
@@ -78,7 +80,7 @@ DSH 启动时会报告既有 `dsh-codex-subscription@3.2.6` 与 `0.2.2-rc.5` 不
 | 版本控制读取 | 隔离仓库中 status、diff、log、branches 均可见 | 通过 |
 | Git 受控写入 | `.10` 在 `github-write-repo` 中新增 `local10-write.txt`，通过 UI 分别预览并确认 stage、commit；仓库状态刷新后干净，提交为 `d969b56 test: DSH local10 controlled write` | 通过 |
 | Git 审计 | `.10` `write-audit.jsonl` 新增 `git.stage`、`git.commit` 两条 `confirmed-once` 成功记录，只含项目/计划哈希和结果 | 通过 |
-| GitHub 写 | `.10` 在测试仓库 #3 上重新生成 `issue.comment · external-github` 预览，固定 `api repos/wozhendeshifwa/deck-remote-acceptance-44/issues/3/comments --method POST`，未触碰原项目 #100 | **未完成真实提交；等待动作时确认** |
+| GitHub 写 | 用户动作时明确确认后，`.10` 在测试仓库 #3 执行固定 `issue.comment · external-github` 预览并成功提交公开评论；界面显示“写操作已完成”且评论数变为 1。`gh` 独立读回[评论](https://github.com/wozhendeshifwa/deck-remote-acceptance-44/issues/3#issuecomment-7267605075)，正文和来源 issue 一致；原项目 #100 仍为 5 条评论且更新时间未变 | 通过 |
 | 响应式 | 在真实 DSH renderer 中应用 125% CSS zoom，地图页与插件设置仍可读取、滚动和操作；设置字段与按钮在换行后可达。该证据属于受控布局检查。DSH `0.2.2-rc.5` 的“应用”和“编辑”菜单均无缩放项，`Ctrl+Shift++`、`Ctrl+=` 也未改变布局；因此该宿主没有可操作的原生缩放入口 | 受控通过；原生缩放入口不存在，已记录边界 |
 | Markdown 降级 | 切到 Markdown 后实际读取返回 preview-only 不可用；随后恢复 GitHub | 通过 |
 
@@ -89,6 +91,7 @@ DSH 启动时会报告既有 `dsh-codex-subscription@3.2.6` 与 `0.2.2-rc.5` 不
 ```json
 {"ts":"2026-11-29T19:27:24.061Z","operation":"git.stage","category":"git-write","projectHash":"d9cf31a84e23","planHash":"b6a6b32ebe43","confirmation":"confirmed-once","ok":true,"errorKind":""}
 {"ts":"2026-11-29T19:27:30.486Z","operation":"git.commit","category":"git-write","projectHash":"d9cf31a84e23","planHash":"f9445d451045","confirmation":"confirmed-once","ok":true,"errorKind":""}
+{"ts":"2026-11-30T03:07:22.428Z","operation":"issue.comment","category":"external-github","projectHash":"d9cf31a84e23","planHash":"4cc2c4b79626","confirmation":"confirmed-once","ok":true,"errorKind":""}
 ```
 
 隔离仓库保留在 `.scratch/issue126/github-write-repo`，用于复核提交和审计；它不属于产品代码。
@@ -99,11 +102,11 @@ DSH 启动时会报告既有 `dsh-codex-subscription@3.2.6` 与 `0.2.2-rc.5` 不
 
 `C:\Users\27263\Desktop\matt_pocock_\.scratch\issue126\backup-before-local9-20261130\`
 
-该目录包含安装前的五个 profile manifest、旧 MattSkills cache 和 `workspace.json`。最终恢复步骤必须完整停止 DSH 进程，逐文件恢复五个 profile 文件与 cache，恢复移除测试 Workspace 的 registry，再把候选新建的 `.dsh/plugin-data/wozhendeshifwa.mattskillsdeck` 移出活动 profile。随后重启并确认 `.10` 不再列出、原工作区和会话可用。候选 tarball、截图和构建元数据保留。
+该目录包含安装前的 profile manifest、旧 MattSkills cache 和 `workspace.json`。最终恢复步骤必须完整停止 DSH 进程，逐文件恢复 profile 文件与 cache，恢复移除测试 Workspace 的 registry，再把候选新建的 `.dsh/plugin-data/wozhendeshifwa.mattskillsdeck` 移出活动 profile。随后重启并确认 `.10` 不再列出、原工作区和会话可用。候选 tarball、截图和构建元数据保留。
 
 ## 未测或明确限制
 
-- 未对真实测试 GitHub 仓库提交评论或标签；因此 GitHub 写 P0 不能标记为原生通过。`.10` 的待确认预览已完整核对。
+- 真实 GitHub 写已完成并独立读回；目标测试 Issue 保持 open，原项目 #100 未发生评论写入。发布、部署和真实 GitHub 写之外的外部变更仍未执行。
 - DSH `0.2.2-rc.5` 未提供原生缩放入口，且尝试的宿主快捷键未生效；保留 125% CSS 受控布局结果，不把它写成原生高缩放通过。规格已把该门槛改为“宿主提供缩放入口时验证原生高缩放，否则记录能力边界”。
 - DSH 插件管理器已原生显示既有 `dsh-codex-subscription` 的兼容性“异常”并保持可恢复的禁用状态；候选自身没有故意制造 import/start 失败。候选 storage domain 已实际关闭/重开并恢复 `ready`。
 - `dsh web` 交互、GitLab、真实 Markdown 写入和远程发布/部署不在本次门槛。
