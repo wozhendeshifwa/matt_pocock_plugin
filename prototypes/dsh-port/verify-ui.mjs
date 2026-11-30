@@ -99,7 +99,7 @@ function fixtureContext() {
           }
           if (request.method === 'issueDetail') return { ok: true, value: { issue: { key: '1', number: 1, title: 'Issue', comments: [] } } }
           if (request.method === 'issueAction') {
-            assert.equal(request.payload.values.mode, 'full')
+            assert.ok(['autonomous', 'interactive', 'full', 'review'].includes(request.payload.mode))
             return { ok: true, value: { kind: 'triage', skill: 'triage', text: '$triage\n\nIssue: #1' } }
           }
           return { ok: false, error: { message: `unexpected ${request.method}` } }

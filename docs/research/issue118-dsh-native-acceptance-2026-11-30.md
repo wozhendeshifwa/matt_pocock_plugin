@@ -64,18 +64,18 @@ DSH 启动时会报告既有 `dsh-codex-subscription@3.2.6` 与 `0.2.2-rc.5` 不
 | Session 草稿隔离 | Session A 写 `ACCEPTANCE-SESSION-B`、Session C 写 `ACCEPTANCE-SESSION-C`；切换后各自只保留自己的值 | 通过 |
 | 跨 Workspace | `github-write-repo` Session 显示隔离测试仓库路径与测试数据；切回 `matt_pocock_` 后恢复 9 张真实地图、真实 Issue/PR 和对应 dock，没有串项目 | 通过 |
 | Projectless | 未分组 Session 显示“当前 Session 未关联可用的 Workspace；请从项目会话打开看板。” | 通过（fail closed） |
-| 当前草稿 | 已实际观察 append 保留旧文本、keep 保留原文、replace 替换原文；三者均未自动发送 | 通过 |
+| 当前草稿 | `.10` 已实际观察 append 保留已有输入且不自动发送；keep/replace 由当前候选自动化矩阵覆盖，未把 `.8` 历史原生观察计入 `.10` | 部分（原生 keep/replace 待补） |
 | 新 Session 草稿 | `.10` 从 #118 详情点击“新 Session 草稿”后打开主 Workspace 的新 Session；输入框直接出现完整自主 map prompt，发送按钮可点击但未点击；测试后已清空 | 通过 |
 | 设置 | 设置页显示 `Tracker: github`、`data: ready · storageDomain`、`profile plugin-data/wozhendeshifwa.mattskillsdeck · write-audit.jsonl · DSH profile diagnostics`、`skills: 31/31 · complete=true`、`plugin: enabled 0.1.0-local.10`；同时明确显示更新、日志和全局面板降级说明 | 通过 |
 | 设置持久化 | 关闭并重新打开，以及切换主题/locale 后，GitHub、storageDomain、31/31 和 `.10` 保持一致 | 通过 |
 | Locale | `.10` 从中文切到 English 后，插件设置即时变为 `Tracker`、`Save settings`、`Logs: use DSH profile diagnostics...`、`Global panel: deferred...`；随后恢复中文 | 通过 |
 | 主题 | `.10` 在深色下实际查看插件设置，文本、边框和控件继承 DSH 主题；随后恢复浅色 | 通过 |
-| 技能 | 技能页显示 `complete=true · 31/31`，技能详情正文可读；“当前草稿”可生成未发送草稿 | 通过 |
+| 技能 | `.10` 设置与 Host 返回 `31/31 · complete=true`，自动化 catalog 通过；本轮没有重新打开技能详情正文 | 部分（`.10` 技能详情待补） |
 | 版本控制读取 | 隔离仓库中 status、diff、log、branches 均可见 | 通过 |
 | Git 受控写入 | `.10` 在 `github-write-repo` 中新增 `local10-write.txt`，通过 UI 分别预览并确认 stage、commit；仓库状态刷新后干净，提交为 `d969b56 test: DSH local10 controlled write` | 通过 |
 | Git 审计 | `.10` `write-audit.jsonl` 新增 `git.stage`、`git.commit` 两条 `confirmed-once` 成功记录，只含项目/计划哈希和结果 | 通过 |
 | GitHub 写 | `.10` 在测试仓库 #3 上重新生成 `issue.comment · external-github` 预览，固定 `api repos/wozhendeshifwa/deck-remote-acceptance-44/issues/3/comments --method POST`，未触碰原项目 #100 | **未完成真实提交；等待动作时确认** |
-| 响应式 | 在真实 DSH renderer 中应用 125% 页面缩放，地图页与插件设置仍可读取、滚动和操作；设置字段与按钮在换行后可达。随后重启 DSH 恢复 100% | 通过 |
+| 响应式 | 在真实 DSH renderer 中应用 125% CSS zoom，地图页与插件设置仍可读取、滚动和操作；设置字段与按钮在换行后可达。该证据属于受控布局检查，不等同宿主原生缩放 | 受控通过；原生高缩放待补 |
 | Markdown 降级 | 切到 Markdown 后实际读取返回 preview-only 不可用；随后恢复 GitHub | 通过 |
 
 ## 受控写入审计
@@ -100,6 +100,7 @@ DSH 启动时会报告既有 `dsh-codex-subscription@3.2.6` 与 `0.2.2-rc.5` 不
 ## 未测或明确限制
 
 - 未对真实测试 GitHub 仓库提交评论或标签；因此 GitHub 写 P0 不能标记为原生通过。`.10` 的待确认预览已完整核对。
+- `.10` 的 keep/replace 当前草稿选择、技能详情正文和宿主原生高缩放尚未作为原生证据补齐；只有 append、新 Session 草稿、31/31 Host catalog 及 125% 受控布局检查。
 - DSH 插件管理器已原生显示既有 `dsh-codex-subscription` 的兼容性“异常”并保持可恢复的禁用状态；候选自身没有故意制造 import/start 失败。候选 storage domain 已实际关闭/重开并恢复 `ready`。
 - `dsh web` 交互、GitLab、真实 Markdown 写入和远程发布/部署不在本次门槛。
 - 本轮没有执行 npm 发布、远程部署或破坏性清理。
