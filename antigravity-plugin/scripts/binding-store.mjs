@@ -5,6 +5,7 @@ import os from 'node:os'
 
 const BRIDGE_MS = 60_000
 const VIEW_MS = 10 * 60_000
+const READ_CLAIM_MS = 5_000
 const tokenPattern = /^[a-f0-9]{64}$/
 
 export const hashToken = token => createHash('sha256').update(token).digest('hex')
@@ -49,15 +50,15 @@ export async function prepare({ root, conversationId, projectId, cwd, now = Date
   return { bridgeToken: token, expiresAt: new Date(now + BRIDGE_MS).toISOString(), projectId, candidateRoot: workspace, mode: 'conversation' }
 }
 
-export async function claim({ root, token, conversationId, workspacePaths, cwd, toolCallId, now = Date.now() }) {
-  if (!tokenPattern.test(token || '') || !conversationId || !toolCallId || !Array.isArray(workspacePaths) || workspacePaths.length !== 1) throw new Error('Incomplete hook scope')
+export async function claim({ root, token, conversationId, projectId, workspacePaths, cwd, toolCallId, now = Date.now() }) {
+  if (!tokenPattern.test(token || '') || !conversationId || !projectId || !toolCallId || !Array.isArray(workspacePaths) || workspacePaths.length !== 1) throw new Error('Incomplete hook scope')
   const hash = hashToken(token)
   const pending = await read(root, 'pending', hash)
-  if (pending.expiresAt <= now || pending.issuedAt > now || pending.conversationId !== conversationId) throw new Error('Bridge scope expired or mismatched')
+  if (pending.expiresAt <= now || pending.issuedAt > now || pending.conversationId !== conversationId || pending.projectId !== projectId) throw new Error('Bridge scope expired or mismatched')
   const workspace = await canonical(workspacePaths[0])
   const hookCwd = await canonical(cwd)
   if (workspace !== pending.workspace || !within(workspace, hookCwd)) throw new Error('Workspace mismatch')
-  await record(root, 'claims', hash, { conversationId, projectId: pending.projectId, workspace, cwd: hookCwd, toolCallId, observedAt: now })
+  await record(root, 'claims', hash, { conversationId, projectId, workspace, cwd: hookCwd, toolCallId, observedAt: now })
 }
 
 export async function bind({ root, token, now = Date.now() }) {
@@ -86,6 +87,29 @@ export async function authorize({ root, token, now = Date.now() }) {
   if (view.expiresAt <= now || view.issuedAt > now) throw new Error('View expired')
   try { await stat(path.join(root, 'revoked', `${key}.json`)); throw new Error('View revoked') } catch (error) { if (error.code !== 'ENOENT') throw error }
   if (await canonical(view.workspace) !== view.workspace) throw new Error('Workspace changed')
+  return view
+}
+
+export async function claimRead({ root, viewToken, requestToken, conversationId, projectId, workspacePaths, cwd, toolCallId, now = Date.now() }) {
+  if (!tokenPattern.test(requestToken || '') || !conversationId || !projectId || !toolCallId || !Array.isArray(workspacePaths) || workspacePaths.length !== 1) throw new Error('Incomplete read scope')
+  const view = await authorize({ root, token: viewToken, now })
+  const workspace = await canonical(workspacePaths[0])
+  const hookCwd = await canonical(cwd)
+  if (view.conversationId !== conversationId || view.projectId !== projectId || view.workspace !== workspace || !within(workspace, hookCwd)) throw new Error('Read scope mismatch')
+  await record(root, 'read-claims', hashToken(requestToken), {
+    viewHash: hashToken(viewToken), conversationId, projectId, workspace, toolCallId, observedAt: now,
+  })
+}
+
+export async function consumeReadClaim({ root, viewToken, requestToken, now = Date.now() }) {
+  if (!tokenPattern.test(requestToken || '')) throw new Error('Missing read proof')
+  const key = hashToken(requestToken)
+  await record(root, 'read-consumed', key, { consumedAt: now })
+  const proof = await read(root, 'read-claims', key)
+  const view = await authorize({ root, token: viewToken, now })
+  if (proof.observedAt > now || now - proof.observedAt > READ_CLAIM_MS || !proof.toolCallId ||
+      proof.viewHash !== hashToken(viewToken) || proof.conversationId !== view.conversationId ||
+      proof.projectId !== view.projectId || proof.workspace !== view.workspace) throw new Error('Read proof mismatch')
   return view
 }
 

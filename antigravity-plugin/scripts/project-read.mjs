@@ -31,6 +31,13 @@ function issueNumber(value) {
   return n
 }
 
+function filters(args) {
+  const state = args.state ?? 'all'
+  const label = args.label ?? ''
+  if (!['all', 'open', 'closed'].includes(state) || (label && !/^[a-zA-Z0-9:._ -]{1,64}$/.test(label))) throw new Error('Invalid board filter')
+  return { state, label }
+}
+
 async function github(repo, endpoint) {
   return JSON.parse(await run('gh', ['api', `repos/${repo}/${endpoint}`]))
 }
@@ -45,6 +52,18 @@ async function relations(repo, number, githubClient) {
   }
 }
 
+async function mapLimited(items, limit, mapper) {
+  const result = new Array(items.length)
+  let next = 0
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) {
+      const index = next++
+      result[index] = await mapper(items[index])
+    }
+  }))
+  return result
+}
+
 export async function readProject(view, args, { runner = run, githubClient = github } = {}) {
   const root = view.workspace
   const kind = args.kind
@@ -55,6 +74,13 @@ export async function readProject(view, args, { runner = run, githubClient = git
       runner('git', ['-C', root, 'log', '-5', '--format=%h %s']),
     ])
     return { status: status.trim(), log: log.trim() }
+  }
+  if (kind === 'diff') {
+    const [working, staged] = await Promise.all([
+      runner('git', ['-C', root, 'diff', '--no-ext-diff', '--']),
+      runner('git', ['-C', root, 'diff', '--cached', '--no-ext-diff', '--']),
+    ])
+    return { working, staged }
   }
   if (kind === 'skills') {
     const pluginRoot = process.env.PLUGIN_ROOT || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -79,18 +105,31 @@ export async function readProject(view, args, { runner = run, githubClient = git
     if (parent.pull_request || !parent.labels?.some(label => label.name === 'wayfinder:map')) throw new Error('Not a map issue')
     const children = await githubClient(repo, `issues/${number}/sub_issues?per_page=30&page=${page(args.page)}`)
     if (!Array.isArray(children)) throw new Error('Map children unavailable')
-    const tickets = await Promise.all(children.map(async child => ({
+    const tickets = await mapLimited(children, 4, async child => ({
       number: child.number, title: child.title, state: child.state, url: child.html_url,
       dependencies: await relations(repo, child.number, githubClient),
-    })))
+    }))
     return { repo, page: page(args.page), map: { number, title: parent.title, body: parent.body, url: parent.html_url }, tickets }
   }
   if (kind === 'board' || kind === 'issues' || kind === 'map') {
-    const issues = (await githubClient(repo, `issues?state=all&per_page=30&page=${page(args.page)}`))
+    const { state, label } = filters(args)
+    const issues = (await githubClient(repo, `issues?state=${state}&per_page=30&page=${page(args.page)}`))
       .filter(issue => !issue.pull_request)
       .map(issue => ({ number: issue.number, title: issue.title, state: issue.state, url: issue.html_url,
         labels: issue.labels?.map(label => label.name) ?? [], assignees: issue.assignees?.map(user => user.login) ?? [] }))
-    return { repo, page: page(args.page), issues: kind === 'map' ? issues.filter(issue => issue.labels.includes('wayfinder:map')) : issues }
+    const filtered = (kind === 'map' ? issues.filter(issue => issue.labels.includes('wayfinder:map')) : issues)
+      .filter(issue => !label || issue.labels.includes(label))
+    if (kind !== 'board') return { repo, page: page(args.page), filters: { state, label }, issues: filtered }
+    const enriched = await mapLimited(filtered, 4, async issue => {
+      if (issue.state !== 'open') return { ...issue, recommendation: '已完成', executable: false }
+      const dependencies = await relations(repo, issue.number, githubClient)
+      if (!dependencies.known) return { ...issue, dependencies, recommendation: '依赖未核实', executable: false }
+      if (dependencies.blockedBy.some(item => item.state !== 'closed')) return { ...issue, dependencies, recommendation: '等待依赖', executable: false }
+      if (issue.labels.includes('needs-human')) return { ...issue, dependencies, recommendation: '需要真人处理', executable: false }
+      return { ...issue, dependencies, recommendation: issue.assignees.length ? '继续执行' : '可认领执行', executable: true }
+    })
+    return { repo, page: page(args.page), filters: { state, label }, issues: enriched,
+      frontier: enriched.filter(issue => issue.executable).map(issue => issue.number) }
   }
   if (kind === 'issue') {
     const number = issueNumber(args.number)
