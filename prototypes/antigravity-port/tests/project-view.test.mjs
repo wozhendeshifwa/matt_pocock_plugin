@@ -59,6 +59,37 @@ test('map, PR and Git views expose specific content without JSON serialization',
   assert.match(html, /<pre>b<\/pre>/)
 })
 
+test('PR content distinguishes merged and draft rows and keeps the selected PR number', () => {
+  const opened = []
+  const data = { prs: [
+    { number: 8, title: 'Merged change', state: 'closed', mergedAt: '2026-11-30T00:00:00Z', labels: [{ name: 'release' }] },
+    { number: 9, title: 'Draft change', state: 'open', draft: true, author: { login: 'alice' } },
+  ] }
+  const view = projectView('prs', data)
+  assert.deepEqual(view.rows.map(row => [row.number, row.state, row.labels]), [
+    [8, 'merged', ['release']], [9, 'draft', []],
+  ])
+  const html = renderToStaticMarkup(React.createElement(ProjectContent, {
+    kind: 'prs', data, onOpen: (...args) => opened.push(args),
+  }))
+  assert.match(html, /data-msd-pr-state="merged"/)
+  assert.match(html, /data-msd-pr-state="draft"/)
+  assert.match(html, /@alice/)
+  const tree = ProjectContent({ kind: 'prs', data, onOpen: (...args) => opened.push(args) })
+  const rows = tree.props.children.find(child => child?.props?.className === 'msd-content-rows')
+  rows.props.children[0].props.onOpen()
+  assert.deepEqual(opened, [['pr', 8]])
+})
+
+test('Git content presents a branch identity above status and history', () => {
+  const html = renderToStaticMarkup(React.createElement(ProjectContent, {
+    kind: 'git', data: { initialized: true, headExists: true, status: '## topic...origin/topic\n M readme.md', log: 'a1b2c3 first' },
+  }))
+  assert.match(html, /data-msd-git-identity/)
+  assert.match(html, /topic/)
+  assert.ok(html.indexOf('data-msd-git-identity') < html.indexOf('工作区状态'))
+})
+
 test('shared React content mounts and routes row and pagination clicks', async () => {
   const dom = new JSDOM('<main id="content"></main>')
   const previous = { window: globalThis.window, document: globalThis.document,

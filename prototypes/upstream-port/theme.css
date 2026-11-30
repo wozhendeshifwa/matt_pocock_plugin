@@ -518,3 +518,31 @@ html:root body .mattskills-shell .sandbox-tasks [aria-selected=true] { backgroun
   html:root body .mattskills-shell .dsws-layer { grid-template-columns: minmax(0,1fr); }
   html:root body .mattskills-shell .dsws-node .acts { gap: 6px; }
 }
+
+/* Shared PR rows and Git identity are rendered by the same React content as
+   Antigravity; the host only supplies color and spacing tokens. */
+html:root body .mattskills-shell .msd-content[data-msd-view=prs] { display: grid; gap: 4px; min-width: 0; }
+html:root body .mattskills-shell .msd-content[data-msd-view=prs] .msd-content-row {
+  min-width: 0; border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px;
+  background: var(--dsw-alias-bg-layer-1); padding: 7px 8px;
+}
+html:root body .mattskills-shell .msd-content-row-open {
+  width: 100%; min-width: 0; text-align: left; border: 0; background: transparent;
+  color: var(--dsw-alias-label-primary); cursor: pointer; padding: 0; font: inherit;
+}
+html:root body .mattskills-shell .msd-content-row-open strong,
+html:root body .mattskills-shell .msd-content-row-facts { display: block; overflow-wrap: anywhere; }
+html:root body .mattskills-shell .msd-content-row-facts { margin-top: 4px; color: var(--dsw-alias-label-secondary); font-size: 11px; }
+html:root body .mattskills-shell .msd-content-row[data-msd-pr-state=merged] { border-left: 3px solid #c084fc; }
+html:root body .mattskills-shell .msd-content-row[data-msd-pr-state=closed] { border-left: 3px solid #8b949e; }
+html:root body .mattskills-shell .msd-git-identity { display: grid; gap: 4px; min-width: 0; }
+html:root body .mattskills-shell .msd-git-identity-main,
+html:root body .mattskills-shell .msd-git-identity-meta {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; min-width: 0;
+}
+html:root body .mattskills-shell .msd-git-identity-main [data-vc-sync] { margin-left: auto; }
+html:root body .mattskills-shell .msd-git-identity-meta { color: var(--dsw-alias-label-caption); font-size: 11px; }
+html:root body .mattskills-shell .msd-git-identity-meta [data-vc-path] {
+  flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+html:root body .mattskills-shell .msd-git-identity-meta [data-vc-reload] { margin-left: auto; }

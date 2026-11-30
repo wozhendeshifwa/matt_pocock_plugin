@@ -241,7 +241,9 @@ export async function readProject(view, args, { runner = run, githubClient = git
   if (kind === 'prs') {
     const prs = await githubClient(repo, `pulls?state=all&per_page=30&page=${page(args.page)}`)
     return { repo, page: page(args.page), hasMore: prs.length === 30,
-      prs: prs.map(pr => ({ number: pr.number, title: pr.title, state: pr.state, url: pr.html_url, draft: pr.draft })) }
+      prs: prs.map(pr => ({ number: pr.number, title: pr.title, state: pr.state, url: pr.html_url,
+        draft: pr.draft, mergedAt: pr.merged_at, author: pr.user?.login,
+        labels: pr.labels?.map(label => label.name) ?? [], updatedAt: pr.updated_at })) }
   }
   if (kind === 'pr') {
     const pr = await githubClient(repo, `pulls/${issueNumber(args.number)}`)

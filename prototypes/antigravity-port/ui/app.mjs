@@ -29,11 +29,13 @@ let hostBinding = null
 let manualLocale = false
 let hostLocale = 'zh'
 let currentManagement = null
+let currentContent = null
 const language = document.querySelector('.language-choice')
 language.onchange = () => {
   manualLocale = true
   setLocale(language.value)
   if (currentManagement) renderManagement(content, currentManagement.kind, currentManagement.data)
+  else if (currentContent) display(currentContent.data, currentContent.kind)
   localizeDocument()
 }
 let localizeQueued = false
@@ -82,6 +84,7 @@ function unbound(message = '在当前会话运行插件身份助手，再调用 
   writePanel.setView(null)
   epoch++
   listState = null
+  currentContent = null
   nav.hidden = true
   filters.hidden = true
   publicSection.hidden = false
@@ -113,6 +116,7 @@ function display(data, kind) {
   contentRoot = null
   content.replaceChildren()
   currentManagement = ['skills', 'settings', 'diagnostics'].includes(kind) ? { kind, data } : null
+  currentContent = currentManagement ? null : { kind, data }
   if (currentManagement) {
     renderManagement(content, kind, data)
     return
@@ -141,6 +145,9 @@ function display(data, kind) {
   contentRoot = createRoot(mount)
   contentRoot.render(React.createElement(ProjectContent, {
     kind, data,
+    labels: { prStates: language.value === 'en'
+      ? { open: 'Open', closed: 'Closed', merged: 'Merged', draft: 'Draft' }
+      : { open: '开放', closed: '已关闭', merged: '已合并', draft: '草稿' } },
     onOpen: (type, number) => load(type, { number }),
     onNext: page => load(kind, listing
       ? { ...(listState?.extra ?? {}), page }

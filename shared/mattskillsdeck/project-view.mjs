@@ -9,9 +9,11 @@ function row(item, type) {
     key: item.key ?? item.number,
     effortId: text(item.effortId),
     title: text(item.title),
-    state: text(item.state),
+    state: type === 'pr' ? prState(item) : text(item.state),
     url: text(item.url),
     labels: Array.isArray(item.labels) ? item.labels.map(label => text(typeof label === 'string' ? label : label?.name)).filter(Boolean) : [],
+    author: text(item.author?.login ?? item.author),
+    updatedAt: text(item.updatedAt ?? item.updated_at),
     recommendation: text(item.recommendation),
     draft: item.draft === true,
     dependenciesKnown: item.dependencies?.known === true,
@@ -19,6 +21,12 @@ function row(item, type) {
       ? (item.dependencies.blockedBy?.length ? `被 ${item.dependencies.blockedBy.map(blocker => `#${blocker.number}`).join('、')} 阻塞` : '')
       : item.dependencies ? '依赖未知' : '',
   }
+}
+
+function prState(item) {
+  if (item.merged === true || item.mergedAt || item.merged_at) return 'merged'
+  if (item.draft === true && String(item.state).toLowerCase() === 'open') return 'draft'
+  return text(item.state).toLowerCase()
 }
 
 function section(label, body) {
@@ -74,7 +82,7 @@ export function projectView(kind, data) {
   if (kind === 'pr') {
     const pr = data.pr ?? {}
     return {
-      kind, title: text(pr.title), number: pr.number, state: text(pr.state), url: text(pr.url),
+      kind, title: text(pr.title), number: pr.number, state: prState(pr), url: text(pr.url),
       sections: [section('说明', pr.body), section('分支', `${text(pr.head)} → ${text(pr.base)}`)],
       rows: [],
     }

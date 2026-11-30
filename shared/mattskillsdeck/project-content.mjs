@@ -5,6 +5,7 @@ import { createProjectHierarchy } from './project-hierarchy.mjs'
 import { createProjectRelations } from './project-relations.mjs'
 import { createProjectComment } from './project-comment.mjs'
 import { createProjectRow } from './project-row.mjs'
+import { createGitIdentity } from './git-identity.mjs'
 
 // React is supplied by each host so a single renderer can run in Codex/DSH
 // and in the self-contained Antigravity MCP App without crossing host runtimes.
@@ -16,6 +17,7 @@ export function createProjectContent(React) {
   const ProjectRelations = createProjectRelations(React)
   const ProjectComment = createProjectComment(React)
   const { ProjectRow, ProjectRowHeader, ProjectRowFooter } = createProjectRow(React)
+  const GitIdentity = createGitIdentity(React)
 
   return function ProjectContent({ kind, data, onOpen, onNext, renderActions, labels = {} }) {
     const view = projectView(kind, data)
@@ -31,17 +33,22 @@ export function createProjectContent(React) {
       view.comments.map((comment, index) => h(ProjectComment, { key: `comment-${index}`,
         comment, className: 'msd-content-comment', unknownAuthor: labels.unknownAuthor || '未知作者',
         emptyText: labels.empty || '无' }))) : null
-    const renderRow = item => h(ProjectRow, {
+    const renderRow = item => {
+      const facts = [item.type === 'pr' ? (labels.prStates?.[item.state] ?? item.state) : item.state,
+        item.type === 'pr' && item.author && `@${item.author}`,
+        ...item.labels, item.recommendation, item.dependencySummary,
+        item.type === 'pr' && item.updatedAt?.slice(0, 10)].filter(Boolean)
+      return h(ProjectRow, {
       key: `${item.type}-${item.effortId}-${item.key}`,
-      className: 'msd-content-row',
+      className: `msd-content-row${item.type === 'pr' ? ' dsws-aggrow' : ''}`,
+      'data-msd-pr-state': item.type === 'pr' ? item.state : undefined,
       'aria-label': `#${item.key} ${item.title}`,
       onOpen: () => onOpen?.(item.type, item.number, ...(item.effortId ? [item.effortId] : [])),
     }, h(ProjectRowHeader, null,
       h(ProjectIdentity, { as: 'strong', number: item.key, title: item.title, showNumber: true }),
-      [item.state, ...item.labels, item.recommendation, item.dependencySummary].filter(Boolean).length
-        ? h('span', { className: 'msd-content-row-facts' },
-            [item.state, ...item.labels, item.recommendation, item.dependencySummary].filter(Boolean).join(' · ')) : null),
+      facts.length ? h('span', { className: 'msd-content-row-facts' }, facts.join(' · ')) : null),
       renderActions ? h(ProjectRowFooter, null, renderActions(item)) : null)
+    }
     const rows = view.rows.map(renderRow)
     const relations = kind === 'issue' && view.relations ? [
       view.relations.parent ? h(ProjectRelations, { key: 'parent', label: labels.parent || '父级',
@@ -60,9 +67,13 @@ export function createProjectContent(React) {
         classNames: { relation: 'blocked-by' } }) : null,
     ] : null
     return h('div', { className: 'msd-content', 'data-msd-view': kind },
+      kind === 'git' && view.initialized ? h(GitIdentity, {
+        name: labels.gitName ?? 'Git',
+        branch: String(data.status || '').match(/^## (.+)/m)?.[1]?.split('...')[0]?.trim() ?? '',
+      }) : null,
       view.title ? h('header', { className: 'msd-content-heading' },
         h(ProjectIdentity, { as: 'h2', number: view.number, title: view.title, showNumber: true }),
-        view.state ? h('p', null, view.state) : null,
+        view.state ? h('p', null, kind === 'pr' ? (labels.prStates?.[view.state] ?? view.state) : view.state) : null,
         view.labels?.length ? h('p', { className: 'msd-content-labels' }, view.labels.join(' · ')) : null) : null,
       view.frontierCount != null ? h('p', { className: 'msd-content-frontier' },
         (labels.frontier ?? '本页可执行：{count}；依赖未知的条目不计入可执行。').replace('{count}', String(view.frontierCount))) : null,

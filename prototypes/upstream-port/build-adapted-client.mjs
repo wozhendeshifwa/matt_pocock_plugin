@@ -12,6 +12,7 @@ import { adaptSkillSourceDisplay } from './skill-source-client.mjs'
 import { adaptSpecList } from './spec-list-client.mjs'
 import { adaptVersionControlPaths } from './version-control-style-client.mjs'
 import { adaptBottomActionBar } from './bottom-action-bar-client.mjs'
+import { adaptPrGitContent } from './pr-git-content-client.mjs'
 import { MANAGED_SKILL_NAMES } from './managed-skill-catalog.mjs'
 import { adaptProjectHierarchyRelations } from './project-hierarchy-client.mjs'
 
@@ -123,6 +124,7 @@ export async function buildAdaptedClient() {
   adapted = adaptSkillPreparation(adapted)
   adapted = adaptVersionControlPaths(adapted)
   adapted = adaptNativeVisualSurfaces(adapted)
+  adapted = await adaptPrGitContent(adapted)
 
   const cacheAnchor = 'const diskGetSnapshot = function (k) {'
   const boardAnchor = '          // 这一行右侧两个各自独立的控件'
