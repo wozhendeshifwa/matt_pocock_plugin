@@ -39,6 +39,15 @@ const appReadTool = {
   } },
 }
 const appReadKeys = new Set(['viewToken', 'requestToken', 'kind', 'page', 'number', 'state', 'label'])
+const appSendBindingTool = {
+  name: 'mattskills_app_send_binding', title: 'Verify MattSkillsDeck send binding',
+  description: 'Revalidate the opener-bound view immediately before an MCP App sends a message.',
+  inputSchema: { type: 'object', required: ['viewToken', 'requestToken'], properties: {
+    viewToken: { type: 'string' }, requestToken: { type: 'string' },
+  }, additionalProperties: false },
+  annotations: { readOnlyHint: true },
+  _meta: { ui: { visibility: ['app'] } },
+}
 const revokeTool = { name: 'mattskills_revoke', title: 'Revoke MattSkillsDeck view',
   inputSchema: { type: 'object', required: ['viewToken'], properties: { viewToken: { type: 'string' } }, additionalProperties: false },
   _meta: { ui: { visibility: ['app'] } },
@@ -66,7 +75,7 @@ export async function handle(request, { root = null, reader = readProject, runne
     case 'initialize': return { protocolVersion: request.params?.protocolVersion ?? '2025-06-18',
       capabilities: { tools: {}, resources: {} }, serverInfo: { name: 'mattskills-antigravity', version: '0.1.1' } }
     case 'ping': return {}
-    case 'tools/list': return { tools: [openTool, readTool, appReadTool, previewTool, confirmTool, reconcileTool, revokeTool] }
+    case 'tools/list': return { tools: [openTool, readTool, appReadTool, appSendBindingTool, previewTool, confirmTool, reconcileTool, revokeTool] }
     case 'resources/list': return { resources: [{ uri, name: 'MattSkillsDeck', mimeType }] }
     case 'resources/templates/list': return { resourceTemplates: [] }
     case 'resources/read':
@@ -101,6 +110,18 @@ export async function handle(request, { root = null, reader = readProject, runne
         const view = await consumeReadClaim({ root: storeRoot, viewToken: args.viewToken, requestToken: args.requestToken, source: 'bound-view' })
         const result = await reader(view, args)
         return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: { status: 'ok', data: result } }
+      }
+      if (name === 'mattskills_app_send_binding') {
+        if (!args || typeof args !== 'object' || Array.isArray(args) ||
+            Object.keys(args).some(key => !appSendBindingTool.inputSchema.properties[key]) ||
+            !args.viewToken || !args.requestToken) throw new Error('Invalid app send binding argument')
+        const storeRoot = root ?? dataRoot()
+        await claimAppRead({ root: storeRoot, viewToken: args.viewToken, requestToken: args.requestToken })
+        const view = await consumeReadClaim({ root: storeRoot, viewToken: args.viewToken,
+          requestToken: args.requestToken, source: 'bound-view' })
+        const binding = { conversationId: view.conversationId, projectId: view.projectId, workspace: view.workspace }
+        return { content: [{ type: 'text', text: JSON.stringify(binding) }],
+          structuredContent: { status: 'ok', data: binding } }
       }
       if (name === 'mattskills_write_preview' || name === 'mattskills_write_confirm' || name === 'mattskills_write_reconcile') {
         const storeRoot = root ?? dataRoot()

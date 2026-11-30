@@ -62,6 +62,9 @@ test('built package opens a read-only Antigravity MCP App resource', async () =>
     assert.equal(initialized.result.serverInfo.version, manifest.version)
     const listed = await exchange(server, { method: 'tools/list' })
     const opener = listed.result.tools.find(tool => tool.name === 'open_mattskillsdeck')
+    const sendBinding = listed.result.tools.find(tool => tool.name === 'mattskills_app_send_binding')
+    assert.deepEqual(sendBinding.inputSchema.required, ['viewToken', 'requestToken'])
+    assert.deepEqual(sendBinding._meta.ui.visibility, ['app'])
     assert.deepEqual(opener.inputSchema.properties, { bridgeToken: { type: 'string' } })
     assert.match(opener.description, /bridgeToken/)
     assert.deepEqual(opener._meta['com.google.antigravity/ui'].entrypoints, [

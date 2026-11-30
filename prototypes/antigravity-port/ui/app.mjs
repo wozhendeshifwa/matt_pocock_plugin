@@ -61,7 +61,7 @@ async function verifySendBinding() {
   const token = viewToken
   const currentEpoch = epoch
   if (!token) return null
-  // This read requires a new host-side hook claim. The cached view token is only the proposed scope.
+  // The server consumes a fresh, view-scoped App proof before the host send.
   const binding = await readSendBinding(app, token, randomToken())
   return currentEpoch === epoch && token === viewToken ? binding : null
 }

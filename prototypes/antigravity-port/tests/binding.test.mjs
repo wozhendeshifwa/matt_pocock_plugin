@@ -184,38 +184,34 @@ test('a stale view cannot read after conversation or project changes', async () 
   await assert.rejects(consumeReadClaim({ root: data, viewToken, requestToken: late, now: Date.now() + 6000 }), /mismatch/)
 }))
 
-test('a reused panel cannot send with an old binding even without a context-change notification', async () => fixture(async ({ data, a, b }) => {
+test('an app send revalidates its view without Agent PreToolUse and fails after revocation', async () => fixture(async ({ data, a }) => {
   const root = path.join(data, 'binding-v1')
   const first = { conversationId: 'first-conversation', projectId: 'first-project', workspace: a }
-  const second = { conversationId: 'second-conversation', projectId: 'second-project', workspace: b }
   const pending = await prepare({ root, ...first, cwd: first.workspace })
-  const hook = (owner, name, args) => checkHook({
-    conversationId: owner.conversationId,
-    workspacePaths: [owner.workspace],
+  const hook = await checkHook({
+    conversationId: first.conversationId,
+    workspacePaths: [first.workspace],
     stepIdx: 9,
-    toolCall: { id: newToken(), name, args },
+    toolCall: { id: newToken(), name: 'open_mattskillsdeck', args: { bridgeToken: pending.bridgeToken } },
   }, {
     PLUGIN_DATA: data,
-    ANTIGRAVITY_CONVERSATION_ID: owner.conversationId,
-    ANTIGRAVITY_PROJECT_ID: owner.projectId,
+    ANTIGRAVITY_CONVERSATION_ID: first.conversationId,
+    ANTIGRAVITY_PROJECT_ID: first.projectId,
     ANTIGRAVITY_LS_ADDRESS: 'localhost:5387',
     ANTIGRAVITY_CSRF_TOKEN: 'fixture',
   }, async () => ({
     ok: true,
-    json: async () => ({ id: owner.conversationId, metadata: { projectId: owner.projectId } }),
+    json: async () => ({ id: first.conversationId, metadata: { projectId: first.projectId } }),
   }))
-  assert.equal((await hook(first, 'open_mattskillsdeck', { bridgeToken: pending.bridgeToken })).decision, 'allow')
+  assert.equal(hook.decision, 'allow')
   const { structuredContent, _meta } = await handle({
     method: 'tools/call', params: { name: 'open_mattskillsdeck', arguments: { bridgeToken: pending.bridgeToken } },
   }, { root })
   const { viewToken } = _meta['com.google.antigravity/view-binding']
-  let hostOwner = first
-  const decisions = []
+  const toolNames = []
   const app = {
     async callServerTool(params) {
-      const { decision } = await hook(hostOwner, params.name, params.arguments)
-      decisions.push(decision)
-      // Forward to the real server even if the fixture host denies the request.
+      toolNames.push(params.name)
       return handle({ method: 'tools/call', params }, { root })
     },
   }
@@ -229,12 +225,32 @@ test('a reused panel cannot send with an old binding even without a context-chan
   sender.edit({ text: 'First conversation', target: 'current' })
   assert.ok(sender.preview())
   assert.equal((await sender.confirm()).status, 'sent')
-  sender.edit({ text: 'Do not send from an old panel', target: 'current' })
+  assert.deepEqual(toolNames, ['mattskills_app_send_binding'])
+  sender.edit({ text: 'Do not send from a revoked panel', target: 'current' })
   assert.ok(sender.preview())
-  hostOwner = second
+  await revoke({ root, token: viewToken })
   assert.deepEqual(await sender.confirm(), { status: 'unverified' })
-  assert.deepEqual(decisions, ['allow', 'deny'])
+  assert.deepEqual(toolNames, ['mattskills_app_send_binding', 'mattskills_app_send_binding'])
   assert.deepEqual(sent, [{ role: 'user', content: [{ type: 'text', text: 'First conversation' }] }])
+}))
+
+test('app send binding proof is one-use and cannot carry a project or conversation override', async () => fixture(async ({ data, a }) => {
+  const root = path.join(data, 'binding-v1')
+  const pending = await prepare({ root, conversationId: 'ca', projectId: 'pa', cwd: a })
+  await claim({ root, token: pending.bridgeToken, conversationId: 'ca', projectId: 'pa', workspacePaths: [a],
+    cwd: a, toolCallId: 'open' })
+  const { viewToken } = await bind({ root, token: pending.bridgeToken })
+  const call = (token, requestToken, extra = {}) => handle({ method: 'tools/call', params: {
+    name: 'mattskills_app_send_binding', arguments: { viewToken: token, requestToken, ...extra },
+  } }, { root })
+  const requestToken = newToken()
+  const result = await call(viewToken, requestToken)
+  assert.deepEqual(result.structuredContent.data, { conversationId: 'ca', projectId: 'pa', workspace: await realpath(a) })
+  await assert.rejects(call(viewToken, requestToken), /EEXIST/)
+  await assert.rejects(call(viewToken, newToken(), { projectId: 'other' }), /argument/)
+  await assert.rejects(call(newToken(), newToken()), /ENOENT|Unbound/)
+  await revoke({ root, token: viewToken })
+  await assert.rejects(call(viewToken, newToken()), /revoked/)
 }))
 
 test('project reads use verified root and fixed read-only GitHub endpoints', async () => fixture(async ({ a }) => {
