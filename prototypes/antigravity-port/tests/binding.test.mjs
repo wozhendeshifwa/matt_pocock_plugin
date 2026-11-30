@@ -117,6 +117,24 @@ test('call_mcp_tool wrapper claims only this plugin and probe never records toke
   assert.equal(resolveMcpCall(input).action, 'open')
 }))
 
+test('Agent hook rejects App-only tools even when invoked through the MCP wrapper', async () => {
+  const names = ['mattskills_app_read', 'mattskills_app_send_binding',
+    'mattskills_app_write_preview', 'mattskills_app_write_confirm', 'mattskills_app_write_reconcile']
+  for (const name of names) {
+    const direct = { toolCall: { name: `mcp_mattskills-antigravity_deck_binding_${name}`, args: {} } }
+    const wrapped = { toolCall: { name: 'call_mcp_tool', args: {
+      ServerName: 'mattskills-antigravity_deck_binding', ToolName: name, Arguments: {},
+    } } }
+    assert.equal(resolveMcpCall(direct).action, 'app-only')
+    assert.equal(resolveMcpCall(wrapped).action, 'app-only')
+    assert.equal((await checkHook(direct)).decision, 'deny')
+    assert.equal((await checkHook(wrapped)).decision, 'deny')
+  }
+  assert.equal((await checkHook({ toolCall: { name: 'call_mcp_tool', args: {
+    ServerName: 'another-plugin', ToolName: names[0], Arguments: {},
+  } } })).decision, 'allow')
+})
+
 test('verified opener permits one app-only project read without an Agent PreToolUse event', async () => fixture(async ({ data, a, b }) => {
   const root = path.join(data, 'binding-v1')
   const bridge = await prepare({ root, conversationId: 'ca', projectId: 'pa', cwd: a })
