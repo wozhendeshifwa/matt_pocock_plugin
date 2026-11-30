@@ -86,7 +86,7 @@
 | 设置 | 后端、布局、日志、更新说明和恢复状态 | `settings.plugins.tab` + `settings.section` | 自动化 + DSH 原生 |
 | 主题 | 随 DSH light/dark 与主题 token 实时变化 | `ctx.theme` / `--dsw-*` | 自动化 + DSH 原生 |
 | locale | zh/en 随 DSH locale 立即切换 | `ctx.locale` | 自动化 + DSH 原生 |
-| 响应式 | 右侧栏、状态 dock、设置页在窄宽与高缩放下可操作 | DSH 原生布局 | 受控检查 + DSH 原生 |
+| 响应式 | 右侧栏、状态 dock、设置页在窄宽下可操作；宿主提供原生缩放入口时，在高缩放下仍可操作 | DSH 原生布局与宿主缩放能力 | 受控检查 + DSH 原生；宿主未提供缩放入口时记录该边界与受控布局结果 |
 | 技能页 | 列出并读取 31 项：vendor 27 项 + 4 项辅助技能；明确来源与 catalog 完整性 | `ctx.skills.registerProvider` / `register` + 配置的辅助技能源 | 自动化 + DSH 原生 |
 | 版本管理读取 | status、diff、log、分支和提交历史 | DSH 子进程 + 共享 git 解析 | 自动化 + DSH 原生 |
 | 版本管理写入 | stage、unstage、commit、fetch、pull、push；固定 argv、确认和审计 | DSH write policy | 自动化 + DSH 原生确认 |
@@ -161,6 +161,7 @@
 | PR | 开放/合并/空状态；只读操作；首屏评论可用，评论继续分页明确标为已知限制 | PR 页可打开，无关闭/合并按钮；不宣称完整评论读能力 |
 | 恢复 | profile manifest/lockfile 恢复、数据版本回滚 | import/启动失败由 DSH plugin manager 或原生 recovery 显示；插件成功运行后只负责自身数据 schema/备份/恢复；profile patch 有宿主备份 |
 | Codex 回归 | 现有 `npm run check` 全部通过；Windows symlink 用例按既有条件跳过 | 不在本次重复建立 Codex UI 验收，但必须保留现有用户改动与配置 |
+| 响应式 | 窄宽、长文本和 CSS 受控缩放夹具 | 窄宽或可调整窗口下仍可读取和操作；若宿主没有原生缩放入口，记录菜单/快捷方式证据，不把 CSS 受控结果写成原生高缩放通过 |
 
 DSH `0.2.2-rc.5` 的插件管理器把 bundle 显示为一个“运行中”组件，不会稳定提供两个可点击的 Host/Client 行。因此该门槛以原生组件运行状态、Host `ready` 数据和 Client 面板实际挂载三者共同取证，不伪造不存在的 UI 行。
 
