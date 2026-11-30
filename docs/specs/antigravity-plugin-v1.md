@@ -36,6 +36,8 @@ Antigravity 2.36 注册 MCP 工具时会拼接 `mcp_<插件名>_<服务键>_<工
 
 31 项任务技能由冻结 vendor 的 27 项和 `git-guardrails-claude-code`、`migrate-to-shoehorn`、`scaffold-exercises`、`setup-pre-commit` 构成。保留全量正文、双语描述与有效参考。以固定研究清单逐项核对 18 项等价和 13 项宿主适配，独立验证宿主发现、运行入口和所需权限。任务技能与七项编排 profile 分开计数和显示。参见 [逐项基线](https://github.com/wozhendeshifwa/matt_pocock_plugin/blob/7ef41af0ba1a8c8ed39f029e9421995d725dac48/docs/research/antigravity-codex-parity-matrix-2026-11-30.md) 和 [功能对齐决策](https://github.com/wozhendeshifwa/matt_pocock_plugin/issues/136#issuecomment-7275062640)。
 
+固定研究清单将 `handoff` 标为等价支持，但同一行要求会话元数据由宿主注入。当前 [宿主适配表](../../antigravity-plugin/host-adaptation.md) 和技能清单测试均将它列入 13 项宿主适配；逐项验收按这份现行清单执行，不遗漏 `handoff`。
+
 ## 写入合同
 
 | 动作组 | 入口与支持范围 |
