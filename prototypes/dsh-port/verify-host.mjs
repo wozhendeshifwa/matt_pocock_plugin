@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -488,7 +488,7 @@ try {
   )
   assert.deepEqual(ticketRows.filter(issue => issue.state === 'CLOSED').map(issue => issue.number), [3])
   assert.equal(snapshotResponse.result.value.selection.backendId, 'github')
-  assert.equal(snapshotResponse.result.value.workspaceRoot, stateRoot)
+  assert.equal(await realpath(snapshotResponse.result.value.workspaceRoot), await realpath(stateRoot))
   assert.equal(issueViewCount, 1, 'map tickets already present in issue list must not be fetched again')
   const refreshResponse = await rpc('wf.refresh', { cwd: stateRoot }, 'refresh-1')
   assert.equal(refreshResponse.result.ok, true)
