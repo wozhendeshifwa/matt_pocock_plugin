@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { createInterface } from 'node:readline'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { bind, consumeReadClaim, dataRoot, revoke } from './binding-store.mjs'
+import { bind, claimAppRead, claimAppWrite, consumeReadClaim, dataRoot, revoke } from './binding-store.mjs'
 import { readProject } from './project-read.mjs'
 import { confirmWrite, defaultRun, previewWrite, reconcileWrite } from './write-service.mjs'
 
@@ -29,6 +29,25 @@ const readTool = {
   annotations: { readOnlyHint: true },
   _meta: { ui: { visibility: ['app'] } },
 }
+const appReadTool = {
+  ...readTool,
+  name: 'mattskills_app_read',
+  description: 'Read the project bound by a verified opener from its MCP App. The view expires and each request token is single use.',
+  inputSchema: { ...readTool.inputSchema, properties: {
+    ...readTool.inputSchema.properties,
+    kind: { type: 'string', enum: readTool.inputSchema.properties.kind.enum.filter(kind => kind !== 'binding') },
+  } },
+}
+const appReadKeys = new Set(['viewToken', 'requestToken', 'kind', 'page', 'number', 'state', 'label'])
+const appSendBindingTool = {
+  name: 'mattskills_app_send_binding', title: 'Verify MattSkillsDeck send binding',
+  description: 'Revalidate the opener-bound view immediately before an MCP App sends a message.',
+  inputSchema: { type: 'object', required: ['viewToken', 'requestToken'], properties: {
+    viewToken: { type: 'string' }, requestToken: { type: 'string' },
+  }, additionalProperties: false },
+  annotations: { readOnlyHint: true },
+  _meta: { ui: { visibility: ['app'] } },
+}
 const revokeTool = { name: 'mattskills_revoke', title: 'Revoke MattSkillsDeck view',
   inputSchema: { type: 'object', required: ['viewToken'], properties: { viewToken: { type: 'string' } }, additionalProperties: false },
   _meta: { ui: { visibility: ['app'] } },
@@ -50,13 +69,27 @@ const reconcileTool = { name: 'mattskills_write_reconcile', title: 'Read back un
   }, additionalProperties: false },
   annotations: { readOnlyHint: true }, _meta: { ui: { visibility: ['app'] } },
 }
+const appWriteNames = {
+  mattskills_app_write_preview: 'mattskills_write_preview',
+  mattskills_app_write_confirm: 'mattskills_write_confirm',
+  mattskills_app_write_reconcile: 'mattskills_write_reconcile',
+}
+const appWriteTools = [previewTool, confirmTool, reconcileTool].map(tool => ({
+  ...tool, name: tool.name.replace('mattskills_write_', 'mattskills_app_write_'),
+  description: 'MCP App only: require a verified, scoped view and a fresh one-use request token.',
+}))
+const appWriteKeys = {
+  mattskills_app_write_preview: new Set(['viewToken', 'requestToken', 'request']),
+  mattskills_app_write_confirm: new Set(['viewToken', 'requestToken', 'confirmationToken', 'planHash']),
+  mattskills_app_write_reconcile: new Set(['viewToken', 'requestToken', 'operationId', 'observedUrl']),
+}
 
 export async function handle(request, { root = null, reader = readProject, runner = defaultRun } = {}) {
   switch (request.method) {
     case 'initialize': return { protocolVersion: request.params?.protocolVersion ?? '2025-06-18',
       capabilities: { tools: {}, resources: {} }, serverInfo: { name: 'mattskills-antigravity', version: '0.1.1' } }
     case 'ping': return {}
-    case 'tools/list': return { tools: [openTool, readTool, previewTool, confirmTool, reconcileTool, revokeTool] }
+    case 'tools/list': return { tools: [openTool, readTool, appReadTool, appSendBindingTool, ...appWriteTools, previewTool, confirmTool, reconcileTool, revokeTool] }
     case 'resources/list': return { resources: [{ uri, name: 'MattSkillsDeck', mimeType }] }
     case 'resources/templates/list': return { resourceTemplates: [] }
     case 'resources/read':
@@ -78,16 +111,48 @@ export async function handle(request, { root = null, reader = readProject, runne
         }
       }
       if (name === 'mattskills_read') {
-        const view = await consumeReadClaim({ root: root ?? dataRoot(), viewToken: args.viewToken, requestToken: args.requestToken })
-        const result = await reader(view, args)
-        return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: { status: 'ok', data: result } }
-      }
-      if (name === 'mattskills_write_preview' || name === 'mattskills_write_confirm' || name === 'mattskills_write_reconcile') {
         const storeRoot = root ?? dataRoot()
         const view = await consumeReadClaim({ root: storeRoot, viewToken: args.viewToken, requestToken: args.requestToken })
-        const result = name === 'mattskills_write_preview'
+        const result = await reader(view, args, { pluginDataRoot: storeRoot })
+        return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: { status: 'ok', data: result } }
+      }
+      if (name === 'mattskills_app_read') {
+        if (!args || typeof args !== 'object' || Array.isArray(args) ||
+            Object.keys(args).some(key => !appReadKeys.has(key)) ||
+            !appReadTool.inputSchema.properties.kind.enum.includes(args.kind)) throw new Error('Invalid app read argument or scope')
+        const storeRoot = root ?? dataRoot()
+        await claimAppRead({ root: storeRoot, viewToken: args.viewToken, requestToken: args.requestToken })
+        const view = await consumeReadClaim({ root: storeRoot, viewToken: args.viewToken, requestToken: args.requestToken, source: 'bound-view' })
+        const result = await reader(view, args, { pluginDataRoot: storeRoot })
+        return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: { status: 'ok', data: result } }
+      }
+      if (name === 'mattskills_app_send_binding') {
+        if (!args || typeof args !== 'object' || Array.isArray(args) ||
+            Object.keys(args).some(key => !appSendBindingTool.inputSchema.properties[key]) ||
+            !args.viewToken || !args.requestToken) throw new Error('Invalid app send binding argument')
+        const storeRoot = root ?? dataRoot()
+        await claimAppRead({ root: storeRoot, viewToken: args.viewToken, requestToken: args.requestToken })
+        const view = await consumeReadClaim({ root: storeRoot, viewToken: args.viewToken,
+          requestToken: args.requestToken, source: 'bound-view' })
+        const binding = { conversationId: view.conversationId, projectId: view.projectId, workspace: view.workspace }
+        return { content: [{ type: 'text', text: JSON.stringify(binding) }],
+          structuredContent: { status: 'ok', data: binding } }
+      }
+      if (Object.hasOwn(appWriteNames, name) || name === 'mattskills_write_preview' || name === 'mattskills_write_confirm' || name === 'mattskills_write_reconcile') {
+        const storeRoot = root ?? dataRoot()
+        const appWrite = Object.hasOwn(appWriteNames, name)
+        if (appWrite) {
+          const keys = appWriteKeys[name]
+          if (!args || typeof args !== 'object' || Array.isArray(args) || Object.keys(args).some(key => !keys.has(key)) ||
+              [...keys].some(key => key !== 'observedUrl' && !(key in args))) throw new Error('Invalid app write argument or scope')
+          await claimAppWrite({ root: storeRoot, viewToken: args.viewToken, requestToken: args.requestToken })
+        }
+        const view = await consumeReadClaim({ root: storeRoot, viewToken: args.viewToken, requestToken: args.requestToken,
+          source: appWrite ? 'bound-write' : 'hook' })
+        const operation = appWrite ? appWriteNames[name] : name
+        const result = operation === 'mattskills_write_preview'
           ? await previewWrite({ root: storeRoot, view, request: args.request, run: runner })
-          : name === 'mattskills_write_confirm'
+          : operation === 'mattskills_write_confirm'
             ? await confirmWrite({ root: storeRoot, view, confirmationToken: args.confirmationToken, planHash: args.planHash, run: runner })
             : await reconcileWrite({ root: storeRoot, view, operationId: args.operationId, observedUrl: args.observedUrl, run: runner })
         return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result }

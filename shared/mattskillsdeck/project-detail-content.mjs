@@ -173,6 +173,12 @@ export function createProjectDetailContent(React) {
         keyed('icon', ui.renderMapIcon?.()), h('span', { key: 'label', style: { color: 'var(--dsw-alias-label-secondary,#a1a1aa)' } }, labels.belongsTo || '属于'),
         h('a', { key: 'link', href: '#', onClick: event => { event.preventDefault(); ui.onParentOpen?.(data.parentMap) }, style: { color: '#c084fc', textDecoration: 'underline', fontWeight: 600 } }, `#${data.parentMap.number} ${data.parentMap.title}`),
       ]) : null,
+      data.parentSpec ? h('div', { key: 'parent-spec', 'data-parent-spec': 1,
+        style: { padding: '6px 0', fontSize: 12 } }, [
+        labels.parentSpec || '所属规格：',
+        h('a', { key: 'link', href: '#', onClick: event => { event.preventDefault(); ui.onParentSpecOpen?.(data.parentSpec) } },
+          `#${data.parentSpec.number} ${data.parentSpec.title}`),
+      ]) : null,
       h('div', { key: 'body', style: { padding: '8px 0', borderTop: '1px solid var(--dsw-alias-border-l1,#2a2d35)', borderBottom: '1px solid var(--dsw-alias-border-l1,#2a2d35)' } }, [
         h('div', { key: 'label', style: { fontSize: 11, fontWeight: 600, color: 'var(--dsw-alias-label-secondary,#a1a1aa)', marginBottom: 4 } }, labels.body || '描述'),
         data.bodyLoaded ? h(Body, { as: 'div', body: String(issue.body || ''), emptyText: labels.noBody || '无描述',

@@ -111,8 +111,9 @@ export async function handle(request, { root = null, reader = readProject, runne
         }
       }
       if (name === 'mattskills_read') {
-        const view = await consumeReadClaim({ root: root ?? dataRoot(), viewToken: args.viewToken, requestToken: args.requestToken })
-        const result = await reader(view, args)
+        const storeRoot = root ?? dataRoot()
+        const view = await consumeReadClaim({ root: storeRoot, viewToken: args.viewToken, requestToken: args.requestToken })
+        const result = await reader(view, args, { pluginDataRoot: storeRoot })
         return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: { status: 'ok', data: result } }
       }
       if (name === 'mattskills_app_read') {
@@ -122,7 +123,7 @@ export async function handle(request, { root = null, reader = readProject, runne
         const storeRoot = root ?? dataRoot()
         await claimAppRead({ root: storeRoot, viewToken: args.viewToken, requestToken: args.requestToken })
         const view = await consumeReadClaim({ root: storeRoot, viewToken: args.viewToken, requestToken: args.requestToken, source: 'bound-view' })
-        const result = await reader(view, args)
+        const result = await reader(view, args, { pluginDataRoot: storeRoot })
         return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: { status: 'ok', data: result } }
       }
       if (name === 'mattskills_app_send_binding') {

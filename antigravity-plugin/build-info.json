@@ -1,17 +1,17 @@
 {
-  "sourceCommit": "03d937be979daa0db582e41f54e05d163659e841",
+  "sourceCommit": "ee1fdf8ba60fcc211e8d6d2a6d0780e1bfa364b8",
   "vendorSha256": "67077c0222aa8ff1b1b53c70158ffbaa12d3842566390a7bcc709369f377418e",
   "files": {
-    "ui/panel.html": "a5ee90e0494a465c936409894e38f2bdf7d510dea97cd9ecb30eb75867922aec",
+    "ui/panel.html": "45187c960542464400e01d27df9bdc81cef61d07b449fb53565006b6ff278d41",
     "plugin.json": "3f6e67c54437af8ede95135827afb56c74e96ca6bb872b60a7e1675f34929032",
     "mcp_config.json": "a0ae4cc20b8865368cd14d78c3baf7a30e961db189d593ca68ef4875d938178a",
     "hooks.json": "3142dc76a1cc4384142798bc0101b797dc3667942247e6fd0ddabb6e70d50f64",
     "README.md": "26cfb22bb52f7c2a73fa0fd7efc6d1be82d4a19334ca972c6ac1d048975c0492",
-    "scripts/mcp-server.mjs": "afc91a362e755523e178078cc15fb32e808d8a12ed32d82dd6be5d3c1e27d192",
-    "scripts/binding-store.mjs": "b21187b4b04c563c9d93b769f2e473100f070ad259d4910d4a604e5efb253e04",
+    "scripts/mcp-server.mjs": "5d1b6c9cc18eaff47a6e8fff7bee76084236005f714f35de18604b795a744f54",
+    "scripts/binding-store.mjs": "b31aa88a69728999966481d41019dd57bb7808fdf05df0da3e7e29675c45858a",
     "scripts/identity-helper.mjs": "04f6f5f43daea014fe5660d7a491e3b16dfbf05f3b0d29a05787031eab19bf14",
     "scripts/pretool-claim.mjs": "242b276e896f95798b8b2e17d3d27a3f2acfc8c54e2f2f2f81c873397b6a013b",
-    "scripts/project-read.mjs": "a821039a34f07720af351d42a6f8b38a68857d892bd0ef8382981226d9572a2b",
+    "scripts/project-read.mjs": "6f379bf5f2f5e0b2d7bfb7a2859ef0a4c8b7276fe3379bfda51193974c813541",
     "scripts/write-service.mjs": "94eabcfd22f0d3d4247c91d281ab8e79e777dcc73fc17e86a5ef4ee1bbe135fa",
     "scripts/orchestration.mjs": "78f81641688ec01627aeb61fb8df1c13d7302793ad13038541463d37317ca972",
     "host-adaptation.md": "8a2ed671656bc0e3f3fbcb29346736b9045ab36e53e4a0f822fa547b797055e0",
@@ -140,5 +140,5 @@
     "LICENSE": "0e7ac423bf2c6e223b7c5b156f8cf72da49d748e56a1641402c31f22ad07dbb5",
     "skill-catalog.json": "d3111a1549c7878a80bcf3302725bb33535114baeacdbc3175b7e8497735717d"
   },
-  "sha256": "db75e58a60839bd9f71e6edd7b1fdb3e3ff2d4983e87c6f88f4ccdd29628e122"
+  "sha256": "f6e1656758287da55e386ccd93852f428eabd36667d162840fa4020185b7dd94"
 }

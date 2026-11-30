@@ -131,7 +131,8 @@ async function mapLimited(items, limit, mapper) {
   return result
 }
 
-export async function readProject(view, args, { runner = run, githubClient = github } = {}) {
+export async function readProject(view, args, { runner = run, githubClient = github,
+  pluginDataRoot = process.env.PLUGIN_DATA } = {}) {
   const root = view.workspace
   const kind = args.kind
   if (kind === 'binding') return { conversationId: view.conversationId, projectId: view.projectId, workspace: root }
@@ -159,7 +160,7 @@ export async function readProject(view, args, { runner = run, githubClient = git
   if (kind === 'skills') {
     const pluginRoot = process.env.PLUGIN_ROOT || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
     const metadata = await packageMetadata(pluginRoot)
-    const dataRoot = process.env.PLUGIN_DATA
+    const dataRoot = pluginDataRoot
     if (!dataRoot || !path.isAbsolute(dataRoot)) throw new Error('Plugin data unavailable')
     const library = path.join(dataRoot, 'skill-library')
     const entries = await readdir(library, { withFileTypes: true }).catch(error => {
@@ -178,8 +179,8 @@ export async function readProject(view, args, { runner = run, githubClient = git
       backups: await managedEntries(dataRoot, 'skill-library', true) }
   }
   if (kind === 'settings') {
-    if (!process.env.PLUGIN_DATA || !path.isAbsolute(process.env.PLUGIN_DATA)) throw new Error('Plugin data unavailable')
-    const dataRoot = process.env.PLUGIN_DATA
+    if (!pluginDataRoot || !path.isAbsolute(pluginDataRoot)) throw new Error('Plugin data unavailable')
+    const dataRoot = pluginDataRoot
     const settings = await readFile(path.join(dataRoot, 'settings.json'), 'utf8').then(JSON.parse).catch(error => {
       if (error.code === 'ENOENT') return {}
       throw error
@@ -189,8 +190,8 @@ export async function readProject(view, args, { runner = run, githubClient = git
       paths: { dataRoot, settings: path.join(dataRoot, 'settings.json'), logs: path.join(dataRoot, 'logs') }, backups }
   }
   if (kind === 'diagnostics') {
-    if (!process.env.PLUGIN_DATA || !path.isAbsolute(process.env.PLUGIN_DATA)) throw new Error('Plugin data unavailable')
-    const dataRoot = process.env.PLUGIN_DATA
+    if (!pluginDataRoot || !path.isAbsolute(pluginDataRoot)) throw new Error('Plugin data unavailable')
+    const dataRoot = pluginDataRoot
     const pluginRoot = process.env.PLUGIN_ROOT || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
     return { build: (await packageMetadata(pluginRoot)).build,
       paths: { dataRoot, logs: path.join(dataRoot, 'logs') },

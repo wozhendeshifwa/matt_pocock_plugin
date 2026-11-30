@@ -130,7 +130,11 @@ test('verified opener permits one app-only project read without an Agent PreTool
   let reads = 0
   const appRead = (token, requestToken, options = {}) => handle({ method: 'tools/call', params: {
     name: 'mattskills_app_read', arguments: { viewToken: token, requestToken, kind: 'board', ...options },
-  } }, { root, reader: view => { reads++; return { projectId: view.projectId, workspace: view.workspace } } })
+  } }, { root, reader: (view, _args, readOptions) => {
+    reads++
+    assert.equal(readOptions.pluginDataRoot, root)
+    return { projectId: view.projectId, workspace: view.workspace }
+  } })
   const requestToken = newToken()
   const result = await appRead(viewToken, requestToken)
   assert.deepEqual(result.structuredContent.data, { projectId: 'pa', workspace: await realpath(a) })

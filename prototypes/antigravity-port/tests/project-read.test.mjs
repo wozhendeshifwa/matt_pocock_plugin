@@ -39,6 +39,22 @@ test('Git status is still available before the first commit', () => fixture(asyn
   assert.equal(board.repo, null)
 }))
 
+test('settings read uses the MCP server verified plugin data root', () => fixture(async workspace => {
+  const previous = process.env.PLUGIN_DATA
+  delete process.env.PLUGIN_DATA
+  try {
+    await writeFile(path.join(workspace, 'settings.json'), JSON.stringify({ locale: 'en', theme: 'dark' }))
+    const settings = await readProject({ workspace }, { kind: 'settings' }, { pluginDataRoot: workspace })
+    assert.equal(settings.locale, 'en')
+    assert.equal(settings.theme, 'dark')
+    assert.equal(settings.paths.dataRoot, workspace)
+    await assert.rejects(readProject({ workspace }, { kind: 'settings' }), /Plugin data unavailable/)
+  } finally {
+    if (previous === undefined) delete process.env.PLUGIN_DATA
+    else process.env.PLUGIN_DATA = previous
+  }
+}))
+
 test('project reads do not execute repository fsmonitor or inherit caller Git routing', () => fixture(async workspace => {
   git(workspace, 'init', '--quiet', '--initial-branch=fixture')
   await writeFile(path.join(workspace, 'note.txt'), 'original\n')
