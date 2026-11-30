@@ -7,7 +7,11 @@ import { build } from 'esbuild'
 
 const source = path.dirname(fileURLToPath(import.meta.url))
 const defaultRoot = path.resolve(source, '..', '..')
-const packageFiles = ['plugin.json', 'mcp_config.json', 'scripts/mcp-server.mjs']
+const packageFiles = [
+  'plugin.json', 'mcp_config.json', 'hooks.json',
+  'scripts/mcp-server.mjs', 'scripts/binding-store.mjs', 'scripts/identity-helper.mjs',
+  'scripts/pretool-claim.mjs', 'scripts/project-read.mjs',
+]
 
 async function normalizedSource(relative) {
   return (await readFile(path.join(source, relative), 'utf8')).replaceAll('\r\n', '\n')

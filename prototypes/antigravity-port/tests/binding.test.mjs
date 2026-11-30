@@ -1,0 +1,76 @@
+import assert from 'node:assert/strict'
+import { mkdtemp, mkdir, realpath, rm } from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import test from 'node:test'
+import { authorize, bind, claim, prepare, revoke } from '../scripts/binding-store.mjs'
+import { getConversation } from '../scripts/identity-helper.mjs'
+import { checkHook } from '../scripts/pretool-claim.mjs'
+import { handle } from '../scripts/mcp-server.mjs'
+
+async function fixture(run) {
+  const home = await mkdtemp(path.join(os.tmpdir(), 'antigravity-binding-'))
+  const data = path.join(home, 'data')
+  const a = path.join(home, 'project-a')
+  const b = path.join(home, 'project-b')
+  await Promise.all([mkdir(data), mkdir(a), mkdir(b)])
+  try { await run({ home, data, a, b }) } finally { await rm(home, { recursive: true, force: true }) }
+}
+
+test('concurrent conversations remain isolated; bridge and hook claim are single use', async () => fixture(async ({ data, a, b }) => {
+  const first = await prepare({ root: data, conversationId: 'ca', projectId: 'pa', cwd: a })
+  const second = await prepare({ root: data, conversationId: 'cb', projectId: 'pb', cwd: b })
+  await assert.rejects(claim({ root: data, token: first.bridgeToken, conversationId: 'cb', workspacePaths: [b], cwd: b, toolCallId: 'wrong' }))
+  const [one, two] = await Promise.allSettled([
+    claim({ root: data, token: first.bridgeToken, conversationId: 'ca', workspacePaths: [a], cwd: a, toolCallId: 'call-a' }),
+    claim({ root: data, token: first.bridgeToken, conversationId: 'ca', workspacePaths: [a], cwd: a, toolCallId: 'call-a-replay' }),
+  ])
+  assert.deepEqual([one.status, two.status].sort(), ['fulfilled', 'rejected'])
+  await claim({ root: data, token: second.bridgeToken, conversationId: 'cb', workspacePaths: [b], cwd: b, toolCallId: 'call-b' })
+  const [viewA, viewB] = await Promise.all([
+    bind({ root: data, token: first.bridgeToken }), bind({ root: data, token: second.bridgeToken }),
+  ])
+  assert.equal((await authorize({ root: data, token: viewA.viewToken })).projectId, 'pa')
+  assert.equal((await authorize({ root: data, token: viewB.viewToken })).workspace, await realpath(b))
+  await assert.rejects(bind({ root: data, token: first.bridgeToken }), /EEXIST/)
+  await revoke({ root: data, token: viewA.viewToken })
+  await assert.rejects(authorize({ root: data, token: viewA.viewToken }), /revoked/)
+  assert.equal((await authorize({ root: data, token: viewB.viewToken })).conversationId, 'cb')
+}))
+
+test('missing, expired, and contradictory claims never authorize project reads', async () => fixture(async ({ data, a, b }) => {
+  const pending = await prepare({ root: data, conversationId: 'ca', projectId: 'pa', cwd: a, now: 1000 })
+  await assert.rejects(bind({ root: data, token: pending.bridgeToken, now: 2000 }))
+  await assert.rejects(claim({ root: data, token: pending.bridgeToken, conversationId: 'ca', workspacePaths: [b], cwd: b, toolCallId: 'x', now: 2000 }), /Workspace mismatch/)
+  const expired = await prepare({ root: data, conversationId: 'ca', projectId: 'pa', cwd: a, now: 1000 })
+  await assert.rejects(claim({ root: data, token: expired.bridgeToken, conversationId: 'ca', workspacePaths: [a], cwd: a, toolCallId: 'x', now: 61_000 }), /expired/)
+  const multi = await prepare({ root: data, conversationId: 'ca', projectId: 'pa', cwd: a })
+  await assert.rejects(claim({ root: data, token: multi.bridgeToken, conversationId: 'ca', workspacePaths: [a, b], cwd: a, toolCallId: 'x' }), /Incomplete/)
+  let reads = 0
+  await assert.rejects(handle({ method: 'tools/call', params: { name: 'mattskills_read', arguments: { viewToken: 'forged', kind: 'board' } } },
+    { root: data, reader: async () => { reads++; return {} } }))
+  assert.equal(reads, 0)
+}))
+
+test('helper verifies ConversationService identity; hook denies mismatched binding', async () => fixture(async ({ data, a, b }) => {
+  const env = { ANTIGRAVITY_CONVERSATION_ID: 'ca', ANTIGRAVITY_PROJECT_ID: 'pa',
+    ANTIGRAVITY_LS_ADDRESS: 'localhost:5387', ANTIGRAVITY_CSRF_TOKEN: 'secret', PLUGIN_DATA: data }
+  const fetcher = async (_url, options) => {
+    assert.equal(JSON.parse(options.body).conversationId, 'ca')
+    return { ok: true, json: async () => ({ id: 'ca', metadata: { projectId: 'pa' } }) }
+  }
+  assert.deepEqual(await getConversation(env, fetcher), { conversationId: 'ca', projectId: 'pa' })
+  await assert.rejects(getConversation(env, async () => ({ ok: true, json: async () => ({ id: 'ca', metadata: { projectId: 'pb' } }) })), /mismatch/)
+  const token = (await prepare({ root: path.join(data, 'binding-v1'), conversationId: 'ca', projectId: 'pa', cwd: a })).bridgeToken
+  const input = { conversationId: 'ca', workspacePaths: [b], cwd: b,
+    toolCall: { id: 'x', name: 'mcp_mattskills-antigravity_deck_open_mattskillsdeck', args: { bridgeToken: token } } }
+  assert.equal((await checkHook(input, env)).decision, 'deny')
+  input.workspacePaths = [a]
+  input.cwd = a
+  assert.equal((await checkHook(input, env)).decision, 'allow')
+  const opened = await handle({ method: 'tools/call', params: { name: 'open_mattskillsdeck', arguments: { bridgeToken: token } } }, { root: path.join(data, 'binding-v1') })
+  assert.equal(opened.structuredContent.status, 'bound')
+  const read = await handle({ method: 'tools/call', params: { name: 'mattskills_read', arguments: { viewToken: opened.structuredContent.binding.viewToken, kind: 'binding' } } },
+    { root: path.join(data, 'binding-v1'), reader: view => ({ projectId: view.projectId }) })
+  assert.equal(read.structuredContent.data.projectId, 'pa')
+}))
