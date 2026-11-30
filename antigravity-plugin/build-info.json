@@ -1,5 +1,5 @@
 {
-  "sourceCommit": "1117b4c4b29bd9e2d7a677df3e0b036cba636c23",
+  "sourceCommit": "704d9cd90a6676ba5a713fd47e6e0be345d089e5",
   "vendorSha256": "67077c0222aa8ff1b1b53c70158ffbaa12d3842566390a7bcc709369f377418e",
   "files": {
     "ui/panel.html": "8af6d73618e8254868a8d961e46981012c21d8a3214a621072e67bdb3675bef7",
@@ -12,7 +12,7 @@
     "scripts/identity-helper.mjs": "48b4e6e2ac835ef7ac6e027542a85904345a3c8a91f4fec0e40b899131e8a816",
     "scripts/pretool-claim.mjs": "ebed9b7602cd2ddd49c8c75284071371346154dcee2cf9ff2ba5e008577733ae",
     "scripts/project-read.mjs": "a0a2cef009c1b5ed3f557a9340a72ae91486139af1e82e225794e2e5f4a02532",
-    "scripts/orchestration.mjs": "db7c64dff1369620f78e2cc2ba191ce58e0cddb50cd4e927221eec9a06a99a33",
+    "scripts/orchestration.mjs": "78f81641688ec01627aeb61fb8df1c13d7302793ad13038541463d37317ca972",
     "host-adaptation.md": "8a2ed671656bc0e3f3fbcb29346736b9045ab36e53e4a0f822fa547b797055e0",
     "skills/ask-matt/agents/openai.yaml": "bdffbc5a0a99ed1b6ef3253d251d755fd18162b9845972e380007f844b09b05c",
     "skills/ask-matt/PHASE-BOUNDARIES.md": "a8aa20158609ef39e2b308b6ba0660c91066838d07a867202e63a7744a88a3ed",
@@ -139,5 +139,5 @@
     "LICENSE": "0e7ac423bf2c6e223b7c5b156f8cf72da49d748e56a1641402c31f22ad07dbb5",
     "skill-catalog.json": "d3111a1549c7878a80bcf3302725bb33535114baeacdbc3175b7e8497735717d"
   },
-  "sha256": "11e999c7fa7ea79ef4ab06e7e3e0927be4d672081466e94807b4cbd97a1aa749"
+  "sha256": "9ead470c0751dc7ec5888666abaa7a991962ca348c5d951affecdf287c14e77a"
 }
