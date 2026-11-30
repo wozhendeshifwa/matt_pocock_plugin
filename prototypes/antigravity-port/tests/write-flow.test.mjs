@@ -155,3 +155,34 @@ test('a fresh panel detects the persistent lock and only a verified readback unl
   } })
   assert.ok(calls.every(call => call.name !== 'mattskills_write_confirm'))
 })
+
+test('a lock owned by another conversation exposes no receipt or reconciliation controls', async () => {
+  const { flow, calls } = fixture({ preview: () => ({
+    status: 'blocked', operationId: null, operation: plan.operation, target: plan.target, evidence: null,
+  }) })
+  assert.deepEqual(await flow.preview(request), { status: 'blocked-elsewhere' })
+  assert.equal(flow.recovery(), null)
+  assert.deepEqual(await flow.confirm(), { status: 'stale' })
+  assert.deepEqual(await flow.reconcile(), { status: 'unavailable' })
+  assert.equal(calls.length, 1)
+})
+
+test('first publication requires explicit visibility and gives each step its own request', () => {
+  const publication = writeOperations('git', {}).filter(action => action.id.startsWith('git.publish'))
+  assert.deepEqual(publication.map(action => action.id), ['git.publishCreate', 'git.publishOrigin', 'git.publishPush'])
+  assert.throws(() => writeInput(publication[0], { repository: 'fixture/new', visibility: '' }), /仓库可见性/)
+  assert.deepEqual(writeInput(publication[0], { repository: 'fixture/new', visibility: 'private' }),
+    { repository: 'fixture/new', visibility: 'private' })
+  assert.deepEqual(writeInput(publication[1], { repository: 'fixture/new' }), { repository: 'fixture/new' })
+  assert.deepEqual(writeInput(publication[2], { localBranch: 'work', remoteBranch: '' }), { localBranch: 'work' })
+})
+
+test('Git initialization remains available before a repository exists and publication waits for a commit', () => {
+  const [init] = writeOperations('git', { initialized: false, headExists: false })
+  assert.equal(init.id, 'git.init')
+  assert.deepEqual(writeInput(init, { branch: '' }), {})
+  assert.deepEqual(writeOperations('git', { initialized: false, parentRepository: true }), [])
+  const unborn = writeOperations('git', { initialized: true, headExists: false })
+  assert.equal(unborn.find(action => action.id === 'git.commit').disabled, false)
+  assert.ok(unborn.filter(action => action.id.startsWith('git.publish')).every(action => action.disabled))
+})

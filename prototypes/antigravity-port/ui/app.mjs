@@ -75,6 +75,10 @@ function filtersFromForm() {
 
 function display(data, kind) {
   content.replaceChildren()
+  if (data.readUnavailable) {
+    content.textContent = data.readUnavailable
+    return
+  }
   if (['board', 'issues', 'map', 'prs'].includes(kind) && data.map === undefined) {
     const rows = data.issues ?? data.prs ?? []
     if (!rows.length) { content.textContent = '没有可显示的条目。'; return }

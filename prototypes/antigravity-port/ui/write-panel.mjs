@@ -4,6 +4,7 @@ import { createWriteFlow } from './write-flow.mjs'
 export function mountWritePanel({ app, nextToken, refresh }) {
   const panel = document.querySelector('.write-panel')
   const status = panel.querySelector('.write-status')
+  const prerequisites = panel.querySelector('.write-prerequisites')
   const recovery = panel.querySelector('.write-recovery')
   const refreshButton = panel.querySelector('.write-refresh')
   const reconcile = panel.querySelector('.write-reconcile')
@@ -58,7 +59,7 @@ export function mountWritePanel({ app, nextToken, refresh }) {
 
   function updateControls() {
     const unresolved = flow.recovery()
-    panel.hidden = !actions.length && !unresolved
+    panel.hidden = !actions.length && !unresolved && prerequisites.hidden
     operation.hidden = !actions.length
     fields.hidden = !actions.length
     preview.hidden = !actions.length
@@ -72,7 +73,7 @@ export function mountWritePanel({ app, nextToken, refresh }) {
     acknowledge.hidden = !unresolved?.here || !unresolved.manual
     panel.querySelector('.write-recovery-message').textContent = unresolved?.here
       ? `结果待核对。请检查「${unresolved.target}」的实际状态，再确认是否需要重试。`
-      : '另一项目仍有结果待核对。请回到原项目查看。'
+      : '另一项目或会话仍有结果待核对。请回到原会话查看。'
   }
 
   function cancelPreview() {
@@ -82,10 +83,11 @@ export function mountWritePanel({ app, nextToken, refresh }) {
   }
 
   function options(select, entries) {
-    select.replaceChildren(...entries.map(({ value, label }) => {
+    select.replaceChildren(...entries.map(({ value, label, disabled }) => {
       const option = document.createElement('option')
       option.value = value
       option.textContent = label
+      option.disabled = Boolean(disabled)
       return option
     }))
   }
@@ -102,7 +104,7 @@ export function mountWritePanel({ app, nextToken, refresh }) {
       const control = field.choices ? document.createElement('select')
         : document.createElement(['area', 'json', 'lines', 'number-lines'].includes(field.type) ? 'textarea' : 'input')
       if (field.type === 'number') control.inputMode = 'numeric'
-      if (field.choices) options(control, field.choices.map(value => ({ value, label: value })))
+      if (field.choices) options(control, field.choices.map(value => ({ value, label: field.choiceLabels?.[value] ?? (value || '请选择') })))
       if (field.type === 'json') control.value = JSON.stringify(field.initial ?? {}, null, 2)
       else if (field.initial !== undefined) control.value = field.initial
       control.dataset.name = field.name
@@ -115,7 +117,7 @@ export function mountWritePanel({ app, nextToken, refresh }) {
 
   preview.onclick = async () => {
     const action = actions.find(item => item.id === operation.value)
-    if (!action || !flow.canPreview()) return
+    if (!action || action.disabled || !flow.canPreview()) return
     const scope = context
     let input
     try {
@@ -135,6 +137,10 @@ export function mountWritePanel({ app, nextToken, refresh }) {
     if (result.status === 'blocked') {
       setStatus('先前的写入仍待核对。请查询实际结果。')
       showEvidence(result)
+      return
+    }
+    if (result.status === 'blocked-elsewhere') {
+      setStatus('原会话有同一操作待核对。请返回原会话查看。')
       return
     }
     if (result.status !== 'preview') {
@@ -231,6 +237,8 @@ export function mountWritePanel({ app, nextToken, refresh }) {
     } else if (result.status === 'partial' || result.status === 'unknown') {
       setStatus(result.status === 'partial' ? '部分步骤已完成。其余结果仍待核对。' : '服务端无法确认结果。重复写入仍锁定。')
       showEvidence(result)
+    } else if (result.status === 'blocked-elsewhere') {
+      setStatus('原会话有同一操作待核对。请返回原会话查看。')
     } else {
       setStatus('核对暂不可用。请重试核对或重新绑定原项目。')
     }
@@ -250,7 +258,12 @@ export function mountWritePanel({ app, nextToken, refresh }) {
       flow.invalidate(context)
       observedUrl.value = ''
       actions = kind ? writeOperations(kind, data) : []
-      options(operation, actions.map(action => ({ value: action.id, label: action.label })))
+      prerequisites.hidden = kind !== 'git'
+      prerequisites.textContent = data.parentRepository ? '此工作区位于另一仓库内。请在仓库根目录打开项目。'
+        : data.initialized === false ? '请先预览并确认初始化当前工作区。首次发布还需要本地提交。'
+        : data.headExists === false ? '当前仓库还没有提交。请先暂存文件并创建本地提交。'
+        : '首次发布需要现有 Git 仓库和本地提交。请依次创建 GitHub 仓库、设置 origin 并推送，每步单独确认。'
+      options(operation, actions.map(action => ({ value: action.id, label: action.label, disabled: action.disabled })))
       changeAction()
       setStatus('')
       clearEvidence()

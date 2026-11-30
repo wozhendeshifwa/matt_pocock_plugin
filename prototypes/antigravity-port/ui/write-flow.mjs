@@ -1,8 +1,9 @@
 const unavailable = { status: 'unavailable' }
 const stale = { status: 'stale' }
 
-function sameProject(left, right) {
-  return Boolean(left && right && left.projectId === right.projectId && left.workspace === right.workspace)
+function sameRecoveryScope(left, right) {
+  return Boolean(left && right && left.conversationId === right.conversationId &&
+    left.projectId === right.projectId && left.workspace === right.workspace)
 }
 
 function operationIdOf(result) {
@@ -36,12 +37,12 @@ export function createWriteFlow({ callTool, nextToken, now = Date.now }) {
     canPreview,
     recovery() {
       if (!recovery) return null
-      return sameProject(context, recovery.context)
+      return sameRecoveryScope(context, recovery.context)
         ? { here: true, target: recovery.target, operation: recovery.operation, operationId: recovery.operationId, manual: recovery.manual === true }
         : { here: false }
     },
     acknowledgeRecovery() {
-      if (recovery?.manual && sameProject(context, recovery.context)) recovery = undefined
+      if (recovery?.manual && sameRecoveryScope(context, recovery.context)) recovery = undefined
     },
     async preview(request) {
       if (!canPreview()) return unavailable
@@ -51,7 +52,8 @@ export function createWriteFlow({ callTool, nextToken, now = Date.now }) {
         const response = await callTool('mattskills_write_preview', args(context.viewToken, { request }))
         if (version !== revision) return stale
         if (response?.status === 'blocked' && response.operation === request.operation &&
-            typeof response.target === 'string' && response.target && operationIdOf(response)) {
+            typeof response.target === 'string' && response.target) {
+          if (!operationIdOf(response)) return { status: 'blocked-elsewhere' }
           recovery = { context, request, operation: response.operation, target: response.target, operationId: response.operationId }
           return { status: 'blocked', evidence: response.evidence }
         }
@@ -101,7 +103,7 @@ export function createWriteFlow({ callTool, nextToken, now = Date.now }) {
       return { status: 'unknown', context: origin }
     },
     async reconcile(observedUrl) {
-      if (!recovery || saving || !sameProject(context, recovery.context)) return unavailable
+      if (!recovery || saving || !sameRecoveryScope(context, recovery.context)) return unavailable
       const scope = context
       saving = true
       try {
@@ -111,7 +113,8 @@ export function createWriteFlow({ callTool, nextToken, now = Date.now }) {
           const response = await callTool('mattskills_write_preview', args(scope.viewToken, { request: recovery.request }))
           if (context !== scope) return stale
           if (response?.operation !== recovery.operation || response.target !== recovery.target) return unavailable
-          if (response.status === 'blocked' && operationIdOf(response)) {
+          if (response.status === 'blocked') {
+            if (!operationIdOf(response)) return { status: 'blocked-elsewhere' }
             recovery.operationId = response.operationId
             recovery.manual = false
           } else if (response.confirmationToken && response.planHash) {

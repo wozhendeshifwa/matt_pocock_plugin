@@ -160,6 +160,7 @@ test('project reads use verified root and fixed read-only GitHub endpoints', asy
   const calls = []
   const runner = async (command, args) => {
     calls.push({ command, args })
+    if (args.includes('--show-toplevel')) return a
     if (args.includes('get-url')) return 'https://github.com/example/test.git\n'
     return '## test\n'
   }
@@ -189,6 +190,7 @@ test('board frontier excludes unknown and blocked issues; diff uses fixed git ar
   const calls = []
   const runner = async (command, args) => {
     calls.push({ command, args })
+    if (args.includes('--show-toplevel')) return a
     return args.includes('get-url') ? 'git@github.com:example/test.git' : 'diff output'
   }
   const githubClient = async (_repo, endpoint) => {

@@ -4,7 +4,8 @@ const area = (name, label, optional = false) => text(name, label, { type: 'area'
 const integer = (name, label) => text(name, label, { type: 'number' })
 const json = (label, initial) => text('value', label, { type: 'json', initial })
 const remote = text('remote', '远端（默认 origin）', { optional: true })
-const refs = [remote, text('localBranch', '本地分支'), text('remoteBranch', '远端分支（留空使用本地分支名）', { optional: true })]
+const refs = [text('localBranch', '本地分支'), text('remoteBranch', '远端分支（留空使用本地分支名）', { optional: true })]
+const repository = text('repository', 'GitHub 仓库（owner/name）')
 const backup = text('backupKey', '备份标识')
 const operation = (id, label, fields = []) => ({ id, label, fields })
 const create = operation('issue.create', '创建 Issue', [text('title', '标题'), area('body', '正文')])
@@ -22,6 +23,7 @@ function mapCreate(parent) {
 const issue = [
   operation('issue.comment', '评论', [area('body', '评论文本')]),
   operation('issue.edit', '修改标题或正文（含进度）', [text('title', '新标题（可省略）', { optional: true }), area('body', '完整新正文（可省略）', true)]),
+  operation('issue.progress', '更新进度段落', [area('progress', '进度内容')]),
   operation('issue.labels.add', '添加标签', [lines('labels', '标签名称，每行一个')]),
   operation('issue.labels.remove', '移除标签', [lines('labels', '标签名称，每行一个')]),
   operation('issue.assignees.add', '添加认领人', [lines('assignees', 'GitHub 用户名，每行一个')]),
@@ -37,9 +39,14 @@ const git = [
   operation('git.unstage', '取消暂存', [text('paths', '工作区相对路径，每行一个', { type: 'lines', literal: true })]),
   operation('git.commit', '提交已暂存文件', [area('message', '提交说明')]),
   operation('git.fetch', '获取远端更新', [remote]),
-  operation('git.pull', '快进拉取', [remote]),
-  operation('git.push', '推送指定分支', refs),
-  operation('git.retryPush', '重新推送到现有远端', refs),
+  operation('git.pull', '快进拉取', [remote, text('remoteBranch', '远端分支（留空使用当前分支名）', { optional: true })]),
+  operation('git.push', '推送指定分支', [remote, ...refs]),
+  operation('git.retryPush', '重新推送到已有 origin', refs),
+  operation('git.publishCreate', '首次发布 1/3 · 创建 GitHub 仓库', [
+    repository, text('visibility', '仓库可见性', { choices: ['', 'private', 'public'], choiceLabels: { private: '私有', public: '公开' } }),
+  ]),
+  operation('git.publishOrigin', '首次发布 2/3 · 设置 origin', [repository]),
+  operation('git.publishPush', '首次发布 3/3 · 推送到 origin', refs),
 ]
 const skills = [
   operation('skill.maintain', '维护内置技能库'),
@@ -51,9 +58,17 @@ export function writeOperations(kind, data) {
     const status = data.issue.state === 'open' ? operation('issue.close', '关闭 Issue') : operation('issue.reopen', '重新打开 Issue')
     return [status, ...issue].map(action => ({ ...action, fixed: { issue: data.issue.number } }))
   }
+  if (data.readUnavailable) return []
   if (kind === 'map') return [mapCreate(data.map?.number), create, color]
   if (kind === 'board' || kind === 'issues') return [create, color]
-  if (kind === 'git' || kind === 'diff') return git
+  if (kind === 'git') {
+    if (data.parentRepository) return []
+    if (data.initialized === false) return [
+      operation('git.init', '初始化当前工作区 Git 仓库', [text('branch', '初始分支（默认 main）', { optional: true })]),
+    ]
+    if (data.headExists === false) return git.map(action => ({ ...action, disabled: action.id.startsWith('git.publish') }))
+    return git
+  }
   if (kind === 'skills') return skills
   if (kind === 'settings') return [
     operation('local.settings', '修改设置', [json('完整设置（JSON 对象）', { locale: data.locale, theme: data.theme })]),
