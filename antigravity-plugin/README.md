@@ -15,3 +15,5 @@ node <插件安装根>/scripts/identity-helper.mjs
 此构建只提供只读视图。当前会话、新会话、双项目、视图撤销与宿主 hook 时序必须做 Antigravity 原生验收，测试通过不代表已在宿主中确认。
 
 从旧的 `deck` MCP server 更新到 0.1.1 时，宿主可能仍保留旧工具 schema。重新发现插件后应看到 `mattskills-antigravity_deck_binding`，其 `open_mattskillsdeck` 参数包含 `bridgeToken`；旧的 `mattskills-antigravity_deck` 不具备绑定参数，不能用于验收。若宿主仍只显示旧 schema，应通过 Customizations 的插件启停或新会话刷新注册，再读回工具定义；复制插件文件本身不证明宿主已重新加载。
+
+仅在隔离验收夹具中，可临时建立 `${PLUGIN_DATA}/binding-v1/native-probe-enabled` 空文件以记录 hook 输入的字段名与宿主环境变量存在性。诊断写入 `diagnostic/hook-shape.jsonl`，不记录参数值、token 或 CSRF，最多约 32 KiB；验收后移走启用文件。没有启用文件时不写诊断。

@@ -1,22 +1,81 @@
 import { createInterface } from 'node:readline'
+import { appendFile, mkdir, stat } from 'node:fs/promises'
+import path from 'node:path'
 import { claim, claimRead, dataRoot } from './binding-store.mjs'
 import { getConversation } from './identity-helper.mjs'
 
-export async function checkHook(input, env = process.env, fetcher = fetch) {
+const serverName = 'mattskills-antigravity_deck_binding'
+
+function object(value) {
+  if (value && typeof value === 'object' && !Array.isArray(value)) return value
+  if (typeof value === 'string' && value.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(value)
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {}
+    } catch { return {} }
+  }
+  return {}
+}
+
+export function resolveMcpCall(input) {
   const name = input?.toolCall?.name ?? ''
-  const opener = /open_mattskillsdeck$/.test(name)
-  const reader = /mattskills_read$/.test(name)
-  if (!opener && !reader) return { decision: 'allow' }
-  if (opener && !input.toolCall.args?.bridgeToken) return { decision: 'allow' }
+  const args = object(input?.toolCall?.args)
+  if (/open_mattskillsdeck$/.test(name)) return { action: 'open', args }
+  if (/mattskills_read$/.test(name)) return { action: 'read', args }
+  if (name !== 'call_mcp_tool') return { action: null, args: {} }
+  const server = args.serverName ?? args.server_name ?? args.server
+  const tool = args.toolName ?? args.tool_name ?? args.tool
+  if (server !== serverName) return { action: null, args: {} }
+  const parameters = object(args.arguments ?? args.parameters ?? args.toolArgs ?? args.tool_args ?? args.args)
+  if (tool === 'open_mattskillsdeck') return { action: 'open', args: parameters }
+  if (tool === 'mattskills_read') return { action: 'read', args: parameters }
+  return { action: null, args: {} }
+}
+
+function shape(value) {
+  const obj = object(value)
+  return Object.fromEntries(Object.entries(obj).map(([key, child]) => [key,
+    child && typeof child === 'object' && !Array.isArray(child) ? Object.keys(child) : typeof child]))
+}
+
+async function probe(input, env) {
+  // The opt-in marker is created only in the isolated native acceptance data root.
+  // Record field names and presence flags, never argument values, tokens or CSRF.
+  let root
+  try { root = dataRoot(env); await stat(path.join(root, 'native-probe-enabled')) } catch { return }
+  const entry = {
+    at: new Date().toISOString(), toolCallName: input?.toolCall?.name ?? null,
+    argsShape: shape(input?.toolCall?.args),
+    hasConversationId: Boolean(input?.conversationId), hasWorkspacePaths: Array.isArray(input?.workspacePaths),
+    hasCwd: Boolean(input?.cwd), hasToolCallId: Boolean(input?.toolCall?.id),
+    hasLsAddress: Boolean(env.ANTIGRAVITY_LS_ADDRESS), hasCsrf: Boolean(env.ANTIGRAVITY_CSRF_TOKEN),
+    hasProjectId: Boolean(env.ANTIGRAVITY_PROJECT_ID), hasPluginData: Boolean(env.PLUGIN_DATA),
+    resolvedAction: resolveMcpCall(input).action,
+  }
+  const directory = path.join(root, 'diagnostic')
+  const log = path.join(directory, 'hook-shape.jsonl')
+  await mkdir(directory, { recursive: true })
+  const existing = await stat(log).catch(error => {
+    if (error.code === 'ENOENT') return { size: 0 }
+    throw error
+  })
+  if (existing.size < 32_000) await appendFile(log, JSON.stringify(entry) + '\n')
+}
+
+export async function checkHook(input, env = process.env, fetcher = fetch) {
+  await probe(input, env).catch(() => {})
+  const call = resolveMcpCall(input)
+  if (!call.action) return { decision: 'allow' }
+  if (call.action === 'open' && !call.args.bridgeToken) return { decision: 'allow' }
   try {
     // Project identity must come from the host's ConversationService, never from
     // the helper's pending record or the model's tool arguments.
-    const identity = await getConversation(env, fetcher)
+    const identity = await getConversation(env, fetcher, { conversationId: input.conversationId, requireEnvProject: false })
     if (identity.conversationId !== input.conversationId || (input.projectId && identity.projectId !== input.projectId)) throw new Error('Hook identity mismatch')
     const scope = { root: dataRoot(env), ...identity, workspacePaths: input.workspacePaths,
       cwd: input.cwd, toolCallId: input.toolCall.id }
-    if (opener) await claim({ ...scope, token: input.toolCall.args.bridgeToken })
-    else await claimRead({ ...scope, viewToken: input.toolCall.args?.viewToken, requestToken: input.toolCall.args?.requestToken })
+    if (call.action === 'open') await claim({ ...scope, token: call.args.bridgeToken })
+    else await claimRead({ ...scope, viewToken: call.args.viewToken, requestToken: call.args.requestToken })
     return { decision: 'allow' }
   } catch {
     return { decision: 'deny', reason: 'MattSkillsDeck binding could not be verified.' }

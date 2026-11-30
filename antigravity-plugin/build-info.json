@@ -1,17 +1,17 @@
 {
-  "sourceCommit": "704d9cd90a6676ba5a713fd47e6e0be345d089e5",
+  "sourceCommit": "e53858255c96dc3cb7074398963c57ec9a2d5efe",
   "vendorSha256": "67077c0222aa8ff1b1b53c70158ffbaa12d3842566390a7bcc709369f377418e",
   "files": {
-    "ui/panel.html": "8af6d73618e8254868a8d961e46981012c21d8a3214a621072e67bdb3675bef7",
+    "ui/panel.html": "979bec02ca504aabb49f7bcb575dafe9d35613aaeb6f9ddfb4c34b39929cf687",
     "plugin.json": "3f6e67c54437af8ede95135827afb56c74e96ca6bb872b60a7e1675f34929032",
     "mcp_config.json": "a0ae4cc20b8865368cd14d78c3baf7a30e961db189d593ca68ef4875d938178a",
-    "hooks.json": "9fb2ae15af829ef3d1b9b6cfe78651b8ebc537f78fbcde481cda94621d580b08",
-    "README.md": "047e27ad24c3ff7ad43fbd11a3fa35b79e055de4532a0225116f1aeb67442da4",
+    "hooks.json": "8a7f66dc0a22ca50832d8e69691c68a92d979a0b962791ab1a021f21d875dfba",
+    "README.md": "72730f35c5128f9b3330d51cd2340bfedf64b958b05265b70211989a68cd47e7",
     "scripts/mcp-server.mjs": "127400ae6248885f9dc281693fa4ef2420b704764188a6d7a4138359f01b927c",
     "scripts/binding-store.mjs": "a400dc0ecbd092f183c4091a0bca47421ffcfab0bff3b77c430416e8656678fe",
-    "scripts/identity-helper.mjs": "48b4e6e2ac835ef7ac6e027542a85904345a3c8a91f4fec0e40b899131e8a816",
-    "scripts/pretool-claim.mjs": "ebed9b7602cd2ddd49c8c75284071371346154dcee2cf9ff2ba5e008577733ae",
-    "scripts/project-read.mjs": "a0a2cef009c1b5ed3f557a9340a72ae91486139af1e82e225794e2e5f4a02532",
+    "scripts/identity-helper.mjs": "04f6f5f43daea014fe5660d7a491e3b16dfbf05f3b0d29a05787031eab19bf14",
+    "scripts/pretool-claim.mjs": "0c583d1fb7fb7715399ea4faece269610fbb6cd81ebfb38ecd61f7cd3d54a57c",
+    "scripts/project-read.mjs": "ff4c2fe71fb675502946071b7a57a1be5da6ec1d282898ff7817bf13af22e207",
     "scripts/orchestration.mjs": "78f81641688ec01627aeb61fb8df1c13d7302793ad13038541463d37317ca972",
     "host-adaptation.md": "8a2ed671656bc0e3f3fbcb29346736b9045ab36e53e4a0f822fa547b797055e0",
     "skills/ask-matt/agents/openai.yaml": "bdffbc5a0a99ed1b6ef3253d251d755fd18162b9845972e380007f844b09b05c",
@@ -139,5 +139,5 @@
     "LICENSE": "0e7ac423bf2c6e223b7c5b156f8cf72da49d748e56a1641402c31f22ad07dbb5",
     "skill-catalog.json": "d3111a1549c7878a80bcf3302725bb33535114baeacdbc3175b7e8497735717d"
   },
-  "sha256": "9ead470c0751dc7ec5888666abaa7a991962ca348c5d951affecdf287c14e77a"
+  "sha256": "83569e850b6ec33909e5b1890d54bb76a7aa7e1a9e1609a76d3fb3a7bef6edcb"
 }

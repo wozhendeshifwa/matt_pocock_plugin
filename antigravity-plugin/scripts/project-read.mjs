@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { readFile, readdir } from 'node:fs/promises'
+import { readFile, readdir, realpath } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -8,15 +8,36 @@ const execFileAsync = promisify(execFile)
 const MAX_OUTPUT = 2_000_000
 
 async function run(command, args) {
-  const { stdout } = await execFileAsync(command, args, { timeout: 8000, maxBuffer: MAX_OUTPUT, windowsHide: true })
+  const { stdout } = await execFileAsync(command, args, {
+    timeout: 8000, maxBuffer: MAX_OUTPUT, windowsHide: true,
+    env: { ...process.env, LC_ALL: 'C', GIT_OPTIONAL_LOCKS: '0' },
+  })
   return stdout
 }
 
+async function localGit(root, runner) {
+  try {
+    const top = (await runner('git', ['-C', root, 'rev-parse', '--show-toplevel'])).replace(/\r?\n$/, '')
+    if (!path.isAbsolute(top)) throw new Error('Git did not return an absolute repository path')
+    if (await realpath(top) !== await realpath(root)) return { initialized: false, parentRepository: true }
+    return { initialized: true }
+  } catch (error) {
+    if (error.code !== 128 || !/^fatal: not a git repository\b/i.test(error.stderr ?? '')) throw error
+    return { initialized: false }
+  }
+}
+
 async function repository(root, runner) {
-  const remote = (await runner('git', ['-C', root, 'remote', 'get-url', 'origin'])).trim()
+  if (!(await localGit(root, runner)).initialized) return null
+  let remote
+  try {
+    remote = (await runner('git', ['-C', root, 'remote', 'get-url', 'origin'])).trim()
+  } catch (error) {
+    if (!/No such remote ['"]origin['"]/i.test(error.stderr ?? '')) throw error
+    return null
+  }
   const match = remote.match(/^(?:https:\/\/github\.com\/|git@github\.com:)([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?$/)
-  if (!match) throw new Error('GitHub origin unavailable')
-  return `${match[1]}/${match[2]}`
+  return match ? `${match[1]}/${match[2]}` : null
 }
 
 function page(value) {
@@ -69,13 +90,20 @@ export async function readProject(view, args, { runner = run, githubClient = git
   const kind = args.kind
   if (kind === 'binding') return { conversationId: view.conversationId, projectId: view.projectId, workspace: root }
   if (kind === 'git') {
-    const [status, log] = await Promise.all([
-      runner('git', ['-C', root, 'status', '--short', '--branch']),
-      runner('git', ['-C', root, 'log', '-5', '--format=%h %s']),
-    ])
-    return { status: status.trim(), log: log.trim() }
+    const repository = await localGit(root, runner)
+    if (!repository.initialized) return { ...repository, headExists: false, status: '', log: '' }
+    const status = (await runner('git', ['-C', root, 'status', '--short', '--branch'])).trim()
+    try {
+      await runner('git', ['-C', root, 'rev-parse', '--verify', '--quiet', 'HEAD'])
+    } catch (error) {
+      if (error.code !== 1) throw error
+      return { ...repository, headExists: false, status, log: '' }
+    }
+    const log = (await runner('git', ['-C', root, 'log', '-5', '--format=%h %s'])).trim()
+    return { ...repository, headExists: true, status, log }
   }
   if (kind === 'diff') {
+    if (!(await localGit(root, runner)).initialized) return { working: '', staged: '', readUnavailable: '当前工作区没有独立 Git 仓库。' }
     const [working, staged] = await Promise.all([
       runner('git', ['-C', root, 'diff', '--no-ext-diff', '--']),
       runner('git', ['-C', root, 'diff', '--cached', '--no-ext-diff', '--']),
@@ -99,6 +127,7 @@ export async function readProject(view, args, { runner = run, githubClient = git
     return { locale: settings.locale ?? 'auto', theme: settings.theme ?? 'auto' }
   }
   const repo = await repository(root, runner)
+  if (!repo) return { repo: null, readUnavailable: '当前工作区没有 GitHub origin。可在 Git 页查看仓库状态和首次发布前置。' }
   if (kind === 'map' && args.number !== undefined) {
     const number = issueNumber(args.number)
     const parent = await githubClient(repo, `issues/${number}`)
