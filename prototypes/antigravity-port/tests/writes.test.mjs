@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { mkdtemp, mkdir, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { mkdtemp, mkdir, readFile, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
@@ -9,6 +10,7 @@ import { confirmWrite, defaultRun, previewWrite, reconcileWrite } from '../scrip
 
 const exec = promisify(execFile)
 async function git(cwd, ...args) { return (await exec('git', args, { cwd })).stdout.trim() }
+const sha256 = value => createHash('sha256').update(value).digest('hex')
 
 async function fixture(callback) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'antigravity-write-'))
@@ -289,7 +291,10 @@ test('first skill maintenance backs up absence and panel rollback restores it', 
   const key = installed.backupPath.split('.bak-').at(-1)
   const rollback = await previewWrite({ root: bindingRoot, view,
     request: { operation: 'skill.rollback', input: { backupKey: key } } })
+  assert.equal(rollback.destructive, true)
   assert.equal(rollback.changes.restoreState, 'absent')
+  assert.match(rollback.changes.impact, /技能库目录将被移除/)
+  assert.match(rollback.changes.recovery, /新备份/)
   const restored = await confirmWrite({ root: bindingRoot, view,
     confirmationToken: rollback.confirmationToken, planHash: rollback.planHash })
   assert.equal(restored.status, 'verified', restored.detail)
@@ -307,9 +312,50 @@ test('absent rollback refuses a backup changed after preview', async () => fixtu
   await writeFile(installed.backupPath, 'tampered')
   const result = await confirmWrite({ root: bindingRoot, view,
     confirmationToken: rollback.confirmationToken, planHash: rollback.planHash })
-  assert.equal(result.status, 'unknown')
+  assert.equal(result.status, 'rejected')
   assert.match(result.detail, /Skill backup changed/)
   assert.equal((await readdir(path.join(root, 'skill-library'), { withFileTypes: true })).filter(entry => entry.isDirectory()).length, 31)
+  await writeFile(installed.backupPath, 'managed-skill-library:absent\n')
+  const retry = await previewWrite({ root: bindingRoot, view,
+    request: { operation: 'skill.rollback', input: { backupKey: installed.backupPath.split('.bak-').at(-1) } } })
+  assert.match(retry.confirmationToken, /^[a-f0-9]{64}$/)
+}))
+
+test('absent rollback reconciliation requires this operation to have backed up the removed library', async () => fixture(async ({ root, view }) => {
+  const bindingRoot = path.join(root, 'binding-v1')
+  const library = path.join(root, 'skill-library')
+  const first = await previewWrite({ root: bindingRoot, view, request: { operation: 'skill.maintain' } })
+  const installed = await confirmWrite({ root: bindingRoot, view,
+    confirmationToken: first.confirmationToken, planHash: first.planHash })
+  const rollback = await previewWrite({ root: bindingRoot, view,
+    request: { operation: 'skill.rollback', input: { backupKey: installed.backupPath.split('.bak-').at(-1) } } })
+  const operationId = sha256(rollback.confirmationToken)
+  const plan = JSON.parse(await readFile(path.join(bindingRoot, 'write-plans', `${operationId}.json`), 'utf8')).plan
+  const scoped = sha256(`${view.projectId}\0${view.workspace}\0${plan.operation}\0${plan.target}`)
+  const movedElsewhere = path.join(root, 'moved-elsewhere')
+  await rename(library, movedElsewhere)
+  await mkdir(path.join(bindingRoot, 'write-blocks'))
+  await writeFile(path.join(bindingRoot, 'write-blocks', `${scoped}.json`), JSON.stringify({
+    operationId, plan, view: sha256(`${view.conversationId}\0${view.projectId}\0${view.workspace}`), status: 'unknown', evidence: null,
+  }))
+  const unproven = await reconcileWrite({ root: bindingRoot, view, operationId })
+  assert.equal(unproven.status, 'unknown')
+  assert.equal((await readdir(path.join(bindingRoot, 'write-blocks'))).length, 1)
+  const operationBackup = `${library}.bak-${operationId}`
+  await rename(movedElsewhere, operationBackup)
+  const skill = (await readdir(operationBackup, { withFileTypes: true })).find(entry => entry.isDirectory()).name
+  const skillFile = path.join(operationBackup, skill, 'SKILL.md')
+  const originalSkill = await readFile(skillFile)
+  await writeFile(skillFile, 'tampered skill')
+  const changedBackup = await reconcileWrite({ root: bindingRoot, view, operationId })
+  assert.equal(changedBackup.status, 'unknown')
+  assert.match(changedBackup.detail, /backup readback mismatch/)
+  await writeFile(skillFile, originalSkill)
+  const proven = await reconcileWrite({ root: bindingRoot, view, operationId })
+  assert.equal(proven.status, 'verified', proven.detail)
+  assert.equal((await readdir(path.join(bindingRoot, 'write-blocks'))).length, 0)
+  const audit = (await readFile(path.join(bindingRoot, 'audit', 'write-audit.jsonl'), 'utf8')).trim().split('\n').map(JSON.parse)
+  assert.equal(audit.at(-1).readbackHash, sha256(''))
 }))
 
 test('installed package maintenance copies only 31 task skills from its 38-entry library', async () => fixture(async ({ root, view }) => {
