@@ -7,18 +7,36 @@ import { boardFrontier, classifyBoardIssue } from '../../../shared/mattskillsdec
 
 const execFileAsync = promisify(execFile)
 const MAX_OUTPUT = 2_000_000
+const GIT_READ_OPTIONS = [
+  '--no-optional-locks', '--literal-pathspecs',
+  '-c', 'core.fsmonitor=false',
+  '-c', 'core.hooksPath=NUL',
+  '-c', 'core.pager=cat',
+  '-c', 'diff.external=',
+]
 
 async function run(command, args) {
+  const env = { ...process.env }
+  for (const name of Object.keys(env)) {
+    if (/^GIT_/i.test(name) || /^(GH_HOST|GH_REPO)$/i.test(name)) delete env[name]
+  }
+  env.GIT_TERMINAL_PROMPT = '0'
+  env.GH_PROMPT_DISABLED = '1'
+  env.LC_ALL = 'C'
   const { stdout } = await execFileAsync(command, args, {
     timeout: 8000, maxBuffer: MAX_OUTPUT, windowsHide: true,
-    env: { ...process.env, LC_ALL: 'C', GIT_OPTIONAL_LOCKS: '0' },
+    env,
   })
   return stdout
 }
 
+function gitRead(root, runner, ...args) {
+  return runner('git', [...GIT_READ_OPTIONS, '-C', root, ...args])
+}
+
 async function localGit(root, runner) {
   try {
-    const top = (await runner('git', ['-C', root, 'rev-parse', '--show-toplevel'])).replace(/\r?\n$/, '')
+    const top = (await gitRead(root, runner, 'rev-parse', '--show-toplevel')).replace(/\r?\n$/, '')
     if (!path.isAbsolute(top)) throw new Error('Git did not return an absolute repository path')
     if (await realpath(top) !== await realpath(root)) return { initialized: false, parentRepository: true }
     return { initialized: true }
@@ -32,7 +50,7 @@ async function repository(root, runner) {
   if (!(await localGit(root, runner)).initialized) return null
   let remote
   try {
-    remote = (await runner('git', ['-C', root, 'remote', 'get-url', 'origin'])).trim()
+    remote = (await gitRead(root, runner, 'remote', 'get-url', 'origin')).trim()
   } catch (error) {
     if (!/No such remote ['"]origin['"]/i.test(error.stderr ?? '')) throw error
     return null
@@ -120,21 +138,21 @@ export async function readProject(view, args, { runner = run, githubClient = git
   if (kind === 'git') {
     const repository = await localGit(root, runner)
     if (!repository.initialized) return { ...repository, headExists: false, status: '', log: '' }
-    const status = (await runner('git', ['-C', root, 'status', '--short', '--branch'])).trim()
+    const status = (await gitRead(root, runner, 'status', '--short', '--branch')).trim()
     try {
-      await runner('git', ['-C', root, 'rev-parse', '--verify', '--quiet', 'HEAD'])
+      await gitRead(root, runner, 'rev-parse', '--verify', '--quiet', 'HEAD')
     } catch (error) {
       if (error.code !== 1) throw error
       return { ...repository, headExists: false, status, log: '' }
     }
-    const log = (await runner('git', ['-C', root, 'log', '-5', '--format=%h %s'])).trim()
+    const log = (await gitRead(root, runner, 'log', '-5', '--format=%h %s')).trim()
     return { ...repository, headExists: true, status, log }
   }
   if (kind === 'diff') {
     if (!(await localGit(root, runner)).initialized) return { working: '', staged: '', readUnavailable: '当前工作区没有独立 Git 仓库。' }
     const [working, staged] = await Promise.all([
-      runner('git', ['-C', root, 'diff', '--no-ext-diff', '--']),
-      runner('git', ['-C', root, 'diff', '--cached', '--no-ext-diff', '--']),
+      gitRead(root, runner, 'diff', '--no-ext-diff', '--no-textconv', '--'),
+      gitRead(root, runner, 'diff', '--cached', '--no-ext-diff', '--no-textconv', '--'),
     ])
     return { working, staged }
   }

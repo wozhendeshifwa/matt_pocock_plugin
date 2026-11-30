@@ -241,8 +241,11 @@ test('board frontier excludes unknown and blocked issues; diff uses fixed git ar
   const diff = await readProject(view, { kind: 'diff' }, { runner, githubClient })
   assert.equal(diff.working, 'diff output')
   assert.equal(diff.staged, 'diff output')
+  const safePrefix = ['--no-optional-locks', '--literal-pathspecs', '-c', 'core.fsmonitor=false',
+    '-c', 'core.hooksPath=NUL', '-c', 'core.pager=cat', '-c', 'diff.external=', '-C', a]
   assert.deepEqual(calls.filter(call => call.args.includes('diff')).map(call => call.args), [
-    ['-C', a, 'diff', '--no-ext-diff', '--'], ['-C', a, 'diff', '--cached', '--no-ext-diff', '--'],
+    [...safePrefix, 'diff', '--no-ext-diff', '--no-textconv', '--'],
+    [...safePrefix, 'diff', '--cached', '--no-ext-diff', '--no-textconv', '--'],
   ])
   await assert.rejects(readProject(view, { kind: 'board', label: '../../secret' }, { runner, githubClient }), /Invalid board filter/)
 }))

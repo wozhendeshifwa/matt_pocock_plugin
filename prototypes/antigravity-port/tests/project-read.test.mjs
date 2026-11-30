@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { mkdtemp, mkdir, realpath, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -36,6 +37,34 @@ test('Git status is still available before the first commit', () => fixture(asyn
     githubClient: async () => assert.fail('There is no GitHub origin'),
   })
   assert.equal(board.repo, null)
+}))
+
+test('project reads do not execute repository fsmonitor or inherit caller Git routing', () => fixture(async workspace => {
+  git(workspace, 'init', '--quiet', '--initial-branch=fixture')
+  await writeFile(path.join(workspace, 'note.txt'), 'original\n')
+  git(workspace, 'add', '--', 'note.txt')
+  git(workspace, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+    'commit', '--quiet', '-m', 'Safe read fixture')
+  const marker = path.join(workspace, 'fsmonitor-executed.txt')
+  const monitor = path.join(workspace, 'monitor.sh')
+  await writeFile(monitor, `#!/bin/sh\nprintf unsafe > '${marker.replaceAll('\\', '/')}'\n`, { mode: 0o755 })
+  git(workspace, 'config', 'core.fsmonitor', monitor.replaceAll('\\', '/'))
+  git(workspace, 'status', '--porcelain')
+  assert.equal(existsSync(marker), true, 'fixture must prove plain Git executes the configured monitor')
+  await rm(marker)
+  await writeFile(path.join(workspace, 'note.txt'), 'changed\n')
+  const priorGitDir = process.env.GIT_DIR
+  process.env.GIT_DIR = path.join(workspace, 'missing-git-dir')
+  try {
+    const status = await readProject({ workspace }, { kind: 'git' })
+    assert.match(status.status, /note\.txt/)
+    const diff = await readProject({ workspace }, { kind: 'diff' })
+    assert.match(diff.working, /\+changed/)
+    assert.equal(existsSync(marker), false, 'project read executed repository fsmonitor')
+  } finally {
+    if (priorGitDir === undefined) delete process.env.GIT_DIR
+    else process.env.GIT_DIR = priorGitDir
+  }
 }))
 
 test('A project without its own Git repository can open Git and project views without reading the parent repository', () => fixture(async workspace => {
