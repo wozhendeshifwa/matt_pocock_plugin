@@ -94,6 +94,7 @@ export async function buildPlugin({ root = defaultRoot, output = path.join(root,
   }
   const entries = await skillFiles()
   for (const entry of entries) files[entry.output] = sha256(await normalizedSource(entry.source))
+  files.LICENSE = sha256(await normalizedSource('skills/LICENSE'))
   const extraZh = Object.fromEntries(ADDITIONAL_SKILLS.map(skill => [skill.name, skill.zh]))
   const profileZh = {
     'swarm-orchestrator': '在授权的实施票图中协调 Antigravity 原生 swarm、隔离作者、验证和串行本地集成。',
@@ -138,6 +139,7 @@ export async function buildPlugin({ root = defaultRoot, output = path.join(root,
     await mkdir(path.dirname(path.join(output, entry.output)), { recursive: true })
     await writeFile(path.join(output, entry.output), await normalizedSource(entry.source))
   }
+  await writeFile(path.join(output, 'LICENSE'), await normalizedSource('skills/LICENSE'))
   await writeFile(path.join(output, 'skill-catalog.json'), catalogText)
   await writeFile(path.join(output, 'build-info.json'), JSON.stringify(info, null, 2) + '\n')
   return { output, sha256: info.sha256 }
