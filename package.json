@@ -2,5 +2,8 @@
   "name": "mattskills-codex-workspace",
   "private": true,
   "engines": { "node": ">=26" },
-  "scripts": { "check": "node scripts/check.mjs" }
+  "scripts": {
+    "build:dsh": "node prototypes/dsh-port/build.mjs",
+    "check": "node scripts/check.mjs"
+  }
 }

@@ -1,0 +1,6 @@
+# The DSH bundle adds one host entry. The client half is discovered from
+# package.json's dsh.client declaration.
+- insert:
+    - id: mattskillsdeck-dsh
+      name: 'mattskillsdeck-dsh'
+      config: {}
