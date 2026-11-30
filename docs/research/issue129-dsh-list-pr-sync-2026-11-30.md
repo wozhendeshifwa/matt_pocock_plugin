@@ -52,10 +52,10 @@
 
 本轮未执行 PR 写操作，也未发布、部署或推送 npm 包。
 
-## 恢复
+## 本机状态
 
-- 安装前备份：`.scratch/issue129/backup-desktop-20261130-145543`
-- 验收态快照：`.scratch/issue129/profile-after-local19-20261130-150305`
-- `package.json`、`pnpm-lock.yaml`、`cordis.patch.yml`、`cordis.yml`、`pnpm-workspace.yaml` 与备份 SHA-256 一致。
-- profile 的活动缓存、插件数据和 plugin-manager 状态已替换回备份版本。
-- `node_modules/mattskillsdeck-dsh` 已恢复为 `0.1.0-local.18`。
+- 安装前备份仍保留在：`.scratch/issue129/backup-desktop-20261130-145543`
+- 临时验收态快照：`.scratch/issue129/profile-after-local19-20261130-150305`
+- 初次验收后曾恢复 `0.1.0-local.18`，随后按用户确认重新安装并保留 `0.1.0-local.19`。
+- 当前 `desktop` profile 与 `node_modules/mattskillsdeck-dsh` 均指向 `0.1.0-local.19`。
+- 重新启动后默认列表显示开放项和“已关闭 14（已加载 14）”折叠行，关闭项未混入开放列表。
