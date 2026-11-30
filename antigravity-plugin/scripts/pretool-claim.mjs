@@ -4,6 +4,7 @@ import path from 'node:path'
 import { authorize, claim, claimRead, dataRoot, pendingIdentity } from './binding-store.mjs'
 
 const serverName = 'mattskills-antigravity_deck_binding'
+const directPrefix = `mcp_${serverName}_`
 
 function object(value) {
   if (value && typeof value === 'object' && !Array.isArray(value)) return value
@@ -19,9 +20,10 @@ function object(value) {
 export function resolveMcpCall(input) {
   const name = input?.toolCall?.name ?? ''
   const args = object(input?.toolCall?.args)
-  if (/open_mattskillsdeck$/.test(name)) return { action: 'open', args }
-  if (/(?:mattskills_app_read|app_send_binding|app_write_(?:preview|confirm|reconcile))$/.test(name)) return { action: 'app-only', args: {} }
-  if (/mattskills_(read|write_preview|write_confirm|reconcile)$/.test(name)) return { action: 'read', args }
+  const directTool = name.startsWith(directPrefix) ? name.slice(directPrefix.length) : null
+  if (directTool === 'open_mattskillsdeck') return { action: 'open', args }
+  if (/^(?:mattskills_app_read|app_send_binding|app_write_(?:preview|confirm|reconcile))$/.test(directTool ?? '')) return { action: 'app-only', args: {} }
+  if (/^mattskills_(read|write_preview|write_confirm|reconcile)$/.test(directTool ?? '')) return { action: 'read', args }
   if (name !== 'call_mcp_tool') return { action: null, args: {} }
   const server = args.ServerName ?? args.serverName ?? args.server_name ?? args.server
   const tool = args.ToolName ?? args.toolName ?? args.tool_name ?? args.tool
