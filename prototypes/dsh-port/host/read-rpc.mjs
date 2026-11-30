@@ -463,6 +463,7 @@ export function createReadRpc({ ctx, run, logger, service } = {}) {
     const offset = Math.max(0, Number.parseInt(String(payload?.cursor || '0'), 10) || 0)
     const limit = Math.min(Math.max(Number(payload?.limit) || 50, 1), 100)
     const rows = (snapshotValue.issues || []).filter(issue => {
+      if (issue?.isPullRequest === true) return false
       if (state && String(issue.state || '').toLowerCase() !== state) return false
       const names = (issue.labels || []).map(label => typeof label === 'string' ? label : label?.name).filter(Boolean)
       return labels.every(label => names.includes(label))
