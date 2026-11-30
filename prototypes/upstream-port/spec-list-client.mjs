@@ -73,7 +73,8 @@ function specListRows(st, rows) {
   const index = buildSpecIndex(st, rows);
   specIndexes.set(st, index);
   const pool = index.pool;
-  const base = rows.concat(pool.filter(row => specTagged(row) || specFor(st, row)));
+  const listedIds = new Set(rows.map(specIdentity));
+  const base = rows.concat(pool.filter(row => (specTagged(row) || specFor(st, row)) && (!index.mapChildren.has(specIdentity(row)) || listedIds.has(specIdentity(row)))));
   const seen = new Set();
   const query = String(st.specSearch || '').trim().toLowerCase();
   return (query ? pool : base).filter(row => {
@@ -81,10 +82,13 @@ function specListRows(st, rows) {
     if (seen.has(id) || row.isPullRequest === true) return false;
     seen.add(id);
     if (query) return ('#' + row.number + ' ' + row.title).toLowerCase().includes(query);
-    if (!specTagged(row) && index.mapChildren.has(id)) return false;
+    // Only an actual list/paged row may enter requested closed history. Map
+    // payload children remain available for search and map detail, not the list.
+    const closedHistoryRow = row.state === 'CLOSED' && listedIds.has(id);
+    if (!specTagged(row) && index.mapChildren.has(id) && !closedHistoryRow) return false;
     const parent = specFor(st, row);
     const info = parent && specInfo(st, parent);
-    return !specComplete(info) || !index.childrenOf.get(specIdentity(info))?.has(id);
+    return closedHistoryRow || !specComplete(info) || !index.childrenOf.get(specIdentity(info))?.has(id);
   });
 }
 
