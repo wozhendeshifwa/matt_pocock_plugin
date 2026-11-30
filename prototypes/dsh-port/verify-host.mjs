@@ -291,6 +291,7 @@ try {
   let rpcRegistration
   let readRpcDisposed = 0
   let issueViewCount = 0
+  let prViewCount = 0
   const ctx = {
     get(name) {
       if (name === 'profileContext') return { home: stateRoot, dir: path.join(stateRoot, 'profile') }
@@ -319,6 +320,12 @@ try {
                   labels: [],
                   assignees: [],
                 },
+                {
+                  number: 3, title: 'Closed issue', state: 'CLOSED', body: 'Closed body',
+                  url: 'https://github.com/owner/repo/issues/3',
+                  labels: [],
+                  assignees: [],
+                },
               ])
             }
             if (argv[0] === 'gh' && argv[1] === 'pr' && argv[2] === 'list') {
@@ -337,6 +344,7 @@ try {
               }])
             }
             if (argv[0] === 'gh' && argv[1] === 'pr' && argv[2] === 'view') {
+              prViewCount += 1
               stdout = JSON.stringify({
                 number: 7,
                 title: 'Read-only pull',
@@ -353,9 +361,14 @@ try {
               issueViewCount += 1
               const issueNumber = Number(argv[3])
               stdout = JSON.stringify({
-                number: issueNumber, title: issueNumber === 1 ? 'Map' : 'Ticket', state: 'OPEN', stateReason: '',
-                body: issueNumber === 1 ? '## Destination\nShip' : 'Ticket body',
-                url: `https://github.com/owner/repo/issues/${issueNumber}`,
+                number: issueNumber,
+                title: issueNumber === 1 ? 'Map' : (issueNumber === 7 ? 'Read-only pull' : 'Ticket'),
+                state: issueNumber === 7 ? 'MERGED' : (issueNumber === 3 ? 'CLOSED' : 'OPEN'),
+                stateReason: '',
+                body: issueNumber === 1 ? '## Destination\nShip' : (issueNumber === 3 ? 'Closed body' : 'Ticket body'),
+                url: issueNumber === 7
+                  ? 'https://github.com/owner/repo/pull/7'
+                  : `https://github.com/owner/repo/issues/${issueNumber}`,
                 labels: issueNumber === 1 ? [{ name: 'wayfinder:map', color: '5319e7' }] : [],
                 assignees: [], comments: [],
                 ...(issueNumber === 1
@@ -455,11 +468,25 @@ try {
   }
   const snapshotResponse = await rpc('snapshot', { cwd: stateRoot }, 'snapshot-1')
   assert.equal(snapshotResponse.result.ok, true)
-  assert.equal(snapshotResponse.result.value.issues.length, 0)
+  assert.equal(snapshotResponse.result.value.issues.length, 2)
   assert.equal(snapshotResponse.result.value.maps.length, 1)
   assert.equal(snapshotResponse.result.value.pullRequests.length, 1)
   assert.equal(snapshotResponse.result.value.maps[0].tickets.length, 1)
   assert.equal(snapshotResponse.result.value.deck.stats.frontier, 1)
+  assert.equal(snapshotResponse.result.value.deck.stats.closed, 1)
+  const closedSnapshot = snapshotResponse.result.value.issues.find(issue => issue.number === 3)
+  assert.equal(closedSnapshot.state, 'CLOSED')
+  const pullSnapshot = snapshotResponse.result.value.issues.find(issue => issue.number === 7)
+  assert.equal(pullSnapshot.isPullRequest, true)
+  assert.equal(pullSnapshot.state, 'CLOSED')
+  assert.equal(pullSnapshot.mergedAt, '2026-11-30T00:00:00Z')
+  const ticketRows = snapshotResponse.result.value.issues.filter(issue => issue.isPullRequest !== true)
+  assert.deepEqual(
+    ticketRows.filter(issue => issue.state !== 'CLOSED').map(issue => issue.number),
+    [],
+    'closed issues must stay out of the always-visible open list',
+  )
+  assert.deepEqual(ticketRows.filter(issue => issue.state === 'CLOSED').map(issue => issue.number), [3])
   assert.equal(snapshotResponse.result.value.selection.backendId, 'github')
   assert.equal(snapshotResponse.result.value.workspaceRoot, stateRoot)
   assert.equal(issueViewCount, 1, 'map tickets already present in issue list must not be fetched again')
@@ -480,9 +507,12 @@ try {
   assert.equal(mapTicketsResponse.result.value.items.length, 1)
   const detailResponse = await rpc('wf.issueDetail', { cwd: stateRoot, number: 1 }, 'detail-1')
   assert.equal(detailResponse.result.value.value.issue.title, 'Map')
-  const pullResponse = await rpc('wf.issueDetail', { cwd: stateRoot, number: 7, isPullRequest: true }, 'pull-1')
+  const closedDetailResponse = await rpc('wf.issueDetail', { cwd: stateRoot, number: 3 }, 'closed-detail-1')
+  assert.equal(closedDetailResponse.result.value.value.issue.state, 'CLOSED')
+  const pullResponse = await rpc('wf.issueDetail', { cwd: stateRoot, number: 7 }, 'pull-1')
   assert.equal(pullResponse.result.value.value.issue.isPullRequest, true)
   assert.equal(pullResponse.result.value.value.issue.mergedAt, '2026-11-30T00:00:00Z')
+  assert.equal(prViewCount, 1)
   const promptResponse = await rpc('contextRequest', { id: 'tpl.research', values: { project: 'owner/repo', url: 'https://github.com/owner/repo/issues/1' } }, 'prompt-1')
   assert.match(promptResponse.result.value, /^\$research/m)
   const gitReadResponse = await rpc('gitRead', { cwd: stateRoot, action: 'status' }, 'git-read-1')
