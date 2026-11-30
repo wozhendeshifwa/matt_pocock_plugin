@@ -1,6 +1,7 @@
 import { projectView } from './project-view.mjs'
 import { createProjectBody } from './project-body.mjs'
 import { createProjectIdentity } from './project-identity.mjs'
+import { createProjectRow } from './project-row.mjs'
 
 // React is supplied by each host so a single renderer can run in Codex/DSH
 // and in the self-contained Antigravity MCP App without crossing host runtimes.
@@ -8,6 +9,7 @@ export function createProjectContent(React) {
   const h = React.createElement
   const ProjectBody = createProjectBody(React)
   const ProjectIdentity = createProjectIdentity(React)
+  const { ProjectRow, ProjectRowHeader, ProjectRowFooter } = createProjectRow(React)
 
   return function ProjectContent({ kind, data, onOpen, onNext, renderActions, labels = {} }) {
     const view = projectView(kind, data)
@@ -23,16 +25,18 @@ export function createProjectContent(React) {
       view.comments.map((comment, index) => h('article', { key: `comment-${index}`, className: 'msd-content-comment' },
         h('strong', null, comment.author || labels.unknownAuthor || '未知作者'),
         h('p', null, comment.body || labels.empty || '无')))) : null
-    const rows = view.rows.map(item => h('div', { key: `${item.type}-${item.number}`, className: 'msd-content-row' },
-      h('button', {
-        type: 'button', className: 'msd-content-row-open',
-        'aria-label': `#${item.number} ${item.title}`,
-        onClick: () => onOpen?.(item.type, item.number),
-      }, h(ProjectIdentity, { as: 'strong', number: item.number, title: item.title, showNumber: true }),
+    const rows = view.rows.map(item => h(ProjectRow, {
+      key: `${item.type}-${item.effortId}-${item.key}`,
+      className: 'msd-content-row',
+      'aria-label': `#${item.key} ${item.title}`,
+      onOpen: () => onOpen?.(item.type, item.number, item.effortId),
+    },
+    h(ProjectRowHeader, null,
+      h(ProjectIdentity, { as: 'strong', number: item.key, title: item.title, showNumber: true }),
       [item.state, ...item.labels, item.recommendation].filter(Boolean).length
         ? h('span', { className: 'msd-content-row-facts' },
             [item.state, ...item.labels, item.recommendation].filter(Boolean).join(' · ')) : null),
-      renderActions?.(item) ?? null))
+    renderActions ? h(ProjectRowFooter, null, renderActions(item)) : null))
     return h('div', { className: 'msd-content', 'data-msd-view': kind },
       view.title ? h('header', { className: 'msd-content-heading' },
         h(ProjectIdentity, { as: 'h2', number: view.number, title: view.title, showNumber: true }),

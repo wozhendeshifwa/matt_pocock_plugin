@@ -26,9 +26,9 @@ test('board view preserves frontier semantics and opens the selected issue', () 
   const props = { kind: 'board', data, onOpen: (...args) => opened.push(args), onNext: page => pages.push(page) }
   const tree = ProjectContent(props)
   const rows = tree.props.children.find(child => child?.props?.className === 'msd-content-rows')
-  rows.props.children[0].props.children[0].props.onClick()
+  rows.props.children[0].props.onOpen()
   tree.props.children.at(-1).props.onClick()
-  assert.deepEqual(opened, [['issue', 12]])
+  assert.deepEqual(opened, [['issue', 12, '']])
   assert.deepEqual(pages, [3])
   const html = renderToStaticMarkup(React.createElement(ProjectContent, props))
   assert.match(html, /#12 Implement/)
@@ -76,10 +76,10 @@ test('shared React content mounts and routes row and pagination clicks', async (
     assert.match(mount.textContent, /Destination/)
     assert.match(mount.textContent, /#3 Implement/)
     await act(async () => {
-      mount.querySelector('.msd-content-row-open').click()
+      mount.querySelector('.msd-content-row').click()
       mount.querySelector('.msd-content > button:last-child').click()
     })
-    assert.deepEqual(events, [['open', 'issue', 3], ['page', 2]])
+    assert.deepEqual(events, [['open', 'issue', 3, ''], ['page', 2]])
   } finally {
     await act(async () => root.unmount())
     globalThis.window = previous.window
@@ -113,4 +113,36 @@ test('shared identity preserves host-selected tag and title while adding issue n
   assert.equal(renderToStaticMarkup(React.createElement(ProjectIdentity, {
     as: 'span', className: 'dsws-tt-wrap', number: 23, title: 'Map',
   })), '<span class="dsws-tt-wrap">Map</span>')
+})
+
+test('shared row keeps effort identity, keyboard navigation and independent action slot', async () => {
+  const dom = new JSDOM('<main id="content"></main>')
+  const previous = { window: globalThis.window, document: globalThis.document,
+    act: globalThis.IS_REACT_ACT_ENVIRONMENT }
+  globalThis.window = dom.window
+  globalThis.document = dom.window.document
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true
+  const root = createRoot(dom.window.document.getElementById('content'))
+  const events = []
+  try {
+    await act(async () => root.render(React.createElement(ProjectContent, {
+      kind: 'issues', data: { issues: [{ key: 'one', number: 7, effortId: 'alpha', title: 'Task' }] },
+      onOpen: (...args) => events.push(['open', ...args]),
+      renderActions: () => React.createElement('button', { type: 'button', onClick: event => {
+        event.stopPropagation(); events.push(['action'])
+      } }, 'Act'),
+    })))
+    const row = dom.window.document.querySelector('.msd-content-row')
+    assert.equal(row.getAttribute('aria-label'), '#one Task')
+    assert.equal(row.getAttribute('tabindex'), '0')
+    await act(async () => row.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+    await act(async () => row.querySelector('button').click())
+    assert.deepEqual(events, [['open', 'issue', 7, 'alpha'], ['action']])
+  } finally {
+    await act(async () => root.unmount())
+    globalThis.window = previous.window
+    globalThis.document = previous.document
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous.act
+    dom.window.close()
+  }
 })

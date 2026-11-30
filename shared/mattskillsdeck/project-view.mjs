@@ -5,10 +5,12 @@ function row(item, type) {
   return {
     type,
     number: item.number,
+    key: item.key ?? item.number,
+    effortId: text(item.effortId),
     title: text(item.title),
     state: text(item.state),
     url: text(item.url),
-    labels: Array.isArray(item.labels) ? item.labels.map(text) : [],
+    labels: Array.isArray(item.labels) ? item.labels.map(label => text(typeof label === 'string' ? label : label?.name)).filter(Boolean) : [],
     recommendation: text(item.recommendation),
     draft: item.draft === true,
     dependenciesKnown: item.dependencies?.known === true,

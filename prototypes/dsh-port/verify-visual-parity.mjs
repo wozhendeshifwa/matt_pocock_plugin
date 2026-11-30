@@ -45,6 +45,9 @@ assert.match(builtClient, /const SharedProjectBody = createProjectBody\(React\)/
 assert.match(builtClient, /const SharedProjectIdentity = createProjectIdentity\(React\)/)
 assert.match(builtClient, /h\(SharedProjectBody, \{/)
 assert.match(builtClient, /h\(SharedProjectIdentity, \{/)
+assert.match(builtClient, /const \{ ProjectRow: SharedProjectRow, ProjectRowHeader: SharedProjectRowHeader, ProjectRowFooter: SharedProjectRowFooter \} = createProjectRow\(React\)/)
+assert.match(builtClient, /h\(SharedProjectRowHeader, null, \[/)
+assert.match(builtClient, /h\(SharedProjectRowFooter, null, \[/)
 assert.doesNotMatch(builtClient, /className: 'msd-/)
 
 assert.match(readRpc, /repositoryRef/)

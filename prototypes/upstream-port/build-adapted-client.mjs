@@ -24,10 +24,24 @@ export async function buildAdaptedClient() {
     .replace(/\r\n/g, '\n').replace(/^export /gm, '')
   const projectIdentitySource = (await readFile(new URL('../../shared/mattskillsdeck/project-identity.mjs', import.meta.url), 'utf8'))
     .replace(/\r\n/g, '\n').replace(/^export /gm, '')
+  const projectRowSource = (await readFile(new URL('../../shared/mattskillsdeck/project-row.mjs', import.meta.url), 'utf8'))
+    .replace(/\r\n/g, '\n').replace(/^export /gm, '')
   const mapDetailAnchor = 'const MapDetail = ({ st, g, drill }) => {'
   if (adapted.split(mapDetailAnchor).length !== 2) throw new Error('Map detail component boundary changed')
   adapted = adapted.replace(mapDetailAnchor,
-    `${projectBodySource}\n${projectIdentitySource}\nconst SharedProjectBody = createProjectBody(React)\nconst SharedProjectIdentity = createProjectIdentity(React)\n${mapDetailAnchor}`)
+    `${projectBodySource}\n${projectIdentitySource}\n${projectRowSource}\nconst SharedProjectBody = createProjectBody(React)\nconst SharedProjectIdentity = createProjectIdentity(React)\nconst { ProjectRow: SharedProjectRow, ProjectRowHeader: SharedProjectRowHeader, ProjectRowFooter: SharedProjectRowFooter } = createProjectRow(React)\n${mapDetailAnchor}`)
+  const listRowSlots = [
+    ["return h(Tip, { content: (isMap && mapObj) ? tr('list.mapTitle') : tr('list.issueDetailTitle') }, h('div', {",
+      "return h(Tip, { content: (isMap && mapObj) ? tr('list.mapTitle') : tr('list.issueDetailTitle') }, h(SharedProjectRow, {", 'List row container'],
+    ["h('div', { style: { display: 'flex', alignItems: 'flex-start', gap: 8, width: '100%' } }, [",
+      "h(SharedProjectRowHeader, null, [", 'List row header'],
+    ["h('div', { style: { marginTop: 2, display: 'flex', alignItems: 'center', gap: 6, width: '100%' } }, [",
+      "h(SharedProjectRowFooter, null, [", 'List row footer'],
+  ]
+  for (const [originalSlot, sharedSlot, label] of listRowSlots) {
+    if (adapted.split(originalSlot).length !== 2) throw new Error(`${label} boundary changed`)
+    adapted = adapted.replace(originalSlot, sharedSlot)
+  }
   const identitySlots = [
     ["h('div', { className: 'tt' }, t.title)", "h(SharedProjectIdentity, { as: 'div', className: 'tt', title: t.title })", 'Map ticket title'],
     ["h('span', { className: 'dsws-tt-wrap', style: { flex: 1, minWidth: 0, fontWeight: isMap ? 600 : undefined, color: isOpen ? undefined : 'var(--dsw-alias-label-secondary,#a1a1aa)' } }, x.title)",
