@@ -11,7 +11,7 @@ export function projectMapLevels(tickets) {
     let result = 0
     for (const blocker of item.dependencies.blockedBy ?? []) {
       const parent = byNumber.get(blocker.number)
-      if (!parent) continue
+      if (!parent) { result = null; break }
       const parentDepth = depth(parent)
       if (parentDepth === null) { result = null; break }
       result = Math.max(result, parentDepth + 1)

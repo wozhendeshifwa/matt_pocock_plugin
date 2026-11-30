@@ -21077,6 +21077,115 @@ const MapDetailTop = ({ st, m, navCrumb, effStats, goBack }) => {
  */
     // ---- 5.4 地图详情（v1.4 · T2 #443：漏斗分层 + 战争迷雾 + 72px 仪式环 + 四态动作，D1-D8 规格）----
     //   层 = blockedBy DAG 最长路径深度（T1 #442 已算 stats.levels + 每票 t.level）
+// The content and its empty state are shared; each host supplies trusted
+// formatting and its own container style without moving permission logic here.
+function createProjectBody(React) {
+  return function ProjectBody({ body, renderBody, emptyText = '无', emptyWhenBlank = true, as = 'p', className, style }) {
+    const content = typeof body === 'string' ? body : ''
+    const hasBody = emptyWhenBlank ? content.trim().length > 0 : content.length > 0
+    return React.createElement(as, { className, style },
+      hasBody ? (renderBody ? renderBody(content) : content) : emptyText)
+  }
+}
+
+function createProjectIdentity(React) {
+  return function ProjectIdentity({ number, title, showNumber = false, as = 'span', className, style }) {
+    const label = String(title ?? '')
+    const text = showNumber && number != null ? `#${number} ${label}`.trim() : label
+    return React.createElement(as, { className, style }, text)
+  }
+}
+
+const SharedProjectBody = createProjectBody(React)
+const SharedProjectIdentity = createProjectIdentity(React)
+// Hosts calculate levels, fog and navigation. This component owns the common
+// hierarchy structure and leaves ticket actions to the verified host adapter.
+function createProjectHierarchy(React) {
+  const h = React.createElement
+  return function ProjectHierarchy({ layers, renderTicket, renderGate, renderTitle,
+    classNames = {}, emptyText = '' }) {
+    if (!layers?.length) return emptyText ? h('p', null, emptyText) : null
+    return layers.map((layer, index) => {
+      const number = layer.number ?? index + 1
+      const tickets = layer.tickets ?? []
+      return h(React.Fragment, { key: layer.key ?? number },
+        h('div', { className: `${classNames.box ?? 'msd-layer'}${layer.current ? ` ${classNames.current ?? 'current'}` : ''}` },
+          h('div', { className: classNames.heading ?? 'msd-layer-heading' },
+            renderTitle ? renderTitle(layer, number) : [
+              h('span', { key: 'number', className: classNames.number ?? 'msd-layer-number' }, String(number)),
+              h('span', { key: 'title', className: classNames.title ?? 'msd-layer-title' }, layer.title ?? `第 ${number} 层`),
+            ]),
+          h('div', { className: classNames.tickets ?? 'msd-layer-tickets' },
+            tickets.map((ticket, ticketIndex) => h(React.Fragment,
+              { key: ticket.key ?? ticket.number ?? ticketIndex }, renderTicket(ticket, layer))))),
+        renderGate?.(layer, index) ?? null)
+    })
+  }
+}
+
+
+// A relation remains a navigable item even when its title or state is unknown.
+// The host supplies routing and styling; the shared tree owns the relationship.
+function createProjectRelations(React) {
+  const h = React.createElement
+  const Identity = createProjectIdentity(React)
+  return function ProjectRelations({ label, headingText, items, total = items?.length ?? 0,
+    unavailableText, emptyText, showEmpty = false, onOpen, renderLeading, renderTitle, renderState,
+    classNames = {}, styles = {}, attributes = {} }) {
+    if (!items?.length && !total && !showEmpty) return null
+    return h('section', { className: classNames.section, style: styles.section,
+      'data-msd-relation': classNames.relation ?? 'related', ...attributes },
+      h('h3', { className: classNames.heading, style: styles.heading },
+        headingText ?? `${label} ${total ?? '?'}${!items?.length && unavailableText ? unavailableText : ''}`),
+      h('div', { className: classNames.list, style: styles.list },
+        (items ?? []).map((item, index) => {
+          const title = item.title || `#${item.number}`
+          const activate = () => onOpen?.(item)
+          return h('div', { key: item.key ?? `${item.effortId ?? ''}#${item.number ?? index}`,
+            className: classNames.row, style: styles.row, role: 'button', tabIndex: 0,
+            'aria-label': `#${item.number} ${item.title || ''}`.trim(),
+            onClick: activate,
+            onKeyDown: event => {
+              if (event.target !== event.currentTarget) return
+              if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault()
+                activate()
+              }
+            } },
+            h('div', { className: classNames.content, style: styles.content },
+              renderLeading?.(item) ?? null,
+              h(Identity, { as: 'span', number: item.number, title: '', showNumber: true,
+                className: classNames.number, style: styles.number?.(item) ?? styles.number }),
+              renderTitle ? renderTitle(item, title) : h(Identity, { title,
+                className: classNames.title, style: styles.title }),
+              renderState?.(item) ?? null))
+        })),
+      !items?.length && emptyText ? h('p', null, emptyText) : null)
+  }
+}
+
+
+function createProjectComment(React) {
+  const h = React.createElement
+  const Body = createProjectBody(React)
+  return function ProjectComment({ comment, renderBody, renderAuthorIcon,
+    className, style, styles = {}, unknownAuthor = 'ghost', emptyText = '' }) {
+    const author = comment.author || unknownAuthor
+    return h('article', { className, style, 'data-msd-comment': true },
+      h('header', { style: styles.header },
+        renderAuthorIcon?.() ?? null,
+        h('span', { style: styles.author }, `@${author}`),
+        comment.association ? h('span', { className: styles.associationClass, style: styles.association }, comment.association) : null,
+        h('span', { style: { flex: 1 } }),
+        comment.date ? h('time', { style: styles.date, dateTime: comment.date }, comment.date.slice(0, 10)) : null),
+      h(Body, { as: 'div', body: comment.body ?? '', emptyWhenBlank: false,
+        emptyText, renderBody, style: styles.body }))
+  }
+}
+
+const SharedProjectHierarchy = createProjectHierarchy(React)
+const SharedProjectRelations = createProjectRelations(React)
+const SharedProjectComment = createProjectComment(React)
 const MapDetail = ({ st, g, drill }) => {
       const cx = React.useContext(DswsCtx)
       const h = cx ? cx.h : React.createElement
@@ -21213,7 +21322,7 @@ const MapDetail = ({ st, g, drill }) => {
                 h('span', { className: 'no' }, '#' + (t.key != null ? t.key : t.number)),
                 TypeChip({ type: wayfinderTypeOf(t) }),
               ]),
-              h(Tip, { content: h('div', { style: { display: 'flex', flexDirection: 'column', gap: 2 } }, [h('div', { style: { fontSize: 10, color: '#8b8b95', lineHeight: '14px' } }, tr('tip.header.fullTitle')), h('div', { style: { fontSize: 11, color: '#e6edf3', lineHeight: '16px', wordBreak: 'break-word', whiteSpace: 'normal' } }, t.title)]) }, h('div', { className: 'tt' }, t.title)),
+              h(Tip, { content: h('div', { style: { display: 'flex', flexDirection: 'column', gap: 2 } }, [h('div', { style: { fontSize: 10, color: '#8b8b95', lineHeight: '14px' } }, tr('tip.header.fullTitle')), h('div', { style: { fontSize: 11, color: '#e6edf3', lineHeight: '16px', wordBreak: 'break-word', whiteSpace: 'normal' } }, t.title)]) }, h(SharedProjectIdentity, { as: 'div', className: 'tt', title: t.title })),
               h('div', { className: 'sub', style: { fontSize: 8, color: 'var(--dsw-alias-label-caption,#8b8b95)', marginTop: 1, minHeight: 12, display: 'flex', gap: 5, flexWrap: 'wrap' } }, [
                 t.state === 'CLOSED' ? h('span', { style: { color: '#3fb950', display: 'inline-flex', alignItems: 'center', gap: 2 } }, [Ic({ n: 'check', size: 8 }), h('span', null, tr('map.subClosed'))]) : null,
                 t.claimedBy ? h('span', { style: { color: '#58a6ff', display: 'inline-flex', alignItems: 'center', gap: 2 } }, [Ic({ n: 'person', size: 8 }), h('span', null, t.claimedBy)]) : null,
@@ -21231,23 +21340,20 @@ const MapDetail = ({ st, g, drill }) => {
       const layerBlock = function (layerIndex) {
         const lv = levels[layerIndex]
         if (!lv) return null
-        const layerTickets = byLevel[layerIndex] || []
         const gate = gateState(layerIndex)
-        const isCur = layerIndex === curLevel
-        // T15：层容器 + 明显层号（当前层高亮）；层内网格自适应
-        return [
-          h('div', { className: 'dsws-layerbox' + (isCur ? ' cur' : '') }, [
-            h('div', { className: 'dsws-layerTag' }, [
-              h('span', { className: 'dsws-layerNo' }, String(layerIndex + 1)),
-              h('span', { className: 'dsws-layerTitle' }, tr('map.layer', { n: layerIndex + 1 }) + ' · ' + lv.open + ' open'),
-              h('span', { className: 'sp' }),
-            ]),
-            h('div', { className: 'dsws-layer' }, layerTickets.map(function (t) { return node(t) })),
-          ]),
-          h('div', { className: 'dsws-gate' }, [
+        return h(SharedProjectHierarchy, {
+          layers: [{ number: layerIndex + 1, current: layerIndex === curLevel, tickets: byLevel[layerIndex] || [] }],
+          renderTicket: node,
+          classNames: { box: 'dsws-layerbox', current: 'cur', heading: 'dsws-layerTag', tickets: 'dsws-layer' },
+          renderTitle: function (_layer, number) { return [
+            h('span', { className: 'dsws-layerNo' }, String(number)),
+            h('span', { className: 'dsws-layerTitle' }, tr('map.layer', { n: number }) + ' · ' + lv.open + ' open'),
+            h('span', { className: 'sp' }),
+          ] },
+          renderGate: function () { return h('div', { className: 'dsws-gate' }, [
             h('span', { className: 'g ' + gate }, Ic({ n: gate === 'open' ? 'check' : 'lock', size: 12 })),
-          ]),
-        ]
+          ]) },
+        })
       }
       // 完成态：全 closed → 进度条全绿 + 环满圈
       const allClosed = effStats && effStats.total > 0 && effStats.closed === effStats.total
@@ -21293,14 +21399,14 @@ const MapDetail = ({ st, g, drill }) => {
           ]),
         ]) : null,
         // T17 修订：Destination 走 markdown 渲染（**加粗** 等不再裸露；去 ellip 允许换行）
-        h('div', { 'data-native-map-destination': true, style: { display: 'flex', alignItems: 'flex-start', gap: 4, fontSize: 12, color: '#4ade80', margin: '4px 0 2px' } }, [Ic({ n: 'target', size: 12, style: { marginTop: 2, flex: 'none' } }), h('div', { style: { flex: 1, minWidth: 0 } }, m.destination ? mdToHtml(m.destination, { st: st }) : tr('list.noDest'))]),
+        h('div', { 'data-native-map-destination': true, style: { display: 'flex', alignItems: 'flex-start', gap: 4, fontSize: 12, color: '#4ade80', margin: '4px 0 2px' } }, [Ic({ n: 'target', size: 12, style: { marginTop: 2, flex: 'none' } }), h(SharedProjectBody, { as: 'div', body: String(m.destination || ''), emptyText: tr('list.noDest'), emptyWhenBlank: false, renderBody: function (body) { return mdToHtml(body, { st: st }) }, style: { flex: 1, minWidth: 0 } })]),
         // T17 修订：正文详情（Notes）默认折叠 —— <details> 收起，点击展开
         h('details', { style: { margin: '2px 0 4px' } }, [
           h('summary', { style: { fontSize: 11, color: 'var(--dsw-alias-label-secondary,#a1a1aa)', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 4 } }, [
             Ic({ n: 'note', size: 11 }),
             h('span', null, tr('map.notesCap')),
           ]),
-          m.notes ? h('div', { style: { fontSize: 11, color: 'var(--dsw-alias-label-secondary,#a1a1aa)', marginTop: 4, paddingLeft: 8, borderLeft: '2px solid var(--dsw-alias-border-l1,#2a2d35)' } }, mdToHtml(m.notes, { st: st })) : h('div', { style: { fontSize: 11, color: 'var(--dsw-alias-label-caption,#8b8b95)', marginTop: 4, paddingLeft: 8 } }, tr('list.noNotes')),
+          h(SharedProjectBody, { as: 'div', body: String(m.notes || ''), emptyText: tr('list.noNotes'), emptyWhenBlank: false, renderBody: function (body) { return mdToHtml(body, { st: st }) }, style: m.notes ? { fontSize: 11, color: 'var(--dsw-alias-label-secondary,#a1a1aa)', marginTop: 4, paddingLeft: 8, borderLeft: '2px solid var(--dsw-alias-border-l1,#2a2d35)' } : { fontSize: 11, color: 'var(--dsw-alias-label-caption,#8b8b95)', marginTop: 4, paddingLeft: 8 } }),
         ]),
         // 漏斗分层主体
         h('div', { style: { marginTop: 2 } }, [
@@ -21448,16 +21554,15 @@ const renderIssueDetailComments = function (h, st, issueNumber, detail, mode, co
           const login = c.author && c.author.login || 'ghost'
           const t = c.createdAt ? String(c.createdAt).slice(0,10) : ''
           const itemCls = (typeof confirmedIdx === 'number' && confirmedIdx === i) ? ' dsws-row-added' : ''
-          return h('div', { key: i, className: 'dsws-cmt-item' + itemCls, style: { padding: '6px 8px', background: 'rgba(255,255,255,.02)', border: '1px solid var(--dsw-alias-border-l1,#2a2d35)', borderRadius: 6 } }, [
-            h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, marginBottom: 4, fontSize: 11, color: 'var(--dsw-alias-label-secondary,#a1a1aa)' } }, [
-              Ic({ n: 'person', size: 10 }),
-              h('span', { style: { fontWeight: 600, color: '#58a6ff' } }, '@' + login),
-              c.authorAssociation ? h('span', { className: 'dsws-chip', style: { fontSize: 9, padding: '0 4px', background: 'rgba(88,166,255,.08)', color: '#8b8b95', border: '1px solid rgba(88,166,255,.2)' } }, c.authorAssociation) : null,
-              h('span', { style: { flex: 1 } }),
-              h('span', { style: { fontSize: 10, color: 'var(--dsw-alias-label-caption,#8b8b95)' } }, t),
-            ]),
-            h('div', { style: { fontSize: 12, lineHeight: 1.5 } }, (typeof mdToHtml === 'function' ? mdToHtml(c.body || '', { st: st }) : (c.body || ''))),
-          ])
+          return h(SharedProjectComment, {
+            key: i,
+            comment: { author: login, date: c.createdAt ? String(c.createdAt) : '', association: c.authorAssociation, body: c.body || '' },
+            className: 'dsws-cmt-item' + itemCls,
+            style: { padding: '6px 8px', background: 'rgba(255,255,255,.02)', border: '1px solid var(--dsw-alias-border-l1,#2a2d35)', borderRadius: 6 },
+            renderAuthorIcon: function () { return Ic({ n: 'person', size: 10 }) },
+            renderBody: function (body) { return typeof mdToHtml === 'function' ? mdToHtml(body, { st: st }) : body },
+            styles: { header: { display: 'flex', alignItems: 'center', gap: 6, marginBottom: 4, fontSize: 11, color: 'var(--dsw-alias-label-secondary,#a1a1aa)' }, author: { fontWeight: 600, color: '#58a6ff' }, associationClass: 'dsws-chip', association: { fontSize: 9, padding: '0 4px', background: 'rgba(88,166,255,.08)', color: '#8b8b95', border: '1px solid rgba(88,166,255,.2)' }, date: { fontSize: 10, color: 'var(--dsw-alias-label-caption,#8b8b95)' }, body: { fontSize: 12, lineHeight: 1.5 } },
+          })
         })) : h('div', { style: { fontSize: 11, color: 'var(--dsw-alias-label-caption,#8b8b95)', padding: '8px', background: 'rgba(255,255,255,.03)', borderRadius: 6, border: '1px dashed rgba(255,255,255,.1)' } }, detail
           ? tr('detail.noComments')
           : (mode === 'loading' ? '加载中…' : tr('detail.notYet'))),
@@ -21961,9 +22066,13 @@ const IssueDetail = function (props) {
       // #693 正文格：**只有详情回来了才能说「无描述」**。详情没回来时说加载中，取不到时说「还没拿到」。
       //   取数失败的失败原因与重试在页面顶部那条横幅上（这里不重复放一个按钮）。
       const bodySlot = detail
-        ? ((detail.body && String(detail.body).trim())
-            ? h('div', { style: { fontSize: 12, lineHeight: 1.6, color: 'var(--dsw-alias-label-primary,#e6edf3)' } }, (typeof mdToHtml === 'function' ? mdToHtml(detail.body, { st: st }) : String(detail.body)))
-            : h('div', { style: { fontSize: 12, color: 'var(--dsw-alias-label-caption,#8b8b95)' } }, tr('detail.noBody')))
+        ? h(SharedProjectBody, {
+            as: 'div', body: String(detail.body || ''), emptyText: tr('detail.noBody'),
+            renderBody: function (body) { return typeof mdToHtml === 'function' ? mdToHtml(body, { st: st }) : body },
+            style: (detail.body && String(detail.body).trim())
+              ? { fontSize: 12, lineHeight: 1.6, color: 'var(--dsw-alias-label-primary,#e6edf3)' }
+              : { fontSize: 12, color: 'var(--dsw-alias-label-caption,#8b8b95)' },
+          })
         : h('div', { style: { fontSize: 12, color: 'var(--dsw-alias-label-caption,#8b8b95)', display: 'flex', alignItems: 'center', gap: 6 } }, [
             mode === 'err' ? null : h('div', { className: 'dsws-spinner', style: { width: 11, height: 11, border: '2px solid rgba(255,255,255,.15)', borderTopColor: '#c084fc', borderRadius: '50%', animation: 'dsws-spin 1s linear infinite' } }),
             h('span', null, mode === 'err' ? tr('detail.bodyNotYet') : tr('list.loading')),
@@ -22067,7 +22176,7 @@ const IssueDetail = function (props) {
         // header
         h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginTop: 2 } }, [
           h('span', { className: 'dsws-idnum', style: { color: actColor, borderColor: actColor, flex: 'none' } }, '#' + issueNumber),
-          h(Tip, { content: h('div', { style: { display: 'flex', flexDirection: 'column', gap: 2 } }, [h('div', { style: { fontSize: 10, color: '#8b8b95', lineHeight: '14px' } }, tr('tip.header.fullTitle')), h('div', { style: { fontSize: 11, color: '#e6edf3', lineHeight: '16px', wordBreak: 'break-word', whiteSpace: 'normal' } }, title)]) }, h('span', { className: 'dsws-tt-wrap', style: { flex: 1, fontSize: 14, fontWeight: 600 } }, title)),
+          h(Tip, { content: h('div', { style: { display: 'flex', flexDirection: 'column', gap: 2 } }, [h('div', { style: { fontSize: 10, color: '#8b8b95', lineHeight: '14px' } }, tr('tip.header.fullTitle')), h('div', { style: { fontSize: 11, color: '#e6edf3', lineHeight: '16px', wordBreak: 'break-word', whiteSpace: 'normal' } }, title)]) }, h(SharedProjectIdentity, { className: 'dsws-tt-wrap', style: { flex: 1, fontSize: 14, fontWeight: 600 }, title: title })),
           h('span', { className: 'dsws-chip', style: { fontSize: 10, background: isOpen ? 'rgba(63,185,80,.15)' : 'rgba(139,148,158,.15)', color: stateColor, border: '1px solid ' + stateColor, flex: 'none' } }, [Ic({ n: isOpen ? 'dot' : 'check', size: 9 }), h('span', { style: { marginLeft: 3 } }, stateLabel)]),
         ]),
         h('div', { style: { display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' } }, [
@@ -22101,35 +22210,26 @@ const IssueDetail = function (props) {
           bodySlot,
         ]),
         parentSpec ? h('div', { 'data-parent-spec': 1, style: { padding: '6px 0', fontSize: 12 } }, ['所属规格：', h('a', { href: '#', onClick: function(e) { e.preventDefault(); pushNav(st, 'issue', parentSpec.number, effortOf(parentSpec)) } }, '#' + parentSpec.number + ' ' + parentSpec.title)]) : null,
-        // sub-issues
-        (spec || subTotal > 0) ? h('div', { 'data-spec-children': spec ? 1 : undefined, style: { padding: '6px 0' } }, [
-          h('div', { style: { fontSize: 11, fontWeight: 600, color: 'var(--dsw-alias-label-secondary,#a1a1aa)', marginBottom: 6 } }, spec ? specCount(spec) : ('子票 ' + subTotal + (subNodes.length ? '' : '（无加载）'))),
-          h('div', { style: { display: 'flex', flexDirection: 'column', gap: 4 } }, subNodes.map(function (s) {
-            const sc = s.state === 'CLOSED' ? '#3fb950' : '#8b8b95'
-            // T4 整改 #554：子票按上面 enterSubDetail 分流（有标签按标签，无标签按快照找图）。
-            return h('div', { key: idOfParts((s.effortId!==undefined&&s.effortId!==null)?s.effortId:issueEffort, s.number), className: 'dsws-aggrow', tabIndex: 0, role: 'button', 'aria-label': '#' + s.number + ' ' + (s.title || ''), onClick: function () { enterSubDetail(s) }, onKeyDown: function (e) { if (!e || e.target !== e.currentTarget) return; const k = e && e.key; if (k === 'Enter' || k === ' ') { try { if (e.preventDefault) e.preventDefault() } catch (_) {} try { if (e.currentTarget) e.currentTarget.click() } catch (_) {} } }, style: { cursor: 'pointer', padding: '6px 8px' } }, [
-              h('div', { style: { display: 'flex', alignItems: 'center', gap: 6 } }, [
-                h('span', { className: 'dsws-idnum', style: { color: sc, borderColor: sc, fontSize: 11 } }, '#' + s.number),
-                h(Tip, { content: h('div', { style: { display: 'flex', flexDirection: 'column', gap: 2 } }, [h('div', { style: { fontSize: 10, color: '#8b8b95', lineHeight: '14px' } }, tr('tip.header.fullTitle')), h('div', { style: { fontSize: 11, color: '#e6edf3', lineHeight: '16px', wordBreak: 'break-word', whiteSpace: 'normal' } }, s.title)]) }, h('span', { className: 'dsws-tt-wrap', style: { flex: 1, fontSize: 12 } }, s.title)),
-                h('span', { className: 'dsws-chip', style: { fontSize: 10, background: s.state === 'CLOSED' ? 'rgba(63,185,80,.12)' : 'rgba(139,148,158,.12)', color: sc, border: '1px solid ' + sc } }, s.state === 'CLOSED' ? '已关闭' : 'Open'),
-              ])
-            ])
-          })),
-        ]) : null,
-        // blockers
-        blockedNodes.length ? h('div', { style: { padding: '6px 0' } }, [
-          h('div', { style: { fontSize: 11, fontWeight: 600, color: 'var(--dsw-alias-label-secondary,#a1a1aa)', marginBottom: 6 } }, tr('detail.blockedPrefix') + blockedNodes.length),
-          h('div', { style: { display: 'flex', flexDirection: 'column', gap: 4 } }, blockedNodes.map(function (b) {
-            // T4 整改 #554：阻塞票同样按 enterSubDetail 分流（无标签时按快照找图）。
-            return h('div', { key: idOfParts((b.effortId!==undefined&&b.effortId!==null)?b.effortId:issueEffort, b.number), className: 'dsws-aggrow', tabIndex: 0, role: 'button', 'aria-label': '#' + b.number + ' ' + (b.title || ''), onClick: function () { enterSubDetail(b) }, onKeyDown: function (e) { if (!e || e.target !== e.currentTarget) return; const k = e && e.key; if (k === 'Enter' || k === ' ') { try { if (e.preventDefault) e.preventDefault() } catch (_) {} try { if (e.currentTarget) e.currentTarget.click() } catch (_) {} } }, style: { cursor: 'pointer', padding: '6px 8px' } }, [
-              h('div', { style: { display: 'flex', alignItems: 'center', gap: 6 } }, [
-                Ic({ n: 'lock', size: 10, color: '#f0883e' }),
-                h('span', { className: 'dsws-idnum', style: { color: '#f0883e', borderColor: '#f0883e', fontSize: 11 } }, '#' + b.number),
-                h(Tip, { content: h('div', { style: { display: 'flex', flexDirection: 'column', gap: 2 } }, [h('div', { style: { fontSize: 10, color: '#8b8b95', lineHeight: '14px' } }, tr('tip.header.fullTitle')), h('div', { style: { fontSize: 11, color: '#e6edf3', lineHeight: '16px', wordBreak: 'break-word', whiteSpace: 'normal' } }, b.title || ('#' + b.number))]) }, h('span', { style: { flex: 1, fontSize: 12 } }, b.title || ('#' + b.number))),
-              ])
-            ])
-          })),
-        ]) : null,
+        // sub-issues and blockers share the same relationship tree as Antigravity.
+        h(SharedProjectRelations, {
+          label: '子票', items: subNodes, total: subTotal,
+          showEmpty: !!spec, headingText: spec ? specCount(spec) : null,
+          attributes: { 'data-spec-children': spec ? 1 : undefined },
+          unavailableText: '（无加载）',
+          classNames: { section: 'dsws-relation', heading: 'dsws-relation-heading', list: 'dsws-relation-list', row: 'dsws-aggrow', number: 'dsws-idnum', title: 'dsws-tt-wrap' },
+          onOpen: enterSubDetail,
+          renderTitle: function (item, title) { return h(Tip, { content: h('div', { style: { display: 'flex', flexDirection: 'column', gap: 2 } }, [h('div', { style: { fontSize: 10, color: '#8b8b95', lineHeight: '14px' } }, tr('tip.header.fullTitle')), h('div', { style: { fontSize: 11, color: '#e6edf3', lineHeight: '16px', wordBreak: 'break-word', whiteSpace: 'normal' } }, title)]) }, h('span', { className: 'dsws-tt-wrap', style: { flex: 1, fontSize: 12 } }, title)) },
+          styles: { section: { padding: '6px 0' }, heading: { fontSize: 11, fontWeight: 600, color: 'var(--dsw-alias-label-secondary,#a1a1aa)', marginBottom: 6 }, list: { display: 'flex', flexDirection: 'column', gap: 4 }, row: { cursor: 'pointer', padding: '6px 8px' }, content: { display: 'flex', alignItems: 'center', gap: 6 }, number: function (item) { const sc = item.state === 'CLOSED' ? '#3fb950' : '#8b8b95'; return { color: sc, borderColor: sc, fontSize: 11 } }, title: { flex: 1, fontSize: 12 } },
+          renderState: function (item) { const closed = item.state === 'CLOSED'; const sc = closed ? '#3fb950' : '#8b8b95'; return h('span', { className: 'dsws-chip', style: { fontSize: 10, background: closed ? 'rgba(63,185,80,.12)' : 'rgba(139,148,158,.12)', color: sc, border: '1px solid ' + sc } }, closed ? '已关闭' : 'Open') },
+        }),
+        h(SharedProjectRelations, {
+          label: tr('detail.blockedPrefix').trim(), items: blockedNodes,
+          classNames: { section: 'dsws-relation', heading: 'dsws-relation-heading', list: 'dsws-relation-list', row: 'dsws-aggrow', number: 'dsws-idnum', title: 'dsws-tt-wrap' },
+          onOpen: enterSubDetail,
+          renderTitle: function (item, title) { return h(Tip, { content: h('div', { style: { display: 'flex', flexDirection: 'column', gap: 2 } }, [h('div', { style: { fontSize: 10, color: '#8b8b95', lineHeight: '14px' } }, tr('tip.header.fullTitle')), h('div', { style: { fontSize: 11, color: '#e6edf3', lineHeight: '16px', wordBreak: 'break-word', whiteSpace: 'normal' } }, title)]) }, h('span', { className: 'dsws-tt-wrap', style: { flex: 1, fontSize: 12 } }, title)) },
+          styles: { section: { padding: '6px 0' }, heading: { fontSize: 11, fontWeight: 600, color: 'var(--dsw-alias-label-secondary,#a1a1aa)', marginBottom: 6 }, list: { display: 'flex', flexDirection: 'column', gap: 4 }, row: { cursor: 'pointer', padding: '6px 8px' }, content: { display: 'flex', alignItems: 'center', gap: 6 }, number: { color: '#f0883e', borderColor: '#f0883e', fontSize: 11 }, title: { flex: 1, fontSize: 12 } },
+          renderLeading: function () { return Ic({ n: 'lock', size: 10, color: '#f0883e' }) },
+        }),
       // comments（列表 + 输入区收进 views/IssueDetailComments.js，纯结构搬移，行为零变化）
       // #693：评论区也只喂详情那一份（快照那一行可能不带评论，喂进去会把「没拿到」画成「没有」）。
       h('div', { style: { padding: '8px 0 4px' } }, renderIssueDetailComments(h, st, issueNumber, detail, mode, commentsNodes, canComment, issueEffort)),
@@ -22787,7 +22887,7 @@ const listIssueRow = function (h, st, x, isOpen, narrow, blockOf, colorOf, multi
             //   事实来源：写入成功那一处记下的时刻（kernel/api-io.js 的 markRowWrite → st.writeAt）。
             truthWriteWindowOpen(st.writeAt && (st.writeAt[String(x.number)] || st.writeAt[idOf(x)]), Date.now()) ? h('span', { className: 'dsws-chip dsws-writing', style: { fontSize: 9, lineHeight: 1.5, padding: '0 4px', flex: 'none', opacity: 0.75, background: 'rgba(88,166,255,.10)', color: '#58a6ff', border: '1px dashed rgba(88,166,255,.45)' } }, tr('truth.writing')) : null,
           ]),
-          h('span', { style: { flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 6 } }, [h(Tip, { content: h('div', { style: { display: 'flex', flexDirection: 'column', gap: 2 } }, [h('div', { style: { fontSize: 10, color: '#8b8b95', lineHeight: '14px' } }, tr('tip.header.fullTitle')), h('div', { style: { fontSize: 11, color: '#e6edf3', lineHeight: '16px', wordBreak: 'break-word', whiteSpace: 'normal' } }, x.title)]) }, h('span', { className: 'dsws-tt-wrap', style: { flex: 1, minWidth: 0, fontWeight: isMap ? 600 : undefined, color: isOpen ? undefined : 'var(--dsw-alias-label-secondary,#a1a1aa)' } }, x.title)), (x.author && x.author.login && x.author.login !== ((st.snapshot && (st.snapshot.viewer && st.snapshot.viewer.login || st.snapshot.viewerLogin)) || '')) ? (x.author.avatarUrl ? h(Tip, { content: (x.author.name ? x.author.name + ' (@' + x.author.login + ')' : '@' + x.author.login) }, h('img', { src: x.author.avatarUrl, style: { width: 16, height: 16, borderRadius: '50%', border: '2px solid ' + authorColor(x.author.login), flex: 'none' }, alt: x.author.login })) : h(Tip, { content: (x.author.name ? x.author.name + ' (@' + x.author.login + ')' : '@' + x.author.login) }, h('span', { style: { width: 16, height: 16, borderRadius: '50%', background: hexA(authorColor(x.author.login), 0.18), border: '2px solid ' + authorColor(x.author.login), display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flex: 'none' } }, [Ic({ n: 'person', size: 10 })]))) : null]),
+          h('span', { style: { flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 6 } }, [h(Tip, { content: h('div', { style: { display: 'flex', flexDirection: 'column', gap: 2 } }, [h('div', { style: { fontSize: 10, color: '#8b8b95', lineHeight: '14px' } }, tr('tip.header.fullTitle')), h('div', { style: { fontSize: 11, color: '#e6edf3', lineHeight: '16px', wordBreak: 'break-word', whiteSpace: 'normal' } }, x.title)]) }, h(SharedProjectIdentity, { className: 'dsws-tt-wrap', style: { flex: 1, minWidth: 0, fontWeight: isMap ? 600 : undefined, color: isOpen ? undefined : 'var(--dsw-alias-label-secondary,#a1a1aa)' }, title: x.title })), (x.author && x.author.login && x.author.login !== ((st.snapshot && (st.snapshot.viewer && st.snapshot.viewer.login || st.snapshot.viewerLogin)) || '')) ? (x.author.avatarUrl ? h(Tip, { content: (x.author.name ? x.author.name + ' (@' + x.author.login + ')' : '@' + x.author.login) }, h('img', { src: x.author.avatarUrl, style: { width: 16, height: 16, borderRadius: '50%', border: '2px solid ' + authorColor(x.author.login), flex: 'none' }, alt: x.author.login })) : h(Tip, { content: (x.author.name ? x.author.name + ' (@' + x.author.login + ')' : '@' + x.author.login) }, h('span', { style: { width: 16, height: 16, borderRadius: '50%', background: hexA(authorColor(x.author.login), 0.18), border: '2px solid ' + authorColor(x.author.login), display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flex: 'none' } }, [Ic({ n: 'person', size: 10 })]))) : null]),
           specInfo(st, x) && !specComplete(specInfo(st, x)) ? h('span', { style: { fontSize: 11 } }, specCount(specInfo(st, x))) : null,
           specOpenWork(st, x) && x.state === 'CLOSED' ? h('span', { 'data-spec-status': 1, style: { fontSize: 11 } }, specStateText(st, x)) : null,
           specFor(st, x) ? h('span', { 'data-spec-owner': 1, style: { fontSize: 11, flex: 'none' } }, '所属规格 #' + specFor(st, x).number) : null,

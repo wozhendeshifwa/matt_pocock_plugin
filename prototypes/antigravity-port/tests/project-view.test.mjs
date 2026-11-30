@@ -132,6 +132,10 @@ test('map hierarchy follows known dependency depth and leaves unknown edges sepa
   assert.match(html, /第 2 层/)
   assert.match(html, /依赖未知/)
   assert.match(html, /被 #2 阻塞/)
+  const partial = projectView('map', { ...data, page: 2, tickets: [data.tickets[1]] })
+  assert.equal(partial.layers[0].number, '?')
+  assert.match(renderToStaticMarkup(React.createElement(ProjectContent,
+    { kind: 'map', data: { ...data, page: 1, hasMore: true } })), /全图未汇总/)
 })
 
 test('shared relation rows preserve keyboard navigation and comment cards show loaded content', async () => {

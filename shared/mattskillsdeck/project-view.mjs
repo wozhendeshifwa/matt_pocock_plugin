@@ -66,6 +66,8 @@ export function projectView(kind, data) {
     sections: [section('目标与说明', data.map.body)],
     rows: (data.tickets ?? []).map(item => row(item, 'issue')),
     layers: projectMapLevels(data.tickets ?? []).map(layer => ({ ...layer,
+      title: (data.page > 1 || data.hasMore) && layer.number !== '?'
+        ? `本页${layer.title}（全图未汇总）` : layer.title,
       tickets: layer.tickets.map(item => row(item, item.labels?.includes('wayfinder:map') ? 'map' : 'issue')) })),
     page: data.page ?? 1, hasMore: data.hasMore === true,
   }
