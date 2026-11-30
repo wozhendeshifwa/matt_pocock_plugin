@@ -8,11 +8,16 @@
   <style>
     :root { font-family: system-ui, sans-serif; color-scheme: light dark; }
     body { margin: 0; padding: 20px; background: Canvas; color: CanvasText; }
-    main { max-width: 32rem; margin: 0 auto; }
+    main { max-width: 64rem; margin: 0 auto; }
     h1 { font-size: 1.15rem; margin: 0 0 20px; }
     .state { border: 1px solid color-mix(in srgb, CanvasText 24%, Canvas); border-radius: 12px; padding: 16px; }
     .state strong { display: block; margin-bottom: 8px; }
     .state p { margin: 0; line-height: 1.5; }
+    nav { display: flex; flex-wrap: wrap; gap: 6px; margin: 14px 0; }
+    button { font: inherit; padding: 6px 10px; border: 1px solid color-mix(in srgb, CanvasText 24%, Canvas); border-radius: 8px; background: Canvas; color: CanvasText; cursor: pointer; }
+    button:focus-visible { outline: 2px solid Highlight; }
+    .item { display: block; width: 100%; text-align: left; margin: 6px 0; }
+    pre { white-space: pre-wrap; overflow-wrap: anywhere; }
   </style>
 </head>
 <body>
@@ -22,6 +27,8 @@
       <strong>未绑定项目</strong>
       <p>连接项目后可查看看板与地图。</p>
     </section>
+    <nav aria-label="项目视图" hidden></nav>
+    <section class="content" aria-live="polite"></section>
   </main>
   <!-- APP_SCRIPT -->
 </body>

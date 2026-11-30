@@ -1,0 +1,12 @@
+{
+  "mattskills-binding": {
+    "PreToolUse": [
+      {
+        "matcher": "mcp_.*open_mattskillsdeck",
+        "hooks": [
+          { "type": "command", "command": "node ./scripts/pretool-claim.mjs", "timeout": 10 }
+        ]
+      }
+    ]
+  }
+}
