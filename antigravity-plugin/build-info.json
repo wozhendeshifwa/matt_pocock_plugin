@@ -1,8 +1,8 @@
 {
-  "sourceCommit": "0079395b7167c0dfb05ad2f95a15901e575f8bb7",
+  "sourceCommit": "34e032deb056193ce06a10b90ba1408e1329c377",
   "vendorSha256": "67077c0222aa8ff1b1b53c70158ffbaa12d3842566390a7bcc709369f377418e",
   "files": {
-    "ui/panel.html": "979bec02ca504aabb49f7bcb575dafe9d35613aaeb6f9ddfb4c34b39929cf687",
+    "ui/panel.html": "badd619493524b4ec1442b1c3b5199b6566a76a3d67db8755183e73f054bb04e",
     "plugin.json": "3f6e67c54437af8ede95135827afb56c74e96ca6bb872b60a7e1675f34929032",
     "mcp_config.json": "a0ae4cc20b8865368cd14d78c3baf7a30e961db189d593ca68ef4875d938178a",
     "hooks.json": "3142dc76a1cc4384142798bc0101b797dc3667942247e6fd0ddabb6e70d50f64",
@@ -11,8 +11,8 @@
     "scripts/binding-store.mjs": "b21187b4b04c563c9d93b769f2e473100f070ad259d4910d4a604e5efb253e04",
     "scripts/identity-helper.mjs": "04f6f5f43daea014fe5660d7a491e3b16dfbf05f3b0d29a05787031eab19bf14",
     "scripts/pretool-claim.mjs": "242b276e896f95798b8b2e17d3d27a3f2acfc8c54e2f2f2f81c873397b6a013b",
-    "scripts/project-read.mjs": "ff4c2fe71fb675502946071b7a57a1be5da6ec1d282898ff7817bf13af22e207",
-    "scripts/write-service.mjs": "d11eecd09a016d68a05efc45a04d8a1212b5e97c40d0520abc7ba1fb3e819f3d",
+    "scripts/project-read.mjs": "cae5c03c7491c2773f237267c2881de33611d3fd52cf20d9be21083be4eaf5ec",
+    "scripts/write-service.mjs": "d2f321705c82ea9aafa0c15637068e30f2b97d482da5679fca43765470d3cc60",
     "scripts/orchestration.mjs": "78f81641688ec01627aeb61fb8df1c13d7302793ad13038541463d37317ca972",
     "host-adaptation.md": "8a2ed671656bc0e3f3fbcb29346736b9045ab36e53e4a0f822fa547b797055e0",
     "skills/ask-matt/agents/openai.yaml": "bdffbc5a0a99ed1b6ef3253d251d755fd18162b9845972e380007f844b09b05c",
@@ -140,5 +140,5 @@
     "LICENSE": "0e7ac423bf2c6e223b7c5b156f8cf72da49d748e56a1641402c31f22ad07dbb5",
     "skill-catalog.json": "d3111a1549c7878a80bcf3302725bb33535114baeacdbc3175b7e8497735717d"
   },
-  "sha256": "473b7198231b6adc785eaad5ad8c1d2b46dd7fa4b7f76f83e40ee24303cb2e7b"
+  "sha256": "fd4ec0fdde31b9858ea882aa66de061d06ede63bdf97f5099cb1d4d77a56082c"
 }

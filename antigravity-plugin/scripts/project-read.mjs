@@ -138,17 +138,20 @@ export async function readProject(view, args, { runner = run, githubClient = git
       number: child.number, title: child.title, state: child.state, url: child.html_url,
       dependencies: await relations(repo, child.number, githubClient),
     }))
-    return { repo, page: page(args.page), map: { number, title: parent.title, body: parent.body, url: parent.html_url }, tickets }
+    return { repo, page: page(args.page), hasMore: children.length === 30,
+      map: { number, title: parent.title, body: parent.body, url: parent.html_url }, tickets }
   }
   if (kind === 'board' || kind === 'issues' || kind === 'map') {
     const { state, label } = filters(args)
-    const issues = (await githubClient(repo, `issues?state=${state}&per_page=30&page=${page(args.page)}`))
+    const requiredLabels = [...(kind === 'map' ? ['wayfinder:map'] : []), ...(label ? [label] : [])]
+    const labelQuery = requiredLabels.length ? `&labels=${encodeURIComponent([...new Set(requiredLabels)].join(','))}` : ''
+    const raw = await githubClient(repo, `issues?state=${state}${labelQuery}&per_page=30&page=${page(args.page)}`)
+    const issues = raw
       .filter(issue => !issue.pull_request)
       .map(issue => ({ number: issue.number, title: issue.title, state: issue.state, url: issue.html_url,
         labels: issue.labels?.map(label => label.name) ?? [], assignees: issue.assignees?.map(user => user.login) ?? [] }))
-    const filtered = (kind === 'map' ? issues.filter(issue => issue.labels.includes('wayfinder:map')) : issues)
-      .filter(issue => !label || issue.labels.includes(label))
-    if (kind !== 'board') return { repo, page: page(args.page), filters: { state, label }, issues: filtered }
+    const filtered = issues.filter(issue => requiredLabels.every(required => issue.labels.includes(required)))
+    if (kind !== 'board') return { repo, page: page(args.page), hasMore: raw.length === 30, filters: { state, label }, issues: filtered }
     const enriched = await mapLimited(filtered, 4, async issue => {
       if (issue.state !== 'open') return { ...issue, recommendation: '已完成', executable: false }
       const dependencies = await relations(repo, issue.number, githubClient)
@@ -161,7 +164,7 @@ export async function readProject(view, args, { runner = run, githubClient = git
       if (!issue.labels.includes('ready-for-agent')) return { ...issue, dependencies, recommendation: '核对可执行状态', executable: false }
       return { ...issue, dependencies, recommendation: issue.assignees.length ? '继续执行' : '可认领执行', executable: true }
     })
-    return { repo, page: page(args.page), filters: { state, label }, issues: enriched,
+    return { repo, page: page(args.page), hasMore: raw.length === 30, filters: { state, label }, issues: enriched,
       frontier: enriched.filter(issue => issue.executable).map(issue => issue.number) }
   }
   if (kind === 'issue') {
@@ -172,11 +175,12 @@ export async function readProject(view, args, { runner = run, githubClient = git
     return { repo, issue: { number, title: issue.title, body: issue.body, state: issue.state,
       url: issue.html_url, labels: issue.labels?.map(label => label.name) ?? [],
       assignees: issue.assignees?.map(user => user.login) ?? [] },
-      dependencies: await relations(repo, number, githubClient), comments, page: page(args.page) }
+      dependencies: await relations(repo, number, githubClient), comments, page: page(args.page), hasMore: comments.length === 30 }
   }
   if (kind === 'prs') {
     const prs = await githubClient(repo, `pulls?state=all&per_page=30&page=${page(args.page)}`)
-    return { repo, page: page(args.page), prs: prs.map(pr => ({ number: pr.number, title: pr.title, state: pr.state, url: pr.html_url, draft: pr.draft })) }
+    return { repo, page: page(args.page), hasMore: prs.length === 30,
+      prs: prs.map(pr => ({ number: pr.number, title: pr.title, state: pr.state, url: pr.html_url, draft: pr.draft })) }
   }
   if (kind === 'pr') {
     const pr = await githubClient(repo, `pulls/${issueNumber(args.number)}`)

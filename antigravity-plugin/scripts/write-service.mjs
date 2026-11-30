@@ -186,6 +186,9 @@ export async function writePlan(view, request, run = defaultRun, root = null) {
       const parent = input.parent === undefined ? null : number(input.parent)
       const blockers = input.blockers?.length ? names(input.blockers.map(number), /^\d+$/) : []
       const labels = input.labels?.length ? names(input.labels) : []
+      const role = parent ? /^(?:wayfinder:research|wayfinder:prototype|wayfinder:grilling|wayfinder:task)$/ : /^wayfinder:map$/
+      const roles = labels.filter(label => label.startsWith('wayfinder:'))
+      if (roles.length !== 1 || !role.test(roles[0])) throw new Error('Map role label required')
       argv = ['issue', 'create', '-R', repo, '--title', text(input.title, 512), '--body', text(input.body)]
       inspect = ['api', `repos/${repo}`]
       input.parent = parent
