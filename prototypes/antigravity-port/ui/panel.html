@@ -21,6 +21,11 @@
     button { font: inherit; padding: 6px 10px; border: 1px solid var(--deck-border); border-radius: 8px; background: var(--deck-surface); color: var(--deck-fg); cursor: pointer; }
     button:focus-visible { outline: 2px solid Highlight; }
     .item { display: block; width: 100%; text-align: left; margin: 6px 0; }
+    .item strong, .project-row-facts { display: block; }
+    .project-row-facts, .project-labels { margin-top: 4px; font-size: .85rem; opacity: .78; }
+    .project-section, .project-comment { border-top: 1px solid var(--deck-border); margin-top: 12px; padding-top: 8px; }
+    .project-section h3 { font-size: .95rem; margin: 4px 0; }
+    .project-section p, .project-comment p { white-space: pre-wrap; overflow-wrap: anywhere; }
     pre { white-space: pre-wrap; overflow-wrap: anywhere; }
     .filters { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
     input, select { font: inherit; padding: 6px; min-width: 8rem; }
