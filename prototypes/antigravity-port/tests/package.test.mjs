@@ -74,6 +74,8 @@ test('build is deterministic and refuses an unrelated directory', async () => {
     assert.equal(createHash('sha256').update(await readFile(path.join(first, 'scripts/mcp-server.mjs'))).digest('hex'),
       createHash('sha256').update(await readFile(path.join(second, 'scripts/mcp-server.mjs'))).digest('hex'))
     await assert.rejects(buildPlugin({ root, output: first }), /already exists/)
+    const committed = await readFile(path.join(root, 'antigravity-plugin/build-info.json'), 'utf8')
+    assert.equal(await readFile(path.join(first, 'build-info.json'), 'utf8'), committed)
   } finally {
     await rm(first, { recursive: true, force: true })
     await rm(second, { recursive: true, force: true })

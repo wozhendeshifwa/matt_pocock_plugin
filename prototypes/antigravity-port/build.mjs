@@ -42,7 +42,9 @@ export async function buildPlugin({ root = defaultRoot, output = path.join(root,
   }
   await mkdir(path.join(output, 'ui'), { recursive: true })
   await writeFile(path.join(output, 'ui/panel.html'), html)
-  const sourceCommit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim()
+  const sourceCommit = execFileSync('git', [
+    'log', '-1', '--format=%H', '--', 'prototypes/antigravity-port',
+  ], { cwd: root, encoding: 'utf8' }).trim()
   const info = {
     sourceCommit,
     vendorSha256,
