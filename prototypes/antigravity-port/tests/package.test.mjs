@@ -1,0 +1,81 @@
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import test from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { buildPlugin } from '../build.mjs'
+
+const root = fileURLToPath(new URL('../../../', import.meta.url))
+
+async function exchange(server, request) {
+  const response = new Promise((resolve, reject) => {
+    let data = ''
+    server.stdout.on('data', chunk => {
+      data += chunk
+      const newline = data.indexOf('\n')
+      if (newline !== -1) resolve(JSON.parse(data.slice(0, newline)))
+    })
+    server.once('error', reject)
+    server.once('exit', code => reject(new Error(`Server exited ${code}`)))
+  })
+  server.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, ...request }) + '\n')
+  return response
+}
+
+test('built package opens a read-only Antigravity MCP App resource', async () => {
+  const output = await mkdtemp(path.join(os.tmpdir(), 'antigravity-package-'))
+  let server
+  try {
+    const result = await buildPlugin({ root, output })
+    assert.equal(result.output, output)
+    const manifest = JSON.parse(await readFile(path.join(output, 'plugin.json'), 'utf8'))
+    const config = JSON.parse(await readFile(path.join(output, 'mcp_config.json'), 'utf8'))
+    assert.equal(manifest.name, 'mattskills-antigravity')
+    assert.equal(config.mcpServers.deck.command, 'node')
+    assert.deepEqual(config.mcpServers.deck.args, ['${PLUGIN_ROOT}/scripts/mcp-server.mjs'])
+    server = spawn(process.execPath, [path.join(output, 'scripts/mcp-server.mjs')], {
+      stdio: ['pipe', 'pipe', 'pipe'],
+    })
+    const initialized = await exchange(server, {
+      method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } },
+    })
+    assert.equal(initialized.result.serverInfo.name, 'mattskills-antigravity')
+    const listed = await exchange(server, { method: 'tools/list' })
+    const opener = listed.result.tools.find(tool => tool.name === 'open_mattskillsdeck')
+    assert.deepEqual(opener._meta['com.google.antigravity/ui'].entrypoints, [
+      { type: 'aux_pane', title: 'MattSkillsDeck' },
+    ])
+    const resource = await exchange(server, {
+      method: 'resources/read', params: { uri: opener._meta.ui.resourceUri },
+    })
+    assert.equal(resource.result.contents[0].mimeType, 'text/html;profile=mcp-app')
+    assert.match(resource.result.contents[0].text, /MattSkillsDeck/)
+    const call = await exchange(server, { method: 'tools/call', params: { name: 'open_mattskillsdeck', arguments: {} } })
+    assert.match(call.result.content[0].text, /未绑定项目/)
+    const rejected = await exchange(server, { method: 'tools/call', params: { name: 'write_issue', arguments: {} } })
+    assert.match(rejected.error.message, /Unknown tool/)
+    assert.deepEqual((await readdir(output)).sort(), ['build-info.json', 'mcp_config.json', 'plugin.json', 'scripts', 'ui'])
+  } finally {
+    server?.kill()
+    await rm(output, { recursive: true, force: true })
+  }
+})
+
+test('build is deterministic and refuses an unrelated directory', async () => {
+  const first = await mkdtemp(path.join(os.tmpdir(), 'antigravity-first-'))
+  const second = await mkdtemp(path.join(os.tmpdir(), 'antigravity-second-'))
+  try {
+    const one = await buildPlugin({ root, output: first })
+    const two = await buildPlugin({ root, output: second })
+    assert.equal(one.sha256, two.sha256)
+    assert.equal(createHash('sha256').update(await readFile(path.join(first, 'scripts/mcp-server.mjs'))).digest('hex'),
+      createHash('sha256').update(await readFile(path.join(second, 'scripts/mcp-server.mjs'))).digest('hex'))
+    await assert.rejects(buildPlugin({ root, output: first }), /already exists/)
+  } finally {
+    await rm(first, { recursive: true, force: true })
+    await rm(second, { recursive: true, force: true })
+  }
+})
