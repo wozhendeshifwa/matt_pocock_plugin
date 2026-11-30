@@ -1,11 +1,11 @@
 import { prepare, dataRoot } from './binding-store.mjs'
 
-export async function getConversation(env = process.env, fetcher = fetch) {
-  const conversationId = env.ANTIGRAVITY_CONVERSATION_ID
-  const projectId = env.ANTIGRAVITY_PROJECT_ID
+export async function getConversation(env = process.env, fetcher = fetch, { conversationId = env.ANTIGRAVITY_CONVERSATION_ID, requireEnvProject = true } = {}) {
+  const expectedProjectId = env.ANTIGRAVITY_PROJECT_ID
   const address = env.ANTIGRAVITY_LS_ADDRESS
   const csrf = env.ANTIGRAVITY_CSRF_TOKEN
-  if (!conversationId || !projectId || !address || !csrf) throw new Error('Antigravity conversation environment unavailable')
+  if (!conversationId || (requireEnvProject && !expectedProjectId) || !address || !csrf) throw new Error('Antigravity conversation environment unavailable')
+  if (env.ANTIGRAVITY_CONVERSATION_ID && env.ANTIGRAVITY_CONVERSATION_ID !== conversationId) throw new Error('Hook conversation mismatch')
   if (!/^(?:localhost|127\.0\.0\.1|\[::1\]):\d{1,5}$/.test(address)) throw new Error('Invalid local language server address')
   const response = await fetcher(`http://${address}/product.v1.ConversationService/GetConversation`, {
     method: 'POST', headers: {
@@ -15,7 +15,8 @@ export async function getConversation(env = process.env, fetcher = fetch) {
   if (!response.ok) throw new Error('Conversation verification failed')
   const body = await response.json()
   const conversation = body.conversation ?? body
-  if (conversation.id !== conversationId || conversation.metadata?.projectId !== projectId) throw new Error('Conversation project mismatch')
+  const projectId = conversation.metadata?.projectId
+  if (conversation.id !== conversationId || !projectId || (expectedProjectId && projectId !== expectedProjectId)) throw new Error('Conversation project mismatch')
   return { conversationId, projectId }
 }
 
