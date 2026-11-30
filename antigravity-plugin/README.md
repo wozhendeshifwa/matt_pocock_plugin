@@ -1,0 +1,13 @@
+# MattSkillsDeck Antigravity plugin
+
+在当前 Antigravity 项目会话的 shell 中运行：
+
+```text
+node <插件安装根>/scripts/identity-helper.mjs
+```
+
+助手读取当前会话的 Antigravity 环境，向本机 ConversationService 核实 projectId，生成 60 秒内有效的一次性 `bridgeToken`。仅把该值作为 `open_mattskillsdeck({"bridgeToken":"…"})` 的参数；不要写入聊天消息、Issue、日志或截图。路径 `<插件安装根>` 是实际安装目录，例如全局插件目录中的 `mattskills-antigravity`，不能用仓库源目录代替。
+
+只有插件 hook、MCP server 与助手的 `${PLUGIN_DATA}` 指向同一数据目录时才会绑定；助手 shell 没有此变量时按 Antigravity 2.36 默认用户数据目录查找。原生验收须验证这条路径相同。没有宿主身份、hook claim、唯一工作区或匹配的会话/项目时，面板保持未绑定且不读取项目数据。
+
+此构建只提供只读视图。当前会话、新会话、双项目、视图撤销与宿主 hook 时序必须做 Antigravity 原生验收，测试通过不代表已在宿主中确认。

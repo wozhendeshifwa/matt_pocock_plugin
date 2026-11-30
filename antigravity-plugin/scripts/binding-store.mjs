@@ -1,0 +1,97 @@
+import { createHash, randomBytes } from 'node:crypto'
+import { mkdir, open, readFile, realpath, stat } from 'node:fs/promises'
+import path from 'node:path'
+import os from 'node:os'
+
+const BRIDGE_MS = 60_000
+const VIEW_MS = 10 * 60_000
+const tokenPattern = /^[a-f0-9]{64}$/
+
+export const hashToken = token => createHash('sha256').update(token).digest('hex')
+export const newToken = () => randomBytes(32).toString('hex')
+
+export function dataRoot(env = process.env) {
+  // Agent shell commands do not receive PLUGIN_DATA, while plugin hooks and MCP servers do.
+  // The fallback is the Antigravity 2.36 user plugin-data location; native acceptance must
+  // verify it resolves to the same directory as the host-provided PLUGIN_DATA.
+  const pluginData = env.PLUGIN_DATA || path.join(os.homedir(), '.gemini', 'antigravity', 'plugin_data', 'mattskills-antigravity')
+  if (!path.isAbsolute(pluginData)) throw new Error('PLUGIN_DATA unavailable')
+  return path.resolve(pluginData, 'binding-v1')
+}
+
+export async function canonical(p) {
+  if (!p || !path.isAbsolute(p)) throw new Error('Missing absolute workspace path')
+  return realpath(p)
+}
+
+function within(root, child) {
+  const relative = path.relative(root, child)
+  return relative === '' || (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative))
+}
+
+async function record(root, group, key, value) {
+  await mkdir(path.join(root, group), { recursive: true, mode: 0o700 })
+  const file = path.join(root, group, `${key}.json`)
+  const handle = await open(file, 'wx', 0o600)
+  try { await handle.writeFile(JSON.stringify(value)) } finally { await handle.close() }
+}
+
+async function read(root, group, key) {
+  return JSON.parse(await readFile(path.join(root, group, `${key}.json`), 'utf8'))
+}
+
+export async function prepare({ root, conversationId, projectId, cwd, now = Date.now() }) {
+  if (!conversationId || !projectId) throw new Error('Conversation and project required')
+  const workspace = await canonical(cwd)
+  const token = newToken()
+  const hash = hashToken(token)
+  await record(root, 'pending', hash, { conversationId, projectId, workspace, issuedAt: now, expiresAt: now + BRIDGE_MS })
+  return { bridgeToken: token, expiresAt: new Date(now + BRIDGE_MS).toISOString(), projectId, candidateRoot: workspace, mode: 'conversation' }
+}
+
+export async function claim({ root, token, conversationId, workspacePaths, cwd, toolCallId, now = Date.now() }) {
+  if (!tokenPattern.test(token || '') || !conversationId || !toolCallId || !Array.isArray(workspacePaths) || workspacePaths.length !== 1) throw new Error('Incomplete hook scope')
+  const hash = hashToken(token)
+  const pending = await read(root, 'pending', hash)
+  if (pending.expiresAt <= now || pending.issuedAt > now || pending.conversationId !== conversationId) throw new Error('Bridge scope expired or mismatched')
+  const workspace = await canonical(workspacePaths[0])
+  const hookCwd = await canonical(cwd)
+  if (workspace !== pending.workspace || !within(workspace, hookCwd)) throw new Error('Workspace mismatch')
+  await record(root, 'claims', hash, { conversationId, projectId: pending.projectId, workspace, cwd: hookCwd, toolCallId, observedAt: now })
+}
+
+export async function bind({ root, token, now = Date.now() }) {
+  if (!tokenPattern.test(token || '')) throw new Error('Invalid bridge token')
+  const hash = hashToken(token)
+  // Exclusive creation burns the bridge before any further read. A failed bind cannot be replayed.
+  await record(root, 'consumed', hash, { consumedAt: now })
+  const pending = await read(root, 'pending', hash)
+  const hook = await read(root, 'claims', hash)
+  if (pending.expiresAt <= now || pending.issuedAt > now || hook.observedAt < pending.issuedAt || hook.observedAt > now ||
+      pending.conversationId !== hook.conversationId || pending.projectId !== hook.projectId || pending.workspace !== hook.workspace ||
+      !hook.toolCallId || !within(hook.workspace, hook.cwd)) throw new Error('Bridge claim mismatch')
+  if (await canonical(hook.workspace) !== hook.workspace) throw new Error('Workspace changed')
+  const viewToken = newToken()
+  await record(root, 'views', hashToken(viewToken), {
+    conversationId: pending.conversationId, projectId: pending.projectId, workspace: hook.workspace,
+    issuedAt: now, expiresAt: now + VIEW_MS,
+  })
+  return { viewToken, conversationId: pending.conversationId, projectId: pending.projectId, workspace: hook.workspace, expiresAt: new Date(now + VIEW_MS).toISOString() }
+}
+
+export async function authorize({ root, token, now = Date.now() }) {
+  if (!tokenPattern.test(token || '')) throw new Error('Unbound view')
+  const key = hashToken(token)
+  const view = await read(root, 'views', key)
+  if (view.expiresAt <= now || view.issuedAt > now) throw new Error('View expired')
+  try { await stat(path.join(root, 'revoked', `${key}.json`)); throw new Error('View revoked') } catch (error) { if (error.code !== 'ENOENT') throw error }
+  if (await canonical(view.workspace) !== view.workspace) throw new Error('Workspace changed')
+  return view
+}
+
+export async function revoke({ root, token }) {
+  await authorize({ root, token })
+  await record(root, 'revoked', hashToken(token), { revokedAt: Date.now() }).catch(error => {
+    if (error.code !== 'EEXIST') throw error
+  })
+}
