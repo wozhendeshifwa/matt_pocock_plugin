@@ -15,7 +15,7 @@
 
 1. 固定主线与 vendor 摘要。从 `shared/mattskillsdeck/` 复用 Issue、地图、PR、提示词、Git 和视图语义；缺少的共享服务通过最小宿主无关接口抽取。Codex 与 DSH 的回归保持有效。
 2. 在 `prototypes/antigravity-port/` 建立唯一编辑源。可复现构建生成 `antigravity-plugin/`，含严格校验的 manifest、skills/agents/hooks、独立 MCP server、打包的 UI resource 及构建追溯信息。保留现有未跟踪草稿，验证候选后再决定替换。安装根只读，可写状态使用宿主插件数据目录，安装后无需 npm install 或额外下载。
-3. 在 Windows 一次性环境验证宿主绑定、资源可见性、发送和插件安装契约。核对项目和会话一致性、视图撤销与新会话 bootstrap。若某项未证实，则保持降级并报告首版门槛缺口。采用 ADR-0005 已选候选方案，独立 MCP server 执行验证，客户端仅渲染、请求和显示结果。
+3. 在 Windows 一次性环境验证宿主绑定、资源可见性、发送和插件安装契约。核对项目和会话一致性、视图撤销与新会话 bootstrap。若某项未证实，则保持降级并报告首版门槛缺口。采用 ADR-0005 已选候选方案：shell identity helper 读取并用 ConversationService 核验会话及项目，签发一次性 bridge token；opener 携 token 发起工具调用，PreToolUse hook 原子 claim 并记录 toolCall、conversation、project、workspace、cwd；MCP server 消费且复验 claim 后签发可撤销 view token。每次 App-only 工具调用重新验证 token、作用域和时效。冲突、重放、并发失败、过期或缺项均拒绝项目敏感能力。客户端仅渲染、请求和显示结果。
 4. 完成读视图、明确发送、写操作和回滚，再接入技能与原生协作。先做跨宿主回归和受控测试，再进入原生及隔离外部写入验收。将证据附于同一构建摘要和提交。
 
 架构边界见 [ADR-0003](../adr/0003-shared-core-host-adapters.md)、[ADR-0005](../adr/0005-antigravity-verified-binding-and-explicit-send.md) 和 [第三宿主架构决策](https://github.com/wozhendeshifwa/matt_pocock_plugin/issues/135)。
@@ -78,7 +78,7 @@
 | Issue 写 | 所有动作的授权、预览差异、失效与分步读回；组合中途失败。 | 专用 GitHub 测试仓库逐项执行，记录 Issue/对象链接与前后读回。验证取消、未绑定、切换和重复确认不能产生额外记录。 |
 | Git 写 | 检验固定操作、路径边界、快进语义、远端变更、部分成功、重复请求；初始化首次发布分步记录。 | 临时工作树和 bare remote 逐项核对 index、HEAD、ref；首次发布外部步骤在专用授权夹具单独取证。 |
 | 设置与日志 | 写前备份、并发、轮转、回滚与路径规范化；检查脱敏。 | 临时数据根逐项核对设置、绑定、命名/交接、日志和技能维护的实际前后变化及恢复。 |
-| Swarm | 入选规则、非法组合、阶段边界、两轮上限、证据校验；Codex/DSH 回归。 | 一次性仓库两条独立 AFK 流、2 implementers、1 verifier，再串行集成及两轴审查。一张 HITL 票留在主 agent 与真人流程，确认证据不进入 worker 代决。保存 board、工作区模式、各 SHA、测试、审查、失败与保留结果；核对主分支、远端及 PR 未变。 |
+| Swarm | 入选规则、非法组合、阶段边界、两轮上限、证据校验；Codex/DSH 回归。 | 一次性仓库两个独立实施工作流、2 implementers、1 verifier，再串行集成及两轴审查。一张 HITL 票由主 agent 与真人实际参与验证并保留独立对话证据，worker 不代替真人决策；没有真人参与时该验收项保持待验。保存 board、工作区模式、各 SHA、测试、审查、失败与保留结果；核对主分支、远端及 PR 未变。 |
 
 Windows 必须采集实际宿主版本、提交/构建摘要、测试夹具、入口、动作、预期、所见状态和证据位置。分别记录静态检查、自动化或受控回放、原生窗口、真实外部写入。Linux/macOS 做自动化检查并标明无原生证据。无法安全模拟的配额、停机或宿主能力按缺项记录，不能用受控回放抵扣必需原生证据。参见 [原生验收矩阵与交付边界](https://github.com/wozhendeshifwa/matt_pocock_plugin/issues/139)。
 
