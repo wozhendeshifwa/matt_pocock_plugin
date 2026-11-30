@@ -21129,13 +21129,13 @@ function createProjectHierarchy(React) {
 function createProjectRelations(React) {
   const h = React.createElement
   const Identity = createProjectIdentity(React)
-  return function ProjectRelations({ label, headingText, items, total = items?.length ?? 0,
+  return function ProjectRelations({ label, headingText, headingAs = 'h3', items, total = items?.length ?? 0,
     unavailableText, emptyText, showEmpty = false, onOpen, renderLeading, renderTitle, renderState,
     classNames = {}, styles = {}, attributes = {} }) {
     if (!items?.length && !total && !showEmpty) return null
     return h('section', { className: classNames.section, style: styles.section,
       'data-msd-relation': classNames.relation ?? 'related', ...attributes },
-      h('h3', { className: classNames.heading, style: styles.heading },
+      h(headingAs, { className: classNames.heading, style: styles.heading },
         headingText ?? `${label} ${total ?? '?'}${!items?.length && unavailableText ? unavailableText : ''}`),
       h('div', { className: classNames.list, style: styles.list },
         (items ?? []).map((item, index) => {
@@ -22216,6 +22216,7 @@ const IssueDetail = function (props) {
           showEmpty: !!spec, headingText: spec ? specCount(spec) : null,
           attributes: { 'data-spec-children': spec ? 1 : undefined },
           unavailableText: '（无加载）',
+          headingAs: 'div',
           classNames: { section: 'dsws-relation', heading: 'dsws-relation-heading', list: 'dsws-relation-list', row: 'dsws-aggrow', number: 'dsws-idnum', title: 'dsws-tt-wrap' },
           onOpen: enterSubDetail,
           renderTitle: function (item, title) { return h(Tip, { content: h('div', { style: { display: 'flex', flexDirection: 'column', gap: 2 } }, [h('div', { style: { fontSize: 10, color: '#8b8b95', lineHeight: '14px' } }, tr('tip.header.fullTitle')), h('div', { style: { fontSize: 11, color: '#e6edf3', lineHeight: '16px', wordBreak: 'break-word', whiteSpace: 'normal' } }, title)]) }, h('span', { className: 'dsws-tt-wrap', style: { flex: 1, fontSize: 12 } }, title)) },
@@ -22224,6 +22225,7 @@ const IssueDetail = function (props) {
         }),
         h(SharedProjectRelations, {
           label: tr('detail.blockedPrefix').trim(), items: blockedNodes,
+          headingAs: 'div',
           classNames: { section: 'dsws-relation', heading: 'dsws-relation-heading', list: 'dsws-relation-list', row: 'dsws-aggrow', number: 'dsws-idnum', title: 'dsws-tt-wrap' },
           onOpen: enterSubDetail,
           renderTitle: function (item, title) { return h(Tip, { content: h('div', { style: { display: 'flex', flexDirection: 'column', gap: 2 } }, [h('div', { style: { fontSize: 10, color: '#8b8b95', lineHeight: '14px' } }, tr('tip.header.fullTitle')), h('div', { style: { fontSize: 11, color: '#e6edf3', lineHeight: '16px', wordBreak: 'break-word', whiteSpace: 'normal' } }, title)]) }, h('span', { className: 'dsws-tt-wrap', style: { flex: 1, fontSize: 12 } }, title)) },

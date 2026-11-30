@@ -5,13 +5,13 @@ import { createProjectIdentity } from './project-identity.mjs'
 export function createProjectRelations(React) {
   const h = React.createElement
   const Identity = createProjectIdentity(React)
-  return function ProjectRelations({ label, headingText, items, total = items?.length ?? 0,
+  return function ProjectRelations({ label, headingText, headingAs = 'h3', items, total = items?.length ?? 0,
     unavailableText, emptyText, showEmpty = false, onOpen, renderLeading, renderTitle, renderState,
     classNames = {}, styles = {}, attributes = {} }) {
     if (!items?.length && !total && !showEmpty) return null
     return h('section', { className: classNames.section, style: styles.section,
       'data-msd-relation': classNames.relation ?? 'related', ...attributes },
-      h('h3', { className: classNames.heading, style: styles.heading },
+      h(headingAs, { className: classNames.heading, style: styles.heading },
         headingText ?? `${label} ${total ?? '?'}${!items?.length && unavailableText ? unavailableText : ''}`),
       h('div', { className: classNames.list, style: styles.list },
         (items ?? []).map((item, index) => {

@@ -40,7 +40,8 @@ export async function adaptProjectHierarchyRelations(client) {
       }
 `, 'Map hierarchy')
 
-  const relationStyles = `classNames: { section: 'dsws-relation', heading: 'dsws-relation-heading', list: 'dsws-relation-list', row: 'dsws-aggrow', number: 'dsws-idnum', title: 'dsws-tt-wrap' },
+  const relationStyles = `headingAs: 'div',
+          classNames: { section: 'dsws-relation', heading: 'dsws-relation-heading', list: 'dsws-relation-list', row: 'dsws-aggrow', number: 'dsws-idnum', title: 'dsws-tt-wrap' },
           onOpen: enterSubDetail,
           renderTitle: function (item, title) { return h(Tip, { content: h('div', { style: { display: 'flex', flexDirection: 'column', gap: 2 } }, [h('div', { style: { fontSize: 10, color: '#8b8b95', lineHeight: '14px' } }, tr('tip.header.fullTitle')), h('div', { style: { fontSize: 11, color: '#e6edf3', lineHeight: '16px', wordBreak: 'break-word', whiteSpace: 'normal' } }, title)]) }, h('span', { className: 'dsws-tt-wrap', style: { flex: 1, fontSize: 12 } }, title)) },`
   adapted = replaceBetween(adapted,
