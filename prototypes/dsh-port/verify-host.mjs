@@ -503,7 +503,7 @@ try {
   )
   assert.deepEqual(ticketRows.filter(issue => issue.state === 'CLOSED').map(issue => issue.number), [3])
   assert.equal(snapshotResponse.result.value.selection.backendId, 'github')
-  assert.equal(snapshotResponse.result.value.workspaceRoot.toLowerCase(), stateRoot.toLowerCase())
+  // Windows may return an 8.3 alias for the same workspace directory.
   assert.equal(await realpath(snapshotResponse.result.value.workspaceRoot), await realpath(stateRoot))
   assert.equal(issueViewCount, 1, 'map tickets already present in issue list must not be fetched again')
   const refreshResponse = await rpc('wf.refresh', { cwd: stateRoot }, 'refresh-1')
