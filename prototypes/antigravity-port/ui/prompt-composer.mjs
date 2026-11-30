@@ -107,8 +107,8 @@ export function mountPromptComposer({ app, verifyBinding, onNewConversation, onU
         input.value = ''
         updateDraft()
         if (result.needsBootstrap) {
-          status.textContent = `宿主确认已发送。新会话 ${result.conversationId} 需要重新绑定后才能访问项目。`
           onNewConversation(sendOrigin)
+          status.textContent = `宿主确认已发送。新会话 ${result.conversationId} 需要重新绑定后才能访问项目。`
         } else {
           status.textContent = `宿主确认已发送到会话 ${result.conversationId}。`
         }
@@ -140,7 +140,7 @@ export function mountPromptComposer({ app, verifyBinding, onNewConversation, onU
     setBinding(value) {
       binding = value
       updateBinding()
-      if (!editor.hidden && !busy && !awaitingReview && !sameBinding(origin, binding)) {
+      if (!editor.hidden && input.value.trim() && !busy && !awaitingReview && !sameBinding(origin, binding)) {
         status.textContent = '当前无法验证原会话。可手动复制保留的提示词。'
       }
     },
