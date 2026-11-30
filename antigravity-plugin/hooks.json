@@ -2,7 +2,7 @@
   "mattskills-binding": {
     "PreToolUse": [
       {
-        "matcher": "call_mcp_tool|mcp_.*(open_mattskillsdeck|mattskills_read|mattskills_write_preview|mattskills_write_confirm|mattskills_write_reconcile|mattskills_app_read|mattskills_app_send_binding|mattskills_app_write_preview|mattskills_app_write_confirm|mattskills_app_write_reconcile)",
+        "matcher": "call_mcp_tool|mcp_.*(open_mattskillsdeck|mattskills_read|mattskills_write_preview|mattskills_write_confirm|mattskills_reconcile|mattskills_app_read|app_send_binding|app_write_preview|app_write_confirm|app_write_reconcile)",
         "hooks": [
           { "type": "command", "command": "node ./scripts/pretool-claim.mjs", "timeout": 10 }
         ]

@@ -40,7 +40,7 @@ const appReadTool = {
 }
 const appReadKeys = new Set(['viewToken', 'requestToken', 'kind', 'page', 'number', 'state', 'label'])
 const appSendBindingTool = {
-  name: 'mattskills_app_send_binding', title: 'Verify MattSkillsDeck send binding',
+  name: 'app_send_binding', title: 'Verify MattSkillsDeck send binding',
   description: 'Revalidate the opener-bound view immediately before an MCP App sends a message.',
   inputSchema: { type: 'object', required: ['viewToken', 'requestToken'], properties: {
     viewToken: { type: 'string' }, requestToken: { type: 'string' },
@@ -62,7 +62,7 @@ const confirmTool = { name: 'mattskills_write_confirm', title: 'Confirm MattSkil
     viewToken: { type: 'string' }, requestToken: { type: 'string' }, confirmationToken: { type: 'string' }, planHash: { type: 'string' },
   }, additionalProperties: false }, _meta: { ui: { visibility: ['app'] } },
 }
-const reconcileTool = { name: 'mattskills_write_reconcile', title: 'Read back uncertain MattSkillsDeck write',
+const reconcileTool = { name: 'mattskills_reconcile', title: 'Read back uncertain MattSkillsDeck write',
   inputSchema: { type: 'object', required: ['viewToken', 'requestToken', 'operationId'], properties: {
     viewToken: { type: 'string' }, requestToken: { type: 'string' }, operationId: { type: 'string' },
     observedUrl: { type: 'string' },
@@ -70,18 +70,22 @@ const reconcileTool = { name: 'mattskills_write_reconcile', title: 'Read back un
   annotations: { readOnlyHint: true }, _meta: { ui: { visibility: ['app'] } },
 }
 const appWriteNames = {
-  mattskills_app_write_preview: 'mattskills_write_preview',
-  mattskills_app_write_confirm: 'mattskills_write_confirm',
-  mattskills_app_write_reconcile: 'mattskills_write_reconcile',
+  app_write_preview: 'mattskills_write_preview',
+  app_write_confirm: 'mattskills_write_confirm',
+  app_write_reconcile: 'mattskills_reconcile',
 }
-const appWriteTools = [previewTool, confirmTool, reconcileTool].map(tool => ({
-  ...tool, name: tool.name.replace('mattskills_write_', 'mattskills_app_write_'),
+const appWriteTools = [
+  [previewTool, 'app_write_preview'],
+  [confirmTool, 'app_write_confirm'],
+  [reconcileTool, 'app_write_reconcile'],
+].map(([tool, name]) => ({
+  ...tool, name,
   description: 'MCP App only: require a verified, scoped view and a fresh one-use request token.',
 }))
 const appWriteKeys = {
-  mattskills_app_write_preview: new Set(['viewToken', 'requestToken', 'request']),
-  mattskills_app_write_confirm: new Set(['viewToken', 'requestToken', 'confirmationToken', 'planHash']),
-  mattskills_app_write_reconcile: new Set(['viewToken', 'requestToken', 'operationId', 'observedUrl']),
+  app_write_preview: new Set(['viewToken', 'requestToken', 'request']),
+  app_write_confirm: new Set(['viewToken', 'requestToken', 'confirmationToken', 'planHash']),
+  app_write_reconcile: new Set(['viewToken', 'requestToken', 'operationId', 'observedUrl']),
 }
 
 export async function handle(request, { root = null, reader = readProject, runner = defaultRun } = {}) {
@@ -132,7 +136,7 @@ export async function handle(request, { root = null, reader = readProject, runne
             structuredContent: { status: 'unavailable' } }
         }
       }
-      if (name === 'mattskills_app_send_binding') {
+      if (name === 'app_send_binding') {
         if (!args || typeof args !== 'object' || Array.isArray(args) ||
             Object.keys(args).some(key => !appSendBindingTool.inputSchema.properties[key]) ||
             !args.viewToken || !args.requestToken) throw new Error('Invalid app send binding argument')
@@ -144,7 +148,7 @@ export async function handle(request, { root = null, reader = readProject, runne
         return { content: [{ type: 'text', text: JSON.stringify(binding) }],
           structuredContent: { status: 'ok', data: binding } }
       }
-      if (Object.hasOwn(appWriteNames, name) || name === 'mattskills_write_preview' || name === 'mattskills_write_confirm' || name === 'mattskills_write_reconcile') {
+      if (Object.hasOwn(appWriteNames, name) || name === 'mattskills_write_preview' || name === 'mattskills_write_confirm' || name === 'mattskills_reconcile') {
         const storeRoot = root ?? dataRoot()
         const appWrite = Object.hasOwn(appWriteNames, name)
         if (appWrite) {

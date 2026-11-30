@@ -1,16 +1,16 @@
 {
-  "sourceCommit": "779d228fc90b2f5f87db759220fc2ed9f7717cfc",
+  "sourceCommit": "6d98245ecc3300c3b201bbe6c3720f16f8d649c9",
   "vendorSha256": "67077c0222aa8ff1b1b53c70158ffbaa12d3842566390a7bcc709369f377418e",
   "files": {
-    "ui/panel.html": "003a9e43448d268a34197f8d16d29acdbe9c483cf62e3083ee3c14a2e6a5bf04",
+    "ui/panel.html": "ef5fdc3eb8c06f9db55163839fdc1fad4d16d93f6be7660470272ee4742fcd78",
     "plugin.json": "3f6e67c54437af8ede95135827afb56c74e96ca6bb872b60a7e1675f34929032",
     "mcp_config.json": "a0ae4cc20b8865368cd14d78c3baf7a30e961db189d593ca68ef4875d938178a",
-    "hooks.json": "88623048fc22b66baebec260cf0fc1e5fdb7b4328fa6ddac7f2eee250e29978f",
+    "hooks.json": "4827d8b14e71bb93064a66a3326af51a285a58d9db653ec9996e4c14494ee327",
     "README.md": "bc82e4b3f2e5fb71131a64d94a43f5684f158f7559842b0e5e668ed23201c7be",
-    "scripts/mcp-server.mjs": "7113f2e6278f2f3e83772bf0d3d6abb70e18d7038274b9401b28f6ba2befd186",
+    "scripts/mcp-server.mjs": "0ed793d18cd524c47c7a54eae643172e6ea4d92d1311b0a1b5b03aba0c34349d",
     "scripts/binding-store.mjs": "b31aa88a69728999966481d41019dd57bb7808fdf05df0da3e7e29675c45858a",
     "scripts/identity-helper.mjs": "04f6f5f43daea014fe5660d7a491e3b16dfbf05f3b0d29a05787031eab19bf14",
-    "scripts/pretool-claim.mjs": "4b4d89ace69b82e545614ee4bc65b95a8fad734ec0b274dd02457ff16d875f94",
+    "scripts/pretool-claim.mjs": "ffc814bd16c5841002d63c8abe139880099ab54248e3784988134615de470f16",
     "scripts/project-read.mjs": "6f379bf5f2f5e0b2d7bfb7a2859ef0a4c8b7276fe3379bfda51193974c813541",
     "scripts/write-service.mjs": "94eabcfd22f0d3d4247c91d281ab8e79e777dcc73fc17e86a5ef4ee1bbe135fa",
     "scripts/orchestration.mjs": "78f81641688ec01627aeb61fb8df1c13d7302793ad13038541463d37317ca972",
@@ -140,5 +140,5 @@
     "LICENSE": "0e7ac423bf2c6e223b7c5b156f8cf72da49d748e56a1641402c31f22ad07dbb5",
     "skill-catalog.json": "d3111a1549c7878a80bcf3302725bb33535114baeacdbc3175b7e8497735717d"
   },
-  "sha256": "1404c56b8b755c62af939ecb727c7658f96297c9e094a05254337a8f9a7aedaa"
+  "sha256": "9c8ee11013ce348e464367111c552a0d9d39f64914b47241193d83a3183d157f"
 }
