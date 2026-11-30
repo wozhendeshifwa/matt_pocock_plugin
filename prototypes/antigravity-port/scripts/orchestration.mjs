@@ -1,3 +1,5 @@
+import path from 'node:path'
+
 export const TASK_SKILLS = Object.freeze([
   'ask-matt', 'code-review', 'codebase-design', 'diagnosing-bugs',
   'domain-modeling', 'grill-me', 'grill-with-docs', 'grilling', 'handoff',
@@ -15,16 +17,43 @@ export const ORCHESTRATION_PROFILES = Object.freeze([
 ])
 
 const compatible = Object.freeze({
-  'swarm-researcher': new Set(['research', 'diagnosing-bugs']),
-  'swarm-implementer': new Set(['implement', 'tdd', 'diagnosing-bugs', 'migrate-to-shoehorn', 'scaffold-exercises', 'setup-pre-commit']),
-  'swarm-verifier': new Set(['tdd', 'code-review']),
-  'swarm-standards-reviewer': new Set(['code-review']),
-  'swarm-spec-reviewer': new Set(['code-review']),
-  'swarm-integrator': new Set(['implement-spec', 'code-review']),
+  'swarm-researcher': new Set(),
+  'swarm-implementer': new Set(['tdd', 'diagnosing-bugs', 'migrate-to-shoehorn', 'scaffold-exercises', 'setup-pre-commit']),
+  'swarm-verifier': new Set(),
+  'swarm-standards-reviewer': new Set(),
+  'swarm-spec-reviewer': new Set(),
+  'swarm-integrator': new Set(),
 })
 
 const sha = /^[0-9a-f]{40}$/i
-const normalPath = value => String(value || '').replaceAll('\\', '/').replace(/^\.\//, '').replace(/\/$/, '')
+
+function ownedPath(value) {
+  assert(typeof value === 'string' && value.length > 0 && !value.includes('\0'),
+    'File ownership needs a repository-relative path')
+  const slash = value.replaceAll('\\', '/')
+  assert(!slash.startsWith('/') && !/^[a-z]:/i.test(slash) && !slash.includes(':'),
+    'File ownership must stay within the workspace')
+  const normalized = path.posix.normalize(slash)
+  assert(normalized !== '.' && normalized !== '..' && !normalized.startsWith('../'),
+    'File ownership must stay within the workspace')
+  return normalized.toLowerCase()
+}
+
+function overlaps(first, second) {
+  return first === second || first.startsWith(second + '/') || second.startsWith(first + '/')
+}
+
+function checkedFiles(files) {
+  assert(Array.isArray(files), 'Owned files must be an array')
+  const checked = []
+  for (const file of files) {
+    const normalized = ownedPath(file)
+    assert(!checked.some(existing => overlaps(existing, normalized)),
+      `File ownership overlaps: ${normalized}`)
+    checked.push(normalized)
+  }
+  return checked
+}
 
 function assert(condition, message) {
   if (!condition) throw new Error(message)
@@ -36,14 +65,12 @@ export function validateSwarmAdmission({ authorized, decided, editingStreams, ve
   assert(Array.isArray(editingStreams) && editingStreams.length >= 2 && editingStreams.length <= 4,
     'Native swarm requires 2–4 independent editing streams')
   assert(verifier === true, 'Native swarm requires an independent verifier')
-  const owned = new Set()
+  const owned = []
   for (const stream of editingStreams) {
     assert(stream && Array.isArray(stream.files) && stream.files.length > 0, 'Every editing stream needs owned files')
-    for (const file of stream.files) {
-      const path = normalPath(file)
-      assert(path && !path.startsWith('../') && !path.startsWith('/'), 'File ownership must be repository relative')
-      assert(!owned.has(path), `Editing streams overlap: ${path}`)
-      owned.add(path)
+    for (const file of checkedFiles(stream.files)) {
+      assert(!owned.some(existing => overlaps(existing, file)), `Editing streams overlap: ${file}`)
+      owned.push(file)
     }
   }
   return Object.freeze({ admitted: true, streamCount: editingStreams.length })
@@ -51,7 +78,7 @@ export function validateSwarmAdmission({ authorized, decided, editingStreams, ve
 
 export function validateWorkerPlan({ name, profile, taskSkills = [], baseSha, workspace, files = [], brief, nested = false } = {}) {
   assert(typeof name === 'string' && /^[a-z][a-z0-9-]{1,39}$/.test(name), 'Worker needs a stable public name')
-  assert(profile in compatible, 'Unknown or coordinator-only worker profile')
+  assert(Object.hasOwn(compatible, profile), 'Unknown or coordinator-only worker profile')
   assert(Array.isArray(taskSkills) && taskSkills.length <= 2 && new Set(taskSkills).size === taskSkills.length,
     'Worker takes zero to two distinct task skills')
   for (const skill of taskSkills) assert(compatible[profile].has(skill), `Incompatible task skill: ${skill}`)
@@ -61,17 +88,26 @@ export function validateWorkerPlan({ name, profile, taskSkills = [], baseSha, wo
   const author = profile === 'swarm-implementer'
   assert(author ? ['share', 'branch'].includes(workspace) : workspace === 'inherit',
     'Workspace mode is incompatible with worker role')
-  assert(author ? files.length > 0 : files.length === 0, 'Only implementers own editable files')
-  return Object.freeze({ name, profile, taskSkills: [...taskSkills], baseSha, workspace, files: [...files] })
+  const normalizedFiles = checkedFiles(files)
+  assert(author ? normalizedFiles.length > 0 : normalizedFiles.length === 0, 'Only implementers own editable files')
+  return Object.freeze({ name, profile, taskSkills: [...taskSkills], baseSha, workspace, files: normalizedFiles })
 }
 
-export function validateWorkerResult({ profile, baseSha, resultSha, evidence, status } = {}) {
-  assert(profile in compatible, 'Unknown worker profile')
+export function validateWorkerResult({ profile, scope, baseSha, resultSha, evidence, blockers, nextStep, status } = {}) {
+  assert(Object.hasOwn(compatible, profile), 'Unknown worker profile')
+  assert(typeof scope === 'string' && scope.trim(), 'Worker result needs its scope')
   assert(sha.test(baseSha || '') && sha.test(resultSha || ''), 'Worker result must name full base and result SHAs')
   assert(['done', 'blocked', 'failed'].includes(status), 'Worker result needs a real status')
-  assert(Array.isArray(evidence) && evidence.every(value => typeof value === 'string' && value.trim()),
+  assert(Array.isArray(evidence) && evidence.length > 0 &&
+    evidence.every(value => typeof value === 'string' && value.trim()),
     'Worker result needs evidence pointers')
-  return Object.freeze({ profile, baseSha, resultSha, evidence: [...evidence], status })
+  assert(Array.isArray(blockers) && blockers.every(value => typeof value === 'string' && value.trim()),
+    'Worker result needs blockers')
+  assert(status !== 'blocked' || blockers.length > 0, 'Blocked result needs at least one blocker')
+  assert(status !== 'done' || blockers.length === 0, 'Done result cannot have blockers')
+  assert(typeof nextStep === 'string' && nextStep.trim(), 'Worker result needs a next step')
+  return Object.freeze({ profile, scope, baseSha, resultSha, evidence: [...evidence],
+    blockers: [...blockers], nextStep, status })
 }
 
 export function integrationOrder(tickets) {

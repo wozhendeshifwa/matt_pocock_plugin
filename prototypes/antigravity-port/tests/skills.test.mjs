@@ -46,17 +46,41 @@ test('swarm admission and worker composition fail closed', () => {
     { admitted: true, streamCount: 2 })
   assert.throws(() => validateSwarmAdmission({ authorized: false, decided: true, editingStreams: streams, verifier: true }), /authorization/)
   assert.throws(() => validateSwarmAdmission({ authorized: true, decided: true, editingStreams: [streams[0], streams[0]], verifier: true }), /overlap/)
+  for (const second of ['src/../src/a.mjs', './src/a.mjs', 'SRC/A.MJS', 'src']) {
+    assert.throws(() => validateSwarmAdmission({ authorized: true, decided: true,
+      editingStreams: [{ files: ['src/a.mjs'] }, { files: [second] }], verifier: true }), /overlap/)
+  }
+  assert.throws(() => validateSwarmAdmission({ authorized: true, decided: true,
+    editingStreams: [{ files: ['src'] }, { files: ['src/a.mjs'] }], verifier: true }), /overlap/)
+  for (const outside of ['C:/outside.mjs', 'C:outside.mjs', '/outside.mjs', '../outside.mjs', 'src/../../outside.mjs', '\\\\server\\share\\file.mjs']) {
+    assert.throws(() => validateSwarmAdmission({ authorized: true, decided: true,
+      editingStreams: [{ files: ['src/a.mjs'] }, { files: [outside] }], verifier: true }), /workspace/)
+  }
   const valid = { name: 'impl-a', profile: 'swarm-implementer', taskSkills: ['tdd'], baseSha: sha,
     workspace: 'branch', files: ['src/a.mjs'], brief: 'Implement ticket 1 in src/a.mjs and report tests on main.' }
   assert.equal(validateWorkerPlan(valid).profile, 'swarm-implementer')
+  assert.deepEqual(validateWorkerPlan({ ...valid, files: ['src/../src/a.mjs'] }).files, ['src/a.mjs'])
   assert.throws(() => validateWorkerPlan({ ...valid, profile: 'swarm-orchestrator' }), /coordinator-only/)
+  assert.throws(() => validateWorkerPlan({ ...valid, profile: 'toString' }), /coordinator-only/)
   assert.throws(() => validateWorkerPlan({ ...valid, taskSkills: ['wayfinder'] }), /Incompatible/)
+  assert.throws(() => validateWorkerPlan({ ...valid, taskSkills: ['implement'] }), /Incompatible/)
+  assert.throws(() => validateWorkerPlan({ ...valid, taskSkills: ['research'] }), /Incompatible/)
   assert.throws(() => validateWorkerPlan({ ...valid, workspace: 'inherit' }), /Workspace mode/)
   assert.throws(() => validateWorkerPlan({ ...valid, nested: true }), /nested/)
-  assert.equal(validateWorkerResult({ profile: 'swarm-verifier', baseSha: sha, resultSha: sha,
-    status: 'done', evidence: ['test-output.txt'] }).status, 'done')
-  assert.throws(() => validateWorkerResult({ profile: 'swarm-verifier', baseSha: sha, resultSha: '',
-    status: 'done', evidence: [] }), /SHAs/)
+  const reader = { ...valid, profile: 'swarm-standards-reviewer', taskSkills: [], workspace: 'inherit', files: [] }
+  assert.equal(validateWorkerPlan(reader).profile, 'swarm-standards-reviewer')
+  assert.throws(() => validateWorkerPlan({ ...reader, taskSkills: ['code-review'] }), /Incompatible/)
+  assert.throws(() => validateWorkerPlan({ ...reader, profile: 'swarm-integrator', taskSkills: ['implement-spec'] }), /Incompatible/)
+  const done = { profile: 'swarm-verifier', scope: 'issue 149 at integration SHA', baseSha: sha,
+    resultSha: sha, status: 'done', evidence: ['test-output.txt'], blockers: [], nextStep: 'integrate' }
+  assert.equal(validateWorkerResult(done).status, 'done')
+  assert.throws(() => validateWorkerResult({ ...done, resultSha: '' }), /SHAs/)
+  assert.throws(() => validateWorkerResult({ ...done, evidence: [] }), /evidence/)
+  assert.throws(() => validateWorkerResult({ ...done, scope: '' }), /scope/)
+  assert.throws(() => validateWorkerResult({ ...done, blockers: undefined }), /blockers/)
+  assert.throws(() => validateWorkerResult({ ...done, nextStep: '' }), /next step/)
+  assert.throws(() => validateWorkerResult({ ...done, status: 'blocked' }), /blocker/)
+  assert.equal(validateWorkerResult({ ...done, status: 'blocked', blockers: ['test runner unavailable'] }).status, 'blocked')
 })
 
 test('integration is dependency-first and stable by ticket number', () => {
