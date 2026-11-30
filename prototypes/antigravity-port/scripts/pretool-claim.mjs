@@ -48,6 +48,7 @@ async function probe(input, env) {
     argsShape: shape(input?.toolCall?.args),
     hasConversationId: Boolean(input?.conversationId), hasWorkspacePaths: Array.isArray(input?.workspacePaths),
     hasCwd: Boolean(input?.cwd), hasToolCallId: Boolean(input?.toolCall?.id),
+    hasStepIdx: Number.isSafeInteger(input?.stepIdx),
     hasLsAddress: Boolean(env.ANTIGRAVITY_LS_ADDRESS), hasCsrf: Boolean(env.ANTIGRAVITY_CSRF_TOKEN),
     hasProjectId: Boolean(env.ANTIGRAVITY_PROJECT_ID), hasPluginData: Boolean(env.PLUGIN_DATA),
     resolvedAction: resolveMcpCall(input).action,
@@ -72,8 +73,12 @@ export async function checkHook(input, env = process.env, fetcher = fetch) {
     // the helper's pending record or the model's tool arguments.
     const identity = await getConversation(env, fetcher, { conversationId: input.conversationId, requireEnvProject: false })
     if (identity.conversationId !== input.conversationId || (input.projectId && identity.projectId !== input.projectId)) throw new Error('Hook identity mismatch')
+    // The documented host payload has stepIdx and workspacePaths, but does not
+    // promise toolCall.id or cwd. Keep the claim tied to that host metadata.
+    if (!Number.isSafeInteger(input.stepIdx) || input.stepIdx < 0 ||
+        !Array.isArray(input.workspacePaths) || input.workspacePaths.length !== 1) throw new Error('Incomplete host scope')
     const scope = { root: dataRoot(env), ...identity, workspacePaths: input.workspacePaths,
-      cwd: input.cwd, toolCallId: input.toolCall.id }
+      cwd: input.workspacePaths[0], toolCallId: `${input.conversationId}:${input.stepIdx}` }
     if (call.action === 'open') await claim({ ...scope, token: call.args.bridgeToken })
     else await claimRead({ ...scope, viewToken: call.args.viewToken, requestToken: call.args.requestToken })
     return { decision: 'allow' }

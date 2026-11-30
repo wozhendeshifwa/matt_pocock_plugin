@@ -64,21 +64,22 @@ test('helper verifies ConversationService identity; hook denies mismatched bindi
   assert.deepEqual(await getConversation(env, fetcher), { conversationId: 'ca', projectId: 'pa' })
   await assert.rejects(getConversation(env, async () => ({ ok: true, json: async () => ({ id: 'ca', metadata: { projectId: 'pb' } }) })), /mismatch/)
   const token = (await prepare({ root: path.join(data, 'binding-v1'), conversationId: 'ca', projectId: 'pa', cwd: a })).bridgeToken
-  const input = { conversationId: 'ca', workspacePaths: [b], cwd: b,
-    toolCall: { id: 'x', name: 'mcp_mattskills-antigravity_deck_binding_open_mattskillsdeck', args: { bridgeToken: token } } }
+  const input = { conversationId: 'ca', workspacePaths: [b], stepIdx: 7,
+    toolCall: { name: 'mcp_mattskills-antigravity_deck_binding_open_mattskillsdeck', args: { bridgeToken: token } } }
   assert.equal((await checkHook(input, env, fetcher)).decision, 'deny')
   input.workspacePaths = [a]
-  input.cwd = a
   assert.equal((await checkHook(input, { ...env, ANTIGRAVITY_PROJECT_ID: 'pb' }, fetcher)).decision, 'deny')
   assert.equal((await getConversation({ ...env, ANTIGRAVITY_PROJECT_ID: '' }, fetcher, { conversationId: 'ca', requireEnvProject: false })).projectId, 'pa')
   assert.equal((await checkHook(input, { ...env, ANTIGRAVITY_CSRF_TOKEN: '' }, fetcher)).decision, 'deny')
+  const withoutStep = { ...input, stepIdx: undefined }
+  assert.equal((await checkHook(withoutStep, env, fetcher)).decision, 'deny')
   assert.equal((await checkHook(input, env, fetcher)).decision, 'allow')
   const opened = await handle({ method: 'tools/call', params: { name: 'open_mattskillsdeck', arguments: { bridgeToken: token } } }, { root: path.join(data, 'binding-v1') })
   assert.equal(opened.structuredContent.status, 'bound')
   assert.equal(JSON.stringify(opened.structuredContent).includes('viewToken'), false)
   const viewToken = opened._meta['com.google.antigravity/view-binding'].viewToken
   const requestToken = newToken()
-  input.toolCall = { id: 'read-1', name: 'mcp_mattskills-antigravity_deck_binding_mattskills_read', args: { viewToken, requestToken, kind: 'binding' } }
+  input.toolCall = { name: 'mcp_mattskills-antigravity_deck_binding_mattskills_read', args: { viewToken, requestToken, kind: 'binding' } }
   assert.equal((await checkHook(input, env, fetcher)).decision, 'allow')
   const read = await handle({ method: 'tools/call', params: { name: 'mattskills_read', arguments: { viewToken, requestToken, kind: 'binding' } } },
     { root: path.join(data, 'binding-v1'), reader: view => ({ projectId: view.projectId }) })
@@ -94,13 +95,14 @@ test('call_mcp_tool wrapper claims only this plugin and probe never records toke
   await mkdir(root)
   await writeFile(path.join(root, 'native-probe-enabled'), '')
   const token = (await prepare({ root, conversationId: 'ca', projectId: 'pa', cwd: a })).bridgeToken
-  const input = { conversationId: 'ca', workspacePaths: [a], cwd: a,
-    toolCall: { id: 'wrapped-open', name: 'call_mcp_tool', args: {
+  const input = { conversationId: 'ca', workspacePaths: [a], stepIdx: 8,
+    toolCall: { name: 'call_mcp_tool', args: {
       serverName: 'mattskills-antigravity_deck_binding', toolName: 'open_mattskillsdeck', arguments: { bridgeToken: token },
     } } }
   const fetcher = async () => ({ ok: true, json: async () => ({ id: 'ca', metadata: { projectId: 'pa' } }) })
   assert.equal(resolveMcpCall(input).action, 'open')
   assert.equal((await checkHook(input, env, fetcher)).decision, 'allow')
+  assert.equal(JSON.parse((await readFile(path.join(root, 'diagnostic', 'hook-shape.jsonl'), 'utf8')).split('\n')[0]).hasStepIdx, true)
   assert.equal((await bind({ root, token })).projectId, 'pa')
   const log = await readFile(path.join(root, 'diagnostic', 'hook-shape.jsonl'), 'utf8')
   assert.equal(log.includes(token), false)
@@ -138,7 +140,7 @@ test('a reused panel cannot send with an old binding even without a context-chan
   const hook = (owner, name, args) => checkHook({
     conversationId: owner.conversationId,
     workspacePaths: [owner.workspace],
-    cwd: owner.workspace,
+    stepIdx: 9,
     toolCall: { id: newToken(), name, args },
   }, {
     PLUGIN_DATA: data,
