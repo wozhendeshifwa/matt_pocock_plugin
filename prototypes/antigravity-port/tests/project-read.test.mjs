@@ -68,3 +68,25 @@ test('label filtering is sent to GitHub before pagination and an empty raw page 
   assert.equal(result.hasMore, true)
   assert.deepEqual(result.issues, [])
 }))
+
+test('Issue detail reads parent, children and blockers without treating unavailable relations as empty', () => fixture(async workspace => {
+  git(workspace, 'init', '--quiet', '--initial-branch=fixture')
+  git(workspace, 'remote', 'add', 'origin', 'https://github.com/example/write-fixture.git')
+  const calls = []
+  const githubClient = async (_repo, endpoint) => {
+    calls.push(endpoint)
+    if (endpoint === 'issues/7') return { title: 'Task', state: 'open', body: 'Details', labels: [], assignees: [] }
+    if (endpoint.startsWith('issues/7/comments?')) return [{ body: 'Loaded', user: { login: 'reviewer' } }]
+    if (endpoint === 'issues/7/parent') return { number: 2, title: 'Map', labels: [{ name: 'wayfinder:map' }] }
+    if (endpoint.startsWith('issues/7/sub_issues?')) return [{ number: 8, title: 'Child', labels: [] }]
+    if (endpoint.startsWith('issues/7/dependencies/blocked_by?')) return [{ number: 3, title: 'Blocker' }]
+    throw new Error(`Unexpected endpoint ${endpoint}`)
+  }
+  const result = await readProject({ workspace }, { kind: 'issue', number: 7 }, { githubClient })
+  assert.equal(result.parent.number, 2)
+  assert.equal(result.children[0].number, 8)
+  assert.equal(result.dependencies.blockedBy[0].number, 3)
+  assert.equal(result.comments[0].body, 'Loaded')
+  assert.equal(result.childrenKnown, true)
+  assert.ok(calls.includes('issues/7/parent'))
+}))

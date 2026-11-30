@@ -188,6 +188,7 @@ export async function readProject(view, args, { runner = run, githubClient = git
     if (!Array.isArray(children)) throw new Error('Map children unavailable')
     const tickets = await mapLimited(children, 4, async child => ({
       number: child.number, title: child.title, state: child.state, url: child.html_url,
+      labels: child.labels?.map(label => label.name) ?? [],
       dependencies: await relations(repo, child.number, githubClient),
     }))
     return { repo, page: page(args.page), hasMore: children.length === 30,
@@ -214,10 +215,28 @@ export async function readProject(view, args, { runner = run, githubClient = git
     const issue = await githubClient(repo, `issues/${number}`)
     if (issue.pull_request) throw new Error('Number belongs to a pull request')
     const comments = await githubClient(repo, `issues/${number}/comments?per_page=30&page=${page(args.page)}`)
+    const [parentResult, childrenResult] = await Promise.all([
+      githubClient(repo, `issues/${number}/parent`).then(value => ({ known: true, value }))
+        .catch(error => (/404|not found/i.test(String(error.stderr ?? error.message ?? error))
+          ? { known: true, value: null } : { known: false, value: null })),
+      githubClient(repo, `issues/${number}/sub_issues?per_page=30&page=1`)
+        .then(value => ({ known: Array.isArray(value), value: Array.isArray(value) ? value : [] }))
+        .catch(() => ({ known: false, value: [] })),
+    ])
     return { repo, issue: { number, title: issue.title, body: issue.body, state: issue.state,
       url: issue.html_url, labels: issue.labels?.map(label => label.name) ?? [],
       assignees: issue.assignees?.map(user => user.login) ?? [] },
-      dependencies: await relations(repo, number, githubClient), comments, page: page(args.page), hasMore: comments.length === 30 }
+      dependencies: await relations(repo, number, githubClient), comments, page: page(args.page), hasMore: comments.length === 30,
+      parentKnown: parentResult.known, parent: parentResult.value && {
+        number: parentResult.value.number, title: parentResult.value.title,
+        state: parentResult.value.state, url: parentResult.value.html_url,
+        labels: parentResult.value.labels?.map(label => label.name) ?? [] },
+      childrenKnown: childrenResult.known && childrenResult.value.length < 30,
+      childrenHasMore: childrenResult.value.length === 30,
+      children: childrenResult.value.map(child => ({
+        number: child.number, title: child.title, state: child.state, url: child.html_url,
+        labels: child.labels?.map(label => label.name) ?? [],
+      })) }
   }
   if (kind === 'prs') {
     const prs = await githubClient(repo, `pulls?state=all&per_page=30&page=${page(args.page)}`)

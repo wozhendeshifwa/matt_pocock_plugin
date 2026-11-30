@@ -1,6 +1,9 @@
 import { projectView } from './project-view.mjs'
 import { createProjectBody } from './project-body.mjs'
 import { createProjectIdentity } from './project-identity.mjs'
+import { createProjectHierarchy } from './project-hierarchy.mjs'
+import { createProjectRelations } from './project-relations.mjs'
+import { createProjectComment } from './project-comment.mjs'
 import { createProjectRow } from './project-row.mjs'
 
 // React is supplied by each host so a single renderer can run in Codex/DSH
@@ -9,6 +12,9 @@ export function createProjectContent(React) {
   const h = React.createElement
   const ProjectBody = createProjectBody(React)
   const ProjectIdentity = createProjectIdentity(React)
+  const ProjectHierarchy = createProjectHierarchy(React)
+  const ProjectRelations = createProjectRelations(React)
+  const ProjectComment = createProjectComment(React)
   const { ProjectRow, ProjectRowHeader, ProjectRowFooter } = createProjectRow(React)
 
   return function ProjectContent({ kind, data, onOpen, onNext, renderActions, labels = {} }) {
@@ -22,21 +28,37 @@ export function createProjectContent(React) {
       : h(kind === 'git' || kind === 'diff' ? 'pre' : 'p', null, section.body || labels.empty || '无')))
     const comments = view.comments?.length ? h('section', { className: 'msd-content-comments' },
       h('h3', null, labels.comments ?? '评论'),
-      view.comments.map((comment, index) => h('article', { key: `comment-${index}`, className: 'msd-content-comment' },
-        h('strong', null, comment.author || labels.unknownAuthor || '未知作者'),
-        h('p', null, comment.body || labels.empty || '无')))) : null
-    const rows = view.rows.map(item => h(ProjectRow, {
+      view.comments.map((comment, index) => h(ProjectComment, { key: `comment-${index}`,
+        comment, className: 'msd-content-comment', unknownAuthor: labels.unknownAuthor || '未知作者',
+        emptyText: labels.empty || '无' }))) : null
+    const renderRow = item => h(ProjectRow, {
       key: `${item.type}-${item.effortId}-${item.key}`,
       className: 'msd-content-row',
       'aria-label': `#${item.key} ${item.title}`,
-      onOpen: () => onOpen?.(item.type, item.number, item.effortId),
-    },
-    h(ProjectRowHeader, null,
+      onOpen: () => onOpen?.(item.type, item.number, ...(item.effortId ? [item.effortId] : [])),
+    }, h(ProjectRowHeader, null,
       h(ProjectIdentity, { as: 'strong', number: item.key, title: item.title, showNumber: true }),
-      [item.state, ...item.labels, item.recommendation].filter(Boolean).length
+      [item.state, ...item.labels, item.recommendation, item.dependencySummary].filter(Boolean).length
         ? h('span', { className: 'msd-content-row-facts' },
-            [item.state, ...item.labels, item.recommendation].filter(Boolean).join(' · ')) : null),
-    renderActions ? h(ProjectRowFooter, null, renderActions(item)) : null))
+            [item.state, ...item.labels, item.recommendation, item.dependencySummary].filter(Boolean).join(' · ')) : null),
+      renderActions ? h(ProjectRowFooter, null, renderActions(item)) : null)
+    const rows = view.rows.map(renderRow)
+    const relations = kind === 'issue' && view.relations ? [
+      view.relations.parent ? h(ProjectRelations, { key: 'parent', label: labels.parent || '父级',
+        items: [view.relations.parent], onOpen: item => onOpen?.(item.type || 'issue', item.number),
+        classNames: { relation: 'parent' } }) : view.relations.parentKnown === false
+          ? h(ProjectRelations, { key: 'parent', label: labels.parent || '父级', items: [], showEmpty: true,
+            emptyText: labels.parentUnknown || '父级尚未取得', classNames: { relation: 'parent' } }) : null,
+      view.relations.children?.length ? h(ProjectRelations, { key: 'children', label: labels.children || '子票',
+        headingText: view.relations.childrenHasMore ? (labels.childrenPartial || '子票（前 30 张，更多请在 GitHub 查看）') : null,
+        items: view.relations.children, onOpen: item => onOpen?.(item.type || 'issue', item.number),
+        classNames: { relation: 'children' } }) : view.relations.childrenKnown === false
+          ? h(ProjectRelations, { key: 'children', label: labels.children || '子票', items: [], showEmpty: true,
+            emptyText: labels.childrenUnknown || '子票尚未取得', classNames: { relation: 'children' } }) : null,
+      view.relations.blockedBy?.length ? h(ProjectRelations, { key: 'blocked-by', label: labels.blockedBy || '阻塞关系',
+        items: view.relations.blockedBy, onOpen: item => onOpen?.(item.type || 'issue', item.number),
+        classNames: { relation: 'blocked-by' } }) : null,
+    ] : null
     return h('div', { className: 'msd-content', 'data-msd-view': kind },
       view.title ? h('header', { className: 'msd-content-heading' },
         h(ProjectIdentity, { as: 'h2', number: view.number, title: view.title, showNumber: true }),
@@ -45,8 +67,12 @@ export function createProjectContent(React) {
       view.frontierCount != null ? h('p', { className: 'msd-content-frontier' },
         (labels.frontier ?? '本页可执行：{count}；依赖未知的条目不计入可执行。').replace('{count}', String(view.frontierCount))) : null,
       sections,
+      relations,
       comments,
-      rows.length ? h('div', { className: 'msd-content-rows' }, rows)
+      kind === 'map' && data.map && rows.length ? h(ProjectHierarchy, {
+        layers: view.layers || [{ number: 1, title: labels.tickets || '子票', tickets: view.rows }],
+        renderTicket: renderRow,
+      }) : rows.length ? h('div', { className: 'msd-content-rows' }, rows)
         : !view.title && ['board', 'issues', 'map', 'prs'].includes(kind)
           ? h('p', null, labels.noRows ?? '本页没有可显示的条目。') : null,
       view.hasMore ? h('button', { type: 'button', onClick: () => onNext?.(view.page + 1) },

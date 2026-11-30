@@ -13,6 +13,7 @@ import { adaptSpecList } from './spec-list-client.mjs'
 import { adaptVersionControlPaths } from './version-control-style-client.mjs'
 import { adaptBottomActionBar } from './bottom-action-bar-client.mjs'
 import { MANAGED_SKILL_NAMES } from './managed-skill-catalog.mjs'
+import { adaptProjectHierarchyRelations } from './project-hierarchy-client.mjs'
 
 export const UPSTREAM_CLIENT_URL = new URL('../../vendor/mattskills-1.8.0-rc.7/lib/client.js', import.meta.url)
 
@@ -76,6 +77,7 @@ export async function buildAdaptedClient() {
               : { fontSize: 12, color: 'var(--dsw-alias-label-caption,#8b8b95)' },
           })
         :`)
+
 
   const sandboxAnchor = '      const hasIssueDetail = topIssue !== null && topIssue !== undefined'
   if (adapted.split(sandboxAnchor).length !== 2) throw new Error('Issue selection boundary changed')
@@ -153,6 +155,8 @@ export async function buildAdaptedClient() {
   const subscriptionAnchor = 'React.useEffect(() => sub(st, (n) => set(n)), [st])'
   if (adapted.split(subscriptionAnchor).length !== 2) throw new Error('Upstream store subscription boundary changed')
   adapted = adapted.replace(subscriptionAnchor, 'React.useEffect(() => { const off = sub(st, (n) => set(n)); set(st.tick); return off }, [st])')
+
+  adapted = await adaptProjectHierarchyRelations(adapted)
 
   return { original, adapted }
 }

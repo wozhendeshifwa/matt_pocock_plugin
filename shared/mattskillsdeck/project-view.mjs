@@ -1,4 +1,5 @@
 // Host-neutral content description. Hosts own navigation, controls and styling.
+import { projectMapLevels } from './project-map-levels.mjs'
 const text = value => value == null ? '' : String(value)
 
 function row(item, type) {
@@ -14,6 +15,9 @@ function row(item, type) {
     recommendation: text(item.recommendation),
     draft: item.draft === true,
     dependenciesKnown: item.dependencies?.known === true,
+    dependencySummary: item.dependencies?.known === true
+      ? (item.dependencies.blockedBy?.length ? `被 ${item.dependencies.blockedBy.map(blocker => `#${blocker.number}`).join('、')} 阻塞` : '')
+      : item.dependencies ? '依赖未知' : '',
   }
 }
 
@@ -44,7 +48,16 @@ export function projectView(kind, data) {
         data.dependencies?.known === true ? (blockedBy?.length ? blockedBy.map(item => `#${item.number}`).join('、') : '无') : '未知')],
       comments: (data.comments ?? []).map(comment => ({
         author: text(comment.user?.login), body: text(comment.body), url: text(comment.html_url),
+        date: text(comment.created_at), association: text(comment.author_association),
       })),
+      relations: {
+        parent: data.parent ? row(data.parent, data.parent.labels?.includes('wayfinder:map') ? 'map' : 'issue') : null,
+        parentKnown: data.parentKnown !== false,
+        children: (data.children ?? []).map(item => row(item, item.labels?.includes('wayfinder:map') ? 'map' : 'issue')),
+        childrenKnown: data.childrenKnown !== false,
+        childrenHasMore: data.childrenHasMore === true,
+        blockedBy: data.dependencies?.known === true ? (blockedBy ?? []).map(item => row(item, 'issue')) : [],
+      },
       rows: [], page: data.page ?? 1, hasMore: data.hasMore === true,
     }
   }
@@ -52,6 +65,8 @@ export function projectView(kind, data) {
     kind, title: text(data.map.title), number: data.map.number, url: text(data.map.url),
     sections: [section('目标与说明', data.map.body)],
     rows: (data.tickets ?? []).map(item => row(item, 'issue')),
+    layers: projectMapLevels(data.tickets ?? []).map(layer => ({ ...layer,
+      tickets: layer.tickets.map(item => row(item, item.labels?.includes('wayfinder:map') ? 'map' : 'issue')) })),
     page: data.page ?? 1, hasMore: data.hasMore === true,
   }
   if (kind === 'pr') {

@@ -9,6 +9,9 @@ import { projectView } from '../../../shared/mattskillsdeck/project-view.mjs'
 import { createProjectContent } from '../../../shared/mattskillsdeck/project-content.mjs'
 import { createProjectBody } from '../../../shared/mattskillsdeck/project-body.mjs'
 import { createProjectIdentity } from '../../../shared/mattskillsdeck/project-identity.mjs'
+import { createProjectHierarchy } from '../../../shared/mattskillsdeck/project-hierarchy.mjs'
+import { createProjectRelations } from '../../../shared/mattskillsdeck/project-relations.mjs'
+import { createProjectComment } from '../../../shared/mattskillsdeck/project-comment.mjs'
 
 const ProjectContent = createProjectContent(React)
 const ProjectBody = createProjectBody(React)
@@ -28,7 +31,7 @@ test('board view preserves frontier semantics and opens the selected issue', () 
   const rows = tree.props.children.find(child => child?.props?.className === 'msd-content-rows')
   rows.props.children[0].props.onOpen()
   tree.props.children.at(-1).props.onClick()
-  assert.deepEqual(opened, [['issue', 12, '']])
+  assert.deepEqual(opened, [['issue', 12]])
   assert.deepEqual(pages, [3])
   const html = renderToStaticMarkup(React.createElement(ProjectContent, props))
   assert.match(html, /#12 Implement/)
@@ -43,7 +46,7 @@ test('issue detail exposes body, dependencies and comments as content sections',
   })
   assert.equal(view.sections[0].body, 'Detailed **spec**')
   assert.equal(view.sections[1].body, '#3')
-  assert.deepEqual(view.comments, [{ author: 'reviewer', body: 'Needs evidence', url: '' }])
+  assert.deepEqual(view.comments, [{ author: 'reviewer', body: 'Needs evidence', url: '', date: '', association: '' }])
   assert.equal(projectView('issue', { issue: {}, dependencies: { known: false } }).sections[1].body, '未知')
 })
 
@@ -79,7 +82,7 @@ test('shared React content mounts and routes row and pagination clicks', async (
       mount.querySelector('.msd-content-row').click()
       mount.querySelector('.msd-content > button:last-child').click()
     })
-    assert.deepEqual(events, [['open', 'issue', 3, ''], ['page', 2]])
+    assert.deepEqual(events, [['open', 'issue', 3], ['page', 2]])
   } finally {
     await act(async () => root.unmount())
     globalThis.window = previous.window
@@ -113,6 +116,56 @@ test('shared identity preserves host-selected tag and title while adding issue n
   assert.equal(renderToStaticMarkup(React.createElement(ProjectIdentity, {
     as: 'span', className: 'dsws-tt-wrap', number: 23, title: 'Map',
   })), '<span class="dsws-tt-wrap">Map</span>')
+})
+
+test('map hierarchy follows known dependency depth and leaves unknown edges separate', () => {
+  const data = { map: { number: 1, title: 'Map' }, tickets: [
+    { number: 2, title: 'First', dependencies: { known: true, blockedBy: [] } },
+    { number: 3, title: 'Second', dependencies: { known: true, blockedBy: [{ number: 2 }] } },
+    { number: 4, title: 'Unknown', dependencies: { known: false } },
+  ] }
+  const view = projectView('map', data)
+  assert.deepEqual(view.layers.map(layer => [layer.number, layer.tickets.map(ticket => ticket.number)]),
+    [[1, [2]], [2, [3]], ['?', [4]]])
+  const html = renderToStaticMarkup(React.createElement(ProjectContent, { kind: 'map', data }))
+  assert.match(html, /第 1 层/)
+  assert.match(html, /第 2 层/)
+  assert.match(html, /依赖未知/)
+  assert.match(html, /被 #2 阻塞/)
+})
+
+test('shared relation rows preserve keyboard navigation and comment cards show loaded content', async () => {
+  const Relations = createProjectRelations(React)
+  const Comment = createProjectComment(React)
+  const Hierarchy = createProjectHierarchy(React)
+  const dom = new JSDOM('<main id="content"></main>')
+  const previous = { window: globalThis.window, document: globalThis.document,
+    act: globalThis.IS_REACT_ACT_ENVIRONMENT }
+  globalThis.window = dom.window
+  globalThis.document = dom.window.document
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true
+  const root = createRoot(dom.window.document.getElementById('content'))
+  const opened = []
+  try {
+    await act(async () => root.render(React.createElement('div', null,
+      React.createElement(Relations, { label: '阻塞关系', items: [{ number: 9, title: 'Blocker' }],
+        onOpen: item => opened.push(item.number) }),
+      React.createElement(Comment, { comment: { author: 'reviewer', body: '**Review**', date: '2026-12-01' } }),
+      React.createElement(Hierarchy, { layers: [{ number: 1, tickets: [{ number: 2 }] }],
+        renderTicket: item => React.createElement('span', null, `#${item.number}`) }))))
+    const row = dom.window.document.querySelector('[data-msd-relation] [role="button"]')
+    await act(async () => row.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+    assert.deepEqual(opened, [9])
+    assert.match(dom.window.document.body.textContent, /@reviewer/)
+    assert.match(dom.window.document.body.textContent, /\*\*Review\*\*/)
+    assert.match(dom.window.document.body.textContent, /#2/)
+  } finally {
+    await act(async () => root.unmount())
+    globalThis.window = previous.window
+    globalThis.document = previous.document
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous.act
+    dom.window.close()
+  }
 })
 
 test('shared row keeps effort identity, keyboard navigation and independent action slot', async () => {

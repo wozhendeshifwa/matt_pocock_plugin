@@ -27,7 +27,16 @@
     .msd-content-row-facts, .msd-content-labels { margin-top: 4px; font-size: .85rem; opacity: .78; }
     .msd-content-section, .msd-content-comment { border-top: 1px solid var(--deck-border); margin-top: 12px; padding-top: 8px; }
     .msd-content-section h3 { font-size: .95rem; margin: 4px 0; }
-    .msd-content-section p, .msd-content-comment p { white-space: pre-wrap; overflow-wrap: anywhere; }
+    .msd-content-section p, .msd-content-comment > div { white-space: pre-wrap; overflow-wrap: anywhere; }
+    .msd-layer { border-top: 1px solid var(--deck-border); margin-top: 12px; padding-top: 8px; }
+    .msd-layer-heading { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+    .msd-layer-number { opacity: .7; }
+    .msd-layer-tickets { display: grid; gap: 6px; }
+    .msd-content [data-msd-relation] { border-top: 1px solid var(--deck-border); margin-top: 12px; padding-top: 8px; }
+    .msd-content [data-msd-relation] h3 { font-size: .95rem; margin: 4px 0; }
+    .msd-content [data-msd-relation] [role="button"] { cursor: pointer; padding: 4px 0; }
+    .msd-content [data-msd-relation] [role="button"]:focus-visible { outline: 2px solid currentColor; }
+    .msd-content-comment header { display: flex; gap: 6px; align-items: center; font-size: .85rem; }
     pre { white-space: pre-wrap; overflow-wrap: anywhere; }
     .filters { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
     input, select { font: inherit; padding: 6px; min-width: 8rem; }
