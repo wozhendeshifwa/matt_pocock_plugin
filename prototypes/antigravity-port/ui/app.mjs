@@ -170,7 +170,7 @@ async function load(kind, extra = {}) {
   filters.hidden = !['board', 'issues', 'map'].includes(kind)
   showError('加载中…')
   try {
-    const response = await app.callServerTool({ name: 'mattskills_read', arguments: { viewToken: token, requestToken: randomToken(), kind, ...extra } })
+    const response = await app.callServerTool({ name: 'mattskills_app_read', arguments: { viewToken: token, requestToken: randomToken(), kind, ...extra } })
     if (currentEpoch !== epoch || token !== viewToken || requestSequence !== readSequence) return false
     if (response.isError || response.structuredContent?.status !== 'ok') throw new Error('读取失败，请重新绑定。')
     const data = response.structuredContent.data

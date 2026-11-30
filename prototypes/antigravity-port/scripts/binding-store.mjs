@@ -82,7 +82,7 @@ export async function bind({ root, token, now = Date.now() }) {
   const viewToken = newToken()
   await record(root, 'views', hashToken(viewToken), {
     conversationId: pending.conversationId, projectId: pending.projectId, workspace: hook.workspace,
-    issuedAt: now, expiresAt: now + VIEW_MS,
+    issuedAt: now, expiresAt: now + VIEW_MS, appRead: true,
   })
   return { viewToken, conversationId: pending.conversationId, projectId: pending.projectId, workspace: hook.workspace, expiresAt: new Date(now + VIEW_MS).toISOString() }
 }
@@ -108,13 +108,31 @@ export async function claimRead({ root, viewToken, requestToken, conversationId,
   })
 }
 
-export async function consumeReadClaim({ root, viewToken, requestToken, now = Date.now() }) {
+// An MCP App call does not pass through Agent PreToolUse. Its proof is the
+// opener-issued, hook-verified view; each request still receives a unique,
+// short-lived claim and is consumed exactly once.
+export async function claimAppRead({ root, viewToken, requestToken, now = Date.now() }) {
+  if (!tokenPattern.test(requestToken || '')) throw new Error('Missing read proof')
+  const view = await authorize({ root, token: viewToken, now })
+  if (view.appRead !== true) throw new Error('App read unavailable')
+  await record(root, 'read-claims', hashToken(requestToken), {
+    source: 'bound-view', viewHash: hashToken(viewToken),
+    conversationId: view.conversationId, projectId: view.projectId,
+    workspace: view.workspace, observedAt: now,
+  })
+}
+
+export async function consumeReadClaim({ root, viewToken, requestToken, source = 'hook', now = Date.now() }) {
   if (!tokenPattern.test(requestToken || '')) throw new Error('Missing read proof')
   const key = hashToken(requestToken)
   await record(root, 'read-consumed', key, { consumedAt: now })
   const proof = await read(root, 'read-claims', key)
   const view = await authorize({ root, token: viewToken, now })
-  if (proof.observedAt > now || now - proof.observedAt > READ_CLAIM_MS || !proof.toolCallId ||
+  const sourceMatches = source === 'hook'
+    ? !proof.source && Boolean(proof.toolCallId)
+    : source === 'bound-view' && proof.source === 'bound-view' && view.appRead === true
+  if (proof.observedAt > now || now - proof.observedAt > READ_CLAIM_MS ||
+      !sourceMatches ||
       proof.viewHash !== hashToken(viewToken) || proof.conversationId !== view.conversationId ||
       proof.projectId !== view.projectId || proof.workspace !== view.workspace) throw new Error('Read proof mismatch')
   return view

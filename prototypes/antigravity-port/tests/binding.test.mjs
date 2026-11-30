@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promi
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
-import { authorize, bind, claim, claimRead, consumeReadClaim, newToken, prepare, revoke } from '../scripts/binding-store.mjs'
+import { authorize, bind, claim, claimAppRead, claimRead, consumeReadClaim, newToken, prepare, revoke } from '../scripts/binding-store.mjs'
 import { getConversation } from '../scripts/identity-helper.mjs'
 import { checkHook, resolveMcpCall } from '../scripts/pretool-claim.mjs'
 import { handle } from '../scripts/mcp-server.mjs'
@@ -115,6 +115,56 @@ test('call_mcp_tool wrapper claims only this plugin and probe never records toke
   assert.equal(resolveMcpCall(input).action, 'open')
   input.toolCall.args = { ServerName: 'mattskills-antigravity_deck_binding', ToolName: 'open_mattskillsdeck', Arguments: { bridgeToken: token } }
   assert.equal(resolveMcpCall(input).action, 'open')
+}))
+
+test('verified opener permits one app-only project read without an Agent PreToolUse event', async () => fixture(async ({ data, a, b }) => {
+  const root = path.join(data, 'binding-v1')
+  const bridge = await prepare({ root, conversationId: 'ca', projectId: 'pa', cwd: a })
+  const hook = await checkHook({ conversationId: 'ca', workspacePaths: [a], stepIdx: 1,
+    toolCall: { name: 'call_mcp_tool', args: { ServerName: 'mattskills-antigravity_deck_binding',
+      ToolName: 'open_mattskillsdeck', Arguments: { bridgeToken: bridge.bridgeToken } } } }, { PLUGIN_DATA: data })
+  assert.equal(hook.decision, 'allow')
+  const opened = await handle({ method: 'tools/call', params: { name: 'open_mattskillsdeck', arguments: { bridgeToken: bridge.bridgeToken } } }, { root })
+  assert.equal(opened.structuredContent.status, 'bound')
+  const viewToken = opened._meta['com.google.antigravity/view-binding'].viewToken
+  let reads = 0
+  const appRead = (token, requestToken, options = {}) => handle({ method: 'tools/call', params: {
+    name: 'mattskills_app_read', arguments: { viewToken: token, requestToken, kind: 'board', ...options },
+  } }, { root, reader: view => { reads++; return { projectId: view.projectId, workspace: view.workspace } } })
+  const requestToken = newToken()
+  const result = await appRead(viewToken, requestToken)
+  assert.deepEqual(result.structuredContent.data, { projectId: 'pa', workspace: await realpath(a) })
+  await assert.rejects(appRead(viewToken, requestToken), /EEXIST/)
+  await assert.rejects(appRead(viewToken, newToken(), { projectId: 'pb', workspace: b }), /scope|argument/i)
+  await assert.rejects(appRead(viewToken, newToken(), { kind: 'binding' }), /scope|argument/i)
+  await assert.rejects(appRead(undefined, newToken()))
+  await assert.rejects(appRead(newToken(), newToken()))
+  assert.equal(reads, 1)
+  await revoke({ root, token: viewToken })
+  await assert.rejects(appRead(viewToken, newToken()), /revoked/)
+  assert.equal(reads, 1)
+}))
+
+test('app read proofs reject expired views, cross-project reuse, and hook-only tools', async () => fixture(async ({ data, a, b }) => {
+  const now = Date.now()
+  const bridge = await prepare({ root: data, conversationId: 'ca', projectId: 'pa', cwd: a, now })
+  await claim({ root: data, token: bridge.bridgeToken, conversationId: 'ca', projectId: 'pa', workspacePaths: [a], cwd: a, toolCallId: 'open', now: now + 1 })
+  const { viewToken } = await bind({ root: data, token: bridge.bridgeToken, now: now + 2 })
+  await assert.rejects(claimAppRead({ root: data, viewToken, requestToken: newToken(), now: now + 600_002 }), /expired/)
+  const requestToken = newToken()
+  await claimAppRead({ root: data, viewToken, requestToken, now: now + 3 })
+  await assert.rejects(consumeReadClaim({ root: data, viewToken, requestToken, now: now + 4 }), /mismatch/)
+  const otherBridge = await prepare({ root: data, conversationId: 'cb', projectId: 'pb', cwd: b, now })
+  await claim({ root: data, token: otherBridge.bridgeToken, conversationId: 'cb', projectId: 'pb', workspacePaths: [b], cwd: b, toolCallId: 'other-open', now: now + 1 })
+  const otherView = (await bind({ root: data, token: otherBridge.bridgeToken, now: now + 2 })).viewToken
+  const crossProjectToken = newToken()
+  await claimAppRead({ root: data, viewToken, requestToken: crossProjectToken, now: now + 3 })
+  await assert.rejects(consumeReadClaim({ root: data, viewToken: otherView, requestToken: crossProjectToken,
+    source: 'bound-view', now: now + 4 }), /mismatch/)
+  const writeRequestToken = newToken()
+  await claimAppRead({ root: data, viewToken, requestToken: writeRequestToken, now: now + 3 })
+  await assert.rejects(handle({ method: 'tools/call', params: { name: 'mattskills_write_preview',
+    arguments: { viewToken, requestToken: writeRequestToken, request: {} } } }, { root: data }), /mismatch/)
 }))
 
 test('a stale view cannot read after conversation or project changes', async () => fixture(async ({ data, a, b }) => {
