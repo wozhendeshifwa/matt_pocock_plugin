@@ -2,7 +2,7 @@
 
 日期：2026-11-30（Asia/Shanghai）  
 关联：实施 #144、最小包 #145、整合 #150、草稿 PR #152  
-状态：仅最小 MCP App 入口通过；其余矩阵仍待验。
+状态：入口、项目绑定及部分只读页面通过；写入预览被宿主拒绝，其余矩阵仍待验。
 
 ## 环境与构建
 
@@ -67,3 +67,10 @@
 - **新绑定有效期内**，Git 页读回同一个未跟踪测试文件；只填写 `native-write-fixture.txt` 并点击“预览写入”仍显示通用失败，无确认对话框及 Git index 变化，排除单纯 view 过期。只读检查当前插件数据根 `binding-v1/read-claims` 的最新请求均为 `bound-view`，没有 `bound-write`；这只能说明该次写预览未留下服务端 App write claim，不能单凭此区分宿主拦截、工具参数拒绝或更早的客户端失败。已把预览工具标成只读 hint 并准备再包复验；确认工具仍保留写入属性。该源码修正尚无原生结果。
 - 第四次恢复 lease `07195f78-6db2-4b1d-a092-d383918b3d67` watcher/guardian 已就绪后，只停止旧活动 MCP PID 4908；新活动 PID 19280 于 04:30:10 从活动插件目录启动，Codex 原聊天未中断，lease 到期且无请求/投递。新 Antigravity 项目聊天首次误把内置 `call_mcp_tool` 当成 CLI 搜索，纠正后真实调用一次被 PreToolUse 拒绝，回执 `MattSkillsDeck binding could not be verified.`。插件内建的短期脱敏 hook 探针仅在该隔离项目数据根临时启用：记录 `call_mcp_tool`、`action=open`、Arguments 仅含字段名 `bridgeToken`、会话/工作区/cwd/stepIdx 均存在、`PLUGIN_DATA` 不存在；不记录 token/CSRF 值。再次生成一次性 bridge 并立刻调用后，`pending` 与 `claims` 同一摘要分别在 04:40:42/04:40:45 创建，真实 opener 回执与右侧 MCP App 均显示已验证的隔离项目 ID/路径。探针标记已删除，脱敏日志留在插件数据根备查。
 - 在此新鲜且真实绑定下，最终候选 `a13aef0` 的 Git 页再次读到 `native-write-fixture.txt`，点单文件“预览写入”仍返回同一通用失败，且 `read-claims` 最新项只有 `bound-view`，没有 `bound-write`；`git status --short -- native-write-fixture.txt` 仍为 `??`。因此只读 hint 并未解决故障，不能声明 #148 原生写入通过。下一步在面板中加入仅显示安全失败类别的诊断（不回显任意宿主错误或 token），再重建/重载以区分宿主与服务端路径。
+
+## 2026-12-01 安全分类诊断
+
+- 第五次一次性恢复助手就绪后，只刷新隔离项目活动 MCP PID 19280；新活动 PID 10596 于 04:48:32 从活动插件目录启动。恢复 lease 到期，原 Codex 聊天没有中断，没有恢复请求或投递。新候选 `bfc9843` 的包摘要 `1404c56b8b755c62af939ecb727c7658f96297c9e094a05254337a8f9a7aedaa`，138 文件复制到隔离项目活动插件目录并逐个核对一致，旧副本位于 `.scratch/plugin-backups/mattskills-before-bfc9843`。此前 Antigravity 专项 80/80、严格包校验通过；完整仓库检查和此提交的 CI 另记。
+- 当前隔离项目聊天 `MattSkillsDeck MCP Bridge Token Execution` 的真实 opener 回执与右侧面板显示“已验证项目绑定”，Git 页读到未跟踪的 `native-write-fixture.txt`。只填此路径并调用“暂存文件”的“预览写入”后，安全分类提示为 **“宿主调用失败：宿主权限拒绝”**。这来自 `app.callServerTool` 的拒绝分支，而非服务端返回的错误分支；没有确认对话框、没有 `bound-write` claim，`git status --short -- native-write-fixture.txt` 仍是 `??`。截图位于主工作区 `.scratch/antigravity-preview-permission-denied.png`，SHA-256 `1CB9D38A3C93FB66C529486DA1E97E06E60D51698D3480EA4B0DADCA54C9C707`。这定位到宿主调用权限层，但尚不能确定宿主为何拒绝。
+- 一次不成功的 Agent 重绑尝试把新生成的一次性 bridge token 印在隔离项目聊天正文中，未按要求调用工具。该令牌没有写入本记录，已超时；未见外传证据。后续沿用实际成功的聊天，不复制或引用该令牌。
+- AI 根据用户预先授权作出的决定：保留预览的安全分类提示，继续只读调查宿主权限和完成独立的原生显示验收；未擅自修改 Antigravity 安全或隐私设置，也未执行任何目标写入。
