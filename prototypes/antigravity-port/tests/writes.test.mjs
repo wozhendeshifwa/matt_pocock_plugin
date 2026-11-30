@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 import { promisify } from 'node:util'
-import { confirmWrite, previewWrite } from '../scripts/write-service.mjs'
+import { confirmWrite, defaultRun, previewWrite, reconcileWrite } from '../scripts/write-service.mjs'
 
 const exec = promisify(execFile)
 async function git(cwd, ...args) { return (await exec('git', args, { cwd })).stdout.trim() }
@@ -23,7 +23,7 @@ test('a confirmed Issue change executes once in the verified repository and leav
   const calls = []
   const run = async (command, argv, cwd) => {
     calls.push({ command, argv, cwd })
-    if (command === 'git') return 'https://github.com/example/write-fixture.git\n'
+    if (command === 'git') return argv.includes('--show-toplevel') ? view.workspace : 'https://github.com/example/write-fixture.git\n'
     if (argv[0] === 'api') return JSON.stringify(issue)
     if (argv[0] === 'issue' && argv[1] === 'edit') { issue = { ...issue, title: argv.at(-1) }; return '' }
     throw new Error('Unexpected command')
@@ -48,7 +48,7 @@ test('PR, changed scope, and changed target do not execute', async () => fixture
   let issue = { number: 7, title: 'Before', pull_request: { url: 'https://github.com/example/write-fixture/pull/7' } }
   let writes = 0
   const run = async (command, argv) => {
-    if (command === 'git') return 'https://github.com/example/write-fixture.git\n'
+    if (command === 'git') return argv.includes('--show-toplevel') ? view.workspace : 'https://github.com/example/write-fixture.git\n'
     if (argv[0] === 'api') return JSON.stringify(issue)
     writes++
     return ''
@@ -65,15 +65,117 @@ test('PR, changed scope, and changed target do not execute', async () => fixture
   assert.equal(writes, 0)
 }))
 
+test('unknown Issue result blocks reload and read-only reconciliation releases the target', async () => fixture(async ({ root, view }) => {
+  let issue = { number: 7, title: 'Before' }
+  let failReadback = false
+  let writes = 0
+  const run = async (command, argv) => {
+    if (command === 'git') return argv.includes('--show-toplevel') ? view.workspace : 'https://github.com/example/write-fixture.git\n'
+    if (argv[0] === 'api') {
+      if (failReadback) { failReadback = false; throw new Error('Temporary read failure') }
+      return JSON.stringify(issue)
+    }
+    if (argv[0] === 'issue' && argv[1] === 'edit') { writes++; issue = { ...issue, title: 'After' }; failReadback = true; return '' }
+    throw new Error('Unexpected command')
+  }
+  const request = { operation: 'issue.edit', input: { issue: 7, title: 'After' } }
+  const preview = await previewWrite({ root, view, request, run })
+  const uncertain = await confirmWrite({ root, view, confirmationToken: preview.confirmationToken, planHash: preview.planHash, run })
+  assert.equal(uncertain.status, 'unknown')
+  const blocked = await previewWrite({ root, view, request, run })
+  assert.equal(blocked.status, 'blocked')
+  assert.equal(blocked.operationId, uncertain.operationId)
+  assert.equal(writes, 1)
+  const checked = await reconcileWrite({ root, view, operationId: uncertain.operationId, run })
+  assert.equal(checked.status, 'verified')
+  assert.equal((await previewWrite({ root, view, request, run })).operation, 'issue.edit')
+  assert.equal(writes, 1)
+}))
+
+test('Issue progress changes only the Deck body section and reads it back', async () => fixture(async ({ root, view }) => {
+  let issue = { number: 7, body: 'Intro\n\n## 进度：40%\n\nold\n\n## 验收\n\nkeep' }
+  const run = async (command, argv) => {
+    if (command === 'git') return argv.includes('--show-toplevel') ? view.workspace : 'https://github.com/example/write-fixture.git\n'
+    if (argv[0] === 'api') return JSON.stringify(issue)
+    if (argv[0] === 'issue' && argv[1] === 'edit') { issue = { ...issue, body: argv.at(-1) }; return '' }
+    throw new Error('Unexpected command')
+  }
+  const preview = await previewWrite({ root, view, request: { operation: 'issue.progress', input: { issue: 7, progress: '80% done' } }, run })
+  assert.match(preview.changes.body.after, /## 进度\n\n80% done/)
+  assert.equal((await confirmWrite({ root, view, confirmationToken: preview.confirmationToken, planHash: preview.planHash, run })).status, 'verified')
+  assert.equal((issue.body.match(/## 进度/g) ?? []).length, 1)
+  assert.match(issue.body, /## 验收\n\nkeep/)
+}))
+
+test('map create reports completed steps when a later relationship fails and keeps a persistent block', async () => fixture(async ({ root, view }) => {
+  let created = false
+  const run = async (command, argv) => {
+    if (command === 'git') return argv.includes('--show-toplevel') ? view.workspace : 'https://github.com/example/write-fixture.git\n'
+    if (argv[0] === 'api' && argv[1] === 'repos/example/write-fixture') return JSON.stringify({ full_name: 'example/write-fixture' })
+    if (argv[0] === 'api') return JSON.stringify({ title: 'Map', body: 'Plan' })
+    if (argv[0] === 'issue' && argv[1] === 'create') { created = true; return 'https://github.com/example/write-fixture/issues/8\n' }
+    if (argv[0] === 'issue' && argv[1] === 'edit') throw new Error('Relationship unavailable')
+    throw new Error('Unexpected command')
+  }
+  const request = { operation: 'map.create', input: { title: 'Map', body: 'Plan', parent: 7 } }
+  const preview = await previewWrite({ root, view, request, run })
+  const result = await confirmWrite({ root, view, confirmationToken: preview.confirmationToken, planHash: preview.planHash, run })
+  assert.equal(created, true)
+  assert.equal(result.status, 'partial')
+  assert.deepEqual(result.completed, ['create'])
+  assert.equal((await previewWrite({ root, view, request, run })).status, 'blocked')
+}))
+
+test('first publication separates repository creation, origin configuration, and explicit branch push', async () => fixture(async ({ root, view }) => {
+  let created = false
+  const repo = 'example/new-fixture'
+  const run = async (command, argv, cwd) => {
+    if (command === 'gh' && argv[0] === 'api') {
+      if (!created) throw new Error('gh failed (HTTP 404)')
+      return JSON.stringify({ full_name: repo, private: true, html_url: `https://github.com/${repo}`,
+        created_at: new Date().toISOString() })
+    }
+    if (command === 'gh' && argv[0] === 'repo' && argv[1] === 'create') { created = true; return `https://github.com/${repo}\n` }
+    return defaultRun(command, argv, cwd)
+  }
+  const dataRoot = path.join(root, 'binding-v1')
+  const init = await previewWrite({ root: dataRoot, view, request: { operation: 'git.init', input: { branch: 'fixture' } }, run })
+  const initialized = await confirmWrite({ root: dataRoot, view, confirmationToken: init.confirmationToken, planHash: init.planHash, run })
+  assert.equal(initialized.status, 'verified')
+  assert.deepEqual(initialized.evidence, { branch: 'fixture', headExists: false })
+  await assert.rejects(previewWrite({ root: dataRoot, view,
+    request: { operation: 'git.publishCreate', input: { repository: repo, visibility: 'private' } }, run }), /git failed/)
+  await git(view.workspace, 'config', 'user.name', 'Fixture')
+  await git(view.workspace, 'config', 'user.email', 'fixture@example.invalid')
+  await writeFile(path.join(view.workspace, 'README.md'), 'fixture\n')
+  await git(view.workspace, 'add', 'README.md')
+  await git(view.workspace, 'commit', '-m', 'Initial fixture commit')
+  const create = await previewWrite({ root: dataRoot, view, request: { operation: 'git.publishCreate', input: { repository: repo, visibility: 'private' } }, run })
+  assert.equal(create.destructive, true)
+  assert.equal((await confirmWrite({ root: dataRoot, view, confirmationToken: create.confirmationToken, planHash: create.planHash, run })).status, 'verified')
+  const origin = await previewWrite({ root: dataRoot, view, request: { operation: 'git.publishOrigin', input: { repository: repo } }, run })
+  assert.equal((await confirmWrite({ root: dataRoot, view, confirmationToken: origin.confirmationToken, planHash: origin.planHash, run })).status, 'verified')
+  assert.equal(await git(view.workspace, 'remote', 'get-url', 'origin'), `https://github.com/${repo}.git`)
+}))
+
 test('Git paths stay in the bound worktree and refspecs reject force syntax', async () => fixture(async ({ root, view }) => {
-  const run = async (_command, argv) => argv.includes('status') ? '## main\n' : 'https://github.com/example/write-fixture.git\n'
+  const run = async (_command, argv) => argv.includes('--show-toplevel') ? view.workspace : argv.includes('status') ? '## main\n' : 'https://github.com/example/write-fixture.git\n'
   await assert.rejects(previewWrite({ root, view, request: { operation: 'git.stage', input: { paths: ['../outside'] } }, run }), /Path leaves project/)
   await assert.rejects(previewWrite({ root, view, request: { operation: 'git.push', input: { localBranch: 'main', remoteBranch: '+main' } }, run }), /Invalid ref/)
   const preview = await previewWrite({ root, view, request: { operation: 'git.fetch', input: { remote: 'origin' } }, run })
   assert.equal(preview.operation, 'git.fetch')
 }))
 
-test('temp Git repository stages, commits, and pushes one confirmed ref to a bare remote', async () => fixture(async ({ root, view }) => {
+test('a verified subdirectory cannot inherit the parent Git repository for writes', async () => fixture(async ({ root, view }) => {
+  await git(view.workspace, 'init', '-b', 'fixture')
+  const child = path.join(view.workspace, 'child')
+  await mkdir(child)
+  const nested = { ...view, workspace: await realpath(child) }
+  await assert.rejects(previewWrite({ root, view: nested, request: { operation: 'git.commit', input: { message: 'Nope' } } }), /not the Git root/)
+  await assert.rejects(previewWrite({ root, view: nested, request: { operation: 'issue.close', input: { issue: 7 } } }), /not the Git root/)
+}))
+
+test('temp Git repository stages, commits, pushes, unstages, fetches, and fast-forward pulls', async () => fixture(async ({ root, view }) => {
   const remote = path.join(root, 'remote.git')
   await git(root, 'init', '--bare', remote)
   await git(view.workspace, 'init', '-b', 'fixture')
@@ -82,17 +184,37 @@ test('temp Git repository stages, commits, and pushes one confirmed ref to a bar
   await git(view.workspace, 'remote', 'add', 'origin', remote)
   await writeFile(path.join(view.workspace, 'sample.txt'), 'sample\n')
   const dataRoot = path.join(root, 'binding-v1')
-  for (const request of [
-    { operation: 'git.stage', input: { paths: ['sample.txt'] } },
-    { operation: 'git.commit', input: { message: 'Fixture commit' } },
-    { operation: 'git.push', input: { localBranch: 'fixture', remoteBranch: 'fixture' } },
-  ]) {
+  async function perform(request) {
     const preview = await previewWrite({ root: dataRoot, view, request })
     const result = await confirmWrite({ root: dataRoot, view,
       confirmationToken: preview.confirmationToken, planHash: preview.planHash })
     assert.equal(result.status, 'verified', `${request.operation}: ${result.detail}`)
   }
+  for (const request of [
+    { operation: 'git.stage', input: { paths: ['sample.txt'] } },
+    { operation: 'git.commit', input: { message: 'Fixture commit' } },
+    { operation: 'git.publishPush', input: { localBranch: 'fixture', remoteBranch: 'fixture' } },
+  ]) {
+    await perform(request)
+  }
   assert.equal(await git(remote, 'rev-parse', 'refs/heads/fixture'), await git(view.workspace, 'rev-parse', 'HEAD'))
+  await writeFile(path.join(view.workspace, 'extra.txt'), 'unstage me\n')
+  await perform({ operation: 'git.stage', input: { paths: ['extra.txt'] } })
+  await perform({ operation: 'git.unstage', input: { paths: ['extra.txt'] } })
+  assert.equal(await git(view.workspace, 'diff', '--cached', '--name-only'), '')
+  await git(remote, 'symbolic-ref', 'HEAD', 'refs/heads/fixture')
+  const peer = path.join(root, 'peer')
+  await git(root, 'clone', remote, peer)
+  await git(peer, 'config', 'user.name', 'Fixture')
+  await git(peer, 'config', 'user.email', 'fixture@example.invalid')
+  await writeFile(path.join(peer, 'peer.txt'), 'new remote commit\n')
+  await git(peer, 'add', 'peer.txt')
+  await git(peer, 'commit', '-m', 'Peer commit')
+  await git(peer, 'push', 'origin', 'fixture')
+  const peerHead = await git(peer, 'rev-parse', 'HEAD')
+  await perform({ operation: 'git.fetch', input: { remote: 'origin' } })
+  await perform({ operation: 'git.pull', input: { remote: 'origin', remoteBranch: 'fixture' } })
+  assert.equal(await git(view.workspace, 'rev-parse', 'HEAD'), peerHead)
 }))
 
 test('local settings write keeps a recoverable prior version and reads the saved value', async () => fixture(async ({ root, view }) => {
