@@ -1,6 +1,6 @@
 import { App, applyDocumentTheme, applyHostStyleVariables } from '@modelcontextprotocol/ext-apps'
 
-const app = new App({ name: 'MattSkillsDeck', version: '0.1.0' }, {})
+const app = new App({ name: 'MattSkillsDeck', version: '0.1.1' }, {})
 const state = document.querySelector('.state')
 const title = state.querySelector('strong')
 const description = state.querySelector('p')
