@@ -85,6 +85,9 @@ test('unknown Issue result blocks reload and read-only reconciliation releases t
   const blocked = await previewWrite({ root, view, request, run })
   assert.equal(blocked.status, 'blocked')
   assert.equal(blocked.operationId, uncertain.operationId)
+  const otherConversation = await previewWrite({ root, view: { ...view, conversationId: 'conversation-b' }, request, run })
+  assert.equal(otherConversation.status, 'blocked')
+  assert.equal(otherConversation.operationId, null)
   assert.equal(writes, 1)
   const checked = await reconcileWrite({ root, view, operationId: uncertain.operationId, run })
   assert.equal(checked.status, 'verified')
@@ -124,6 +127,20 @@ test('map create reports completed steps when a later relationship fails and kee
   assert.equal(result.status, 'partial')
   assert.deepEqual(result.completed, ['create'])
   assert.equal((await previewWrite({ root, view, request, run })).status, 'blocked')
+}))
+
+test('dependency readback accepts the GitHub blockedBy nodes shape', async () => fixture(async ({ root, view }) => {
+  const issue = { number: 7, title: 'Issue' }
+  let blockedBy = { nodes: [], totalCount: 0 }
+  const run = async (command, argv) => {
+    if (command === 'git') return argv.includes('--show-toplevel') ? view.workspace : 'https://github.com/example/write-fixture.git\n'
+    if (argv[0] === 'api') return JSON.stringify(issue)
+    if (argv[0] === 'issue' && argv[1] === 'view') return JSON.stringify({ blockedBy })
+    if (argv[0] === 'issue' && argv[1] === 'edit') { blockedBy = { nodes: [{ number: 8 }], totalCount: 1 }; return '' }
+    throw new Error('Unexpected command')
+  }
+  const preview = await previewWrite({ root, view, request: { operation: 'issue.dependency.add', input: { issue: 7, blocker: 8 } }, run })
+  assert.equal((await confirmWrite({ root, view, confirmationToken: preview.confirmationToken, planHash: preview.planHash, run })).status, 'verified')
 }))
 
 test('first publication separates repository creation, origin configuration, and explicit branch push', async () => fixture(async ({ root, view }) => {
@@ -256,4 +273,14 @@ test('diagnostic log clear keeps a backup and skill maintenance copies the fixed
   const rollback = await previewWrite({ root: bindingRoot, view,
     request: { operation: 'skill.rollback', input: { backupKey: replaced.backupPath.split('.bak-').at(-1) } } })
   assert.equal((await confirmWrite({ root: bindingRoot, view, confirmationToken: rollback.confirmationToken, planHash: rollback.planHash })).status, 'verified')
+}))
+
+test('installed package maintenance copies only 31 task skills from its 38-entry library', async () => fixture(async ({ root, view }) => {
+  const packaged = await import('../../../antigravity-plugin/scripts/write-service.mjs')
+  const bindingRoot = path.join(root, 'binding-v1')
+  const preview = await packaged.previewWrite({ root: bindingRoot, view, request: { operation: 'skill.maintain' } })
+  const result = await packaged.confirmWrite({ root: bindingRoot, view,
+    confirmationToken: preview.confirmationToken, planHash: preview.planHash })
+  assert.equal(result.status, 'verified', result.detail)
+  assert.equal((await readdir(path.join(root, 'skill-library'), { withFileTypes: true })).filter(entry => entry.isDirectory()).length, 31)
 }))

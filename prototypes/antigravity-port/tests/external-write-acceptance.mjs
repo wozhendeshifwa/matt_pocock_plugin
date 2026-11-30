@@ -31,6 +31,40 @@ async function perform(operation, input = {}) {
 try {
   const unique = new Date().toISOString().replaceAll(':', '-')
   let issue = Number(process.env.ANTIGRAVITY_RESUME_ISSUE || 0)
+  if (process.env.ANTIGRAVITY_MAP_FIXTURE === '1') {
+    if (!issue) throw new Error('Map fixture requires an existing parent issue number')
+    await perform('issue.reopen', { issue })
+    const blocker = await perform('issue.create', { title: `Antigravity #148 blocker ${unique}`, body: 'Isolated map blocker fixture.' })
+    const blockerNumber = Number(blocker.evidence.url.match(/\/issues\/(\d+)$/)?.[1])
+    const mapped = await perform('map.create', { title: `Antigravity #148 map ${unique}`, body: 'Isolated map relationship fixture.',
+      parent: issue, blockers: [blockerNumber], labels: ['bug'] })
+    const child = Number(mapped.evidence.url.match(/\/issues\/(\d+)$/)?.[1])
+    await perform('issue.parent.remove', { issue: child })
+    await perform('issue.parent.set', { issue: child, parent: issue })
+    await perform('issue.dependency.remove', { issue: child, blocker: blockerNumber })
+    await perform('issue.dependency.add', { issue: child, blocker: blockerNumber })
+    await perform('issue.close', { issue: child })
+    await perform('issue.close', { issue: blockerNumber })
+    await perform('issue.close', { issue })
+    await writeFile(path.join(temp, 'result.json'), JSON.stringify({ repo, temp, outcomes }, null, 2) + '\n')
+    process.stdout.write(JSON.stringify({ repo, temp, outcomes }) + '\n')
+    process.exit(0)
+  }
+  if (process.env.ANTIGRAVITY_EXTENDED_ISSUE === '1') {
+    if (!issue) throw new Error('Extended fixture requires an existing issue number')
+    await perform('issue.reopen', { issue })
+    await perform('issue.labels.add', { issue, labels: ['bug'] })
+    await perform('issue.labels.remove', { issue, labels: ['bug'] })
+    await perform('issue.assignees.add', { issue, assignees: ['wozhendeshifwa'] })
+    await perform('issue.assignees.remove', { issue, assignees: ['wozhendeshifwa'] })
+    await perform('issue.progress', { issue, progress: 'Fixture write service confirmed the progress section.' })
+    await perform('label.color', { label: 'bug', color: 'ABCDEF' })
+    await perform('label.color', { label: 'bug', color: 'D73A4A' })
+    await perform('issue.close', { issue })
+    await writeFile(path.join(temp, 'result.json'), JSON.stringify({ repo, temp, outcomes }, null, 2) + '\n')
+    process.stdout.write(JSON.stringify({ repo, temp, outcomes }) + '\n')
+    process.exit(0)
+  }
   if (!issue) {
     const created = await perform('issue.create', { title: `Antigravity #148 fixture ${unique}`, body: 'Isolated write confirmation acceptance. May be closed after checks.' })
     issue = Number(created.evidence.url.match(/\/issues\/(\d+)$/)?.[1])

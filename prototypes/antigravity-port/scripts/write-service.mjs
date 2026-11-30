@@ -23,6 +23,8 @@ const token = () => randomBytes(32).toString('hex')
 const digest = value => createHash('sha256').update(value).digest('hex')
 const identity = view => `${view.conversationId}\0${view.projectId}\0${view.workspace}`
 const scopeKey = (view, plan) => digest(`${view.projectId}\0${view.workspace}\0${plan.operation}\0${plan.target}`)
+const blockedByNodes = relation => Array.isArray(relation.blockedBy?.nodes) ? relation.blockedBy.nodes :
+  Array.isArray(relation.blockedBy) ? relation.blockedBy : []
 
 // Keep the Deck issue_patch progress-section contract in the self-contained package.
 function replaceProgressSection(body, progress) {
@@ -99,7 +101,7 @@ async function assertGitRoot(view, run) {
 
 function gitArgs(...argv) {
   return ['--no-optional-locks', '--literal-pathspecs', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=NUL',
-    '-c', 'push.followTags=false', '-c', 'push.default=nothing', ...argv]
+    '-c', 'commit.gpgSign=false', '-c', 'tag.gpgSign=false', '-c', 'push.followTags=false', '-c', 'push.default=nothing', ...argv]
 }
 
 async function ensureOwnedPath(owner, target) {
@@ -450,7 +452,7 @@ async function verifyOutcome(plan, output, after, run, beforeHead) {
       const relation = JSON.parse(await run('gh', ['issue', 'view', String(issueNumber), '-R', repo, '--json', 'parent,blockedBy'], plan.workspace))
       if (operation.startsWith('issue.parent.') && String(relation.parent?.number ?? '') !== String(plan.expected.parent ?? '')) throw new Error('Issue parent readback mismatch')
       if (operation.startsWith('issue.dependency.')) {
-        const present = relation.blockedBy?.some(item => String(item.number) === plan.expected.blocker)
+        const present = blockedByNodes(relation).some(item => String(item.number) === plan.expected.blocker)
         if (present !== operation.endsWith('add')) throw new Error('Issue dependency readback mismatch')
       }
     }
@@ -584,7 +586,7 @@ export async function confirmWrite({ root, view, confirmationToken, planHash, ru
       for (const blocker of plan.expected.blockers) {
         await run('gh', ['issue', 'edit', issue, '-R', plan.target, '--add-blocked-by', blocker], view.workspace)
         const relation = JSON.parse(await run('gh', ['issue', 'view', issue, '-R', plan.target, '--json', 'blockedBy'], view.workspace))
-        if (!relation.blockedBy?.some(item => String(item.number) === blocker)) throw new Error('Map dependency readback mismatch')
+        if (!blockedByNodes(relation).some(item => String(item.number) === blocker)) throw new Error('Map dependency readback mismatch')
         completed.push(`blocked-by:${blocker}`)
       }
       if (plan.expected.labels.length) {
@@ -672,6 +674,7 @@ export async function reconcileWrite({ root, view, operationId, observedUrl, run
   let status = pending.status === 'partial' ? 'partial' : 'unknown'
   let detail = ''
   const evidence = pending.evidence ?? (observedUrl ? { url: observedUrl } : null)
+  let readbackHash = ''
   try {
     if (plan.command === 'git-init') {
       const top = (await run('git', plan.inspect, view.workspace)).trim()
@@ -686,15 +689,23 @@ export async function reconcileWrite({ root, view, operationId, observedUrl, run
           plan.expected.labels.some(label => !issue.labels?.some(item => item.name === label))) throw new Error('Map issue readback mismatch')
       const relation = JSON.parse(await run('gh', ['issue', 'view', match[2], '-R', plan.target, '--json', 'parent,blockedBy'], view.workspace))
       if (String(relation.parent?.number ?? '') !== String(plan.expected.parent ?? '') ||
-          plan.expected.blockers.some(blocker => !relation.blockedBy?.some(item => String(item.number) === blocker))) throw new Error('Map relationship readback mismatch')
+          plan.expected.blockers.some(blocker => !blockedByNodes(relation).some(item => String(item.number) === blocker))) throw new Error('Map relationship readback mismatch')
+      readbackHash = digest(JSON.stringify({ issue, relation }))
+      evidence.completed = ['create', ...(plan.expected.parent ? ['parent'] : []),
+        ...plan.expected.blockers.map(blocker => `blocked-by:${blocker}`), ...(plan.expected.labels.length ? ['labels'] : [])]
     } else if (plan.command === 'gh-publish') {
       const repository = JSON.parse(await run('gh', plan.inspect, view.workspace))
       if (repository.full_name !== plan.target || repository.private !== (plan.expected.visibility === 'private') ||
           !Number.isFinite(Date.parse(repository.created_at)) || Date.parse(repository.created_at) < plan.notBefore - 5_000) throw new Error('New repository readback mismatch')
+      readbackHash = digest(JSON.stringify({ name: repository.full_name, private: repository.private }))
     } else if (plan.command === 'git-origin') {
-      if ((await run('git', ['remote', 'get-url', 'origin'], view.workspace)).trim() !== plan.expected.url) throw new Error('Origin readback mismatch')
+      const url = (await run('git', ['remote', 'get-url', 'origin'], view.workspace)).trim()
+      if (url !== plan.expected.url) throw new Error('Origin readback mismatch')
+      readbackHash = digest(url)
     } else if (plan.command === 'local') {
-      if (await localContent(plan.target) !== plan.argv[1]) throw new Error('Local write readback mismatch')
+      const content = await localContent(plan.target)
+      if (content !== plan.argv[1]) throw new Error('Local write readback mismatch')
+      readbackHash = digest(content)
     } else if (plan.command === 'local-clear') {
       if ((await readdir(plan.target)).length) throw new Error('Log clear readback mismatch')
     } else if (plan.command === 'local-skills' || plan.command === 'local-skills-restore') {
@@ -702,6 +713,7 @@ export async function reconcileWrite({ root, view, operationId, observedUrl, run
     } else {
       const after = await currentContent(plan, run, view.workspace)
       await verifyOutcome(plan, evidence?.url ?? '', after, run, plan.baselineHead)
+      readbackHash = digest(after)
     }
     status = 'verified'
     const scoped = scopeKey(view, plan)
@@ -710,6 +722,6 @@ export async function reconcileWrite({ root, view, operationId, observedUrl, run
   } catch (error) { detail = error.message }
   await writeAudit(root, { operationId, at: new Date(now).toISOString(), operation: plan.operation,
     target: plan.target, projectId: plan.projectId, conversationId: plan.conversationId,
-    planHash: digest(JSON.stringify(plan)), confirmed: true, status, reconciliation: true }, now)
+    planHash: digest(JSON.stringify(plan)), confirmed: true, status, reconciliation: true, readbackHash }, now)
   return { status, operationId, operation: plan.operation, target: plan.target, evidence, detail }
 }
