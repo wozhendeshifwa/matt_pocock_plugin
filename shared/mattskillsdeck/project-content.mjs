@@ -22,7 +22,7 @@ export function createProjectContent(React) {
   const hexColor = value => /^[0-9a-f]{6}$/i.test(String(value || '').replace(/^#/, ''))
     ? `#${String(value).replace(/^#/, '')}` : ''
 
-  return function ProjectContent({ kind, data, onOpen, onNext, renderActions, labels = {}, labelColors = {} }) {
+  return function ProjectContent({ kind, data, onOpen, onNext, onNextChildren, renderActions, labels = {}, labelColors = {} }) {
     const view = projectView(kind, data)
     if (view.unavailable) return h('p', { className: 'msd-content-unavailable' }, view.unavailable)
     const sections = view.sections.map((section, index) => h('section', {
@@ -79,9 +79,17 @@ export function createProjectContent(React) {
         classNames: { relation: 'parent' } }) : view.relations.parentKnown === false
           ? h(ProjectRelations, { key: 'parent', label: labels.parent || '父级', items: [], showEmpty: true,
             emptyText: labels.parentUnknown || '父级尚未取得', classNames: { relation: 'parent' } }) : null,
-      view.relations.children?.length ? h(ProjectRelations, { key: 'children', label: labels.children || '子票',
-        headingText: view.relations.childrenHasMore ? (labels.childrenPartial || '子票（前 30 张，更多请在 GitHub 查看）') : null,
+      (view.relations.children?.length || view.relations.childrenPage > 1 || view.relations.childrenHasMore)
+        ? h(ProjectRelations, { key: 'children', label: labels.children || '子票',
+        headingText: view.relations.childrenKnown === false ? (labels.childrenUnknown || '子票暂不可用') : null,
         items: view.relations.children, onOpen: item => onOpen?.(item.type || 'issue', item.number),
+        page: view.relations.childrenPage, hasMore: view.relations.childrenHasMore,
+        onPage: onNextChildren,
+        previousLabel: labels.previousChildren || '上一页子票', nextLabel: labels.nextChildren || '下一页子票',
+        emptyText: labels.noChildrenOnPage || '本页没有子票', showEmpty: true,
+        footer: view.relations.childrenCapped && view.url
+          ? h('a', { href: view.url, target: '_blank', rel: 'noreferrer' },
+            labels.childrenCap || '更多子票请在 GitHub 查看') : null,
         classNames: { relation: 'children' } }) : view.relations.childrenKnown === false
           ? h(ProjectRelations, { key: 'children', label: labels.children || '子票', items: [], showEmpty: true,
             emptyText: labels.childrenUnknown || '子票尚未取得', classNames: { relation: 'children' } }) : null,

@@ -151,7 +151,9 @@ function display(data, kind) {
     onOpen: (type, number) => load(type, { number }),
     onNext: page => load(kind, listing
       ? { ...(listState?.extra ?? {}), page }
-      : { number: kind === 'issue' ? data.issue.number : data.map.number, page }),
+      : { number: kind === 'issue' ? data.issue.number : data.map.number, page,
+          ...(kind === 'issue' ? { childrenPage: data.childrenPage } : {}) }),
+    onNextChildren: page => load('issue', { number: data.issue.number, page: data.page, childrenPage: page }),
   }))
 }
 

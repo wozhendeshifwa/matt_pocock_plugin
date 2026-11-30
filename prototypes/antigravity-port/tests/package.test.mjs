@@ -73,6 +73,7 @@ test('built package opens a read-only Antigravity MCP App resource', async () =>
     assert.equal(resource.result.contents[0].mimeType, 'text/html;profile=mcp-app')
     const html = resource.result.contents[0].text
     assert.match(html, /MattSkillsDeck/)
+    assert.match(html, /childrenPage/)
     const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)]
     assert.equal(scripts.length, 1)
     assert.doesNotThrow(() => new Script(scripts[0][1], { filename: 'panel.html' }))

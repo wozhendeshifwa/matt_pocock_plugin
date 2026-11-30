@@ -53,6 +53,13 @@ export async function adaptProjectHierarchyRelations(client) {
           showEmpty: !!spec, headingText: spec ? specCount(spec) : null,
           attributes: { 'data-spec-children': spec ? 1 : undefined },
           unavailableText: '（无加载）',
+          footer: !spec && Number.isInteger(subTotal) && subTotal > subNodes.length
+            ? h('div', { style: { fontSize: 11, color: 'var(--dsw-alias-label-caption,#8b8b95)', marginTop: 6 } }, [
+                h('span', null, '已加载 ' + subNodes.length + '/' + subTotal + ' 张子票；'),
+                /^https?:\/\//i.test(String(issueUrlFor(st, issueNumber, issueEffort) || ''))
+                  ? h('a', { href: issueUrlFor(st, issueNumber, issueEffort), target: '_blank', rel: 'noreferrer' }, '在跟踪器查看全部')
+                  : h('span', null, '可在跟踪器查看全部'),
+              ]) : null,
           ${relationStyles}
           styles: { section: { padding: '6px 0' }, heading: { fontSize: 11, fontWeight: 600, color: 'var(--dsw-alias-label-secondary,#a1a1aa)', marginBottom: 6 }, list: { display: 'flex', flexDirection: 'column', gap: 4 }, row: { cursor: 'pointer', padding: '6px 8px' }, content: { display: 'flex', alignItems: 'center', gap: 6 }, number: function (item) { const sc = item.state === 'CLOSED' ? '#3fb950' : '#8b8b95'; return { color: sc, borderColor: sc, fontSize: 11 } }, title: { flex: 1, fontSize: 12 } },
           renderState: function (item) { const closed = item.state === 'CLOSED'; const sc = closed ? '#3fb950' : '#8b8b95'; return h('span', { className: 'dsws-chip', style: { fontSize: 10, background: closed ? 'rgba(63,185,80,.12)' : 'rgba(139,148,158,.12)', color: sc, border: '1px solid ' + sc } }, closed ? '已关闭' : 'Open') },

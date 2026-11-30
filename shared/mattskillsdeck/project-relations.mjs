@@ -7,6 +7,7 @@ export function createProjectRelations(React) {
   const Identity = createProjectIdentity(React)
   return function ProjectRelations({ label, headingText, headingAs = 'h3', items, total = items?.length ?? 0,
     unavailableText, emptyText, showEmpty = false, onOpen, renderLeading, renderTitle, renderState,
+    page = 1, hasMore = false, onPage, previousLabel = '上一页', nextLabel = '下一页', footer,
     classNames = {}, styles = {}, attributes = {} }) {
     if (!items?.length && !total && !showEmpty) return null
     return h('section', { className: classNames.section, style: styles.section,
@@ -36,6 +37,11 @@ export function createProjectRelations(React) {
                 className: classNames.title, style: styles.title }),
               renderState?.(item) ?? null))
         })),
-      !items?.length && emptyText ? h('p', null, emptyText) : null)
+      !items?.length && emptyText ? h('p', null, emptyText) : null,
+      onPage && (page > 1 || hasMore) ? h('nav', { 'aria-label': label, className: classNames.pagination },
+        page > 1 ? h('button', { type: 'button', onClick: () => onPage(page - 1) }, previousLabel) : null,
+        h('span', null, String(page)),
+        hasMore ? h('button', { type: 'button', onClick: () => onPage(page + 1) }, nextLabel) : null) : null,
+      footer ?? null)
   }
 }

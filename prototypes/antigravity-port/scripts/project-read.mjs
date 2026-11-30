@@ -212,6 +212,7 @@ export async function readProject(view, args, { runner = run, githubClient = git
   }
   if (kind === 'issue') {
     const number = issueNumber(args.number)
+    const childrenPage = page(args.childrenPage)
     const issue = await githubClient(repo, `issues/${number}`)
     if (issue.pull_request) throw new Error('Number belongs to a pull request')
     const comments = await githubClient(repo, `issues/${number}/comments?per_page=30&page=${page(args.page)}`)
@@ -219,7 +220,7 @@ export async function readProject(view, args, { runner = run, githubClient = git
       githubClient(repo, `issues/${number}/parent`).then(value => ({ known: true, value }))
         .catch(error => (/404|not found/i.test(String(error.stderr ?? error.message ?? error))
           ? { known: true, value: null } : { known: false, value: null })),
-      githubClient(repo, `issues/${number}/sub_issues?per_page=30&page=1`)
+      githubClient(repo, `issues/${number}/sub_issues?per_page=30&page=${childrenPage}`)
         .then(value => ({ known: Array.isArray(value), value: Array.isArray(value) ? value : [] }))
         .catch(() => ({ known: false, value: [] })),
     ])
@@ -231,8 +232,10 @@ export async function readProject(view, args, { runner = run, githubClient = git
         number: parentResult.value.number, title: parentResult.value.title,
         state: parentResult.value.state, url: parentResult.value.html_url,
         labels: parentResult.value.labels?.map(label => label.name) ?? [] },
-      childrenKnown: childrenResult.known && childrenResult.value.length < 30,
-      childrenHasMore: childrenResult.value.length === 30,
+      childrenKnown: childrenResult.known,
+      childrenPage,
+      childrenHasMore: childrenResult.value.length === 30 && childrenPage < 100,
+      childrenCapped: childrenResult.value.length === 30 && childrenPage === 100,
       children: childrenResult.value.map(child => ({
         number: child.number, title: child.title, state: child.state, url: child.html_url,
         labels: child.labels?.map(label => label.name) ?? [],

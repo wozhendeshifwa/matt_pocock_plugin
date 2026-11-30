@@ -78,7 +78,8 @@ test('Issue detail reads parent, children and blockers without treating unavaila
     if (endpoint === 'issues/7') return { title: 'Task', state: 'open', body: 'Details', labels: [], assignees: [] }
     if (endpoint.startsWith('issues/7/comments?')) return [{ body: 'Loaded', user: { login: 'reviewer' } }]
     if (endpoint === 'issues/7/parent') return { number: 2, title: 'Map', labels: [{ name: 'wayfinder:map' }] }
-    if (endpoint.startsWith('issues/7/sub_issues?')) return [{ number: 8, title: 'Child', labels: [] }]
+    if (endpoint === 'issues/7/sub_issues?per_page=30&page=1') return [{ number: 8, title: 'Child', labels: [] }]
+    if (endpoint === 'issues/7/sub_issues?per_page=30&page=2') return [{ number: 9, title: 'Next child', labels: [] }]
     if (endpoint.startsWith('issues/7/dependencies/blocked_by?')) return [{ number: 3, title: 'Blocker' }]
     throw new Error(`Unexpected endpoint ${endpoint}`)
   }
@@ -89,4 +90,8 @@ test('Issue detail reads parent, children and blockers without treating unavaila
   assert.equal(result.comments[0].body, 'Loaded')
   assert.equal(result.childrenKnown, true)
   assert.ok(calls.includes('issues/7/parent'))
+  const second = await readProject({ workspace }, { kind: 'issue', number: 7, page: 2, childrenPage: 2 }, { githubClient })
+  assert.equal(second.childrenPage, 2)
+  assert.equal(second.children[0].number, 9)
+  assert.ok(calls.includes('issues/7/sub_issues?per_page=30&page=2'))
 }))

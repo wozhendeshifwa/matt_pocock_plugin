@@ -236,3 +236,47 @@ test('shared row keeps effort identity, keyboard navigation and independent acti
     dom.window.close()
   }
 })
+
+test('Issue children and comments use independent page controls', async () => {
+  const dom = new JSDOM('<main id="content"></main>')
+  const previous = { window: globalThis.window, document: globalThis.document,
+    act: globalThis.IS_REACT_ACT_ENVIRONMENT }
+  globalThis.window = dom.window
+  globalThis.document = dom.window.document
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true
+  const root = createRoot(dom.window.document.getElementById('content'))
+  const events = []
+  try {
+    await act(async () => root.render(React.createElement(ProjectContent, {
+      kind: 'issue', data: { issue: { number: 7, title: 'Parent' }, dependencies: { known: true, blockedBy: [] },
+        children: [{ number: 8, title: 'Child' }], childrenPage: 2, childrenHasMore: true,
+        comments: [{ user: { login: 'reviewer' }, body: 'Review' }], page: 3, hasMore: true },
+      onNextChildren: page => events.push(['children', page]),
+      onNext: page => events.push(['comments', page]),
+    })))
+    const controls = [...dom.window.document.querySelectorAll('button')]
+    await act(async () => {
+      controls.find(button => button.textContent === '上一页子票').click()
+      controls.find(button => button.textContent === '下一页子票').click()
+      controls.find(button => button.textContent === '下一页评论').click()
+    })
+    assert.deepEqual(events, [['children', 1], ['children', 3], ['comments', 4]])
+  } finally {
+    await act(async () => root.unmount())
+    globalThis.window = previous.window
+    globalThis.document = previous.document
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous.act
+    dom.window.close()
+  }
+})
+
+test('shared relation footer exposes a truthful route beyond the in-panel child limit', () => {
+  const Relations = createProjectRelations(React)
+  const html = renderToStaticMarkup(React.createElement(Relations, {
+    label: '子票', items: [{ number: 2, title: 'Loaded' }], total: 51,
+    footer: React.createElement('a', { href: 'https://github.com/example/repo/issues/1' }, '查看全部'),
+  }))
+  assert.match(html, /子票 51/)
+  assert.match(html, /#2/)
+  assert.match(html, /查看全部/)
+})

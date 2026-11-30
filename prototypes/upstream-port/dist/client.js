@@ -21131,6 +21131,7 @@ function createProjectRelations(React) {
   const Identity = createProjectIdentity(React)
   return function ProjectRelations({ label, headingText, headingAs = 'h3', items, total = items?.length ?? 0,
     unavailableText, emptyText, showEmpty = false, onOpen, renderLeading, renderTitle, renderState,
+    page = 1, hasMore = false, onPage, previousLabel = '上一页', nextLabel = '下一页', footer,
     classNames = {}, styles = {}, attributes = {} }) {
     if (!items?.length && !total && !showEmpty) return null
     return h('section', { className: classNames.section, style: styles.section,
@@ -21160,7 +21161,12 @@ function createProjectRelations(React) {
                 className: classNames.title, style: styles.title }),
               renderState?.(item) ?? null))
         })),
-      !items?.length && emptyText ? h('p', null, emptyText) : null)
+      !items?.length && emptyText ? h('p', null, emptyText) : null,
+      onPage && (page > 1 || hasMore) ? h('nav', { 'aria-label': label, className: classNames.pagination },
+        page > 1 ? h('button', { type: 'button', onClick: () => onPage(page - 1) }, previousLabel) : null,
+        h('span', null, String(page)),
+        hasMore ? h('button', { type: 'button', onClick: () => onPage(page + 1) }, nextLabel) : null) : null,
+      footer ?? null)
   }
 }
 
@@ -22216,6 +22222,13 @@ const IssueDetail = function (props) {
           showEmpty: !!spec, headingText: spec ? specCount(spec) : null,
           attributes: { 'data-spec-children': spec ? 1 : undefined },
           unavailableText: '（无加载）',
+          footer: !spec && Number.isInteger(subTotal) && subTotal > subNodes.length
+            ? h('div', { style: { fontSize: 11, color: 'var(--dsw-alias-label-caption,#8b8b95)', marginTop: 6 } }, [
+                h('span', null, '已加载 ' + subNodes.length + '/' + subTotal + ' 张子票；'),
+                /^https?:///i.test(String(issueUrlFor(st, issueNumber, issueEffort) || ''))
+                  ? h('a', { href: issueUrlFor(st, issueNumber, issueEffort), target: '_blank', rel: 'noreferrer' }, '在跟踪器查看全部')
+                  : h('span', null, '可在跟踪器查看全部'),
+              ]) : null,
           headingAs: 'div',
           classNames: { section: 'dsws-relation', heading: 'dsws-relation-heading', list: 'dsws-relation-list', row: 'dsws-aggrow', number: 'dsws-idnum', title: 'dsws-tt-wrap' },
           onOpen: enterSubDetail,
