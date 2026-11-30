@@ -64,7 +64,7 @@ export function issueActionRequest(issue, url, options = {}) {
     }
     if (has('ready-for-human')) {
       kind = 'takeover'
-      goal += ' 按工作类型选择方法，说明必要人工步骤的原因及验证点，AI 完成其余可做工作；仅适合交互脚本引导时才用 $wizard。'
+      goal += ' 按工作类型选择方法，先查证需要人工处理的具体原因和验证点。优先使用专用工具，必要时使用可用的 computer use 完成已授权的界面操作，并核验操作结果。遇到必须由用户提供的信息、亲自完成的步骤或当次确认要求时，再交接给用户；仅适合交互脚本引导的剩余人工步骤才使用 $wizard。'
     } else if (has('ready-for-agent')) {
       goal += ' 核对前置条件、执行范围及验收标准；ready-for-agent 不等于必须写代码。'
     } else if (has('wayfinder:task') || has('bug')) {

@@ -29,7 +29,7 @@ await scenario(['wayfinder:map', 'wayfinder:task'], [/先查证，再请用户�
 await scenario(['wayfinder:task', 'wayfinder:research'], [/类型冲突/, /确认前不实施/]);
 await scenario(['ready-for-agent', 'wayfinder:task'], [/\$implement-spec/, /缺规格先 \$to-spec/, /缺实施票先 \$to-tickets/, /非代码任务/]);
 await scenario(['bug'], [/^\$diagnosing-bugs/, /缺明确就绪状态/, /不直接代码实施/]);
-await scenario(['ready-for-human', 'bug'], [/必要人工步骤的原因及验证点/, /仅适合交互脚本引导时才用 \$wizard/]);
+await scenario(['ready-for-human', 'bug'], [/优先使用专用工具/, /必要时使用可用的 computer use/, /核验操作结果/, /仅适合交互脚本引导的剩余人工步骤才使用 \$wizard/]);
 await scenario(['needs-triage', 'unrelated'], [/^\$triage/, /先用 \$triage 诊断/]);
 await scenario([], [/^\$triage/, /无标签/, /不默认实施/]);
 await scenario(['unrecognized'], [/^\$triage/, /不默认实施/]);
