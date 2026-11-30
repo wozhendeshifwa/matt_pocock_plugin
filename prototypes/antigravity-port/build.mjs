@@ -91,7 +91,8 @@ export async function buildPlugin({ root = defaultRoot, output = path.join(root,
     minify: true,
   })
   const shell = await normalizedSource('ui/panel.html')
-  const html = shell.replace('<!-- APP_SCRIPT -->', `<script>${bundle.outputFiles[0].text.replaceAll('</script', '<\\/script')}</script>`)
+  const script = bundle.outputFiles[0].text.replace(/<(\/script)/gi, '<\\$1')
+  const html = shell.replace('<!-- APP_SCRIPT -->', () => `<script>${script}</script>`)
   if (html === shell) throw new Error('Missing app bundle marker')
   const files = { 'ui/panel.html': sha256(html) }
   for (const relative of packageFiles) {

@@ -6,6 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { Script } from 'node:vm'
 import { buildPlugin } from '../build.mjs'
 
 const root = fileURLToPath(new URL('../../../', import.meta.url))
@@ -57,7 +58,11 @@ test('built package opens a read-only Antigravity MCP App resource', async () =>
       method: 'resources/read', params: { uri: opener._meta.ui.resourceUri },
     })
     assert.equal(resource.result.contents[0].mimeType, 'text/html;profile=mcp-app')
-    assert.match(resource.result.contents[0].text, /MattSkillsDeck/)
+    const html = resource.result.contents[0].text
+    assert.match(html, /MattSkillsDeck/)
+    const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)]
+    assert.equal(scripts.length, 1)
+    assert.doesNotThrow(() => new Script(scripts[0][1], { filename: 'panel.html' }))
     const call = await exchange(server, { method: 'tools/call', params: { name: 'open_mattskillsdeck', arguments: {} } })
     assert.match(call.result.content[0].text, /未绑定项目/)
     const rejected = await exchange(server, { method: 'tools/call', params: { name: 'write_issue', arguments: {} } })
