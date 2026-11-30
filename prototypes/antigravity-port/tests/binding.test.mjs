@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, realpath, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
-import { authorize, bind, claim, prepare, revoke } from '../scripts/binding-store.mjs'
+import { authorize, bind, claim, claimRead, consumeReadClaim, newToken, prepare, revoke } from '../scripts/binding-store.mjs'
 import { getConversation } from '../scripts/identity-helper.mjs'
 import { checkHook } from '../scripts/pretool-claim.mjs'
 import { handle } from '../scripts/mcp-server.mjs'
@@ -21,13 +21,13 @@ async function fixture(run) {
 test('concurrent conversations remain isolated; bridge and hook claim are single use', async () => fixture(async ({ data, a, b }) => {
   const first = await prepare({ root: data, conversationId: 'ca', projectId: 'pa', cwd: a })
   const second = await prepare({ root: data, conversationId: 'cb', projectId: 'pb', cwd: b })
-  await assert.rejects(claim({ root: data, token: first.bridgeToken, conversationId: 'cb', workspacePaths: [b], cwd: b, toolCallId: 'wrong' }))
+  await assert.rejects(claim({ root: data, token: first.bridgeToken, conversationId: 'cb', projectId: 'pb', workspacePaths: [b], cwd: b, toolCallId: 'wrong' }))
   const [one, two] = await Promise.allSettled([
-    claim({ root: data, token: first.bridgeToken, conversationId: 'ca', workspacePaths: [a], cwd: a, toolCallId: 'call-a' }),
-    claim({ root: data, token: first.bridgeToken, conversationId: 'ca', workspacePaths: [a], cwd: a, toolCallId: 'call-a-replay' }),
+    claim({ root: data, token: first.bridgeToken, conversationId: 'ca', projectId: 'pa', workspacePaths: [a], cwd: a, toolCallId: 'call-a' }),
+    claim({ root: data, token: first.bridgeToken, conversationId: 'ca', projectId: 'pa', workspacePaths: [a], cwd: a, toolCallId: 'call-a-replay' }),
   ])
   assert.deepEqual([one.status, two.status].sort(), ['fulfilled', 'rejected'])
-  await claim({ root: data, token: second.bridgeToken, conversationId: 'cb', workspacePaths: [b], cwd: b, toolCallId: 'call-b' })
+  await claim({ root: data, token: second.bridgeToken, conversationId: 'cb', projectId: 'pb', workspacePaths: [b], cwd: b, toolCallId: 'call-b' })
   const [viewA, viewB] = await Promise.all([
     bind({ root: data, token: first.bridgeToken }), bind({ root: data, token: second.bridgeToken }),
   ])
@@ -42,11 +42,11 @@ test('concurrent conversations remain isolated; bridge and hook claim are single
 test('missing, expired, and contradictory claims never authorize project reads', async () => fixture(async ({ data, a, b }) => {
   const pending = await prepare({ root: data, conversationId: 'ca', projectId: 'pa', cwd: a, now: 1000 })
   await assert.rejects(bind({ root: data, token: pending.bridgeToken, now: 2000 }))
-  await assert.rejects(claim({ root: data, token: pending.bridgeToken, conversationId: 'ca', workspacePaths: [b], cwd: b, toolCallId: 'x', now: 2000 }), /Workspace mismatch/)
+  await assert.rejects(claim({ root: data, token: pending.bridgeToken, conversationId: 'ca', projectId: 'pa', workspacePaths: [b], cwd: b, toolCallId: 'x', now: 2000 }), /Workspace mismatch/)
   const expired = await prepare({ root: data, conversationId: 'ca', projectId: 'pa', cwd: a, now: 1000 })
-  await assert.rejects(claim({ root: data, token: expired.bridgeToken, conversationId: 'ca', workspacePaths: [a], cwd: a, toolCallId: 'x', now: 61_000 }), /expired/)
+  await assert.rejects(claim({ root: data, token: expired.bridgeToken, conversationId: 'ca', projectId: 'pa', workspacePaths: [a], cwd: a, toolCallId: 'x', now: 61_000 }), /expired/)
   const multi = await prepare({ root: data, conversationId: 'ca', projectId: 'pa', cwd: a })
-  await assert.rejects(claim({ root: data, token: multi.bridgeToken, conversationId: 'ca', workspacePaths: [a, b], cwd: a, toolCallId: 'x' }), /Incomplete/)
+  await assert.rejects(claim({ root: data, token: multi.bridgeToken, conversationId: 'ca', projectId: 'pa', workspacePaths: [a, b], cwd: a, toolCallId: 'x' }), /Incomplete/)
   let reads = 0
   await assert.rejects(handle({ method: 'tools/call', params: { name: 'mattskills_read', arguments: { viewToken: 'forged', kind: 'board' } } },
     { root: data, reader: async () => { reads++; return {} } }))
@@ -65,16 +65,41 @@ test('helper verifies ConversationService identity; hook denies mismatched bindi
   const token = (await prepare({ root: path.join(data, 'binding-v1'), conversationId: 'ca', projectId: 'pa', cwd: a })).bridgeToken
   const input = { conversationId: 'ca', workspacePaths: [b], cwd: b,
     toolCall: { id: 'x', name: 'mcp_mattskills-antigravity_deck_open_mattskillsdeck', args: { bridgeToken: token } } }
-  assert.equal((await checkHook(input, env)).decision, 'deny')
+  assert.equal((await checkHook(input, env, fetcher)).decision, 'deny')
   input.workspacePaths = [a]
   input.cwd = a
-  assert.equal((await checkHook(input, env)).decision, 'allow')
+  assert.equal((await checkHook(input, { ...env, ANTIGRAVITY_PROJECT_ID: 'pb' }, fetcher)).decision, 'deny')
+  assert.equal((await checkHook(input, { ...env, ANTIGRAVITY_CSRF_TOKEN: '' }, fetcher)).decision, 'deny')
+  assert.equal((await checkHook(input, env, fetcher)).decision, 'allow')
   const opened = await handle({ method: 'tools/call', params: { name: 'open_mattskillsdeck', arguments: { bridgeToken: token } } }, { root: path.join(data, 'binding-v1') })
   assert.equal(opened.structuredContent.status, 'bound')
   assert.equal(JSON.stringify(opened.structuredContent).includes('viewToken'), false)
-  const read = await handle({ method: 'tools/call', params: { name: 'mattskills_read', arguments: { viewToken: opened._meta['com.google.antigravity/view-binding'].viewToken, kind: 'binding' } } },
+  const viewToken = opened._meta['com.google.antigravity/view-binding'].viewToken
+  const requestToken = newToken()
+  input.toolCall = { id: 'read-1', name: 'mcp_mattskills-antigravity_deck_mattskills_read', args: { viewToken, requestToken, kind: 'binding' } }
+  assert.equal((await checkHook(input, env, fetcher)).decision, 'allow')
+  const read = await handle({ method: 'tools/call', params: { name: 'mattskills_read', arguments: { viewToken, requestToken, kind: 'binding' } } },
     { root: path.join(data, 'binding-v1'), reader: view => ({ projectId: view.projectId }) })
   assert.equal(read.structuredContent.data.projectId, 'pa')
+  await assert.rejects(handle({ method: 'tools/call', params: { name: 'mattskills_read', arguments: { viewToken, requestToken, kind: 'binding' } } },
+    { root: path.join(data, 'binding-v1'), reader: () => ({}) }), /EEXIST/)
+}))
+
+test('a stale view cannot read after conversation or project changes', async () => fixture(async ({ data, a, b }) => {
+  const bridge = await prepare({ root: data, conversationId: 'old-conversation', projectId: 'old-project', cwd: a })
+  await claim({ root: data, token: bridge.bridgeToken, conversationId: 'old-conversation', projectId: 'old-project', workspacePaths: [a], cwd: a, toolCallId: 'open' })
+  const viewToken = (await bind({ root: data, token: bridge.bridgeToken })).viewToken
+  for (const [conversationId, projectId, workspace] of [
+    ['new-conversation', 'old-project', a], ['old-conversation', 'new-project', b],
+  ]) {
+    const requestToken = newToken()
+    await assert.rejects(claimRead({ root: data, viewToken, requestToken, conversationId, projectId, workspacePaths: [workspace], cwd: workspace, toolCallId: 'read' }), /mismatch/)
+    await assert.rejects(consumeReadClaim({ root: data, viewToken, requestToken }))
+  }
+  await assert.rejects(consumeReadClaim({ root: data, viewToken, requestToken: newToken() }))
+  const late = newToken()
+  await claimRead({ root: data, viewToken, requestToken: late, conversationId: 'old-conversation', projectId: 'old-project', workspacePaths: [a], cwd: a, toolCallId: 'read', now: Date.now() })
+  await assert.rejects(consumeReadClaim({ root: data, viewToken, requestToken: late, now: Date.now() + 6000 }), /mismatch/)
 }))
 
 test('project reads use verified root and fixed read-only GitHub endpoints', async () => fixture(async ({ a }) => {
@@ -104,4 +129,33 @@ test('project reads use verified root and fixed read-only GitHub endpoints', asy
   assert.equal(detail.tickets[0].dependencies.blockedBy[0].number, 3)
   await assert.rejects(readProject(view, { kind: 'issue', number: '../5' }, { runner, githubClient }), /Invalid issue number/)
   await assert.rejects(readProject(view, { kind: 'map', page: -1 }, { runner, githubClient }), /Invalid page/)
+}))
+
+test('board frontier excludes unknown and blocked issues; diff uses fixed git arguments', async () => fixture(async ({ a }) => {
+  const calls = []
+  const runner = async (command, args) => {
+    calls.push({ command, args })
+    return args.includes('get-url') ? 'git@github.com:example/test.git' : 'diff output'
+  }
+  const githubClient = async (_repo, endpoint) => {
+    if (endpoint.startsWith('issues?')) return [
+      { number: 1, title: 'Ready', state: 'open', labels: [], assignees: [] },
+      { number: 2, title: 'Blocked', state: 'open', labels: [], assignees: [] },
+      { number: 3, title: 'Unknown', state: 'open', labels: [], assignees: [] },
+    ]
+    if (endpoint.includes('issues/1/dependencies')) return []
+    if (endpoint.includes('issues/2/dependencies')) return [{ number: 9, title: 'Gate', state: 'open' }]
+    throw new Error('Backend dependency unavailable')
+  }
+  const view = { workspace: a, conversationId: 'c', projectId: 'p' }
+  const board = await readProject(view, { kind: 'board', state: 'open' }, { runner, githubClient })
+  assert.deepEqual(board.frontier, [1])
+  assert.equal(board.issues[2].recommendation, '依赖未核实')
+  const diff = await readProject(view, { kind: 'diff' }, { runner, githubClient })
+  assert.equal(diff.working, 'diff output')
+  assert.equal(diff.staged, 'diff output')
+  assert.deepEqual(calls.filter(call => call.args.includes('diff')).map(call => call.args), [
+    ['-C', a, 'diff', '--no-ext-diff', '--'], ['-C', a, 'diff', '--cached', '--no-ext-diff', '--'],
+  ])
+  await assert.rejects(readProject(view, { kind: 'board', label: '../../secret' }, { runner, githubClient }), /Invalid board filter/)
 }))

@@ -2,7 +2,7 @@
   "mattskills-binding": {
     "PreToolUse": [
       {
-        "matcher": "mcp_.*open_mattskillsdeck",
+        "matcher": "mcp_.*(open_mattskillsdeck|mattskills_read)",
         "hooks": [
           { "type": "command", "command": "node ./scripts/pretool-claim.mjs", "timeout": 10 }
         ]

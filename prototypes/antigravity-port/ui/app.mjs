@@ -5,37 +5,73 @@ const state = document.querySelector('.state')
 const title = state.querySelector('strong')
 const description = state.querySelector('p')
 const nav = document.querySelector('nav')
+const filters = document.querySelector('.filters')
 const content = document.querySelector('.content')
-const views = ['board', 'map', 'issues', 'prs', 'git', 'skills', 'settings']
-const labels = { board: '看板', map: '地图', issues: 'Issue', prs: 'PR', git: 'Git', skills: '技能', settings: '设置' }
+const publicSection = document.querySelector('.public')
+const views = ['board', 'map', 'issues', 'prs', 'git', 'diff', 'skills', 'settings']
+const labels = { board: '看板', map: '地图', issues: 'Issue', prs: 'PR', git: 'Git', diff: 'Diff', skills: '技能', settings: '设置' }
 let viewToken = null
+let epoch = 0
+let listState = null
 
 function applyHostContext(context) {
   if (context?.theme) applyDocumentTheme(context.theme)
   if (context?.styles?.variables) applyHostStyleVariables(context.styles.variables)
 }
 
-function showError(message) {
-  content.textContent = message
+function unbound(message = '在当前会话运行插件身份助手，再调用 open_mattskillsdeck；手动打开的视图保持未绑定。') {
+  const oldToken = viewToken
+  viewToken = null
+  epoch++
+  listState = null
+  nav.hidden = true
+  filters.hidden = true
+  publicSection.hidden = false
+  title.textContent = '未绑定项目'
+  description.textContent = message
+  content.replaceChildren()
+  if (oldToken) app.callServerTool({ name: 'mattskills_revoke', arguments: { viewToken: oldToken } }).catch(() => {})
+}
+
+function randomToken() {
+  const bytes = crypto.getRandomValues(new Uint8Array(32))
+  return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
+}
+
+function showError(message) { content.textContent = message }
+
+function filtersFromForm() {
+  return { state: document.querySelector('.state-filter').value, label: document.querySelector('.label-filter').value.trim() }
 }
 
 function display(data, kind) {
   content.replaceChildren()
-  if (kind === 'board' || kind === 'issues' || kind === 'map' || kind === 'prs') {
+  if (['board', 'issues', 'map', 'prs'].includes(kind) && data.map === undefined) {
     const rows = data.issues ?? data.prs ?? []
     if (!rows.length) { content.textContent = '没有可显示的条目。'; return }
+    if (kind === 'board') {
+      const summary = document.createElement('p')
+      summary.textContent = `本页可执行：${data.frontier?.length ?? 0}；依赖未知的条目不计入可执行。`
+      content.append(summary)
+    }
     for (const row of rows) {
       const button = document.createElement('button')
       button.className = 'item'
-      button.textContent = `#${row.number} ${row.title} · ${row.state}`
+      button.textContent = `#${row.number} ${row.title} · ${row.state}${row.recommendation ? ` · ${row.recommendation}` : ''}`
       button.onclick = () => load(data.prs ? 'pr' : kind === 'map' ? 'map' : 'issue', { number: row.number })
       content.append(button)
     }
     const next = document.createElement('button')
     next.textContent = '下一页'
-    next.onclick = () => load(kind, { page: (data.page ?? 1) + 1 })
+    next.onclick = () => load(kind, { ...(listState?.extra ?? {}), page: (data.page ?? 1) + 1 })
     content.append(next)
     return
+  }
+  if (listState) {
+    const back = document.createElement('button')
+    back.textContent = '返回列表'
+    back.onclick = () => load(listState.kind, listState.extra)
+    content.append(back)
   }
   const pre = document.createElement('pre')
   pre.textContent = JSON.stringify(data, null, 2)
@@ -44,35 +80,54 @@ function display(data, kind) {
 
 async function load(kind, extra = {}) {
   if (!viewToken) return
+  const token = viewToken
+  const currentEpoch = epoch
+  const listing = ['board', 'issues', 'map', 'prs'].includes(kind) && extra.number === undefined
+  if (listing) listState = { kind, extra: { ...extra } }
+  filters.hidden = !['board', 'issues', 'map'].includes(kind)
   showError('加载中…')
   try {
-    const response = await app.callServerTool({ name: 'mattskills_read', arguments: { viewToken, kind, ...extra } })
+    const response = await app.callServerTool({ name: 'mattskills_read', arguments: { viewToken: token, requestToken: randomToken(), kind, ...extra } })
+    if (currentEpoch !== epoch || token !== viewToken) return
     if (response.isError || response.structuredContent?.status !== 'ok') throw new Error('读取失败，请重新绑定。')
     display(response.structuredContent.data, kind)
-  } catch (error) { showError(error.message) }
+  } catch (error) {
+    if (currentEpoch !== epoch) return
+    unbound('项目读取未能重新验证当前会话；请重新绑定。')
+    showError(error.message)
+  }
 }
 
+app.ontoolinput = () => unbound('正在核对项目绑定…')
 app.ontoolresult = result => {
-  viewToken = result.structuredContent?.status === 'bound' ? result._meta?.['com.google.antigravity/view-binding']?.viewToken : null
-  nav.hidden = !viewToken
-  content.replaceChildren()
-  if (!viewToken) {
-    title.textContent = '未绑定项目'
-    description.textContent = '在当前会话运行插件身份助手，再调用 open_mattskillsdeck；手动打开的视图保持只读未绑定。'
-    return
-  }
+  unbound()
+  const token = result.structuredContent?.status === 'bound' ? result._meta?.['com.google.antigravity/view-binding']?.viewToken : null
+  if (!token) return
+  viewToken = token
+  epoch++
+  nav.hidden = false
+  publicSection.hidden = true
   title.textContent = '已验证项目绑定'
   description.textContent = `${result.structuredContent.binding.projectId} · ${result.structuredContent.binding.workspace}`
-  load('board')
+  load('board', filtersFromForm())
 }
-app.onhostcontextchanged = applyHostContext
+app.onhostcontextchanged = context => {
+  applyHostContext(context)
+  if (viewToken) unbound('宿主上下文已改变。为避免跨会话读取，请在当前会话重新绑定。')
+}
+app.ontoolcancelled = () => unbound('宿主取消了工具调用，请重新绑定。')
 for (const kind of views) {
   const button = document.createElement('button')
   button.textContent = labels[kind]
-  button.onclick = () => load(kind)
+  button.onclick = () => load(kind, ['board', 'issues', 'map'].includes(kind) ? filtersFromForm() : {})
   nav.append(button)
 }
+document.querySelector('.apply-filter').onclick = () => load(listState?.kind && ['board', 'issues', 'map'].includes(listState.kind) ? listState.kind : 'board', filtersFromForm())
+document.querySelector('.choose-project').onclick = () => {
+  const choice = document.querySelector('.project-choice').value.trim()
+  document.querySelector('.chosen-project').textContent = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(choice)
+    ? `显示目标：${choice}。仍未绑定会话，项目数据不可读取。` : '请输入 owner/repo 格式。'
+}
 app.connect().then(() => applyHostContext(app.getHostContext())).catch(() => {
-  title.textContent = '连接失败'
-  description.textContent = '侧栏连接失败，请重新打开。'
+  unbound('侧栏连接失败，请重新打开。')
 })
