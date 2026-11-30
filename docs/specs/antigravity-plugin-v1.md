@@ -84,7 +84,7 @@ Windows 必须采集实际宿主版本、提交/构建摘要、测试夹具、�
 
 ## 证据索引
 
-2026-12-01 的共享 UI 切片：Antigravity 已用共享 React `ProjectContent` 渲染项目读视图；三个宿主的列表行结构、标题及地图/Issue 正文使用同源 `ProjectRow`、`ProjectIdentity`、`ProjectBody`。Codex/DSH 的列表数据/动作仍由原适配后客户端注入，地图层级与评论尚未共用完整组件。受控检查为 `npm run check` 通过（含 Codex/DSH 构建与视觉回归），Antigravity `npm test` 60/60 及确定性自包含包检查通过；这些不是 Antigravity 原生窗口、安装或外部写入证据。后续共享范围与原生验收继续按 [#154](https://github.com/wozhendeshifwa/matt_pocock_plugin/issues/154) 核对。
+2026-12-01 的共享 UI 切片：Antigravity 使用共享 React `ProjectContent` 渲染项目读视图；三个宿主的列表行、标题、地图层级与依赖、Issue 正文及评论共用 `ProjectRow`、`ProjectIdentity`、`ProjectBody`、`ProjectDetailContent`。共享类名与颜色变量保持宿主中立，Codex/DSH 经宿主映射保留原视觉。各宿主的数据、动作、发送和写入确认仍由适配器注入。受控检查和原生窗口证据分别记录于原生验收文档；受控回归不能替代完整原生、安装或外部写入验收。后续范围仍按 [#154](https://github.com/wozhendeshifwa/matt_pocock_plugin/issues/154) 核对。
 
 - [主线地图](https://github.com/wozhendeshifwa/matt_pocock_plugin/issues/130)
 - [插件、MCP App 与会话契约研究](https://github.com/wozhendeshifwa/matt_pocock_plugin/issues/131)
