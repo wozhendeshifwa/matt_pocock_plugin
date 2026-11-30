@@ -1,4 +1,7 @@
 import { App, applyDocumentTheme, applyHostStyleVariables } from '@modelcontextprotocol/ext-apps'
+import { issueActionRequest } from '../../../shared/mattskillsdeck/issue-actions.mjs'
+import { mountPromptComposer } from './prompt-composer.mjs'
+import { sameBinding } from './prompt-send.mjs'
 
 const app = new App({ name: 'MattSkillsDeck', version: '0.1.1' }, {})
 const state = document.querySelector('.state')
@@ -13,6 +16,29 @@ const labels = { board: '看板', map: '地图', issues: 'Issue', prs: 'PR', git
 let viewToken = null
 let epoch = 0
 let listState = null
+let hostBinding = null
+const composer = mountPromptComposer({
+  app,
+  verifyBinding: verifySendBinding,
+  onUnverified(origin) {
+    if (sameBinding(origin, hostBinding)) unbound('发送目标的绑定无法验证。请重新绑定当前会话。')
+  },
+  onNewConversation(origin) {
+    if (sameBinding(origin, hostBinding)) unbound('新会话需要单独运行身份助手并打开面板。')
+  },
+})
+
+async function verifySendBinding() {
+  const token = viewToken
+  const currentEpoch = epoch
+  if (!token) return null
+  const response = await app.callServerTool({
+    name: 'mattskills_read',
+    arguments: { viewToken: token, requestToken: randomToken(), kind: 'binding' },
+  }, { timeout: 8_000 })
+  if (currentEpoch !== epoch || token !== viewToken || response.isError || response.structuredContent?.status !== 'ok') return null
+  return response.structuredContent.data
+}
 
 function applyHostContext(context) {
   if (context?.theme) applyDocumentTheme(context.theme)
@@ -22,6 +48,8 @@ function applyHostContext(context) {
 function unbound(message = '在当前会话运行插件身份助手，再调用 open_mattskillsdeck；手动打开的视图保持未绑定。') {
   const oldToken = viewToken
   viewToken = null
+  hostBinding = null
+  composer.setBinding(null)
   epoch++
   listState = null
   nav.hidden = true
@@ -73,6 +101,18 @@ function display(data, kind) {
     back.onclick = () => load(listState.kind, listState.extra)
     content.append(back)
   }
+  const issue = kind === 'issue' ? data.issue : data.map && { ...data.map, labels: ['wayfinder:map'] }
+  if (issue?.title && issue.url) {
+    const edit = document.createElement('button')
+    edit.type = 'button'
+    edit.textContent = '编辑建议提示词'
+    edit.onclick = () => composer.open({
+      key: issue.url,
+      label: issue.title,
+      prompt: issueActionRequest(issue, issue.url).text,
+    })
+    content.append(edit)
+  }
   const pre = document.createElement('pre')
   pre.textContent = JSON.stringify(data, null, 2)
   content.append(pre)
@@ -80,6 +120,7 @@ function display(data, kind) {
 
 async function load(kind, extra = {}) {
   if (!viewToken) return
+  composer.cancelPreview()
   const token = viewToken
   const currentEpoch = epoch
   const listing = ['board', 'issues', 'map', 'prs'].includes(kind) && extra.number === undefined
@@ -102,8 +143,11 @@ app.ontoolinput = () => unbound('正在核对项目绑定…')
 app.ontoolresult = result => {
   unbound()
   const token = result.structuredContent?.status === 'bound' ? result._meta?.['com.google.antigravity/view-binding']?.viewToken : null
-  if (!token) return
+  const binding = result.structuredContent?.binding
+  if (!token || !sameBinding(binding, binding)) return
   viewToken = token
+  hostBinding = binding
+  composer.setBinding(binding)
   epoch++
   nav.hidden = false
   publicSection.hidden = true

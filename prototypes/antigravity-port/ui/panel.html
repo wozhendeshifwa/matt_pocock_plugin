@@ -20,6 +20,14 @@
     pre { white-space: pre-wrap; overflow-wrap: anywhere; }
     .filters { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
     input, select { font: inherit; padding: 6px; min-width: 8rem; }
+    .prompt-editor { margin: 16px 0; border: 1px solid color-mix(in srgb, CanvasText 24%, Canvas); border-radius: 12px; padding: 12px; }
+    .prompt-editor label { display: grid; gap: 4px; margin: 8px 0; }
+    .prompt-editor textarea { box-sizing: border-box; width: 100%; min-height: 9rem; resize: vertical; font: inherit; }
+    .prompt-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+    .prompt-editor dialog { box-sizing: border-box; max-width: min(38rem, calc(100% - 20px)); }
+    .prompt-editor dialog::backdrop { background: rgb(0 0 0 / 50%); }
+    .prompt-destination { overflow-wrap: anywhere; }
+    .prompt-editor pre { max-height: 45vh; overflow: auto; user-select: text; }
   </style>
 </head>
 <body>
@@ -41,6 +49,28 @@
       <label>状态 <select class="state-filter"><option value="all">全部</option><option value="open">开放</option><option value="closed">关闭</option></select></label>
       <label>标签 <input class="label-filter" maxlength="64"></label>
       <button class="apply-filter" type="button">筛选</button>
+    </section>
+    <section class="prompt-editor" aria-labelledby="prompt-heading" hidden>
+      <h2 id="prompt-heading">发送提示词</h2>
+      <p class="prompt-source"></p>
+      <label>提示词 <textarea rows="6"></textarea></label>
+      <label>发送目标 <select><option value="current">当前会话</option><option value="new">同一项目的新会话</option></select></label>
+      <div class="prompt-actions">
+        <button class="prompt-preview" type="button">检查目标和文本</button>
+        <button class="prompt-copy" type="button">复制提示词</button>
+        <button class="prompt-acknowledge" type="button" hidden>已核对会话</button>
+      </div>
+      <p class="prompt-status" role="status" tabindex="-1"></p>
+      <dialog aria-labelledby="prompt-confirm-heading">
+        <h3 id="prompt-confirm-heading">确认发送消息</h3>
+        <p class="prompt-destination"></p>
+        <p>确认后会在目标会话发送一条用户消息。</p>
+        <pre tabindex="0"></pre>
+        <div class="prompt-actions">
+          <button class="prompt-cancel" type="button">取消</button>
+          <button class="prompt-confirm" type="button">确认并发送</button>
+        </div>
+      </dialog>
     </section>
     <section class="content" aria-live="polite"></section>
   </main>
