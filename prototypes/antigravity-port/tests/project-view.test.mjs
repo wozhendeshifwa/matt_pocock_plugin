@@ -7,8 +7,12 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { JSDOM } from 'jsdom'
 import { projectView } from '../../../shared/mattskillsdeck/project-view.mjs'
 import { createProjectContent } from '../../../shared/mattskillsdeck/project-content.mjs'
+import { createProjectBody } from '../../../shared/mattskillsdeck/project-body.mjs'
+import { createProjectIdentity } from '../../../shared/mattskillsdeck/project-identity.mjs'
 
 const ProjectContent = createProjectContent(React)
+const ProjectBody = createProjectBody(React)
+const ProjectIdentity = createProjectIdentity(React)
 
 test('board view preserves frontier semantics and opens the selected issue', () => {
   const opened = []
@@ -83,4 +87,30 @@ test('shared React content mounts and routes row and pagination clicks', async (
     globalThis.IS_REACT_ACT_ENVIRONMENT = previous.act
     dom.window.close()
   }
+})
+
+test('shared detail body renders formatted content or a truthful empty state', () => {
+  const formatted = renderToStaticMarkup(React.createElement(ProjectBody, {
+    as: 'div', body: '**Destination**', emptyText: 'No destination',
+    renderBody: body => React.createElement('strong', null, body),
+  }))
+  assert.equal(formatted, '<div><strong>**Destination**</strong></div>')
+  const empty = renderToStaticMarkup(React.createElement(ProjectBody, {
+    as: 'div', body: '  ', emptyText: 'No destination',
+    renderBody: () => assert.fail('Empty bodies must not enter Markdown rendering'),
+  }))
+  assert.equal(empty, '<div>No destination</div>')
+  const mapWhitespace = renderToStaticMarkup(React.createElement(ProjectBody, {
+    as: 'div', body: '  ', emptyText: 'No destination', emptyWhenBlank: false,
+  }))
+  assert.equal(mapWhitespace, '<div>  </div>')
+})
+
+test('shared identity preserves host-selected tag and title while adding issue number only when requested', () => {
+  assert.equal(renderToStaticMarkup(React.createElement(ProjectIdentity, {
+    as: 'strong', number: 23, title: '<unsafe>', showNumber: true,
+  })), '<strong>#23 &lt;unsafe&gt;</strong>')
+  assert.equal(renderToStaticMarkup(React.createElement(ProjectIdentity, {
+    as: 'span', className: 'dsws-tt-wrap', number: 23, title: 'Map',
+  })), '<span class="dsws-tt-wrap">Map</span>')
 })
