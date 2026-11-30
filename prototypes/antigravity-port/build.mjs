@@ -13,6 +13,7 @@ const packageFiles = [
   'plugin.json', 'mcp_config.json', 'hooks.json', 'README.md',
   'scripts/mcp-server.mjs', 'scripts/binding-store.mjs', 'scripts/identity-helper.mjs',
   'scripts/pretool-claim.mjs', 'scripts/project-read.mjs',
+  'scripts/write-service.mjs',
   'scripts/orchestration.mjs', 'host-adaptation.md',
 ]
 

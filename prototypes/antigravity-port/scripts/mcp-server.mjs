@@ -5,6 +5,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { bind, consumeReadClaim, dataRoot, revoke } from './binding-store.mjs'
 import { readProject } from './project-read.mjs'
+import { confirmWrite, defaultRun, previewWrite } from './write-service.mjs'
 
 const html = await readFile(new URL('../ui/panel.html', import.meta.url), 'utf8')
 const revision = createHash('sha256').update(html).digest('hex').slice(0, 16)
@@ -32,13 +33,23 @@ const revokeTool = { name: 'mattskills_revoke', title: 'Revoke MattSkillsDeck vi
   inputSchema: { type: 'object', required: ['viewToken'], properties: { viewToken: { type: 'string' } }, additionalProperties: false },
   _meta: { ui: { visibility: ['app'] } },
 }
+const previewTool = { name: 'mattskills_write_preview', title: 'Preview MattSkillsDeck write',
+  inputSchema: { type: 'object', required: ['viewToken', 'requestToken', 'request'], properties: {
+    viewToken: { type: 'string' }, requestToken: { type: 'string' }, request: { type: 'object' },
+  }, additionalProperties: false }, _meta: { ui: { visibility: ['app'] } },
+}
+const confirmTool = { name: 'mattskills_write_confirm', title: 'Confirm MattSkillsDeck write once',
+  inputSchema: { type: 'object', required: ['viewToken', 'requestToken', 'confirmationToken', 'planHash'], properties: {
+    viewToken: { type: 'string' }, requestToken: { type: 'string' }, confirmationToken: { type: 'string' }, planHash: { type: 'string' },
+  }, additionalProperties: false }, _meta: { ui: { visibility: ['app'] } },
+}
 
-export async function handle(request, { root = null, reader = readProject } = {}) {
+export async function handle(request, { root = null, reader = readProject, runner = defaultRun } = {}) {
   switch (request.method) {
     case 'initialize': return { protocolVersion: request.params?.protocolVersion ?? '2025-06-18',
       capabilities: { tools: {}, resources: {} }, serverInfo: { name: 'mattskills-antigravity', version: '0.1.1' } }
     case 'ping': return {}
-    case 'tools/list': return { tools: [openTool, readTool, revokeTool] }
+    case 'tools/list': return { tools: [openTool, readTool, previewTool, confirmTool, revokeTool] }
     case 'resources/list': return { resources: [{ uri, name: 'MattSkillsDeck', mimeType }] }
     case 'resources/templates/list': return { resourceTemplates: [] }
     case 'resources/read':
@@ -63,6 +74,14 @@ export async function handle(request, { root = null, reader = readProject } = {}
         const view = await consumeReadClaim({ root: root ?? dataRoot(), viewToken: args.viewToken, requestToken: args.requestToken })
         const result = await reader(view, args)
         return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: { status: 'ok', data: result } }
+      }
+      if (name === 'mattskills_write_preview' || name === 'mattskills_write_confirm') {
+        const storeRoot = root ?? dataRoot()
+        const view = await consumeReadClaim({ root: storeRoot, viewToken: args.viewToken, requestToken: args.requestToken })
+        const result = name === 'mattskills_write_preview'
+          ? await previewWrite({ root: storeRoot, view, request: args.request, run: runner })
+          : await confirmWrite({ root: storeRoot, view, confirmationToken: args.confirmationToken, planHash: args.planHash, run: runner })
+        return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result }
       }
       if (name === 'mattskills_revoke') {
         await revoke({ root: root ?? dataRoot(), token: args.viewToken })
