@@ -6,7 +6,7 @@
 
 候选 `mattskillsdeck-dsh@0.1.0-local.10` 已在 Windows 上的 DeepSeek Harness `desktop` profile 实际安装、启动并重新完成受版本变更影响的代表性原生交互。自动化检查、真实 GitHub 只读数据、项目/草稿隔离、设置、125% 受控布局、主题、locale、技能详情、隔离 Git 写入和 PR 只读均有实际证据。
 
-真实 GitHub 写门槛已完成：用户在动作时明确确认后，`.10` 通过 DSH 原生界面执行固定预览，向 `wozhendeshifwa/deck-remote-acceptance-44` Issue #3 成功创建[公开评论](https://github.com/wozhendeshifwa/deck-remote-acceptance-44/issues/3#issuecomment-7267605075)。`gh` 独立读回正文、目标与作者一致；原项目 `wozhendeshifwa/matt_pocock_plugin#100` 仍为 5 条评论且更新时间未变；审计新增 `issue.comment · external-github · confirmed-once · ok:true`。当前只剩 profile 恢复与重启验证。
+真实 GitHub 写门槛已完成：用户在动作时明确确认后，`.10` 通过 DSH 原生界面执行固定预览，向 `wozhendeshifwa/deck-remote-acceptance-44` Issue #3 成功创建[公开评论](https://github.com/wozhendeshifwa/deck-remote-acceptance-44/issues/3#issuecomment-7267605075)。`gh` 独立读回正文、目标与作者一致；原项目 `wozhendeshifwa/matt_pocock_plugin#100` 仍为 5 条评论且更新时间未变；审计新增 `issue.comment · external-github · confirmed-once · ok:true`。随后已正常退出 DSH、恢复安装前 profile 并重启验证，首版原生门槛全部完成。
 
 ## 候选与环境
 
@@ -40,6 +40,8 @@ DSH 启动时会报告既有 `dsh-codex-subscription@3.2.6` 与 `0.2.2-rc.5` 不
 - [`.10` 宿主无原生缩放菜单](../assets/dsh-issue118-native/native-zoom-unavailable-local10.jpg)
 - [`.10` GitHub 写预览](../assets/dsh-issue118-native/github-write-preview-local10.jpg)
 - [`.10` GitHub 写成功](../assets/dsh-issue118-native/github-write-success-local10.jpg)
+- [恢复后插件管理器不含 `.10`](../assets/dsh-issue118-native/profile-restored-plugin-manager.jpg)
+- [恢复后原始工作区与会话](../assets/dsh-issue118-native/profile-restored-workspace.jpg)
 
 ## 自动检查
 
@@ -62,7 +64,7 @@ DSH 启动时会报告既有 `dsh-codex-subscription@3.2.6` 与 `0.2.2-rc.5` 不
 | --- | --- | --- |
 | 安装与加载 | `.10` 插件详情显示本地 tarball 来源和 1 个运行中组件；设置返回 `data: ready · storageDomain`，Client 面板、地图、设置和 PR 视图实际挂载。DSH 插件管理器将 Host/Client bundle 合并显示为一个组件 | 通过 |
 | 真实 GitHub 看板 | 主项目实际读取真实地图、Issue 和 dock 统计：开放 2、可执行 0、已认领 107、阻塞 0；地图页列出真实地图，刷新后保持可用 | 通过 |
-| Issue 详情 | 真实 Issue 的正文、标签、作者和评论可读；`.10` 测试 Issue #3 可打开并生成评论预览 | 通过（最终外部写待动作确认） |
+| Issue 详情 | 真实 Issue 的正文、标签、作者和评论可读；`.10` 测试 Issue #3 可打开、生成评论预览并完成下一行的真实外部写 | 通过 |
 | 地图 | #118 详情显示目的地、4 条决策、分层子票、原生阻塞关系和迷雾；当前为开放 1、可执行 0、已认领 1、阻塞 0 | 通过 |
 | 地图模式 | `.10` 默认显示“完整自主”；写入当前草稿的文本以“完全自主、静默输入”开头，状态为“已填入草稿，未发送” | 通过 |
 | PR 只读 | Pull Requests 列表显示真实 open/merged 项；#128 详情显示正文与评论，未出现关闭或合并控件 | 通过 |
@@ -82,6 +84,7 @@ DSH 启动时会报告既有 `dsh-codex-subscription@3.2.6` 与 `0.2.2-rc.5` 不
 | Git 审计 | `.10` `write-audit.jsonl` 新增 `git.stage`、`git.commit` 两条 `confirmed-once` 成功记录，只含项目/计划哈希和结果 | 通过 |
 | GitHub 写 | 用户动作时明确确认后，`.10` 在测试仓库 #3 执行固定 `issue.comment · external-github` 预览并成功提交公开评论；界面显示“写操作已完成”且评论数变为 1。`gh` 独立读回[评论](https://github.com/wozhendeshifwa/deck-remote-acceptance-44/issues/3#issuecomment-7267605075)，正文和来源 issue 一致；原项目 #100 仍为 5 条评论且更新时间未变 | 通过 |
 | 响应式 | 在真实 DSH renderer 中应用 125% CSS zoom，地图页与插件设置仍可读取、滚动和操作；设置字段与按钮在换行后可达。该证据属于受控布局检查。DSH `0.2.2-rc.5` 的“应用”和“编辑”菜单均无缩放项，`Ctrl+Shift++`、`Ctrl+=` 也未改变布局；因此该宿主没有可操作的原生缩放入口 | 受控通过；原生缩放入口不存在，已记录边界 |
+| Profile 恢复 | 正常退出 DSH 后恢复 5 个 profile manifest、55 个 cache 文件与 `workspace.json`，哈希与安装前备份一致；临时测试 Workspace 已从 registry 消失。重启后插件管理器滚动到底未见 `mattskillsdeck-dsh` / `0.1.0-local.10`，原 `dsh-mattpocock-skills-deck` 仍启用；`matt_pocock_` 与原有会话可正常打开，失效候选页签已关闭 | 通过 |
 | Markdown 降级 | 切到 Markdown 后实际读取返回 preview-only 不可用；随后恢复 GitHub | 通过 |
 
 ## 受控写入审计
@@ -102,7 +105,9 @@ DSH 启动时会报告既有 `dsh-codex-subscription@3.2.6` 与 `0.2.2-rc.5` 不
 
 `C:\Users\27263\Desktop\matt_pocock_\.scratch\issue126\backup-before-local9-20261130\`
 
-该目录包含安装前的 profile manifest、旧 MattSkills cache 和 `workspace.json`。最终恢复步骤必须完整停止 DSH 进程，逐文件恢复 profile 文件与 cache，恢复移除测试 Workspace 的 registry，再把候选新建的 `.dsh/plugin-data/wozhendeshifwa.mattskillsdeck` 移出活动 profile。随后重启并确认 `.10` 不再列出、原工作区和会话可用。候选 tarball、截图和构建元数据保留。
+已正常退出全部 DSH 进程，并把恢复前的验收态另存到 `.scratch/issue126/profile-after-acceptance-20261130/`。恢复时写入安装前的 5 个 profile manifest、完整 `.dsh-mattskillsdeck-cache` 与 `.dsh/storages/workspace.json`，逐文件哈希和 55 个 cache 文件均与备份一致。活动候选数据已移到 `.scratch/issue126/candidate-plugin-data-local10-20261130/`，恢复前 cache 另存为 `.scratch/issue126/candidate-cache-active-before-restore-20261130/`，没有直接删除。
+
+重启后确认临时 `github-write-repo` Workspace 已不再出现在 registry，原 `matt_pocock_` 工作区与会话正常；插件管理器未列出 `.10`，原 `dsh-mattpocock-skills-deck` 仍在。候选 tarball、截图、审计副本与构建元数据均保留。
 
 ## 未测或明确限制
 
