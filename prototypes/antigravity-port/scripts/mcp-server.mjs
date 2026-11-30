@@ -123,8 +123,14 @@ export async function handle(request, { root = null, reader = readProject, runne
         const storeRoot = root ?? dataRoot()
         await claimAppRead({ root: storeRoot, viewToken: args.viewToken, requestToken: args.requestToken })
         const view = await consumeReadClaim({ root: storeRoot, viewToken: args.viewToken, requestToken: args.requestToken, source: 'bound-view' })
-        const result = await reader(view, args, { pluginDataRoot: storeRoot })
-        return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: { status: 'ok', data: result } }
+        try {
+          const result = await reader(view, args, { pluginDataRoot: storeRoot })
+          return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: { status: 'ok', data: result } }
+        } catch {
+          // The view was already verified. A page backend failure must not revoke unrelated pages.
+          return { content: [{ type: 'text', text: '当前页面读取失败；其他页面仍可查看。' }],
+            structuredContent: { status: 'unavailable' } }
+        }
       }
       if (name === 'mattskills_app_send_binding') {
         if (!args || typeof args !== 'object' || Array.isArray(args) ||

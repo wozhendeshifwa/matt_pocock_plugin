@@ -167,6 +167,21 @@ test('verified opener permits one app-only project read without an Agent PreTool
   assert.equal(reads, 1)
 }))
 
+test('a verified App view survives one page backend failure but still rejects an invalid view', async () => fixture(async ({ data, a }) => {
+  const bridge = await prepare({ root: data, conversationId: 'ca', projectId: 'pa', cwd: a })
+  await claim({ root: data, token: bridge.bridgeToken, conversationId: 'ca', projectId: 'pa',
+    workspacePaths: [a], cwd: a, toolCallId: 'open' })
+  const { viewToken } = await bind({ root: data, token: bridge.bridgeToken })
+  const call = (token, reader) => handle({ method: 'tools/call', params: { name: 'mattskills_app_read',
+    arguments: { viewToken: token, requestToken: newToken(), kind: 'board' } } }, { root: data, reader })
+  const unavailable = await call(viewToken, () => { throw new Error('temporary backend failure') })
+  assert.equal(unavailable.structuredContent.status, 'unavailable')
+  assert.doesNotMatch(unavailable.content[0].text, /temporary backend failure/)
+  const recovered = await call(viewToken, () => ({ repo: 'owner/repo' }))
+  assert.deepEqual(recovered.structuredContent, { status: 'ok', data: { repo: 'owner/repo' } })
+  await assert.rejects(call(newToken(), () => ({ repo: 'owner/repo' })))
+}))
+
 test('app read proofs reject expired views, cross-project reuse, and hook-only tools', async () => fixture(async ({ data, a, b }) => {
   const now = Date.now()
   const bridge = await prepare({ root: data, conversationId: 'ca', projectId: 'pa', cwd: a, now })
