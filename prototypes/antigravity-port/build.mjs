@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { copyFile, mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
@@ -8,6 +8,10 @@ import { build } from 'esbuild'
 const source = path.dirname(fileURLToPath(import.meta.url))
 const defaultRoot = path.resolve(source, '..', '..')
 const packageFiles = ['plugin.json', 'mcp_config.json', 'scripts/mcp-server.mjs']
+
+async function normalizedSource(relative) {
+  return (await readFile(path.join(source, relative), 'utf8')).replaceAll('\r\n', '\n')
+}
 
 function sha256(bytes) {
   return createHash('sha256').update(bytes).digest('hex')
@@ -29,13 +33,12 @@ export async function buildPlugin({ root = defaultRoot, output = path.join(root,
     platform: 'browser',
     minify: true,
   })
-  const shell = await readFile(path.join(source, 'ui/panel.html'), 'utf8')
+  const shell = await normalizedSource('ui/panel.html')
   const html = shell.replace('<!-- APP_SCRIPT -->', `<script>${bundle.outputFiles[0].text.replaceAll('</script', '<\\/script')}</script>`)
   if (html === shell) throw new Error('Missing app bundle marker')
   const files = { 'ui/panel.html': sha256(html) }
   for (const relative of packageFiles) {
-    const bytes = await readFile(path.join(source, relative))
-    files[relative] = sha256(bytes)
+    files[relative] = sha256(await normalizedSource(relative))
   }
   await mkdir(path.join(output, 'ui'), { recursive: true })
   await writeFile(path.join(output, 'ui/panel.html'), html)
@@ -49,7 +52,7 @@ export async function buildPlugin({ root = defaultRoot, output = path.join(root,
   await mkdir(output, { recursive: true })
   for (const relative of packageFiles) {
     await mkdir(path.dirname(path.join(output, relative)), { recursive: true })
-    await copyFile(path.join(source, relative), path.join(output, relative))
+    await writeFile(path.join(output, relative), await normalizedSource(relative))
   }
   await writeFile(path.join(output, 'build-info.json'), JSON.stringify(info, null, 2) + '\n')
   return { output, sha256: info.sha256 }
