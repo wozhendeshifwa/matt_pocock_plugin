@@ -1,9 +1,9 @@
 # Codex 基线与 Antigravity 可映射能力矩阵
 
-日期：2026-11-30（Asia/Shanghai）  
-对应票：[研究：盘点 Codex 基线与 Antigravity 可映射能力](https://github.com/wozhendeshifwa/matt_pocock_plugin/issues/133)  
-研究基线：`origin/main` 的 `8b2a593872eeef1cc6b9761e36a648fdc7022098`  
-Antigravity 本机基线：Antigravity App `2.36.0`，Windows
+- 日期：2026-11-30（Asia/Shanghai）
+- 对应票：[研究：盘点 Codex 基线与 Antigravity 可映射能力](https://github.com/wozhendeshifwa/matt_pocock_plugin/issues/133)
+- 研究基线：`origin/main` 的 `8b2a593872eeef1cc6b9761e36a648fdc7022098`
+- Antigravity 本机基线：Antigravity App `2.36.0`，Windows
 
 ## 结论摘要
 
