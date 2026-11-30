@@ -18,6 +18,8 @@
     button:focus-visible { outline: 2px solid Highlight; }
     .item { display: block; width: 100%; text-align: left; margin: 6px 0; }
     pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+    .filters { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+    input, select { font: inherit; padding: 6px; min-width: 8rem; }
   </style>
 </head>
 <body>
@@ -27,7 +29,19 @@
       <strong>未绑定项目</strong>
       <p>连接项目后可查看看板与地图。</p>
     </section>
+    <section class="public">
+      <h2>公共内容</h2>
+      <p>插件提供任务技能和项目看板。项目选择只用于显示目标，不会授予会话权限。</p>
+      <label>项目标识 <input class="project-choice" placeholder="owner/repo" autocomplete="off"></label>
+      <button class="choose-project" type="button">选择显示项目</button>
+      <p class="chosen-project" aria-live="polite">尚未选择。</p>
+    </section>
     <nav aria-label="项目视图" hidden></nav>
+    <section class="filters" hidden>
+      <label>状态 <select class="state-filter"><option value="all">全部</option><option value="open">开放</option><option value="closed">关闭</option></select></label>
+      <label>标签 <input class="label-filter" maxlength="64"></label>
+      <button class="apply-filter" type="button">筛选</button>
+    </section>
     <section class="content" aria-live="polite"></section>
   </main>
   <!-- APP_SCRIPT -->

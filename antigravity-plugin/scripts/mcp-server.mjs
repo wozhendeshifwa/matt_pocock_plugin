@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { createInterface } from 'node:readline'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { authorize, bind, dataRoot, revoke } from './binding-store.mjs'
+import { bind, consumeReadClaim, dataRoot, revoke } from './binding-store.mjs'
 import { readProject } from './project-read.mjs'
 
 const html = await readFile(new URL('../ui/panel.html', import.meta.url), 'utf8')
@@ -21,9 +21,9 @@ const openTool = {
 const readTool = {
   name: 'mattskills_read', title: 'Read MattSkillsDeck project',
   description: 'Read the verified project bound to this panel. Requires the view token from the opener.',
-  inputSchema: { type: 'object', required: ['viewToken', 'kind'], properties: {
-    viewToken: { type: 'string' }, kind: { type: 'string', enum: ['binding', 'board', 'map', 'issues', 'issue', 'prs', 'pr', 'git', 'skills', 'settings'] },
-    page: { type: 'integer', minimum: 1, maximum: 100 }, number: { type: 'integer', minimum: 1 },
+  inputSchema: { type: 'object', required: ['viewToken', 'requestToken', 'kind'], properties: {
+    viewToken: { type: 'string' }, requestToken: { type: 'string' }, kind: { type: 'string', enum: ['binding', 'board', 'map', 'issues', 'issue', 'prs', 'pr', 'git', 'diff', 'skills', 'settings'] },
+    page: { type: 'integer', minimum: 1, maximum: 100 }, number: { type: 'integer', minimum: 1 }, state: { type: 'string', enum: ['all', 'open', 'closed'] }, label: { type: 'string' },
   }, additionalProperties: false },
   annotations: { readOnlyHint: true },
   _meta: { ui: { visibility: ['app'] } },
@@ -60,7 +60,7 @@ export async function handle(request, { root = null, reader = readProject } = {}
         }
       }
       if (name === 'mattskills_read') {
-        const view = await authorize({ root: root ?? dataRoot(), token: args.viewToken })
+        const view = await consumeReadClaim({ root: root ?? dataRoot(), viewToken: args.viewToken, requestToken: args.requestToken })
         const result = await reader(view, args)
         return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: { status: 'ok', data: result } }
       }

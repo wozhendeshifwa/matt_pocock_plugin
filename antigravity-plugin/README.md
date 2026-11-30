@@ -10,4 +10,6 @@ node <插件安装根>/scripts/identity-helper.mjs
 
 只有插件 hook、MCP server 与助手的 `${PLUGIN_DATA}` 指向同一数据目录时才会绑定；助手 shell 没有此变量时按 Antigravity 2.36 默认用户数据目录查找。原生验收须验证这条路径相同。没有宿主身份、hook claim、唯一工作区或匹配的会话/项目时，面板保持未绑定且不读取项目数据。
 
+项目读取每次都要求当前调用的 PreToolUse hook 从宿主环境独立查询 ConversationService，核对会话、项目、工作区并生成一次性、5 秒有效的读证明。App-only 调用没有 hook，或 hook 环境缺少会话、项目、语言服务器地址或 CSRF 时，读取会拒绝。切换宿主上下文会清空面板和撤销旧 view token。手动打开时仍可看公共说明并选择显示项目，但选择本身不授予读取权限。
+
 此构建只提供只读视图。当前会话、新会话、双项目、视图撤销与宿主 hook 时序必须做 Antigravity 原生验收，测试通过不代表已在宿主中确认。
