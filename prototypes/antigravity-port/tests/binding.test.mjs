@@ -68,12 +68,14 @@ test('helper verifies ConversationService identity; hook denies mismatched bindi
     toolCall: { name: 'mcp_mattskills-antigravity_deck_binding_open_mattskillsdeck', args: { bridgeToken: token } } }
   assert.equal((await checkHook(input, env, fetcher)).decision, 'deny')
   input.workspacePaths = [a]
-  assert.equal((await checkHook(input, { ...env, ANTIGRAVITY_PROJECT_ID: 'pb' }, fetcher)).decision, 'deny')
+  input.projectId = 'pb'
+  assert.equal((await checkHook(input, env, fetcher)).decision, 'deny')
+  delete input.projectId
   assert.equal((await getConversation({ ...env, ANTIGRAVITY_PROJECT_ID: '' }, fetcher, { conversationId: 'ca', requireEnvProject: false })).projectId, 'pa')
-  assert.equal((await checkHook(input, { ...env, ANTIGRAVITY_CSRF_TOKEN: '' }, fetcher)).decision, 'deny')
+  assert.equal((await checkHook(input, { PLUGIN_DATA: data }, fetcher)).decision, 'allow')
   const withoutStep = { ...input, stepIdx: undefined }
   assert.equal((await checkHook(withoutStep, env, fetcher)).decision, 'deny')
-  assert.equal((await checkHook(input, env, fetcher)).decision, 'allow')
+  assert.equal((await checkHook(input, env, fetcher)).decision, 'deny')
   const opened = await handle({ method: 'tools/call', params: { name: 'open_mattskillsdeck', arguments: { bridgeToken: token } } }, { root: path.join(data, 'binding-v1') })
   assert.equal(opened.structuredContent.status, 'bound')
   assert.equal(JSON.stringify(opened.structuredContent).includes('viewToken'), false)
@@ -89,15 +91,14 @@ test('helper verifies ConversationService identity; hook denies mismatched bindi
 }))
 
 test('call_mcp_tool wrapper claims only this plugin and probe never records token values', async () => fixture(async ({ data, a }) => {
-  const env = { ANTIGRAVITY_CONVERSATION_ID: 'ca', ANTIGRAVITY_PROJECT_ID: 'pa',
-    ANTIGRAVITY_LS_ADDRESS: 'localhost:5387', ANTIGRAVITY_CSRF_TOKEN: 'secret', PLUGIN_DATA: data }
+  const env = { PLUGIN_DATA: data }
   const root = path.join(data, 'binding-v1')
   await mkdir(root)
   await writeFile(path.join(root, 'native-probe-enabled'), '')
   const token = (await prepare({ root, conversationId: 'ca', projectId: 'pa', cwd: a })).bridgeToken
   const input = { conversationId: 'ca', workspacePaths: [a], stepIdx: 8,
     toolCall: { name: 'call_mcp_tool', args: {
-      serverName: 'mattskills-antigravity_deck_binding', toolName: 'open_mattskillsdeck', arguments: { bridgeToken: token },
+      ServerName: 'mattskills-antigravity_deck_binding', ToolName: 'open_mattskillsdeck', Arguments: { bridgeToken: token },
     } } }
   const fetcher = async () => ({ ok: true, json: async () => ({ id: 'ca', metadata: { projectId: 'pa' } }) })
   assert.equal(resolveMcpCall(input).action, 'open')
@@ -106,12 +107,13 @@ test('call_mcp_tool wrapper claims only this plugin and probe never records toke
   assert.equal((await bind({ root, token })).projectId, 'pa')
   const log = await readFile(path.join(root, 'diagnostic', 'hook-shape.jsonl'), 'utf8')
   assert.equal(log.includes(token), false)
-  assert.equal(log.includes('secret'), false)
-  assert.deepEqual(JSON.parse(log).argsShape.arguments, ['bridgeToken'])
-  input.toolCall.args.serverName = 'other-plugin_server'
+  assert.deepEqual(JSON.parse(log).argsShape.Arguments, ['bridgeToken'])
+  input.toolCall.args.ServerName = 'other-plugin_server'
   assert.equal(resolveMcpCall(input).action, null)
   assert.equal((await checkHook(input, env, fetcher)).decision, 'allow')
   input.toolCall.args = { server_name: 'mattskills-antigravity_deck_binding', tool_name: 'open_mattskillsdeck', args: JSON.stringify({ bridgeToken: token }) }
+  assert.equal(resolveMcpCall(input).action, 'open')
+  input.toolCall.args = { ServerName: 'mattskills-antigravity_deck_binding', ToolName: 'open_mattskillsdeck', Arguments: { bridgeToken: token } }
   assert.equal(resolveMcpCall(input).action, 'open')
 }))
 

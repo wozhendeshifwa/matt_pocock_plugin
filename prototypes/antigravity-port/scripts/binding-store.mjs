@@ -50,6 +50,13 @@ export async function prepare({ root, conversationId, projectId, cwd, now = Date
   return { bridgeToken: token, expiresAt: new Date(now + BRIDGE_MS).toISOString(), projectId, candidateRoot: workspace, mode: 'conversation' }
 }
 
+export async function pendingIdentity({ root, token }) {
+  if (!tokenPattern.test(token || '')) throw new Error('Invalid bridge token')
+  const { conversationId, projectId } = await read(root, 'pending', hashToken(token))
+  if (!conversationId || !projectId) throw new Error('Incomplete pending identity')
+  return { conversationId, projectId }
+}
+
 export async function claim({ root, token, conversationId, projectId, workspacePaths, cwd, toolCallId, now = Date.now() }) {
   if (!tokenPattern.test(token || '') || !conversationId || !projectId || !toolCallId || !Array.isArray(workspacePaths) || workspacePaths.length !== 1) throw new Error('Incomplete hook scope')
   const hash = hashToken(token)
