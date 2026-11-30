@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import React from 'react'
+import { act } from 'react'
+import { createRoot } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
+import { JSDOM } from 'jsdom'
 import { projectView } from '../../../shared/mattskillsdeck/project-view.mjs'
 import { createProjectContent } from '../../../shared/mattskillsdeck/project-content.mjs'
 
@@ -47,4 +50,37 @@ test('map, PR and Git views expose specific content without JSON serialization',
   const html = renderToStaticMarkup(React.createElement(ProjectContent, { kind: 'diff', data: { working: 'a', staged: 'b' } }))
   assert.match(html, /<pre>a<\/pre>/)
   assert.match(html, /<pre>b<\/pre>/)
+})
+
+test('shared React content mounts and routes row and pagination clicks', async () => {
+  const dom = new JSDOM('<main id="content"></main>')
+  const previous = { window: globalThis.window, document: globalThis.document,
+    act: globalThis.IS_REACT_ACT_ENVIRONMENT }
+  globalThis.window = dom.window
+  globalThis.document = dom.window.document
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true
+  const mount = dom.window.document.getElementById('content')
+  const root = createRoot(mount)
+  const events = []
+  try {
+    await act(async () => root.render(React.createElement(ProjectContent, {
+      kind: 'map', data: { map: { number: 1, title: 'Roadmap', body: 'Destination' },
+        tickets: [{ number: 3, title: 'Implement', state: 'open' }], page: 1, hasMore: true },
+      onOpen: (...args) => events.push(['open', ...args]),
+      onNext: page => events.push(['page', page]),
+    })))
+    assert.match(mount.textContent, /Destination/)
+    assert.match(mount.textContent, /#3 Implement/)
+    await act(async () => {
+      mount.querySelector('.msd-content-row-open').click()
+      mount.querySelector('.msd-content > button:last-child').click()
+    })
+    assert.deepEqual(events, [['open', 'issue', 3], ['page', 2]])
+  } finally {
+    await act(async () => root.unmount())
+    globalThis.window = previous.window
+    globalThis.document = previous.document
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous.act
+    dom.window.close()
+  }
 })
