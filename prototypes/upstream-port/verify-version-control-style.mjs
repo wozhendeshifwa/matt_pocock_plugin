@@ -88,6 +88,7 @@ async function scenario() {
   const until = async fn => { for (let i = 0; i < 200; i++) { if (fn()) return; await new Promise(r => setTimeout(r, 20)); } throw new Error('UI timeout: ' + document.getElementById('root').innerHTML.slice(0,3600) + JSON.stringify(calls)); };
   const session = { id: 'style', cwd: '/fixture' };
   const issue = {key:'94',number:94,type:'issue',title:'Style pointer fixture',state:'OPEN',labels:['ready-for-agent','wayfinder:task'],assignees:[],blockedBy:[],url:'https://github.com/fixture/repo/issues/94'};
+  const pull = {key:'95',number:95,type:'pr',isPullRequest:true,title:'Visual PR fixture',state:'closed',mergedAt:'2026-11-30T00:00:00Z',author:{login:'alice'},labels:[{name:'release',color:'a855f7'}],updatedAt:'2026-11-30T00:00:00Z',url:'https://github.com/fixture/repo/pull/95'};
   const state = { current: 'style', byId: { style: session }, items: [session] };
   const longPath = 'src/' + 'long-directory/'.repeat(25) + 'changed-file.js';
   const screen = {
@@ -97,7 +98,7 @@ async function scenario() {
     otherWorktrees: [], branches: [], commits: [], stagedCount: 1, unstagedCount: 3, conflictCount: 1,
   };
   const selection = { backendId: 'github', source: 'explicit' };
-  const snapshot = { ok: true, value: { ok: true, workspaceRoot: '/fixture', repoRoot: '/fixture', repo: {owner:'fixture',name:'repo'}, repository: { backend:'github',name: 'fixture/repo',refId:'fixture/repo' }, issues: [issue], maps: [], labels: [], selection, backendModules: [{ id: 'github' }] } };
+  const snapshot = { ok: true, value: { ok: true, workspaceRoot: '/fixture', repoRoot: '/fixture', repo: {owner:'fixture',name:'repo'}, repository: { backend:'github',name: 'fixture/repo',refId:'fixture/repo' }, issues: [issue,pull], maps: [], labels: [], selection, backendModules: [{ id: 'github', capabilities: { pullRequests: true } }] } };
   const envelope = value => ({ ok: true, value });
   window.MattSkillsCodex.mount(document.getElementById('root'), {
     sessions: { list: { getSnapshot: () => state, subscribe: () => () => {} }, get: () => session },
@@ -170,6 +171,7 @@ async function scenario() {
   toggle.click();
   await until(() => root.querySelector('.dsws-vc-diff'));
   const diff = root.querySelector('.dsws-vc-diff');
+  const diffSize = { clientWidth: diff.clientWidth, scrollWidth: diff.scrollWidth };
   check(/mono|consolas/i.test(getComputedStyle(diff).fontFamily), 'diff retains monospace');
   check(diff.scrollWidth > diff.clientWidth && ['auto', 'scroll'].includes(getComputedStyle(diff).overflowX), 'long diff scrolls inside its content area: ' + JSON.stringify({scroll:diff.scrollWidth,width:diff.clientWidth,html:diff.outerHTML.slice(0,1800)}));
   check(root.getBoundingClientRect().right <= sidebarWidth + 1, 'long paths and diff do not widen the sidebar');
@@ -248,8 +250,24 @@ async function scenario() {
       check(JSON.stringify(hover[theme].vc)===JSON.stringify(hover[theme].main), 'VC primary hover follows actual main comment-send primary in '+theme+': '+JSON.stringify(hover[theme]));
     }
   }
+  const prTab = [...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='拉取请求');
+  check(prTab, 'PR tab is available from the capability-bearing snapshot');
+  prTab.click();
+  await until(() => document.querySelector('.msd-content[data-msd-view="prs"] .msd-content-row'));
+  const prRow = document.querySelector('.msd-content[data-msd-view="prs"] .msd-content-row');
+  const prLabel = prRow.querySelector('.msd-pr-label');
+  const prState = prRow.querySelector('.msd-pr-state');
+  check(prRow.textContent.includes('#95') && prRow.textContent.includes('Visual PR fixture'), 'shared PR row keeps number and title');
+  check(prRow.querySelector('.msd-pr-author svg') && prRow.textContent.includes('@alice'), 'shared PR row keeps author and icon');
+  for (const theme of ['light','dark']) {
+    document.documentElement.dataset.theme = theme;
+    document.body.toggleAttribute('data-ds-dark-theme', theme === 'dark');
+    check(prLabel?.textContent==='release' && getComputedStyle(prLabel).color==='rgb(168, 85, 247)', 'PR label keeps its source color in '+theme);
+    check(prState?.textContent==='已合并' && getComputedStyle(prState).color==='rgb(192, 132, 252)', 'merged status keeps its color and locale in '+theme);
+  }
+  check(prRow.getBoundingClientRect().right <= sidebarWidth + 1, 'PR row stays inside the sidebar');
   check(!calls.includes('gitPush'), 'style verification never performs a Git write');
-  return { viewport: innerWidth, sidebarWidth, reports, confirmation, hover, diff: { clientWidth: diff.clientWidth, scrollWidth: diff.scrollWidth } };
+  return { viewport: innerWidth, sidebarWidth, reports, confirmation, hover, diff: diffSize };
 }
 
 try {

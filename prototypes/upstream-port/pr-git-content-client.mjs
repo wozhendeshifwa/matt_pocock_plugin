@@ -19,9 +19,10 @@ export async function adaptPrGitContent(client) {
   adapted = adapted.slice(0, prStart) + `  return h(SharedProjectContent, {
     kind: 'prs', data: { prs: sorted },
     onOpen: function (type, number) { openPr({ number: number }) },
+    labelColors: (typeof buildColorOf === 'function') ? buildColorOf(st) : {},
     labels: { prStates: {
       open: tr('list.state.open'), closed: tr('list.state.closed'),
-      merged: tr('list.state.merged'), draft: tr('list.state.open') + ' · draft',
+      merged: tr('list.state.merged'), draft: tr('list.state.open') === 'Open' ? 'Draft' : '草稿',
     } },
   })` + adapted.slice(prEnd)
 

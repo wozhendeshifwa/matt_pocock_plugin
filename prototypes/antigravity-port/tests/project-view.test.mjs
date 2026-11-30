@@ -62,7 +62,7 @@ test('map, PR and Git views expose specific content without JSON serialization',
 test('PR content distinguishes merged and draft rows and keeps the selected PR number', () => {
   const opened = []
   const data = { prs: [
-    { number: 8, title: 'Merged change', state: 'closed', mergedAt: '2026-11-30T00:00:00Z', labels: [{ name: 'release' }] },
+    { number: 8, title: 'Merged change', state: 'closed', mergedAt: '2026-11-30T00:00:00Z', labels: [{ name: 'release', color: 'a855f7' }] },
     { number: 9, title: 'Draft change', state: 'open', draft: true, author: { login: 'alice' } },
   ] }
   const view = projectView('prs', data)
@@ -75,6 +75,8 @@ test('PR content distinguishes merged and draft rows and keeps the selected PR n
   assert.match(html, /data-msd-pr-state="merged"/)
   assert.match(html, /data-msd-pr-state="draft"/)
   assert.match(html, /@alice/)
+  assert.match(html, /class="dsws-chip msd-pr-label" style="color:#a855f7/)
+  assert.match(html, /<svg[^>]+aria-hidden="true"/)
   const tree = ProjectContent({ kind: 'prs', data, onOpen: (...args) => opened.push(args) })
   const rows = tree.props.children.find(child => child?.props?.className === 'msd-content-rows')
   rows.props.children[0].props.onOpen()

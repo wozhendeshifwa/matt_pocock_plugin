@@ -12,6 +12,9 @@ function row(item, type) {
     state: type === 'pr' ? prState(item) : text(item.state),
     url: text(item.url),
     labels: Array.isArray(item.labels) ? item.labels.map(label => text(typeof label === 'string' ? label : label?.name)).filter(Boolean) : [],
+    labelDetails: Array.isArray(item.labels) ? item.labels.map(label => ({
+      name: text(label?.name ?? label), color: text(label?.color),
+    })) : [],
     author: text(item.author?.login ?? item.author),
     updatedAt: text(item.updatedAt ?? item.updated_at),
     recommendation: text(item.recommendation),

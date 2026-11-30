@@ -18,8 +18,11 @@ export function createProjectContent(React) {
   const ProjectComment = createProjectComment(React)
   const { ProjectRow, ProjectRowHeader, ProjectRowFooter } = createProjectRow(React)
   const GitIdentity = createGitIdentity(React)
+  const prColors = { open: '#3fb950', closed: '#8b949e', merged: '#c084fc', draft: '#8b949e' }
+  const hexColor = value => /^[0-9a-f]{6}$/i.test(String(value || '').replace(/^#/, ''))
+    ? `#${String(value).replace(/^#/, '')}` : ''
 
-  return function ProjectContent({ kind, data, onOpen, onNext, renderActions, labels = {} }) {
+  return function ProjectContent({ kind, data, onOpen, onNext, renderActions, labels = {}, labelColors = {} }) {
     const view = projectView(kind, data)
     if (view.unavailable) return h('p', { className: 'msd-content-unavailable' }, view.unavailable)
     const sections = view.sections.map((section, index) => h('section', {
@@ -38,15 +41,35 @@ export function createProjectContent(React) {
         item.type === 'pr' && item.author && `@${item.author}`,
         ...item.labels, item.recommendation, item.dependencySummary,
         item.type === 'pr' && item.updatedAt?.slice(0, 10)].filter(Boolean)
+      const prColor = prColors[item.state] || prColors.closed
+      const prContents = item.type === 'pr' ? [
+        h('span', { key: 'heading', className: 'msd-pr-heading' },
+          h('span', { className: 'dsws-idnum', style: { color: prColor, borderColor: prColor } }, `#${item.number}`),
+          h(ProjectIdentity, { className: 'dsws-tt-wrap', title: item.title }),
+          h('span', { className: 'dsws-chip msd-pr-state', style: { color: prColor, borderColor: prColor,
+            background: `color-mix(in srgb, ${prColor} 15%, transparent)` } }, labels.prStates?.[item.state] ?? item.state)),
+        h('span', { key: 'meta', className: 'msd-pr-meta' },
+          item.author ? h('span', { className: 'msd-pr-author' },
+            h('svg', { width: 10, height: 10, viewBox: '0 0 16 16', 'aria-hidden': 'true' },
+              h('path', { fill: 'currentColor', d: 'M8 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm0 2c-3.1 0-5 1.7-5 4v1h10v-1c0-2.3-1.9-4-5-4Z' })),
+            `@${item.author}`) : null,
+          item.labelDetails.map((label, index) => {
+            const color = hexColor(labelColors[label.name] || label.color)
+            return h('span', { key: `label-${index}`, className: 'dsws-chip msd-pr-label',
+              style: color ? { color, borderColor: color,
+                background: `color-mix(in srgb, ${color} 18%, transparent)` } : undefined }, label.name)
+          }),
+          item.updatedAt ? h('span', { className: 'msd-pr-updated' }, item.updatedAt.slice(0, 10)) : null),
+      ] : null
       return h(ProjectRow, {
       key: `${item.type}-${item.effortId}-${item.key}`,
       className: `msd-content-row${item.type === 'pr' ? ' dsws-aggrow' : ''}`,
       'data-msd-pr-state': item.type === 'pr' ? item.state : undefined,
       'aria-label': `#${item.key} ${item.title}`,
       onOpen: () => onOpen?.(item.type, item.number, ...(item.effortId ? [item.effortId] : [])),
-    }, h(ProjectRowHeader, null,
+    }, h(ProjectRowHeader, null, ...(prContents || [
       h(ProjectIdentity, { as: 'strong', number: item.key, title: item.title, showNumber: true }),
-      facts.length ? h('span', { className: 'msd-content-row-facts' }, facts.join(' · ')) : null),
+      facts.length ? h('span', { className: 'msd-content-row-facts' }, facts.join(' · ')) : null])),
       renderActions ? h(ProjectRowFooter, null, renderActions(item)) : null)
     }
     const rows = view.rows.map(renderRow)
