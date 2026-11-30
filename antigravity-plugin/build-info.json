@@ -1,8 +1,8 @@
 {
-  "sourceCommit": "da75152cafa55bba8b102f4238a74a248a6603a0",
+  "sourceCommit": "40b189e393ddbae581d3516996486b2470624fb8",
   "vendorSha256": "67077c0222aa8ff1b1b53c70158ffbaa12d3842566390a7bcc709369f377418e",
   "files": {
-    "ui/panel.html": "ef5fdc3eb8c06f9db55163839fdc1fad4d16d93f6be7660470272ee4742fcd78",
+    "ui/panel.html": "d2d95169f18140d652171d0a4014b5827bf8d78a594abeea849f9de21b68b565",
     "plugin.json": "3f6e67c54437af8ede95135827afb56c74e96ca6bb872b60a7e1675f34929032",
     "mcp_config.json": "a0ae4cc20b8865368cd14d78c3baf7a30e961db189d593ca68ef4875d938178a",
     "hooks.json": "a0127d6acddb7ca26aa201ea815e80a4c79c00cf0a6c9f8152a74e1e16bf2d7f",
@@ -11,8 +11,8 @@
     "scripts/binding-store.mjs": "b31aa88a69728999966481d41019dd57bb7808fdf05df0da3e7e29675c45858a",
     "scripts/identity-helper.mjs": "04f6f5f43daea014fe5660d7a491e3b16dfbf05f3b0d29a05787031eab19bf14",
     "scripts/pretool-claim.mjs": "72ea99d83304ceea2c861aec7a8d8bd077c3ad044f98d5edb4e3f1df5cddfada",
-    "scripts/project-read.mjs": "6f379bf5f2f5e0b2d7bfb7a2859ef0a4c8b7276fe3379bfda51193974c813541",
-    "scripts/write-service.mjs": "94eabcfd22f0d3d4247c91d281ab8e79e777dcc73fc17e86a5ef4ee1bbe135fa",
+    "scripts/project-read.mjs": "6d4c9bf9746e9c6d1f4530d8b510a24799f42d3b5165a052db04c3a28553dfd0",
+    "scripts/write-service.mjs": "693af0691be8766e1040b28286d3b5cbec62d356c90e23f6d43bfb7218f00eda",
     "scripts/orchestration.mjs": "78f81641688ec01627aeb61fb8df1c13d7302793ad13038541463d37317ca972",
     "host-adaptation.md": "8a2ed671656bc0e3f3fbcb29346736b9045ab36e53e4a0f822fa547b797055e0",
     "skills/ask-matt/agents/openai.yaml": "bdffbc5a0a99ed1b6ef3253d251d755fd18162b9845972e380007f844b09b05c",
@@ -140,5 +140,5 @@
     "LICENSE": "0e7ac423bf2c6e223b7c5b156f8cf72da49d748e56a1641402c31f22ad07dbb5",
     "skill-catalog.json": "d3111a1549c7878a80bcf3302725bb33535114baeacdbc3175b7e8497735717d"
   },
-  "sha256": "0685108dc871a8161ff0b5fe38d7e6c9b1e8a66f39d46e18c3193515c6f576a6"
+  "sha256": "16354dedcc4a29df5288597b6fa57f127ce1b089b1d50580d6d5c322624a4f73"
 }
