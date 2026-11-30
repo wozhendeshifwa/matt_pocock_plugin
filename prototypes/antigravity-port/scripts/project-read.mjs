@@ -137,7 +137,8 @@ async function mapLimited(items, limit, mapper) {
 }
 
 export async function readProject(view, args, { runner = run, githubClient = github,
-  pluginDataRoot = process.env.PLUGIN_DATA } = {}) {
+  pluginDataRoot = process.env.PLUGIN_DATA,
+  packageRoot = process.env.PLUGIN_ROOT || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..') } = {}) {
   const root = view.workspace
   const kind = args.kind
   if (kind === 'binding') return { conversationId: view.conversationId, projectId: view.projectId, workspace: root }
@@ -163,10 +164,9 @@ export async function readProject(view, args, { runner = run, githubClient = git
     return { working, staged }
   }
   if (kind === 'skills') {
-    const pluginRoot = process.env.PLUGIN_ROOT || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-    const metadata = await packageMetadata(pluginRoot)
-    const dataRoot = pluginDataRoot
-    if (!dataRoot || !path.isAbsolute(dataRoot)) throw new Error('Plugin data unavailable')
+    const metadata = await packageMetadata(packageRoot)
+    if (!pluginDataRoot || !path.isAbsolute(pluginDataRoot)) throw new Error('Plugin data unavailable')
+    const dataRoot = path.dirname(pluginDataRoot)
     const library = path.join(dataRoot, 'skill-library')
     const entries = await readdir(library, { withFileTypes: true }).catch(error => {
       if (error.code === 'ENOENT') return null
@@ -177,15 +177,15 @@ export async function readProject(view, args, { runner = run, githubClient = git
       return skill ? entry.name : null
     }))).filter(Boolean) : []
     const expected = metadata.catalog.taskSkills
-    return { ...metadata, paths: { pluginRoot, packagedSkills: path.join(pluginRoot, 'skills'),
-      readme: path.join(pluginRoot, 'README.md'), library },
+    return { ...metadata, paths: { pluginRoot: packageRoot, packagedSkills: path.join(packageRoot, 'skills'),
+      readme: path.join(packageRoot, 'README.md'), library },
       installation: entries === null ? { status: 'absent', installed: [] }
         : { status: installed.length === expected.length && expected.every(name => installed.includes(name)) ? 'present' : 'incomplete', installed },
       backups: await managedEntries(dataRoot, 'skill-library', true) }
   }
   if (kind === 'settings') {
     if (!pluginDataRoot || !path.isAbsolute(pluginDataRoot)) throw new Error('Plugin data unavailable')
-    const dataRoot = pluginDataRoot
+    const dataRoot = path.dirname(pluginDataRoot)
     const settings = await readFile(path.join(dataRoot, 'settings.json'), 'utf8').then(JSON.parse).catch(error => {
       if (error.code === 'ENOENT') return {}
       throw error
@@ -196,9 +196,8 @@ export async function readProject(view, args, { runner = run, githubClient = git
   }
   if (kind === 'diagnostics') {
     if (!pluginDataRoot || !path.isAbsolute(pluginDataRoot)) throw new Error('Plugin data unavailable')
-    const dataRoot = pluginDataRoot
-    const pluginRoot = process.env.PLUGIN_ROOT || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-    return { build: (await packageMetadata(pluginRoot)).build,
+    const dataRoot = path.dirname(pluginDataRoot)
+    return { build: (await packageMetadata(packageRoot)).build,
       paths: { dataRoot, logs: path.join(dataRoot, 'logs') },
       logBackups: await managedEntries(dataRoot, 'logs', true) }
   }

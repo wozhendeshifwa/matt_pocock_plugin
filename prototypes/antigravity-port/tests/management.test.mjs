@@ -17,6 +17,7 @@ test('skills view derives packaged groups, actual managed state, and recoverable
     const data = path.join(root, 'data')
     await mkdir(plugin)
     await mkdir(data)
+    await mkdir(path.join(data, 'binding-v1'))
     const taskSkills = Array.from({ length: 31 }, (_, i) => `task-${i}`)
     const orchestrationProfiles = Array.from({ length: 7 }, (_, i) => `profile-${i}`)
     await writeFile(path.join(plugin, 'skill-catalog.json'), JSON.stringify({ taskSkills, orchestrationProfiles,
@@ -24,7 +25,7 @@ test('skills view derives packaged groups, actual managed state, and recoverable
     await writeFile(path.join(plugin, 'build-info.json'), JSON.stringify({ sha256: 'digest', sourceCommit: 'source', vendorSha256: 'vendor' }))
     await writeFile(path.join(plugin, 'plugin.json'), JSON.stringify({ version: '0.1.1' }))
     process.env.PLUGIN_ROOT = plugin
-    process.env.PLUGIN_DATA = data
+    process.env.PLUGIN_DATA = path.join(data, 'binding-v1')
     const view = { workspace: root }
     const absent = await readProject(view, { kind: 'skills' })
     assert.equal(absent.installation.status, 'absent')

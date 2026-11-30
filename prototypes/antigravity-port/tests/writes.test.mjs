@@ -5,8 +5,12 @@ import { mkdtemp, mkdir, readFile, readdir, realpath, rename, rm, stat, writeFil
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
+import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
+import { readProject } from '../scripts/project-read.mjs'
 import { confirmWrite, defaultRun, previewWrite, reconcileWrite } from '../scripts/write-service.mjs'
+
+const packageRoot = fileURLToPath(new URL('../../../antigravity-plugin/', import.meta.url))
 
 const exec = promisify(execFile)
 async function git(cwd, ...args) { return (await exec('git', args, { cwd })).stdout.trim() }
@@ -282,12 +286,20 @@ test('diagnostic log clear keeps a backup and skill maintenance copies the fixed
 test('first skill maintenance backs up absence and panel rollback restores it', async () => fixture(async ({ root, view }) => {
   const bindingRoot = path.join(root, 'binding-v1')
   const library = path.join(root, 'skill-library')
+  const readSkills = () => readProject(view, { kind: 'skills' }, { pluginDataRoot: bindingRoot, packageRoot })
+  assert.equal((await readSkills()).installation.status, 'absent')
+  assert.equal((await readSkills()).paths.library, library)
   const first = await previewWrite({ root: bindingRoot, view, request: { operation: 'skill.maintain' } })
   const installed = await confirmWrite({ root: bindingRoot, view,
     confirmationToken: first.confirmationToken, planHash: first.planHash })
   assert.equal(installed.status, 'verified', installed.detail)
   assert.equal((await readdir(library, { withFileTypes: true })).filter(entry => entry.isDirectory()).length, 31)
   assert.equal(await readFile(installed.backupPath, 'utf8'), 'managed-skill-library:absent\n')
+  const afterInstall = await readSkills()
+  assert.equal(afterInstall.installation.status, 'present')
+  assert.equal(afterInstall.installation.installed.length, 31)
+  assert.deepEqual(afterInstall.backups.map(entry => ({ path: entry.path, state: entry.state })),
+    [{ path: installed.backupPath, state: 'absent' }])
   const key = installed.backupPath.split('.bak-').at(-1)
   const rollback = await previewWrite({ root: bindingRoot, view,
     request: { operation: 'skill.rollback', input: { backupKey: key } } })
@@ -300,6 +312,9 @@ test('first skill maintenance backs up absence and panel rollback restores it', 
   assert.equal(restored.status, 'verified', restored.detail)
   await assert.rejects(stat(library), { code: 'ENOENT' })
   assert.equal((await readdir(restored.backupPath, { withFileTypes: true })).filter(entry => entry.isDirectory()).length, 31)
+  const afterRollback = await readSkills()
+  assert.equal(afterRollback.installation.status, 'absent')
+  assert(afterRollback.backups.some(entry => entry.path === restored.backupPath && entry.state === 'present'))
 }))
 
 test('absent rollback refuses a backup changed after preview', async () => fixture(async ({ root, view }) => {

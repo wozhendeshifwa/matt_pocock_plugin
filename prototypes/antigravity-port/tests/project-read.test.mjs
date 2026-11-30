@@ -5,7 +5,10 @@ import { mkdtemp, mkdir, realpath, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
+import { fileURLToPath } from 'node:url'
 import { readProject } from '../scripts/project-read.mjs'
+
+const packageRoot = fileURLToPath(new URL('../../../antigravity-plugin/', import.meta.url))
 
 async function fixture(run) {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'antigravity-git-view-'))
@@ -43,11 +46,19 @@ test('settings read uses the MCP server verified plugin data root', () => fixtur
   const previous = process.env.PLUGIN_DATA
   delete process.env.PLUGIN_DATA
   try {
+    const bindingRoot = path.join(workspace, 'binding-v1')
+    await mkdir(bindingRoot)
     await writeFile(path.join(workspace, 'settings.json'), JSON.stringify({ locale: 'en', theme: 'dark' }))
-    const settings = await readProject({ workspace }, { kind: 'settings' }, { pluginDataRoot: workspace })
+    const settings = await readProject({ workspace }, { kind: 'settings' }, { pluginDataRoot: bindingRoot })
     assert.equal(settings.locale, 'en')
     assert.equal(settings.theme, 'dark')
     assert.equal(settings.paths.dataRoot, workspace)
+    assert.equal(settings.paths.settings, path.join(workspace, 'settings.json'))
+    assert.equal(settings.paths.logs, path.join(workspace, 'logs'))
+    const diagnostics = await readProject({ workspace }, { kind: 'diagnostics' },
+      { pluginDataRoot: bindingRoot, packageRoot })
+    assert.equal(diagnostics.paths.dataRoot, workspace)
+    assert.equal(diagnostics.paths.logs, path.join(workspace, 'logs'))
     await assert.rejects(readProject({ workspace }, { kind: 'settings' }), /Plugin data unavailable/)
   } finally {
     if (previous === undefined) delete process.env.PLUGIN_DATA
