@@ -9,6 +9,16 @@ const backup = text('backupKey', '备份标识')
 const operation = (id, label, fields = []) => ({ id, label, fields })
 const create = operation('issue.create', '创建 Issue', [text('title', '标题'), area('body', '正文')])
 const color = operation('label.color', '修改标签颜色', [text('label', '标签名称'), text('color', '颜色（6 位 HEX）')])
+function mapCreate(parent) {
+  return {
+    ...operation('map.create', parent ? '创建地图子票' : '创建 Wayfinder 地图', [
+      ...create.fields,
+      text('blockers', '阻塞 Issue 编号，每行一个（可省略）', { type: 'number-lines', optional: true }),
+      text('labels', '标签名称，每行一个（可省略）', { type: 'lines', optional: true, initial: parent ? 'wayfinder:task' : 'wayfinder:map' }),
+    ]),
+    fixed: parent ? { parent } : undefined,
+  }
+}
 const issue = [
   operation('issue.comment', '评论', [area('body', '评论文本')]),
   operation('issue.edit', '修改标题或正文（含进度）', [text('title', '新标题（可省略）', { optional: true }), area('body', '完整新正文（可省略）', true)]),
@@ -41,7 +51,8 @@ export function writeOperations(kind, data) {
     const status = data.issue.state === 'open' ? operation('issue.close', '关闭 Issue') : operation('issue.reopen', '重新打开 Issue')
     return [status, ...issue].map(action => ({ ...action, fixed: { issue: data.issue.number } }))
   }
-  if (kind === 'board' || kind === 'map' || kind === 'issues') return [create, color]
+  if (kind === 'map') return [mapCreate(data.map?.number), create, color]
+  if (kind === 'board' || kind === 'issues') return [create, color]
   if (kind === 'git' || kind === 'diff') return git
   if (kind === 'skills') return skills
   if (kind === 'settings') return [
@@ -74,9 +85,12 @@ export function writeInput(action, values) {
     } else if (field.type === 'lines') {
       const entries = value.split(/\r?\n/).filter(line => line.trim())
       input[field.name] = field.literal ? entries : entries.map(line => line.trim())
-    } else if (field.type === 'number') {
-      if (!/^\d+$/.test(value.trim()) || !Number.isSafeInteger(Number(value)) || Number(value) <= 0) throw new Error(`请填写有效的「${field.label}」。`)
-      input[field.name] = Number(value)
+    } else if (field.type === 'number' || field.type === 'number-lines') {
+      const entries = value.trim().split(/\r?\n/).map(line => line.trim()).filter(Boolean)
+      if (entries.some(entry => !/^\d+$/.test(entry) || !Number.isSafeInteger(Number(entry)) || Number(entry) <= 0)) {
+        throw new Error(`请填写有效的「${field.label}」。`)
+      }
+      input[field.name] = field.type === 'number' ? Number(value) : entries.map(Number)
     } else {
       input[field.name] = field.type === 'area' ? value : value.trim()
     }

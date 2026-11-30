@@ -6,6 +6,9 @@ export function mountWritePanel({ app, nextToken, refresh }) {
   const status = panel.querySelector('.write-status')
   const recovery = panel.querySelector('.write-recovery')
   const refreshButton = panel.querySelector('.write-refresh')
+  const reconcile = panel.querySelector('.write-reconcile')
+  const observed = panel.querySelector('.write-observed')
+  const observedUrl = observed.querySelector('input')
   const acknowledge = panel.querySelector('.write-acknowledge')
   const fields = panel.querySelector('.write-fields')
   const operation = panel.querySelector('select')
@@ -39,6 +42,20 @@ export function mountWritePanel({ app, nextToken, refresh }) {
     evidence.replaceChildren()
   }
 
+  function showEvidence(result) {
+    clearEvidence()
+    if (result.backupPath) evidence.append(`备份 ${result.backupPath}。`)
+    if (Array.isArray(result.completed) && result.completed.length) evidence.append(`已验证步骤 ${result.completed.join('、')}。`)
+    if (typeof result.evidence?.url === 'string' && /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/issues\/\d+(?:#issuecomment-\d+)?$/.test(result.evidence.url)) {
+      const link = document.createElement('button')
+      link.type = 'button'
+      link.textContent = '打开读回的 Issue 或评论'
+      link.onclick = () => app.openLink({ url: result.evidence.url })
+        .catch(() => { evidence.textContent = result.evidence.url })
+      evidence.append(link)
+    }
+  }
+
   function updateControls() {
     const unresolved = flow.recovery()
     panel.hidden = !actions.length && !unresolved
@@ -48,7 +65,11 @@ export function mountWritePanel({ app, nextToken, refresh }) {
     preview.disabled = busy || !flow.canPreview()
     recovery.hidden = !unresolved
     refreshButton.hidden = !unresolved?.here || !context?.kind
-    acknowledge.hidden = !unresolved?.here
+    refreshButton.disabled = busy
+    observed.hidden = !unresolved?.here || !/^(issue|map)\./.test(unresolved.operation)
+    reconcile.hidden = !unresolved?.here
+    reconcile.disabled = busy
+    acknowledge.hidden = !unresolved?.here || !unresolved.manual
     panel.querySelector('.write-recovery-message').textContent = unresolved?.here
       ? `结果待核对。请检查「${unresolved.target}」的实际状态，再确认是否需要重试。`
       : '另一项目仍有结果待核对。请回到原项目查看。'
@@ -79,10 +100,11 @@ export function mountWritePanel({ app, nextToken, refresh }) {
       const label = document.createElement('label')
       label.textContent = field.label
       const control = field.choices ? document.createElement('select')
-        : document.createElement(['area', 'json', 'lines'].includes(field.type) ? 'textarea' : 'input')
+        : document.createElement(['area', 'json', 'lines', 'number-lines'].includes(field.type) ? 'textarea' : 'input')
       if (field.type === 'number') control.inputMode = 'numeric'
       if (field.choices) options(control, field.choices.map(value => ({ value, label: value })))
       if (field.type === 'json') control.value = JSON.stringify(field.initial ?? {}, null, 2)
+      else if (field.initial !== undefined) control.value = field.initial
       control.dataset.name = field.name
       control.addEventListener('input', cancelPreview)
       label.append(control)
@@ -110,6 +132,11 @@ export function mountWritePanel({ app, nextToken, refresh }) {
     busy = false
     updateControls()
     if (context !== scope || result.status === 'stale') return
+    if (result.status === 'blocked') {
+      setStatus('先前的写入仍待核对。请查询实际结果。')
+      showEvidence(result)
+      return
+    }
     if (result.status !== 'preview') {
       setStatus('未能生成预览。请核对输入、项目绑定及宿主写入能力。')
       return
@@ -158,15 +185,10 @@ export function mountWritePanel({ app, nextToken, refresh }) {
     if (result.context && result.context !== context) return
     if (result.status === 'verified') {
       setStatus(`服务端已读回并验证「${result.target}」。`)
-      if (result.backupPath) evidence.textContent = `备份：${result.backupPath}`
-      if (typeof result.evidence?.url === 'string' && /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/issues\/\d+(?:#issuecomment-\d+)?$/.test(result.evidence.url)) {
-        const link = document.createElement('button')
-        link.type = 'button'
-        link.textContent = '打开读回的 Issue 或评论'
-        link.onclick = () => app.openLink({ url: result.evidence.url })
-          .catch(() => { evidence.textContent = result.evidence.url })
-        evidence.append(link)
-      }
+      showEvidence(result)
+    } else if (result.status === 'partial') {
+      setStatus('部分步骤已完成。请核对已完成的步骤和剩余工作，再创建新预览。')
+      showEvidence(result)
     } else if (result.status === 'unknown') {
       setStatus('写入结果未知。重复写入已锁定。')
     } else if (result.status === 'failed') {
@@ -186,7 +208,36 @@ export function mountWritePanel({ app, nextToken, refresh }) {
       setStatus('已刷新视图。请核对实际状态或审计记录，确认后才可重新预览。')
     }
   }
+  reconcile.onclick = async () => {
+    if (busy || !flow.recovery()?.here) return
+    const scope = context
+    const suppliedUrl = observed.hidden ? undefined : observedUrl.value.trim()
+    if (suppliedUrl && !observedUrl.checkValidity()) {
+      observedUrl.reportValidity()
+      return
+    }
+    setStatus('正在只读核对写入结果…')
+    busy = true
+    updateControls()
+    const result = await flow.reconcile(suppliedUrl)
+    busy = false
+    updateControls()
+    if (context !== scope || result.status === 'stale') return
+    if (result.status === 'verified') {
+      setStatus(`服务端已读回并验证「${result.target}」。`)
+      showEvidence(result)
+    } else if (result.status === 'no-record') {
+      setStatus('服务端未找到待核对记录。请检查实际对象后再解除当前面板的重试锁。')
+    } else if (result.status === 'partial' || result.status === 'unknown') {
+      setStatus(result.status === 'partial' ? '部分步骤已完成。其余结果仍待核对。' : '服务端无法确认结果。重复写入仍锁定。')
+      showEvidence(result)
+    } else {
+      setStatus('核对暂不可用。请重试核对或重新绑定原项目。')
+    }
+    status.focus()
+  }
   acknowledge.onclick = () => {
+    if (busy || !flow.recovery()?.manual) return
     flow.acknowledgeRecovery()
     setStatus('已解除待核对状态。再次执行需要重新预览和确认。')
     updateControls()
@@ -197,6 +248,7 @@ export function mountWritePanel({ app, nextToken, refresh }) {
       cancelPreview()
       context = scope ? { ...scope, kind, extra } : null
       flow.invalidate(context)
+      observedUrl.value = ''
       actions = kind ? writeOperations(kind, data) : []
       options(operation, actions.map(action => ({ value: action.id, label: action.label })))
       changeAction()

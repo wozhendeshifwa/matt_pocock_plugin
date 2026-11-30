@@ -9,13 +9,14 @@ const request = { operation: 'issue.comment', input: { issue: 7, body: 'Fixture'
 const plan = { operation: request.operation, target: 'fixture/repo#7', confirmationToken: 'one-time', planHash: 'hash',
   expiresAt: 100, changes: { comment: 'Fixture' }, destructive: false }
 
-function fixture({ answer, preview = async () => plan } = {}) {
+function fixture({ answer, preview = async () => plan, reconcile } = {}) {
   const calls = []
   let now = 0
   const flow = createWriteFlow({
     async callTool(name, args) {
       calls.push({ name, args })
       if (name === 'mattskills_write_preview') return preview()
+      if (name === 'mattskills_write_reconcile') return reconcile?.()
       return answer ? answer() : { status: 'verified', operation: plan.operation, target: plan.target, evidence: { readbackHash: 'readback' } }
     },
     nextToken: () => String(calls.length + 1),
@@ -89,10 +90,13 @@ test('unknown outcome blocks re-preview until reviewed in the matching project',
     flow.acknowledgeRecovery()
     assert.equal(flow.canPreview(), false)
     flow.invalidate({ ...scope, viewToken: 'renewed' })
-    assert.deepEqual(flow.recovery(), { here: true, target: 'fixture/repo#7', operation: 'issue.comment' })
+    assert.deepEqual(flow.recovery(), { here: true, target: 'fixture/repo#7', operation: 'issue.comment', operationId: undefined, manual: false })
+    flow.acknowledgeRecovery()
+    assert.equal(flow.canPreview(), false)
+    assert.deepEqual(await flow.reconcile(), { status: 'no-record', context: { ...scope, viewToken: 'renewed' } })
     flow.acknowledgeRecovery()
     assert.equal(flow.canPreview(), true)
-    assert.equal(calls.length, 2)
+    assert.equal(calls.length, 3)
   }
 })
 
@@ -110,4 +114,44 @@ test('configuration replacement rejects values without named JSON properties', (
   const settings = writeOperations('settings', { locale: 'zh', theme: 'dark' })[0]
   assert.throws(() => writeInput(settings, { value: '[]' }), /JSON 对象/)
   assert.deepEqual(writeInput(settings, { value: '{"locale":"zh","theme":"dark"}' }), { value: { locale: 'zh', theme: 'dark' } })
+})
+
+test('map creation carries the selected parent and explicit dependency numbers', () => {
+  const action = writeOperations('map', { map: { number: 30 } })[0]
+  assert.equal(action.id, 'map.create')
+  assert.deepEqual(writeInput(action, { title: 'Child issue', body: 'Fixture', blockers: '8\n9', labels: 'wayfinder:task' }),
+    { title: 'Child issue', body: 'Fixture', parent: 30, blockers: [8, 9], labels: ['wayfinder:task'] })
+  assert.throws(() => writeInput(action, { title: 'Child issue', body: 'Fixture', blockers: '2.5', labels: '' }), /有效/)
+})
+
+test('partial compound writes expose completed evidence and keep the retry lock', async () => {
+  const completed = ['issue-created', 'parent-set']
+  const evidence = { url: 'https://github.com/fixture/repo/issues/7' }
+  const { flow } = fixture({ answer: () => ({ status: 'partial', operation: plan.operation, target: plan.target, completed, evidence }) })
+  await flow.preview(request)
+  assert.deepEqual(await flow.confirm(), { status: 'partial', context: scope, completed, evidence })
+  assert.equal(flow.canPreview(), false)
+})
+
+test('a fresh panel detects the persistent lock and only a verified readback unlocks it', async () => {
+  const receipt = { operationId: 'saved-operation', operation: plan.operation, target: plan.target }
+  let status = 'unknown'
+  const { flow, calls } = fixture({
+    preview: () => ({ ...receipt, status: 'blocked' }),
+    reconcile: () => ({ ...receipt, status, evidence: { readbackHash: 'verified-read' } }),
+  })
+  assert.deepEqual(await flow.preview(request), { status: 'blocked', evidence: undefined })
+  assert.equal(flow.canPreview(), false)
+  flow.acknowledgeRecovery()
+  assert.equal(flow.canPreview(), false)
+  assert.equal((await flow.reconcile()).status, 'unknown')
+  assert.equal(flow.canPreview(), false)
+  status = 'verified'
+  assert.equal((await flow.reconcile('https://github.com/fixture/repo/issues/7#issuecomment-8')).status, 'verified')
+  assert.equal(flow.canPreview(), true)
+  assert.deepEqual(calls.at(-1), { name: 'mattskills_write_reconcile', args: {
+    viewToken: 'view-a', requestToken: '3', operationId: 'saved-operation',
+    observedUrl: 'https://github.com/fixture/repo/issues/7#issuecomment-8',
+  } })
+  assert.ok(calls.every(call => call.name !== 'mattskills_write_confirm'))
 })
