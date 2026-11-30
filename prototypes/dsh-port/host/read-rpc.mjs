@@ -75,6 +75,13 @@ function withIssueNumber(issue, raw) {
   return number === null ? issue : { ...issue, number }
 }
 
+function viewIssue(issue) {
+  return {
+    ...issue,
+    state: String(issue?.state || '').toUpperCase(),
+  }
+}
+
 function detectionResult(service, repository = null, cwd = '') {
   const backendId = backendIdOf(service)
   const selection = {
@@ -227,10 +234,11 @@ export function createReadRpc({ ctx, run, logger, service } = {}) {
       }
     }
     const issueByKey = new Map(normalizedIssues.map(issue => [issue.key, issue]))
-    const pullRequests = rawPulls.map(pull => ({
+    const normalizedPulls = rawPulls.map(pull => ({
       ...withIssueNumber(tracker.normalizeIssue(pull), pull),
       isPullRequest: true,
     }))
+    const pullRequests = normalizedPulls.map(viewIssue)
     const maps = []
     const mapTicketKeys = new Set()
     const mapIssues = normalizedIssues.filter(candidate => candidate.type === 'map')
@@ -264,17 +272,18 @@ export function createReadRpc({ ctx, run, logger, service } = {}) {
         blockedBy: (ticket.blockedBy || []).map(blocker => Number(blocker.key)).filter(Number.isSafeInteger),
       }))
       maps.push({
-        ...issue,
+        ...viewIssue(issue),
         ...parsed,
         number: Number(issue.number || issue.key),
         tickets,
         grouping: map.groupTickets(viewTickets),
       })
     }
-    const issues = normalizedIssues.filter(issue => issue.type !== 'map' && !mapTicketKeys.has(issue.key))
-    const deck = tracker.deriveDeck({ maps, issues })
+    const standaloneIssues = normalizedIssues.filter(issue => issue.type !== 'map' && !mapTicketKeys.has(issue.key))
+    const deck = tracker.deriveDeck({ maps, issues: standaloneIssues })
+    const issues = standaloneIssues.map(viewIssue).concat(pullRequests)
     const repository = repositoryRef(repo)
-    const thinTickets = normalizedIssues.concat(pullRequests).map(issue => ({
+    const thinTickets = normalizedIssues.concat(normalizedPulls).map(issue => ({
       key: String(issue.key),
       number: Number(issue.number || issue.key),
       effortId: '',
@@ -320,19 +329,30 @@ export function createReadRpc({ ctx, run, logger, service } = {}) {
     const { repo, cwd } = await target(payload?.cwd)
     const number = Number(payload?.number)
     if (!Number.isSafeInteger(number) || number <= 0) throw new Error('issue number is required')
-    const pull = payload?.isPullRequest === true
-    const raw = output(await read('gh', pull
+    const requestedPull = payload?.isPullRequest === true
+    const pullFields = 'number,title,state,body,url,labels,assignees,author,comments,createdAt,updatedAt,closedAt,mergedAt,isDraft,reviewDecision'
+    let raw = output(await read('gh', requestedPull
       ? [
           'pr', 'view', String(number), '--repo', repo,
-          '--json', 'number,title,state,body,url,labels,assignees,author,comments,createdAt,updatedAt,closedAt,mergedAt,isDraft,reviewDecision',
+          '--json', pullFields,
         ]
       : [
           'issue', 'view', String(number), '--repo', repo,
           '--json', 'number,title,state,stateReason,body,url,labels,assignees,author,comments,createdAt,updatedAt,closedAt,subIssues,blockedBy,parent',
-        ], cwd), pull ? 'gh pr view' : 'gh issue view')
+        ], cwd), requestedPull ? 'gh pr view' : 'gh issue view')
     const tracker = await sharedModule('tracker.mjs')
-    const parsed = JSON.parse(raw)
-    const issue = withIssueNumber(tracker.normalizeIssue(parsed), parsed)
+    let parsed = JSON.parse(raw)
+    const pull = requestedPull
+      || /\/pull\/\d+(?:[/?#]|$)/.test(String(parsed?.url || ''))
+      || String(parsed?.state || '').toUpperCase() === 'MERGED'
+    if (!requestedPull && pull) {
+      raw = output(await read('gh', [
+        'pr', 'view', String(number), '--repo', repo,
+        '--json', pullFields,
+      ], cwd), 'gh pr view')
+      parsed = JSON.parse(raw)
+    }
+    const issue = viewIssue(withIssueNumber(tracker.normalizeIssue(parsed), parsed))
     if (Array.isArray(parsed?.subIssues?.nodes)) {
       issue.subIssues = parsed.subIssues.nodes.map(node => ({
         key: String(node.number),
