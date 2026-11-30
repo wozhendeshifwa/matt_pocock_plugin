@@ -60,7 +60,7 @@ test('built package opens a read-only Antigravity MCP App resource', async () =>
     assert.deepEqual((await readdir(output)).sort(), [
       'build-info.json', 'host-adaptation.md', 'LICENSE', 'mcp_config.json', 'plugin.json',
       'scripts', 'skill-catalog.json', 'skills', 'ui',
-    ])
+    ].sort())
   } finally {
     server?.kill()
     await rm(output, { recursive: true, force: true })
