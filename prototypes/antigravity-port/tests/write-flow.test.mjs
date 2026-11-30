@@ -2,6 +2,16 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createWriteFlow } from '../ui/write-flow.mjs'
 import { writeInput, writeOperations } from '../ui/write-fields.mjs'
+import { safeFailureKind } from '../ui/write-panel.mjs'
+
+test('preview diagnostics classify host failures without exposing tool arguments or tokens', () => {
+  assert.equal(safeFailureKind(new Error('tool mattskills_app_write_preview is not enabled for server')),
+    '宿主未开放此工具')
+  assert.equal(safeFailureKind(new Error('MCP_SERVER_STATUS_ERROR: token=secret')),
+    'MCP 服务未就绪')
+  assert.equal(safeFailureKind(new Error('bridgeToken=secret and arbitrary private data')),
+    '请检查宿主工具日志')
+})
 
 const scope = { viewToken: 'view-a', conversationId: 'conversation-a', workspace: '/work/a', projectId: 'a' }
 const other = { viewToken: 'view-b', conversationId: 'conversation-b', workspace: '/work/b', projectId: 'b' }

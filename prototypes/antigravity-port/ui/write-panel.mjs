@@ -1,6 +1,15 @@
 import { writeInput, writeOperations } from './write-fields.mjs'
 import { createWriteFlow } from './write-flow.mjs'
 
+export function safeFailureKind(error) {
+  const message = String(error?.message ?? error ?? '')
+  if (/not enabled|not allowed/i.test(message)) return '宿主未开放此工具'
+  if (/not ready|MCP_SERVER_STATUS_ERROR/i.test(message)) return 'MCP 服务未就绪'
+  if (/permission|denied/i.test(message)) return '宿主权限拒绝'
+  if (/timeout|timed out/i.test(message)) return '请求超时'
+  return '请检查宿主工具日志'
+}
+
 export function mountWritePanel({ app, nextToken, refresh }) {
   const panel = document.querySelector('.write-panel')
   const status = panel.querySelector('.write-status')
@@ -26,11 +35,21 @@ export function mountWritePanel({ app, nextToken, refresh }) {
   let controls = []
   let busy = false
   let expiryTimer
+  let previewFailure = ''
   const flow = createWriteFlow({
     nextToken,
     async callTool(name, args) {
-      const result = await app.callServerTool({ name, arguments: args }, { timeout: name.endsWith('_confirm') ? 60_000 : 12_000 })
-      if (result?.isError) throw new Error('Host tool failed')
+      let result
+      try {
+        result = await app.callServerTool({ name, arguments: args }, { timeout: name.endsWith('_confirm') ? 60_000 : 12_000 })
+      } catch (error) {
+        if (name === 'mattskills_app_write_preview') previewFailure = `宿主调用失败：${safeFailureKind(error)}`
+        throw error
+      }
+      if (result?.isError) {
+        if (name === 'mattskills_app_write_preview') previewFailure = `服务端拒绝：${safeFailureKind(result.content?.find(item => item.type === 'text')?.text)}`
+        throw new Error('Host tool failed')
+      }
       return result?.structuredContent
     },
   })
@@ -129,6 +148,7 @@ export function mountWritePanel({ app, nextToken, refresh }) {
       return
     }
     busy = true
+    previewFailure = ''
     setStatus('正在准备写入预览…')
     clearEvidence()
     updateControls()
@@ -146,7 +166,7 @@ export function mountWritePanel({ app, nextToken, refresh }) {
       return
     }
     if (result.status !== 'preview') {
-      setStatus('未能生成预览。请核对输入、项目绑定及宿主写入能力。')
+      setStatus(`未能生成预览。${previewFailure || '请核对输入、项目绑定及宿主写入能力。'}`)
       return
     }
     setStatus('')
