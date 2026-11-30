@@ -8,6 +8,15 @@ export function sameBinding(left, right) {
     left.workspace === right.workspace)
 }
 
+export async function readSendBinding(app, viewToken, requestToken) {
+  const response = await app.callServerTool({
+    name: 'mattskills_read',
+    arguments: { viewToken, requestToken, kind: 'binding' },
+  }, { timeout: 8_000 })
+  if (response.isError || response.structuredContent?.status !== 'ok') return null
+  return response.structuredContent.data
+}
+
 export function createPromptSender({ verifyBinding, sendMessage, canSendText, now = Date.now }) {
   let binding
   let draft = { text: '', target: 'current' }

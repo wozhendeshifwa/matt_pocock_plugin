@@ -8,6 +8,7 @@ import { getConversation } from '../scripts/identity-helper.mjs'
 import { checkHook } from '../scripts/pretool-claim.mjs'
 import { handle } from '../scripts/mcp-server.mjs'
 import { readProject } from '../scripts/project-read.mjs'
+import { createPromptSender, readSendBinding } from '../ui/prompt-send.mjs'
 
 async function fixture(run) {
   const home = await mkdtemp(path.join(os.tmpdir(), 'antigravity-binding-'))
@@ -100,6 +101,59 @@ test('a stale view cannot read after conversation or project changes', async () 
   const late = newToken()
   await claimRead({ root: data, viewToken, requestToken: late, conversationId: 'old-conversation', projectId: 'old-project', workspacePaths: [a], cwd: a, toolCallId: 'read', now: Date.now() })
   await assert.rejects(consumeReadClaim({ root: data, viewToken, requestToken: late, now: Date.now() + 6000 }), /mismatch/)
+}))
+
+test('a reused panel cannot send with an old binding even without a context-change notification', async () => fixture(async ({ data, a, b }) => {
+  const root = path.join(data, 'binding-v1')
+  const first = { conversationId: 'first-conversation', projectId: 'first-project', workspace: a }
+  const second = { conversationId: 'second-conversation', projectId: 'second-project', workspace: b }
+  const pending = await prepare({ root, ...first, cwd: first.workspace })
+  const hook = (owner, name, args) => checkHook({
+    conversationId: owner.conversationId,
+    workspacePaths: [owner.workspace],
+    cwd: owner.workspace,
+    toolCall: { id: newToken(), name, args },
+  }, {
+    PLUGIN_DATA: data,
+    ANTIGRAVITY_CONVERSATION_ID: owner.conversationId,
+    ANTIGRAVITY_PROJECT_ID: owner.projectId,
+    ANTIGRAVITY_LS_ADDRESS: 'localhost:5387',
+    ANTIGRAVITY_CSRF_TOKEN: 'fixture',
+  }, async () => ({
+    ok: true,
+    json: async () => ({ id: owner.conversationId, metadata: { projectId: owner.projectId } }),
+  }))
+  assert.equal((await hook(first, 'open_mattskillsdeck', { bridgeToken: pending.bridgeToken })).decision, 'allow')
+  const { structuredContent, _meta } = await handle({
+    method: 'tools/call', params: { name: 'open_mattskillsdeck', arguments: { bridgeToken: pending.bridgeToken } },
+  }, { root })
+  const { viewToken } = _meta['com.google.antigravity/view-binding']
+  let hostOwner = first
+  const decisions = []
+  const app = {
+    async callServerTool(params) {
+      const { decision } = await hook(hostOwner, params.name, params.arguments)
+      decisions.push(decision)
+      // Forward to the real server even if the fixture host denies the request.
+      return handle({ method: 'tools/call', params }, { root })
+    },
+  }
+  const sent = []
+  const sender = createPromptSender({
+    verifyBinding: () => readSendBinding(app, viewToken, newToken()),
+    canSendText: () => true,
+    sendMessage: async params => { sent.push(params); return {} },
+  })
+  sender.setBinding(structuredContent.binding)
+  sender.edit({ text: 'First conversation', target: 'current' })
+  assert.ok(sender.preview())
+  assert.equal((await sender.confirm()).status, 'sent')
+  sender.edit({ text: 'Do not send from an old panel', target: 'current' })
+  assert.ok(sender.preview())
+  hostOwner = second
+  assert.deepEqual(await sender.confirm(), { status: 'unverified' })
+  assert.deepEqual(decisions, ['allow', 'deny'])
+  assert.deepEqual(sent, [{ role: 'user', content: [{ type: 'text', text: 'First conversation' }] }])
 }))
 
 test('project reads use verified root and fixed read-only GitHub endpoints', async () => fixture(async ({ a }) => {

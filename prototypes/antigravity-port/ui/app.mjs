@@ -1,7 +1,7 @@
 import { App, applyDocumentTheme, applyHostStyleVariables } from '@modelcontextprotocol/ext-apps'
 import { issueActionRequest } from '../../../shared/mattskillsdeck/issue-actions.mjs'
 import { mountPromptComposer } from './prompt-composer.mjs'
-import { sameBinding } from './prompt-send.mjs'
+import { readSendBinding, sameBinding } from './prompt-send.mjs'
 
 const app = new App({ name: 'MattSkillsDeck', version: '0.1.1' }, {})
 const state = document.querySelector('.state')
@@ -32,12 +32,9 @@ async function verifySendBinding() {
   const token = viewToken
   const currentEpoch = epoch
   if (!token) return null
-  const response = await app.callServerTool({
-    name: 'mattskills_read',
-    arguments: { viewToken: token, requestToken: randomToken(), kind: 'binding' },
-  }, { timeout: 8_000 })
-  if (currentEpoch !== epoch || token !== viewToken || response.isError || response.structuredContent?.status !== 'ok') return null
-  return response.structuredContent.data
+  // This read requires a new host-side hook claim. The cached view token is only the proposed scope.
+  const binding = await readSendBinding(app, token, randomToken())
+  return currentEpoch === epoch && token === viewToken ? binding : null
 }
 
 function applyHostContext(context) {
