@@ -1,9 +1,10 @@
 import { realpath } from 'node:fs/promises'
 import path from 'node:path'
+import { createVersionControlAdapter } from './version-control.mjs'
 
 export const READ_RPC_ROUTE = '/api/dsws'
 const RPC_ID = /^[A-Za-z0-9_-]{1,128}$/
-const ENDPOINT = /^(snapshot|issueDetail|issueComments|issueAction|contextRequest|gitRead|skillsList|skillsGet|status|settingsGet|settingsUpdate|writeRequest|writeConfirm|refreshSkills)$/
+const ENDPOINT = /^(snapshot|refresh|detect|chain|selection|bindings|registry|cwd|probe|issuesPage|mapTickets|listLabels|setupLayout|openFolder|openPath|logExport|logClear|namingPlan|namingResult|handoffLatest|handoffResolve|focus|issueDetail|issueComments|issueAction|contextRequest|gitRead|gitStatus|gitDiff|gitLog|skillsList|skillsGet|status|settingsGet|settingsUpdate|writeRequest|writeConfirm|refreshSkills)$/
 
 function failure(message) {
   return { ok: false, error: { code: 'internal', message: String(message), details: {} } }
@@ -41,6 +42,80 @@ function samePath(left, right) {
     return /^[A-Za-z]:/.test(text) ? text.toLowerCase() : text
   }
   return normalize(left) === normalize(right)
+}
+
+function backendIdOf(service) {
+  return String(service.getSettings()?.backend || 'github')
+}
+
+function selectionOf(service) {
+  return {
+    backendId: backendIdOf(service),
+    source: 'explicit',
+    pending: false,
+    userPicked: true,
+  }
+}
+
+function repositoryRef(repo) {
+  return {
+    backend: 'github',
+    refId: String(repo || ''),
+    name: String(repo || ''),
+    url: repo ? `https://github.com/${repo}` : '',
+  }
+}
+
+function withIssueNumber(issue, raw) {
+  const rawNumber = Number(raw?.number)
+  const keyNumber = Number(issue?.key)
+  const number = Number.isSafeInteger(rawNumber) && rawNumber > 0
+    ? rawNumber
+    : (Number.isSafeInteger(keyNumber) && keyNumber > 0 ? keyNumber : null)
+  return number === null ? issue : { ...issue, number }
+}
+
+function detectionResult(service, repository = null, cwd = '') {
+  const backendId = backendIdOf(service)
+  const selection = {
+    ...selectionOf(service),
+    ...(repository ? { ref: repository } : {}),
+  }
+  return {
+    selection,
+    rev: 1,
+    preflights: [],
+    repoHandle: repository ? { cwd, refId: repository.refId } : null,
+    skillProbes: [],
+    explicit: { backendId, parsed: { explicitBackendId: backendId } },
+    multiHit: [],
+    at: Date.now(),
+  }
+}
+
+function chainSnapshot(service, language) {
+  const backendId = backendIdOf(service)
+  const steps = [
+    {
+      id: 'backend',
+      status: backendId === 'github' ? 'done' : 'fail',
+      show: {
+        label: language === 'en' ? 'Tracker backend' : '任务源后端',
+        desc: backendId === 'github'
+          ? (language === 'en' ? 'GitHub is ready' : 'GitHub 已就绪')
+          : (language === 'en' ? `Configured backend: ${backendId}` : `当前后端：${backendId}`),
+      },
+    },
+  ]
+  return {
+    steps,
+    currentIndex: steps.some(step => step.status !== 'done') ? 0 : null,
+    doneCount: steps.filter(step => step.status === 'done').length,
+    applicableCount: steps.length,
+    totalCount: steps.length,
+    chainState: steps.every(step => step.status === 'done') ? 'allDone' : 'hasCurrent',
+    version: 'dsh-v1',
+  }
 }
 
 async function mapLimit(items, limit, operation) {
@@ -87,7 +162,25 @@ export function createReadRpc({ ctx, run, logger, service } = {}) {
     return { repo: remote, cwd: directory }
   }
 
+  const versionControl = createVersionControlAdapter({ ctx, logger, target })
+
   async function snapshot(payload) {
+    if (!String(payload?.cwd || '').trim()) {
+      return {
+        ok: true,
+        repo: '',
+        workspaceRoot: '',
+        generatedMs: Date.now(),
+        revision: 0,
+        version: `dsh-empty-${Date.now()}`,
+        selection: selectionOf(service),
+        rev: 1,
+        issues: [],
+        maps: [],
+        pullRequests: [],
+        deck: { stats: { open: 0, closed: 0, frontier: 0, claimed: 0, blocked: 0 } },
+      }
+    }
     const backend = String(service.getSettings()?.backend || 'github')
     if (backend !== 'github') {
       throw new Error(backend === 'markdown'
@@ -109,9 +202,35 @@ export function createReadRpc({ ctx, run, logger, service } = {}) {
     const rawPulls = JSON.parse(pullJson)
     const tracker = await sharedModule('tracker.mjs')
     const map = await sharedModule('map.mjs')
-    const normalizedIssues = rawIssues.map(issue => tracker.normalizeIssue(issue))
+    const normalizedIssues = rawIssues.map(issue => withIssueNumber(tracker.normalizeIssue(issue), issue))
+    const childrenByParent = new Map()
+    for (const issue of normalizedIssues) {
+      const parent = String(issue.parentKey || '')
+      if (!parent) continue
+      if (!childrenByParent.has(parent)) childrenByParent.set(parent, [])
+      childrenByParent.get(parent).push(issue)
+    }
+    for (const issue of normalizedIssues) {
+      const childIssues = childrenByParent.get(String(issue.key)) || []
+      issue.children = childIssues.map(child => ({
+        key: String(child.key),
+        number: Number(child.number || child.key),
+        effortId: '',
+        title: String(child.title || ''),
+        state: String(child.state || '').toUpperCase(),
+        blockedBy: child.blockedBy || [],
+        dependenciesRead: child.dependenciesRead || null,
+      }))
+      issue.childrenRead = {
+        state: 'complete',
+        total: issue.children.length,
+      }
+    }
     const issueByKey = new Map(normalizedIssues.map(issue => [issue.key, issue]))
-    const pullRequests = rawPulls.map(pull => ({ ...tracker.normalizeIssue(pull), isPullRequest: true }))
+    const pullRequests = rawPulls.map(pull => ({
+      ...withIssueNumber(tracker.normalizeIssue(pull), pull),
+      isPullRequest: true,
+    }))
     const maps = []
     const mapTicketKeys = new Set()
     const mapIssues = normalizedIssues.filter(candidate => candidate.type === 'map')
@@ -126,10 +245,14 @@ export function createReadRpc({ ctx, run, logger, service } = {}) {
       const tickets = []
       for (const node of nodes) {
         const key = String(node.number)
-        const ticket = issueByKey.get(key) || tracker.normalizeIssue(JSON.parse(output(await read('gh', [
-          'issue', 'view', key, '--repo', repo,
-          '--json', 'number,title,state,stateReason,body,url,labels,assignees,author,createdAt,updatedAt,closedAt,blockedBy,parent',
-        ], cwd), 'gh issue view')))
+        let ticket = issueByKey.get(key)
+        if (!ticket) {
+          const rawTicket = JSON.parse(output(await read('gh', [
+            'issue', 'view', key, '--repo', repo,
+            '--json', 'number,title,state,stateReason,body,url,labels,assignees,author,createdAt,updatedAt,closedAt,blockedBy,parent',
+          ], cwd), 'gh issue view'))
+          ticket = withIssueNumber(tracker.normalizeIssue(rawTicket), rawTicket)
+        }
         tickets.push(ticket)
         mapTicketKeys.add(ticket.key)
       }
@@ -140,11 +263,57 @@ export function createReadRpc({ ctx, run, logger, service } = {}) {
         claimedBy: ticket.assignees?.[0]?.login || '',
         blockedBy: (ticket.blockedBy || []).map(blocker => Number(blocker.key)).filter(Number.isSafeInteger),
       }))
-      maps.push({ ...issue, ...parsed, tickets, grouping: map.groupTickets(viewTickets) })
+      maps.push({
+        ...issue,
+        ...parsed,
+        number: Number(issue.number || issue.key),
+        tickets,
+        grouping: map.groupTickets(viewTickets),
+      })
     }
     const issues = normalizedIssues.filter(issue => issue.type !== 'map' && !mapTicketKeys.has(issue.key))
     const deck = tracker.deriveDeck({ maps, issues })
-    return { ok: true, repo, issues, maps, pullRequests, deck }
+    const repository = repositoryRef(repo)
+    const thinTickets = normalizedIssues.concat(pullRequests).map(issue => ({
+      key: String(issue.key),
+      number: Number(issue.number || issue.key),
+      effortId: '',
+      title: String(issue.title || ''),
+      state: String(issue.state || '').toUpperCase(),
+      isMap: issue.type === 'map',
+    }))
+    return {
+      ok: true,
+      repo,
+      repoRoot: cwd,
+      workspaceRoot: cwd,
+      generatedMs: Date.now(),
+      revision: 1,
+      version: `dsh-${Date.now()}`,
+      selection: { ...selectionOf(service), ref: repository },
+      repository,
+      backendModules: [{
+        id: 'github',
+        label: 'GitHub',
+        available: true,
+        capabilities: {
+          pullRequests: true,
+          versionControl: true,
+          skills: true,
+        },
+      }],
+      capabilities: {
+        pullRequests: true,
+        versionControl: true,
+        skills: true,
+      },
+      thinTickets,
+      rev: 1,
+      issues,
+      maps,
+      pullRequests,
+      deck,
+    }
   }
 
   async function issueDetail(payload) {
@@ -163,7 +332,7 @@ export function createReadRpc({ ctx, run, logger, service } = {}) {
         ], cwd), pull ? 'gh pr view' : 'gh issue view')
     const tracker = await sharedModule('tracker.mjs')
     const parsed = JSON.parse(raw)
-    const issue = tracker.normalizeIssue(parsed)
+    const issue = withIssueNumber(tracker.normalizeIssue(parsed), parsed)
     if (Array.isArray(parsed?.subIssues?.nodes)) {
       issue.subIssues = parsed.subIssues.nodes.map(node => ({
         key: String(node.number),
@@ -172,7 +341,11 @@ export function createReadRpc({ ctx, run, logger, service } = {}) {
         url: String(node.url || ''),
       }))
     }
-    return { ok: true, value: { issue: pull ? { ...issue, isPullRequest: true } : issue } }
+    return {
+      ok: true,
+      issue: pull ? { ...issue, isPullRequest: true } : issue,
+      value: { issue: pull ? { ...issue, isPullRequest: true } : issue },
+    }
   }
 
   async function issueComments(payload) {
@@ -188,15 +361,131 @@ export function createReadRpc({ ctx, run, logger, service } = {}) {
       '-f', `per_page=${pageSize + 1}`,
       '-f', `page=${page}`,
     ], cwd), 'gh api comments'))
-    return {
-      comments: raw.slice(0, pageSize).map(comment => ({
+    const comments = raw.slice(0, pageSize).map(comment => ({
         id: String(comment.id || ''),
         body: String(comment.body || ''),
         author: { login: String(comment.user?.login || ''), ...(comment.user?.avatar_url ? { avatarUrl: comment.user.avatar_url } : {}) },
-      })),
+      }))
+    return {
+      comments,
+      nodes: comments,
       page,
       pageSize,
       hasMore: raw.length > pageSize,
+      pageInfo: {
+        hasNextPage: raw.length > pageSize,
+        endCursor: String(page * pageSize + comments.length),
+      },
+    }
+  }
+
+  async function chain(payload) {
+    const language = payload?.lang === 'en' ? 'en' : 'zh'
+    return {
+      ok: true,
+      backendId: backendIdOf(service),
+      chain: [],
+      resolved: {},
+      snapshot: chainSnapshot(service, language),
+      backendChain: null,
+      fullChain: [],
+      fullSnapshot: chainSnapshot(service, language),
+      chainSource: 'background',
+    }
+  }
+
+  async function detect(payload) {
+    let repository = null
+    let cwd = ''
+    if (String(payload?.cwd || '').trim()) {
+      const project = await target(payload.cwd)
+      repository = repositoryRef(project.repo)
+      cwd = project.cwd
+    }
+    return { ok: true, ...detectionResult(service, repository, cwd) }
+  }
+
+  async function selection() {
+    const settings = service.getSettings()
+    const selected = {
+      ...selectionOf(service),
+      ...(settings?.repo ? { ref: repositoryRef(settings.repo) } : {}),
+    }
+    return {
+      ok: true,
+      selection: selected,
+      rev: 1,
+    }
+  }
+
+  async function registry() {
+    const backendId = backendIdOf(service)
+    return {
+      ok: true,
+      modules: [{
+        id: backendId,
+        label: backendId === 'github' ? 'GitHub' : backendId,
+        status: backendId === 'github' ? 'ready' : 'preview',
+        capabilities: {
+          pullRequests: backendId === 'github',
+          versionControl: backendId === 'github',
+          skills: backendId === 'github',
+        },
+      }],
+      selection: selectionOf(service),
+    }
+  }
+
+  async function issuesPage(payload) {
+    const snapshotValue = await snapshot(payload)
+    const state = payload?.state ? String(payload.state).toLowerCase() : ''
+    const labels = Array.isArray(payload?.labels) ? payload.labels.map(String) : []
+    const offset = Math.max(0, Number.parseInt(String(payload?.cursor || '0'), 10) || 0)
+    const limit = Math.min(Math.max(Number(payload?.limit) || 50, 1), 100)
+    const rows = (snapshotValue.issues || []).filter(issue => {
+      if (state && String(issue.state || '').toLowerCase() !== state) return false
+      const names = (issue.labels || []).map(label => typeof label === 'string' ? label : label?.name).filter(Boolean)
+      return labels.every(label => names.includes(label))
+    })
+    const items = rows.slice(offset, offset + limit)
+    return {
+      ok: true,
+      items,
+      total: rows.length,
+      nextCursor: offset + limit < rows.length ? String(offset + limit) : null,
+    }
+  }
+
+  async function mapTickets(payload) {
+    const snapshotValue = await snapshot(payload)
+    const key = String(payload?.key || '')
+    const map = (snapshotValue.maps || []).find(item => String(item.key || item.number || '') === key)
+    if (!map) return { ok: false, error: { kind: 'notFound', message: `map #${key} was not found` } }
+    const items = Array.isArray(map.tickets) ? map.tickets : []
+    return {
+      ok: true,
+      items,
+      stats: map.grouping || null,
+      total: items.length,
+      fetched: items.length,
+      capped: false,
+      missing: 0,
+    }
+  }
+
+  async function listLabels(payload) {
+    const { repo, cwd } = await target(payload?.cwd)
+    const raw = JSON.parse(output(await read('gh', [
+      'label', 'list', '--repo', repo, '--limit', '1000',
+      '--json', 'name,color,description',
+    ], cwd), 'gh label list'))
+    return {
+      ok: true,
+      data: raw.map(label => ({
+        name: String(label.name || ''),
+        color: String(label.color || ''),
+        description: String(label.description || ''),
+      })),
     }
   }
 
@@ -269,11 +558,38 @@ export function createReadRpc({ ctx, run, logger, service } = {}) {
 
   const handlers = new Map([
     ['snapshot', snapshot],
+    ['refresh', snapshot],
+    ['detect', detect],
+    ['chain', chain],
+    ['selection', selection],
+    ['bindings', async () => ({ ok: true, bindings: [] })],
+    ['registry', registry],
+    ['cwd', async payload => ({ ok: true, cwd: (await target(payload?.cwd, { github: false })).cwd })],
+    ['probe', async () => ({ ok: true, changed: true, at: Date.now() })],
+    ['issuesPage', issuesPage],
+    ['mapTickets', mapTickets],
+    ['listLabels', listLabels],
+    ['setupLayout', async payload => {
+      await service.updateSettings({ layout: String(payload?.layout || '') })
+      return { ok: true }
+    }],
+    ['openFolder', async () => ({ ok: false, error: { kind: 'unsupported', message: 'Use the DSH workspace actions to open folders' } })],
+    ['openPath', async () => ({ ok: false, error: { kind: 'unsupported', message: 'Open paths through DSH' } })],
+    ['logExport', async () => ({ ok: true, dir: '' })],
+    ['logClear', async () => ({ ok: true })],
+    ['namingPlan', async () => ({ ok: true, plans: [] })],
+    ['namingResult', async () => ({ ok: true })],
+    ['handoffLatest', async () => ({ ok: false, file: null })],
+    ['handoffResolve', async () => ({ ok: false, file: null })],
+    ['focus', async () => ({ ok: true })],
     ['issueDetail', issueDetail],
     ['issueComments', issueComments],
     ['issueAction', issueAction],
     ['contextRequest', contextRequest],
     ['gitRead', gitRead],
+    ['gitStatus', payload => versionControl.gitStatus(payload)],
+    ['gitDiff', payload => versionControl.gitDiff(payload)],
+    ['gitLog', payload => versionControl.gitLog(payload)],
     ['skillsList', skillsList],
     ['skillsGet', skillsGet],
     ['status', () => service.status()],

@@ -16,9 +16,13 @@ import {
   DSH_PACKAGE_NAME,
   DSH_PACKAGE_VERSION,
 } from './package-identity.mjs'
+import { buildAdaptedClient } from '../upstream-port/build-adapted-client.mjs'
 
 export const VENDOR_VERSION = '1.8.0-rc.7'
 const PACKAGE_ID_TOKEN = '__MATTSKILLSDECK_PACKAGE_ID__'
+const UPSTREAM_CLIENT_TOKEN = '/*__ADAPTED_UPSTREAM_CLIENT__*/'
+const PANEL_SHELL_TOKEN = '/*__SHARED_PANEL_SHELL__*/'
+const THEME_CSS_TOKEN = '/*__SHARED_THEME_CSS__*/'
 
 const sourceDirectory = path.dirname(fileURLToPath(import.meta.url))
 const defaultRoot = path.resolve(sourceDirectory, '..', '..')
@@ -161,13 +165,39 @@ async function normalizeStagedText(staging) {
   }
 }
 
-async function materializeClientIdentity(staging) {
+async function materializeClient(staging, root) {
   const file = path.join(staging, 'client', 'index.mjs')
-  const source = await readFile(file, 'utf8')
+  let source = await readFile(file, 'utf8')
   if (source.split(PACKAGE_ID_TOKEN).length !== 3) {
     throw new Error('DSH client must contain exactly two package identity tokens')
   }
-  await writeFile(file, source.replaceAll(PACKAGE_ID_TOKEN, JSON.stringify(DSH_PACKAGE_NAME)))
+  if (source.split(UPSTREAM_CLIENT_TOKEN).length !== 2) {
+    throw new Error('DSH client must contain exactly one adapted-upstream token')
+  }
+  if (source.split(PANEL_SHELL_TOKEN).length !== 2) {
+    throw new Error('DSH client must contain exactly one shared-panel-shell token')
+  }
+  if (source.split(THEME_CSS_TOKEN).length !== 2) {
+    throw new Error('DSH client must contain exactly one shared-theme token')
+  }
+  const { adapted } = await buildAdaptedClient()
+  const panelSource = (await readFile(
+    path.join(root, 'shared', 'mattskillsdeck', 'panel-shell.mjs'),
+    'utf8',
+  )).replace(/^export\s+/gm, '')
+  const fullThemeCss = await readFile(
+    path.join(root, 'prototypes', 'upstream-port', 'theme.css'),
+    'utf8',
+  )
+  const pluginThemeStart = fullThemeCss.indexOf('/* First-load placeholder only:')
+  if (pluginThemeStart < 0) throw new Error('Shared plugin theme marker is missing')
+  const pluginThemeCss = `const SHARED_THEME_CSS = ${JSON.stringify(fullThemeCss.slice(pluginThemeStart))};`
+  source = source
+    .replace(UPSTREAM_CLIENT_TOKEN, () => adapted)
+    .replace(PANEL_SHELL_TOKEN, () => panelSource)
+    .replace(THEME_CSS_TOKEN, () => pluginThemeCss)
+    .replaceAll(PACKAGE_ID_TOKEN, JSON.stringify(DSH_PACKAGE_NAME))
+  await writeFile(file, source)
 }
 
 async function packageFiles(staging) {
@@ -245,7 +275,7 @@ export async function buildDshPackage({ root = defaultRoot, clean = true } = {})
     const vendor = await verifyVendor(root)
     await mkdir(staging, { recursive: true })
     await copyPackageSource(root, staging)
-    await materializeClientIdentity(staging)
+    await materializeClient(staging, root)
     await normalizeStagedText(staging)
 
     const manifest = JSON.parse(await readFile(path.join(staging, 'package.json'), 'utf8'))
