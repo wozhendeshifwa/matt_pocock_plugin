@@ -22,7 +22,119 @@ export function createProjectContent(React) {
   const hexColor = value => /^[0-9a-f]{6}$/i.test(String(value || '').replace(/^#/, ''))
     ? `#${String(value).replace(/^#/, '')}` : ''
 
-  return function ProjectContent({ kind, data, onOpen, onNext, onNextChildren, renderActions, labels = {}, labelColors = {} }) {
+  function renderListRow({ data, classes = {}, Tip, Icon, chipProps, actions, onOpen, onBlocked, onMore }) {
+    const c = (name, fallback) => classes[name] || fallback
+    const icon = (name, size) => Icon?.({ n: name, size }) ?? null
+    const tip = (content, child, key) => Tip ? h(Tip, { content, key }, child) : child
+    const interactive = props => chipProps ? chipProps(props) : {
+      ...props, role: 'button', tabIndex: 0,
+      onKeyDown: event => {
+        if (event.key !== 'Enter' && event.key !== ' ') return
+        event.preventDefault()
+        props.onClick?.(event)
+      },
+    }
+    const number = data.key ?? data.number
+    const stats = data.mapStats
+    const total = stats?.total ?? 0
+    const closed = stats?.closed ?? 0
+    const percentage = total ? Math.round(closed / total * 100) : 0
+    const circumference = 2 * Math.PI * 7
+    const ringColor = percentage >= 100 ? '#4ade80' : '#bc8cff'
+    const author = data.author
+    const authorText = author?.name ? `${author.name} (@${author.login})` : `@${author?.login}`
+    const authorNode = author?.login && author.login !== data.viewerLogin
+      ? tip(authorText, author.avatarUrl
+        ? h('img', { src: author.avatarUrl, alt: author.login,
+          style: { width: 16, height: 16, borderRadius: '50%', border: `2px solid ${data.authorColor}`, flex: 'none' } })
+        : h('span', { style: { width: 16, height: 16, borderRadius: '50%',
+          background: data.authorBackground, border: `2px solid ${data.authorColor}`,
+          display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flex: 'none' } }, icon('person', 10))) : null
+    const ring = data.isMap && stats && !data.mapClosed ? h('span', { key: 'ring', className: c('ring', 'msd-row-ring') }, [
+      h('svg', { key: 'circle', width: 18, height: 18, viewBox: '0 0 18 18' }, [
+        h('circle', { key: 'track', cx: 9, cy: 9, r: 7, fill: 'none', stroke: 'rgba(255,255,255,.12)', strokeWidth: 2.4 }),
+        h('circle', { key: 'progress', cx: 9, cy: 9, r: 7, fill: 'none', stroke: ringColor, strokeWidth: 2.4,
+          strokeLinecap: 'round', strokeDasharray: String(circumference),
+          strokeDashoffset: String(circumference * (1 - percentage / 100)) }),
+      ]),
+      h('span', { key: 'count', className: c('ringText', 'msd-row-ring-text'), style: { color: ringColor } }, `${closed}/${total}`),
+    ]) : null
+    const labelNodes = (data.labels || []).map((label, index) => h('span', {
+      key: index, className: c('chip', 'msd-row-chip'),
+      'data-spec-count': label.specCount ? 1 : undefined,
+      title: label.specCount || undefined,
+      'aria-label': label.specCount ? `spec · ${label.specCount}` : undefined,
+      style: { fontSize: 10, background: label.background || 'rgba(188,140,255,.16)',
+        color: label.color ? `#${label.color}` : '#bc8cff',
+        border: `1px solid ${label.border || 'rgba(188,140,255,.6)'}` },
+    }, label.text ?? label.name))
+    const labelNames = (data.labels || []).map(label => label.name)
+    const labelAttributes = { className: c('tags', 'msd-row-tags') }
+    labelAttributes[classes.labelDataAttribute || 'data-msd-labels'] = JSON.stringify(labelNames)
+    const heading = h(ProjectRowHeader, { key: 'heading' }, [
+      h('span', { key: 'identity', className: c('idColumn', 'msd-row-id-column') }, [
+        data.isMap ? h('span', { key: 'map', className: c('mapChip', 'msd-row-map-chip'),
+          style: { fontSize: 11, fontWeight: 600, lineHeight: 1.7, padding: '0 8px' } },
+        icon('map', 11), h('span', null, data.text.mapChip)) : null,
+        data.multiEffort && data.effortId ? h(React.Fragment, { key: 'effort' }, tip(data.effortId,
+          h('span', { key: 'effort', className: c('effort', 'msd-row-effort'), 'aria-label': data.effortId,
+            style: { fontSize: 10, lineHeight: 1.6, padding: '0 6px', maxWidth: 130,
+              overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+              background: 'rgba(88,166,255,.14)', color: '#58a6ff', border: '1px solid rgba(88,166,255,.45)' } }, data.effortId))) : null,
+        h('span', { key: 'number', className: c('number', 'msd-row-number'),
+          style: { color: data.numberColor, borderColor: data.numberColor } }, `#${number}`),
+        data.writePending ? h('span', { key: 'writing', className: c('writing', 'msd-row-writing'),
+          style: { fontSize: 9, lineHeight: 1.5, padding: '0 4px', flex: 'none', opacity: 0.75,
+            background: 'rgba(88,166,255,.10)', color: '#58a6ff', border: '1px dashed rgba(88,166,255,.45)' } }, data.text.writing) : null,
+      ]),
+      h('span', { key: 'title-group', style: { flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 6 } }, [
+        h(React.Fragment, { key: 'title' }, tip(h('div', { style: { display: 'flex', flexDirection: 'column', gap: 2 } }, [
+          h('div', { key: 'label', style: { fontSize: 10, color: '#8b8b95', lineHeight: '14px' } }, data.text.fullTitle),
+          h('div', { key: 'title', style: { fontSize: 11, color: '#e6edf3', lineHeight: '16px', wordBreak: 'break-word', whiteSpace: 'normal' } }, data.title),
+        ]), h(ProjectIdentity, { className: c('title', 'msd-row-title'), title: data.title,
+          style: { flex: 1, minWidth: 0, fontWeight: data.isMap ? 600 : undefined,
+            color: data.isOpen ? undefined : data.closedTitleColor } }))),
+        authorNode ? h(React.Fragment, { key: 'author' }, authorNode) : null,
+      ]),
+      data.specProgress ? h('span', { key: 'spec', style: { fontSize: 11 } }, data.specProgress) : null,
+      ...(data.signals || []).map(signal => h('span', {
+        key: signal.kind, [`data-${signal.kind}`]: 1,
+        style: { fontSize: 11, ...(signal.kind === 'spec-owner' ? { flex: 'none' } : {}) },
+      }, signal.text)),
+      ring,
+      !data.isOpen ? h('span', { key: 'closed', className: c('chip', 'msd-row-chip'),
+        style: { fontSize: 10, marginRight: 0, flex: 'none', background: 'rgba(139,139,149,.12)',
+          color: '#8b8b95', border: '1px solid rgba(139,139,149,.35)' } },
+        icon('check', 9), h('span', null, data.text.closed)) : null,
+    ])
+    const footer = h(ProjectRowFooter, { key: 'footer' }, [
+      h('div', { key: 'tags', ...labelAttributes }, [
+        ...labelNodes,
+        labelNodes.length ? h(React.Fragment, { key: 'more' }, tip(data.text.tagsTitle,
+          h('span', interactive({ key: 'more', className: c('more', 'msd-row-more'),
+            onClick: onMore }), '+0'))) : null,
+        data.blocked ? (data.blockedMap == null
+          ? h(React.Fragment, { key: 'blocked' }, tip(data.text.blockedTip, h('span', { key: 'blocked', className: c('blocked', 'msd-row-blocked'),
+            style: { fontSize: 10, background: 'rgba(248,113,113,.16)', color: '#f87171',
+              border: '1px solid rgba(248,113,113,.55)' } }, icon('lock', 10), h('span', null, data.text.blocked))))
+          : h(React.Fragment, { key: 'blocked' }, tip(data.text.blockedTip, h('span', interactive({ key: 'blocked', className: c('blocked', 'msd-row-blocked'),
+            onClick: onBlocked, style: { fontSize: 10, background: 'rgba(248,113,113,.16)',
+              color: '#f87171', border: '1px solid rgba(248,113,113,.55)', cursor: 'pointer' } }),
+          icon('lock', 10), h('span', null, data.text.blocked))))) : null,
+      ]),
+      actions ? h(React.Fragment, { key: 'actions' }, actions) : null,
+    ])
+    return tip(data.text.rowTip, h(ProjectRow, { key: data.identity,
+      className: c('row', 'msd-row') + (data.flashClass || ''),
+      'aria-label': `#${number} ${data.title || ''}`,
+      onOpen, style: data.isMap
+        ? { cursor: 'pointer', borderLeft: '3px solid #c084fc', background: 'rgba(188,140,255,.07)' }
+        : { cursor: 'pointer' },
+    }, [heading, footer]), data.identity)
+  }
+
+  return function ProjectContent({ kind, data, onOpen, onNext, onNextChildren, renderActions, labels = {}, labelColors = {}, ...hostProps }) {
+    if (kind === 'list-row') return renderListRow({ data, onOpen, ...hostProps })
     const view = projectView(kind, data)
     if (view.unavailable) return h('p', { className: 'msd-content-unavailable' }, view.unavailable)
     const sections = view.sections.map((section, index) => h('section', {

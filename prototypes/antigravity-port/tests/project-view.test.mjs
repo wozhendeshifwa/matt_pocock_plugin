@@ -17,6 +17,51 @@ const ProjectContent = createProjectContent(React)
 const ProjectBody = createProjectBody(React)
 const ProjectIdentity = createProjectIdentity(React)
 
+test('shared list row composes host facts and keeps navigation separate from actions', async () => {
+  const dom = new JSDOM('<main id="content"></main>')
+  const previous = { window: globalThis.window, document: globalThis.document,
+    act: globalThis.IS_REACT_ACT_ENVIRONMENT }
+  globalThis.window = dom.window
+  globalThis.document = dom.window.document
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true
+  const mount = dom.window.document.getElementById('content')
+  const root = createRoot(mount)
+  const events = []
+  const Tip = ({ children }) => children
+  try {
+    await act(async () => root.render(React.createElement(ProjectContent, {
+      kind: 'list-row',
+      data: {
+        identity: 'a:42', number: 42, title: 'Shared map', isMap: true, isOpen: true,
+        mapStats: { total: 3, closed: 1 }, numberColor: '#c084fc',
+        effortId: 'a', multiEffort: true, labels: [{ name: 'spec', text: 'spec 1/3', specCount: '1/3', color: '123456' }],
+        blocked: true, blockedMap: 7,
+        text: { rowTip: 'Map detail', mapChip: 'Map', writing: 'Updating', fullTitle: 'Full title',
+          closed: 'Closed', tagsTitle: 'Labels', blocked: 'Blocked', blockedTip: 'Blocked by #7' },
+      },
+      classes: { row: 'dsws-aggrow', tags: 'dsws-tags', labelDataAttribute: 'data-dsws-labels' },
+      Tip,
+      Icon: ({ n }) => React.createElement('i', null, n),
+      actions: React.createElement('button', { onClick: event => { event.stopPropagation(); events.push('action') } }, 'Run'),
+      onOpen: () => events.push('open'),
+      onBlocked: event => { event.stopPropagation(); events.push('blocked') },
+    })))
+    assert.match(mount.textContent, /#42.*Shared map.*1\/3.*spec 1\/3.*Blocked.*Run/)
+    assert.equal(mount.querySelector('[data-dsws-labels]').getAttribute('data-dsws-labels'), '["spec"]')
+    await act(async () => {
+      mount.querySelector('button').click()
+      mount.querySelector('.dsws-aggrow').click()
+    })
+    assert.deepEqual(events, ['action', 'open'])
+  } finally {
+    await act(async () => root.unmount())
+    globalThis.window = previous.window
+    globalThis.document = previous.document
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous.act
+    dom.window.close()
+  }
+})
+
 test('board view preserves frontier semantics and opens the selected issue', () => {
   const opened = []
   const pages = []

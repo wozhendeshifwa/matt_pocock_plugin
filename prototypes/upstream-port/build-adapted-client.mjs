@@ -15,6 +15,7 @@ import { adaptBottomActionBar } from './bottom-action-bar-client.mjs'
 import { adaptPrGitContent } from './pr-git-content-client.mjs'
 import { MANAGED_SKILL_NAMES } from './managed-skill-catalog.mjs'
 import { adaptProjectHierarchyRelations } from './project-hierarchy-client.mjs'
+import { adaptListContent } from './list-content-client.mjs'
 
 export const UPSTREAM_CLIENT_URL = new URL('../../vendor/mattskills-1.8.0-rc.7/lib/client.js', import.meta.url)
 
@@ -159,6 +160,7 @@ export async function buildAdaptedClient() {
   adapted = adapted.replace(subscriptionAnchor, 'React.useEffect(() => { const off = sub(st, (n) => set(n)); set(st.tick); return off }, [st])')
 
   adapted = await adaptProjectHierarchyRelations(adapted)
+  adapted = adaptListContent(adapted)
 
   return { original, adapted }
 }
