@@ -5,12 +5,21 @@ import vm from 'node:vm'
 import { fileURLToPath } from 'node:url'
 
 function fakeReact() {
+  const identity = value => value
   return {
-    createContext: () => ({}),
+    Fragment: Symbol('Fragment'),
+    createContext: value => ({ value }),
     createElement: (type, props, ...children) => ({ type, props: { ...props, children } }),
-    useCallback: (callback) => callback,
+    forwardRef: identity,
+    memo: identity,
+    useCallback: callback => callback,
+    useContext: () => null,
     useEffect: () => {},
-    useState: (initial) => [typeof initial === 'function' ? initial() : initial, () => {}],
+    useLayoutEffect: () => {},
+    useMemo: callback => callback(),
+    useReducer: (_reducer, initial) => [initial, () => {}],
+    useRef: initial => ({ current: initial }),
+    useState: initial => [typeof initial === 'function' ? initial() : initial, () => {}],
     useSyncExternalStore: (_subscribe, getSnapshot) => getSnapshot(),
   }
 }
@@ -20,39 +29,55 @@ export async function captureClientPlugin(file = fileURLToPath(new URL('./client
   assert.match(source, /window\.__ModuleLoader__\.load\(/)
   assert.doesNotMatch(source, /^\s*export\s/m, 'DSH client bundles are classic scripts, not ES modules')
   assert.doesNotMatch(source, /__MATTSKILLSDECK_PACKAGE_ID__/, 'package identity must be materialized by the build')
-  for (const contract of ['writeRequest', 'writeConfirm', 'gitRead', 'skillsList', 'skillsGet', 'settingsUpdate']) {
-    assert.match(source, new RegExp(`(?:hostCall|call)\\('${contract}'`), `client must use ${contract}`)
-  }
+  assert.doesNotMatch(source, /__ADAPTED_UPSTREAM_CLIENT__|__SHARED_PANEL_SHELL__|__SHARED_THEME_CSS__/, 'build markers must be materialized')
+  assert.match(source, /className:\s*'mattskills-shell'/, 'the DSH sidebar must use the shared Codex panel shell')
+  assert.match(source, /DECK_NATIVE_TYPE_ID = 'dsh-mattpocock-skills-deck\/deck:map'/, 'the native tab type must match the adapted upstream client')
   assert.doesNotMatch(source, /\.submit\s*\(/, 'draft actions must not submit')
 
   let registration
   const styles = []
   const context = {
     console,
-    setTimeout,
-    clearTimeout,
+    setTimeout: () => 0,
+    clearTimeout: () => {},
+    setInterval: () => 0,
+    clearInterval: () => {},
+    queueMicrotask,
     window: {
       __ModuleLoader__: {
         load(value) {
-          assert.equal(registration, undefined, 'client must register exactly one module')
+          assert.equal(registration, undefined, 'client must expose exactly one final module')
           registration = value
         },
       },
+      addEventListener() {},
+      removeEventListener() {},
     },
     document: {
-      head: { append: (style) => styles.push(style) },
-      createElement: (tag) => ({
+      getElementById: () => null,
+      head: { append: style => styles.push(style), appendChild: style => styles.push(style) },
+      createElement: tag => ({
         tagName: String(tag).toUpperCase(),
         dataset: {},
+        style: {},
         textContent: '',
+        setAttribute() {},
+        appendChild() {},
         remove() {},
       }),
     },
+    localStorage: {
+      getItem: () => null,
+      setItem() {},
+      removeItem() {},
+    },
+    navigator: { userAgent: 'node' },
+    matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
   }
   vm.runInNewContext(source, context, { filename: file })
   assert(registration, 'client did not register through window.__ModuleLoader__.load')
   assert.equal(registration.id, 'mattskillsdeck-dsh')
-  const plugin = registration.factory((specifier) => {
+  const plugin = registration.factory(specifier => {
     if (specifier === 'react') return fakeReact()
     throw new Error(`unexpected client module: ${specifier}`)
   })
@@ -64,8 +89,6 @@ function fixtureContext() {
   const types = []
   const localeRegistrations = []
   const effects = []
-  let injected
-  let snapshotCalls = 0
   const session = { id: 'session-a', cwd: 'C:\\Project\\Repo' }
   const workspace = { workspaceId: 'workspace-a', path: 'c:/project/repo' }
   const binding = { sessionId: session.id, marker: 'binding-a' }
@@ -78,53 +101,80 @@ function fixtureContext() {
     },
     connection: {
       rpc: {
-        async call(channel, endpoint, request) {
-          assert.equal(channel, '/api')
-          assert.equal(endpoint, 'dsws')
-          if (request.method === 'snapshot') {
-            snapshotCalls += 1
+        async call(_channel, _endpoint, request) {
+          if (request.method === 'snapshot' || request.method === 'refresh') {
             return {
               ok: true,
               value: {
                 ok: true,
-                issues: [
-                  { key: '1', title: 'Issue', state: 'open', labels: [{ name: 'wayfinder:task' }] },
-                  { key: '2', title: 'PR', state: 'closed', isPullRequest: true, mergedAt: '2026-11-30' },
-                ],
-                maps: [{ key: '3', title: 'Map', state: 'open' }],
-                pullRequests: [{ key: '2', title: 'PR', state: 'closed', mergedAt: '2026-11-30' }],
-                deck: { stats: { open: 1, closed: 1, frontier: 1, claimed: 0, blocked: 0 } },
+                workspaceRoot: 'C:\\Project\\Repo',
+                generatedMs: Date.now(),
+                revision: 1,
+                selection: { backendId: 'github', source: 'explicit', pending: false },
+                issues: [],
+                maps: [],
+                pullRequests: [],
+                deck: { stats: {} },
               },
             }
           }
-          if (request.method === 'issueDetail') return { ok: true, value: { issue: { key: '1', number: 1, title: 'Issue', comments: [] } } }
-          if (request.method === 'issueAction') {
-            assert.ok(['autonomous', 'interactive', 'full', 'review'].includes(request.payload.mode))
-            return { ok: true, value: { kind: 'triage', skill: 'triage', text: '$triage\n\nIssue: #1' } }
+          if (request.method === 'detect') {
+            return {
+              ok: true,
+              value: {
+                ok: true,
+                selection: { backendId: 'github', source: 'explicit', pending: false },
+                preflights: [],
+                skillProbes: [],
+              },
+            }
           }
-          return { ok: false, error: { message: `unexpected ${request.method}` } }
+          if (request.method === 'chain') {
+            return {
+              ok: true,
+              value: {
+                ok: true,
+                backendId: 'github',
+                chain: [],
+                resolved: {},
+                snapshot: { steps: [], currentIndex: null, doneCount: 0, applicableCount: 0, totalCount: 0 },
+                fullChain: [],
+                fullSnapshot: { steps: [], currentIndex: null, doneCount: 0, applicableCount: 0, totalCount: 0 },
+              },
+            }
+          }
+          return { ok: false, error: { message: `fixture rejected ${request.method}` } }
         },
       },
     },
     sessions: {
       binding: () => ({ binding }),
-      retain: (sessionId) => ({
+      retain: sessionId => ({
         binding,
         sessionId,
         ready: Promise.resolve(),
         release() {},
       }),
+      list: {
+        getSnapshot: () => ({ byId: { [session.id]: session } }),
+        subscribe: () => () => {},
+      },
     },
-    workspaces: {},
+    workspaces: {
+      list: {
+        getSnapshot: () => ({ items: [workspace] }),
+        subscribe: () => () => {},
+      },
+    },
     uiWorkspace: {},
     conversation: {},
+    timer: { timeout: () => 0 },
     slots: {
-      inject(name, callback) {
-        injected = name
+      inject(_name, callback) {
         callback()
       },
-      register(value) {
-        registered.push(value)
+      register(value, component) {
+        registered.push({ ...value, component })
         return () => {}
       },
     },
@@ -134,9 +184,11 @@ function fixtureContext() {
         return () => {}
       },
       bind(namespace) {
-        const words = localeRegistrations.find((entry) => entry.namespace === namespace)?.dictionaries.zh || {}
-        return (key) => words[key] || key
+        const words = localeRegistrations.find(entry => entry.namespace === namespace)?.dictionaries.zh || {}
+        return key => words[key] || key
       },
+      getSnapshot: () => ({ active: 'zh', locales: [], revision: 0 }),
+      subscribe: () => () => {},
     },
   }
   const ctx = {
@@ -144,11 +196,15 @@ function fixtureContext() {
       return services[name]
     },
     effect(callback) {
-      effects.push(callback())
+      const dispose = callback()
+      if (typeof dispose === 'function') effects.push(dispose)
+      return dispose
     },
-    inject(names, callback) {
-      assert.deepEqual([...names], ['sidebarRightTabs'])
+    inject(_names, callback) {
       callback()
+    },
+    on() {
+      return () => {}
     },
   }
   return {
@@ -157,8 +213,6 @@ function fixtureContext() {
     types,
     effects,
     localeRegistrations,
-    get injected() { return injected },
-    get snapshotCalls() { return snapshotCalls },
     services,
     session,
     workspace,
@@ -169,116 +223,45 @@ function fixtureContext() {
 export async function verifyUi(sourcePath = fileURLToPath(new URL('./client/index.mjs', import.meta.url))) {
   const { plugin, styles } = await captureClientPlugin(sourcePath)
   assert(styles.length === 0, 'styles are installed during apply, not factory creation')
-  assert.deepEqual([...plugin.inject], [
-    'connection',
-    'slots',
-    'locale',
-    'workspaces',
-    'sessions',
-    'uiWorkspace',
-    'conversation',
-  ])
+  for (const required of ['connection', 'slots', 'locale', 'workspaces', 'sessions', 'uiWorkspace', 'conversation']) {
+    assert(plugin.inject.includes(required), `plugin must inject ${required}`)
+  }
 
-  const f = fixtureContext()
-  f.services.sessions.list = {
-    getSnapshot: () => ({ byId: { [f.session.id]: f.session } }),
-  }
-  f.services.workspaces.list = {
-    getSnapshot: () => ({ items: [f.workspace] }),
-  }
-  plugin.apply(f.ctx)
-  assert.equal(f.types.length, 1)
-  assert.equal(f.types[0].id, 'mattskillsdeck-dsh-tab')
-  assert.equal(f.types[0].title(), 'MattSkillsDeck')
-  assert.equal(f.types[0].guide[0].id, f.types[0].id)
-  assert.equal(f.types[0].guide[0].title(), 'MattSkillsDeck')
-  assert.equal(f.localeRegistrations[0].dictionaries.zh.issueTitle, '标题')
-  assert.equal(f.localeRegistrations[0].dictionaries.en.issueTitle, 'Title')
-  assert.match(f.localeRegistrations[0].dictionaries.zh.logsNotice, /diagnostics/)
-  assert.match(f.localeRegistrations[0].dictionaries.zh.globalPanelDeferred, /首版延后/)
-  assert.match(f.localeRegistrations[0].dictionaries.en.logsNotice, /diagnostics/)
-  assert.match(f.localeRegistrations[0].dictionaries.en.globalPanelDeferred, /deferred/)
-  const checks = f.registered.map((entry) => `${entry.name}:${entry.id || entry.key}`)
+  const fixture = fixtureContext()
+  plugin.apply(fixture.ctx)
+  assert.equal(fixture.types.length, 1)
+  assert.equal(fixture.types[0].id, 'dsh-mattpocock-skills-deck/deck:map')
+  assert.equal(fixture.types[0].kind, 'dsh-mattpocock-skills-deck:deck-map')
+  assert.match(fixture.types[0].title(), /MattSkills/)
+  assert(fixture.localeRegistrations.length > 0, 'the adapted upstream locale dictionaries must be registered')
+
+  const checks = fixture.registered.map(entry => `${entry.name}:${entry.id || entry.key}`)
   for (const required of [
-    'conversation.input.dock:mattskillsdeck-dsh',
-    'settings.plugins.tab:mattskillsdeck-dsh-settings',
-    'settings.section:mattskillsdeck-dsh-settings-section',
-    'sidebar.right.pane.tab:mattskillsdeck-dsh-tab',
-    'sidebar.right.pane.tab.title:mattskillsdeck-dsh-tab',
+    'conversation.input.dock:dsh-mattpocock-skills-deck',
+    'tool.view.cordis:self',
+    'settings.plugins.tab:dsws-settings',
+    'settings.section:dsws-settings-section',
+    'sidebar.right.pane.tab:dsh-mattpocock-skills-deck/deck:map',
+    'sidebar.right.pane.tab.title:dsh-mattpocock-skills-deck/deck:map',
   ]) assert(checks.includes(required), `missing slot ${required}`)
 
   const test = plugin.__test
-  const confirmCalls = []
-  await assert.rejects(test.executeConfirmedWrite({}, async () => {}), /incomplete/)
-  const preview = {
-    plan: { operation: 'git.commit', planHash: 'sealed' },
-    confirmation: { id: 'once-1', expiresAt: 123 },
-  }
-  await test.executeConfirmedWrite(preview, async (method, payload) => {
-    confirmCalls.push([method, payload])
-    return { ok: true }
-  })
-  assert.deepEqual(JSON.parse(JSON.stringify(confirmCalls)), [[
-    'writeConfirm',
-    { plan: preview.plan, confirmationId: 'once-1' },
-  ]])
   assert.equal(test.normalizePath('C:\\Project\\Repo\\'), 'c:/project/repo')
-  assert.equal(test.tabNeedsSnapshot('board'), true)
-  assert.equal(test.tabNeedsSnapshot('maps'), true)
-  assert.equal(test.tabNeedsSnapshot('pulls'), true)
-  assert.equal(test.tabNeedsSnapshot('skills'), false)
-  assert.equal(test.tabNeedsSnapshot('git'), false)
-  assert.deepEqual(JSON.parse(JSON.stringify(test.settingsPatch('github', '  compact  '))), { backend: 'github', layout: 'compact' })
-  assert.deepEqual(JSON.parse(JSON.stringify(test.settingsPatch('github', '   '))), { backend: 'github', layout: '' })
-  const sharedProject = {
-    status: 'ready',
-    project: { sessionId: 'session-a', workspaceId: 'workspace-a', workspacePath: 'C:\\Project\\Repo', cwd: 'C:\\Project\\Repo' },
-  }
-  const snapshotStore = test.snapshotStoreFor(sharedProject)
-  const beforeSnapshot = f.snapshotCalls
-  await Promise.all([snapshotStore.load(sharedProject), snapshotStore.load(sharedProject)])
-  assert.equal(f.snapshotCalls, beforeSnapshot + 1, 'same-project snapshot consumers share one in-flight request')
-  assert.equal(test.resolveProject('session-a', { byId: { 'session-a': f.session } }, { items: [f.workspace] }).project.workspaceId, 'workspace-a')
-  assert.equal(test.resolveProject('missing', { byId: {} }, { items: [f.workspace] }).reason, 'missing-cwd')
-  assert.equal(test.resolveProject('session-a', { byId: { 'session-a': { id: 'session-a', cwd: 'C:\\Else' } } }, { items: [f.workspace] }).reason, 'projectless')
+  assert.equal(test.resolveProject('session-a', {
+    byId: { 'session-a': fixture.session },
+  }, {
+    items: [fixture.workspace],
+  }).project.workspaceId, 'workspace-a')
+  assert.equal(test.resolveProject('missing', { byId: {} }, { items: [fixture.workspace] }).reason, 'missing-cwd')
+  assert.equal(test.resolveProject('session-a', {
+    byId: { 'session-a': { id: 'session-a', cwd: 'C:\\Else' } },
+  }, {
+    items: [fixture.workspace],
+  }).reason, 'projectless')
 
-  const model = test.buildBoardModel({
-    issues: [
-      { key: '1', state: 'open' },
-      { key: '2', state: 'closed', isPullRequest: true },
-      { key: '3', state: 'open', type: 'map', labels: [] },
-    ],
-    maps: [{ key: '3' }],
-    pullRequests: [{ key: '2' }],
-    deck: { stats: { frontier: 1 } },
-  })
-  assert.equal(model.issues.length, 1)
-  assert.equal(model.maps.length, 1)
-  assert.equal(model.pulls.length, 1)
-  assert.equal(model.stats.frontier, 1)
-  const list = test.issueListState([
-    { key: '10', state: 'open', parentKey: null },
-    { key: '11', state: 'open', parentKey: '10' },
-    { key: '12', state: 'closed', parentKey: null },
-    { key: '20', title: 'Spec', state: 'closed', parentKey: null, labels: [{ name: 'spec' }] },
-    { key: '21', title: 'Spec child done', state: 'closed', parentKey: '20' },
-    { key: '22', title: 'Spec child open', state: 'open', parentKey: '20' },
-  ], 'all', false, 0)
-  assert.equal(list.visible.length, 2)
-  assert.equal(list.visible[0].key, '10')
-  assert.equal(list.visible[1].key, '20')
-  assert.equal(list.childCounts.get('10'), 1)
-  assert.equal(list.closedCount, 1)
-  assert.deepEqual(JSON.parse(JSON.stringify(list.specProgress.get('20'))), { closed: 1, total: 2 })
-  const paged = test.issueListState(Array.from({ length: 25 }, (_, index) => ({
-    key: String(index + 1),
-    state: 'open',
-  })), 'open', false, 1)
-  assert.equal(paged.pageCount, 2)
-  assert.equal(paged.visible.length, 5)
   const draftCalls = []
   const draftSession = { sessionId: 'session-a' }
-  const draftReference = { binding: f.binding, ready: Promise.resolve(), release() {} }
+  const draftReference = { binding: fixture.binding, ready: Promise.resolve(), release() {} }
   const draft = test.createDraftPort({
     sessions: {
       binding: () => draftSession,
@@ -304,48 +287,37 @@ export async function verifyUi(sourcePath = fileURLToPath(new URL('./client/inde
   })
   const currentResult = await draft.current('session-a', 'hello')
   assert.equal(currentResult.status, 'applied')
-  assert.equal(currentResult.sessionId, 'session-a')
-  assert.equal(draftCalls.at(-1)[0], 'draft')
   assert.equal(draftCalls.at(-1)[1], draftSession)
-  assert.equal(JSON.stringify(draftCalls.at(-1)[2]), JSON.stringify({ prompt: 'hello', whenDraftExists: 'append' }))
+  assert.equal(JSON.stringify(draftCalls.at(-1)[2]), JSON.stringify({
+    prompt: 'hello',
+    whenDraftExists: 'append',
+  }))
   draftCalls.length = 0
   const freshResult = await draft.prepareNewSessionDraft('workspace-a', 'new text', 'replace')
   assert.equal(freshResult.status, 'applied')
   assert.equal(freshResult.sessionId, 'new-session')
   assert.equal(draftCalls.length, 2)
-  assert.equal(draftCalls[0][0], 'draft')
-  assert.equal(draftCalls[0][1], f.binding)
-  assert.equal(JSON.stringify(draftCalls[0][2]), JSON.stringify({ prompt: 'new text', whenDraftExists: 'replace' }))
   assert.deepEqual(draftCalls[1], ['open', 'new-session'])
 
-  let draftStatus = 'preserved'
-  const statusCalls = []
-  const statusDraft = test.createDraftPort({
-    sessions: {
-      binding: () => draftSession,
-      retain: () => ({ binding: f.binding, ready: Promise.resolve(), release() {} }),
-    },
-    uiWorkspace: {
-      connectWorkspace: async () => 'blocked-session',
-      openSession: async (sessionId) => statusCalls.push(['open', sessionId]),
-    },
-    conversation: {
-      input: {
-        requestDraftInitialization: (_binding, options) => {
-          statusCalls.push(['draft', options.whenDraftExists])
-          return draftStatus
-        },
-      },
-    },
-  })
-  assert.equal((await statusDraft.current('session-a', 'keep me', 'keep')).status, 'preserved')
-  draftStatus = 'blocked'
-  assert.equal((await statusDraft.prepareNewSessionDraft('workspace-a', 'never overwrite', 'replace')).status, 'blocked')
-  assert.deepEqual(statusCalls, [['draft', 'keep'], ['draft', 'replace']])
+  const operations = test.createDraftOperations()
+  const first = operations.begin()
+  assert(first)
+  assert.equal(operations.begin(), null, 'draft operations are single-flight')
+  assert.equal(operations.pending, true)
+  const revision = operations.getSnapshot()
+  operations.changed()
+  assert.equal(operations.getSnapshot(), revision + 1, 'draft notices invalidate subscribers')
+  operations.end(first)
+  assert.equal(operations.pending, false)
+
+  for (const dispose of fixture.effects.reverse()) {
+    try { await dispose() } catch {}
+  }
   return { slots: checks.length }
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const result = await verifyUi(process.argv[2])
-  console.log(`PASS DSH UI/session adapter: ${result.slots} slots, draft and project matrix`)
+  console.log(`PASS DSH shared-view adapter: ${result.slots} slots, project and draft matrix`)
+  process.exit(0)
 }

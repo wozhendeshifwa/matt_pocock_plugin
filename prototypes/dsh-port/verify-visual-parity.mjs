@@ -1,0 +1,52 @@
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
+
+const [
+  builtClient,
+  codexRuntime,
+  dshBuilder,
+  sharedPanel,
+  themeCss,
+  readRpc,
+  adr,
+] = await Promise.all([
+  readFile(path.join(root, '.scratch', 'dsh-port', 'package', 'client', 'index.mjs'), 'utf8'),
+  readFile(path.join(root, 'prototypes', 'upstream-port', 'browser-runtime.mjs'), 'utf8'),
+  readFile(path.join(root, 'prototypes', 'dsh-port', 'build.mjs'), 'utf8'),
+  readFile(path.join(root, 'shared', 'mattskillsdeck', 'panel-shell.mjs'), 'utf8'),
+  readFile(path.join(root, 'prototypes', 'upstream-port', 'theme.css'), 'utf8'),
+  readFile(path.join(root, 'prototypes', 'dsh-port', 'host', 'read-rpc.mjs'), 'utf8'),
+  readFile(path.join(root, 'docs', 'adr', '0003-shared-core-host-adapters.md'), 'utf8'),
+])
+
+assert.match(codexRuntime, /from '\.\.\/\.\.\/shared\/mattskillsdeck\/panel-shell\.mjs'/)
+assert.match(codexRuntime, /createPanelShell\(React\)/)
+assert.match(codexRuntime, /installPanelShellStyle\(document\)/)
+assert.match(dshBuilder, /buildAdaptedClient/)
+assert.match(dshBuilder, /theme\.css/)
+assert.match(sharedPanel, /createPanelShell/)
+assert.match(sharedPanel, /mattskills-tabpanel/)
+
+const pluginThemeStart = themeCss.indexOf('/* First-load placeholder only:')
+assert(pluginThemeStart >= 0, 'plugin-only theme boundary must exist')
+assert(
+  builtClient.includes(JSON.stringify(themeCss.slice(pluginThemeStart))),
+  'DSH bundle must carry the exact Codex plugin theme overrides',
+)
+assert.match(builtClient, /className: 'mattskills-shell'/)
+assert.match(builtClient, /function DirectIssueActions/)
+assert.match(builtClient, /nativeDraftRequest: true/)
+assert.match(builtClient, /reliableDraft: true/)
+assert.doesNotMatch(builtClient, /className: 'msd-/)
+
+assert.match(readRpc, /repositoryRef/)
+assert.match(readRpc, /childrenRead/)
+assert.match(readRpc, /pullRequests: true/)
+assert.match(adr, /共享 UI 视图/)
+assert.match(adr, /视觉一致/)
+
+console.log('PASS visual parity: shared shell, plugin theme, vendor actions and data shape')

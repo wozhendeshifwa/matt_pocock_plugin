@@ -1,6 +1,6 @@
 # MattSkillsDeck DSH 首版规格与验收矩阵
 
-状态：已决定，可实施
+状态：已实现，视觉一致已验收
 
 决定日期：2026-11-30
 对应决策票：[决策：确定 DSH 首版能力对齐、降级与验收矩阵](https://github.com/wozhendeshifwa/matt_pocock_plugin/issues/121)
@@ -30,7 +30,7 @@
 
 ### 交付物
 
-首版交付一个独立的本地 DSH bundle 源目录和可复现构建，包名使用 `mattskillsdeck-dsh`，初始版本 `0.1.0-local.1`。它：
+交付一个独立的本地 DSH bundle 源目录和可复现构建，包名使用 `mattskillsdeck-dsh`，当前候选版本 `0.1.0-local.17`。它：
 
 1. 声明 `dsh.bundle.patch`，Host 与客户端半分离；
 2. 复用冻结的 `vendor/mattskills-1.8.0-rc.7` 领域与渲染代码；
@@ -42,12 +42,12 @@
 
 | 路径 | 职责 | 修改规则 |
 | --- | --- | --- |
-| `shared/mattskillsdeck/` | 新抽取的宿主无关 tracker、协议、提示词、地图和 Git 纯逻辑 | 只能依赖 Node/Web 标准能力，不得导入 Codex MCP 或 DSH Cordis |
+| `shared/mattskillsdeck/` | 宿主无关 tracker、协议、提示词、地图、Git 纯逻辑、面板壳和样式 | 只能依赖 Node/Web 标准能力，不得导入 Codex MCP 或 DSH Cordis |
 | `prototypes/dsh-port/` | DSH `package.json`、`cordis.patch.yml`、Host/Client 入口、DSH 服务适配器与测试 | DSH 专属代码的唯一新增位置 |
 | `prototypes/upstream-port/` | 现有 Codex MCP Apps 适配 | 保留并继续作为 Codex 回归基线；共享模块迁移时不改变现有对外行为 |
 | `vendor/mattskills-1.8.0-rc.7/` | 冻结的上游兼容源 | 只读；构建时读取，不整体改写、不用新包覆盖 |
 | `.scratch/dsh-port/package/` | 构建出的待安装包目录 | 生成物，不提交 |
-| `.scratch/dsh-port/mattskillsdeck-dsh-0.1.0-local.1.tgz` | 本地验收 tarball | 生成物，记录 SHA-256，不发布 |
+| `.scratch/dsh-port/mattskillsdeck-dsh-0.1.0-local.17.tgz` | 本地验收 tarball | 生成物，记录 SHA-256，不发布 |
 
 `prototypes/dsh-port/build.mjs` 负责校验 vendor 摘要、复制 DSH 包声明和共享模块、生成两个入口并打包。构建失败不得留下可被误安装的半成品。
 
@@ -59,9 +59,16 @@
 - DSH 适配器：原生 UI slots、`SessionId`/Workspace、`uiWorkspace.startSession`、草稿初始化、skills provider、settings、plugin manager、DSH 写审阅与恢复。
 - Codex 适配器：现有 MCP Apps、thread/cwd 身份、`ui/message` 草稿、MCP tools、当前写闸与宿主审批。
 
-第一阶段不要求把所有 React 页面抽成新包；先提取稳定数据/协议/状态边界，并让 DSH 宿主端口显式注入。后续可继续抽视图，但不得让 DSH 包长期复制一套 tracker 或提示词。
+DSH 与 Codex 必须渲染同一套适配后的 vendor React 页面、共享面板壳和插件主题覆盖。两端分别注入 Session、Workspace、仓库身份、草稿回执和写入确认；DSH 不得再维护独立的 `msd-*` 页面作为视觉实现。
 
 架构全文见 [ADR-0003](../adr/0003-shared-core-host-adapters.md)。
+
+### 视觉一致边界
+
+- 唯一基准为当前 Codex 插件内容区，而不是 DSH 宿主外框。
+- 固定数据、320px 内容宽度、light/dark 和 zh/en 时，组件层级、文本、控件顺序、颜色、间距和尺寸一致。
+- 允许差异只有：宿主外框/标签、DSH 输入区状态胶囊位置、系统字体抗锯齿、必要的 Session/聊天术语，以及宿主恢复/权限提示。
+- 公共功能之外，Codex 独有的 Sandcastle、沙箱任务和对应顶层页面不通过伪造 UI 补齐。
 
 ## 功能承诺
 
@@ -94,6 +101,7 @@
 | Issue 写操作 | 评论、标签、认领、标题/正文、关闭/重开、创建、父子与原生依赖 | 固定 `gh` 模板 + 当次确认 + 审计 | 自动化 + DSH 原生确认 |
 | 多后端 UI | 保留 GitHub、Markdown、GitLab、Other 选择入口 | 共享 registry | 自动化 |
 | 安装与诊断 | 由 DSH plugin manager 安装/更新；显示 profile 或启动错误 | DSH plugin manager + Host logger | 自动化 + DSH 原生 |
+| 视觉一致 | 共享面板壳和插件主题覆盖的精确边界检查；同一适配后 vendor 视图；宿主数据形状夹具 | 320px 内容宽度下与 Codex 并排检查组件层级、换行、标签和动作；最终用户确认 |
 
 ### P1
 

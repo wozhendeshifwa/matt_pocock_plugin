@@ -11,6 +11,11 @@ const SandboxTaskView = createSandboxTaskView(React);
 import { createRequestPreparation } from './request-preparation.mjs';
 import { createSidebarDraftOperations } from './sidebar-draft-operations.mjs';
 import { MANAGED_SKILL_NAMES } from './managed-skill-catalog.mjs';
+import {
+  DEFAULT_PANEL_LABELS,
+  createPanelShell,
+  installPanelShellStyle,
+} from '../../shared/mattskillsdeck/panel-shell.mjs';
 
 const requestPreparations = new WeakMap();
 const sidebarDraftOperations = new WeakMap();
@@ -31,59 +36,11 @@ window.__ModuleLoader__ = {
 // They live in the same panel as board tabs instead; the original components
 // are unchanged, and the settings page is the same SettingsPage the host's
 // settings.plugins.tab / settings.section slots would have carried.
-const DEFAULT_LABELS = { board: "看板", settings: "设置", status: "状态", run: "运行" };
+const DEFAULT_LABELS = DEFAULT_PANEL_LABELS;
 // Panel-session memory survives project remounts, never a page reload/restart.
 const actionDrafts = new Map();
-
-function PanelShell({ Panel, Settings, Status, Run, panelProps, locale, connection, labels = DEFAULT_LABELS }) {
-  const language = React.useSyncExternalStore(
-    listener => locale?.subscribe?.(listener) ?? (() => {}),
-    () => locale?.getSnapshot?.().active ?? "zh",
-  );
-  const tabs = [{ id: "board", label: labels.board, component: Panel }];
-  if (panelProps.sandboxTasks) tabs.push({ id: 'sandbox', label: language === 'en' ? 'Sandbox tasks' : '沙箱任务', component: SandboxTaskView });
-  if (Settings) tabs.push({ id: "settings", label: labels.settings ?? DEFAULT_LABELS.settings, component: Settings });
-  if (Status) tabs.push({ id: "status", label: labels.status, component: Status });
-  if (Run) tabs.push({ id: "run", label: labels.run, component: Run });
-  const [active, setActive] = React.useState("board");
-  return React.createElement("div", { className: "mattskills-shell" },
-    tabs.length > 1
-      ? React.createElement("div", { className: "mattskills-tabs", role: "tablist" },
-          tabs.map(tab => React.createElement("button", {
-            key: tab.id,
-            type: "button",
-            role: "tab",
-            "data-mattskills-tab": tab.id,
-            "aria-selected": active === tab.id,
-            className: active === tab.id ? "is-active" : "",
-            onClick: () => setActive(tab.id),
-          }, tab.label)))
-      : null,
-    tabs.map(tab => React.createElement("div", {
-      key: tab.id,
-      className: "mattskills-tabpanel",
-      "data-mattskills-panel": tab.id,
-      hidden: active !== tab.id,
-    }, [
-      tab.id === "status"
-        ? React.createElement("div", { key: "naming-note", className: "mattskills-note", "data-mattskills-naming-note": true }, namingDisabledText(language))
-        : null,
-      tab.id === "status" && connection
-        ? React.createElement(ManualNaming, { key: "manual-naming", connection, language })
-        : null,
-      // Codex has no update host package; say so where the page's update entry
-      // lives instead of leaving the user with a bare "check failed" toast.
-      tab.id === "settings" && panelProps.labels?.settingsNote
-        ? React.createElement("div", {
-            key: "settings-note",
-            className: "mattskills-note",
-            "data-mattskills-settings-note": "update",
-          }, panelProps.labels.settingsNote)
-        : null,
-      React.createElement(tab.component, { key: "panel", ...panelProps }),
-    ]))
-  );
-}
+const PanelShell = createPanelShell(React);
+installPanelShellStyle(document);
 
 // The caller provides real host services. This layer does not manufacture
 // native session IDs, repository bindings, or successful action responses.
@@ -164,10 +121,40 @@ window.MattSkillsCodex = {
       Settings,
       Status,
       Run,
-      panelProps: { ...panelProps, sandboxTasks: hostServices.sandboxTasks },
+      panelProps: {
+        ...panelProps,
+        sandboxTasks: hostServices.sandboxTasks
+          ? { ...hostServices.sandboxTasks, component: SandboxTaskView }
+          : null,
+      },
       locale: hostServices.locale,
       connection: hostServices.connection,
       labels: panelProps.labels ?? DEFAULT_LABELS,
+      renderTabExtras(tabId, language) {
+        return [
+          tabId === 'status'
+            ? React.createElement('div', {
+                key: 'naming-note',
+                className: 'mattskills-note',
+                'data-mattskills-naming-note': true,
+              }, namingDisabledText(language))
+            : null,
+          tabId === 'status' && hostServices.connection
+            ? React.createElement(ManualNaming, {
+                key: 'manual-naming',
+                connection: hostServices.connection,
+                language,
+              })
+            : null,
+          tabId === 'settings' && panelProps.labels?.settingsNote
+            ? React.createElement('div', {
+                key: 'settings-note',
+                className: 'mattskills-note',
+                'data-mattskills-settings-note': 'update',
+              }, panelProps.labels.settingsNote)
+            : null,
+        ]
+      },
     }));
     return () => {
       requestPreparation.dispose();
