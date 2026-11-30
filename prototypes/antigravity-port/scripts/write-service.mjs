@@ -119,6 +119,43 @@ async function directoryContent(directory, skills = false) {
   return JSON.stringify(files)
 }
 
+async function skillTreeHash(directory) {
+  if (!(await lstat(directory)).isDirectory()) throw new Error('Skill library is not a directory')
+  const files = []
+  let totalBytes = 0
+  async function visit(current, relative, depth) {
+    if (depth > 16) throw new Error('Skill library is too deep')
+    const entries = (await readdir(current, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name))
+    for (const entry of entries) {
+      if (files.length >= 2_000) throw new Error('Skill library has too many entries')
+      const name = relative ? `${relative}/${entry.name}` : entry.name
+      const file = path.join(current, entry.name)
+      if (entry.isDirectory()) {
+        files.push(['directory', name])
+        await visit(file, name, depth + 1)
+      } else if (entry.isFile()) {
+        const info = await lstat(file)
+        if (!info.isFile()) throw new Error('Unexpected skill library entry')
+        if (totalBytes + info.size > 100_000_000) throw new Error('Skill library is too large')
+        const content = await readFile(file)
+        totalBytes += content.length
+        if (totalBytes > 100_000_000) throw new Error('Skill library is too large')
+        files.push(['file', name, digest(content)])
+      } else throw new Error('Unexpected skill library entry')
+    }
+  }
+  await visit(directory, '', 0)
+  return digest(JSON.stringify(files))
+}
+
+async function verifyAbsentSkillRollback(plan, operationId) {
+  if (!tokenPattern.test(plan.beforeFullHash ?? '')) throw new Error('Skill rollback preview must be renewed')
+  if (await lstat(plan.target).then(() => true, error => { if (error.code === 'ENOENT') return false; throw error })) throw new Error('Skill absence readback mismatch')
+  const backup = `${plan.target}.bak-${operationId}`
+  if (await skillTreeHash(backup) !== plan.beforeFullHash) throw new Error('Skill removal backup readback mismatch')
+  return digest('')
+}
+
 async function currentContent(plan, run, workspace) {
   if (plan.command === 'local') return localContent(plan.target)
   if (plan.command === 'local-clear' || plan.command === 'local-skills' || plan.command === 'local-skills-restore' || plan.command === 'local-skills-restore-absent') return directoryContent(plan.target, plan.command !== 'local-clear')
@@ -343,6 +380,7 @@ export async function writePlan(view, request, run = defaultRun, root = null) {
   if (!argv) throw new Error('Unsupported write operation')
   const before = await currentContent({ command, target, inspect, operation, remoteUrl, remote: input.remote ?? 'origin' }, run, view.workspace)
   if (command === 'local-skills-restore-absent' && !before) throw new Error('Skill library already absent')
+  const beforeFullHash = command === 'local-skills-restore-absent' ? await skillTreeHash(target) : undefined
   const baselineHead = operation === 'git.commit' || operation === 'git.pull'
     ? (await run('git', gitArgs('rev-parse', 'HEAD'), view.workspace).catch(() => '')).trim() : ''
   const current = command === 'gh' || command === 'gh-map' ? JSON.parse(before) : null
@@ -368,7 +406,7 @@ export async function writePlan(view, request, run = defaultRun, root = null) {
         } : {}) } :
     { action: operation, input }
   return { operation, target, workspace: view.workspace, projectId: view.projectId,
-    conversationId: view.conversationId, command, argv, inspect, beforeHash: digest(before),
+    conversationId: view.conversationId, command, argv, inspect, beforeHash: digest(before), beforeFullHash,
     baselineHead, remoteUrl, notBefore: operation === 'git.publishCreate' ? Date.now() : undefined,
     expected: operation === 'issue.progress' ? { body: argv.at(-1) } :
       operation === 'issue.edit' ? { title: input.title, body: input.body } :
@@ -534,6 +572,8 @@ export async function confirmWrite({ root, view, confirmationToken, planHash, ru
   try {
     const before = await currentContent(plan, run, view.workspace)
     if (digest(before) !== plan.beforeHash) throw new Error('Target changed; preview again')
+    if (plan.command === 'local-skills-restore-absent' &&
+        (!tokenPattern.test(plan.beforeFullHash ?? '') || await skillTreeHash(plan.target) !== plan.beforeFullHash)) throw new Error('Skill library changed; preview again')
     if (plan.command === 'local-skills-restore-absent' && await readFile(plan.argv[0], 'utf8') !== absentSkillBackup) throw new Error('Skill backup changed')
     if (plan.command === 'git-init') {
       attempted = true
@@ -615,11 +655,11 @@ export async function confirmWrite({ root, view, confirmationToken, planHash, ru
           for (const name of TASK_SKILLS) await cp(path.join(plan.argv[0], name), path.join(plan.target, name), { recursive: true, errorOnExist: true, force: false })
         } else if (plan.command === 'local-skills-restore') await cp(plan.argv[0], plan.target, { recursive: true, errorOnExist: true, force: false })
         else if (plan.command === 'local-skills-restore-absent') {
-          if (await lstat(plan.target).then(() => true, error => { if (error.code === 'ENOENT') return false; throw error })) throw new Error('Skill absence readback mismatch')
+          readbackHash = await verifyAbsentSkillRollback(plan, operationId)
         }
         else await mkdir(plan.target, { recursive: true })
         if (plan.command !== 'local-clear' && plan.command !== 'local-skills-restore-absent' && (await readdir(plan.target, { withFileTypes: true })).filter(entry => entry.isDirectory()).length !== 31) throw new Error('Skill readback mismatch')
-        readbackHash = digest(await currentContent(plan, run, view.workspace))
+        if (plan.command !== 'local-skills-restore-absent') readbackHash = digest(await currentContent(plan, run, view.workspace))
       }
     } else {
       const beforeHead = plan.operation === 'git.commit' || plan.operation === 'git.pull'
@@ -707,10 +747,7 @@ export async function reconcileWrite({ root, view, operationId, observedUrl, run
     } else if (plan.command === 'local-clear') {
       if ((await readdir(plan.target)).length) throw new Error('Log clear readback mismatch')
     } else if (plan.command === 'local-skills-restore-absent') {
-      if (await lstat(plan.target).then(() => true, error => { if (error.code === 'ENOENT') return false; throw error })) throw new Error('Skill absence readback mismatch')
-      const backup = `${plan.target}.bak-${operationId}`
-      if (!(await lstat(backup)).isDirectory() || digest(await directoryContent(backup, true)) !== plan.beforeHash) throw new Error('Skill removal backup readback mismatch')
-      readbackHash = digest('')
+      readbackHash = await verifyAbsentSkillRollback(plan, operationId)
     } else if (plan.command === 'local-skills' || plan.command === 'local-skills-restore') {
       if ((await readdir(plan.target, { withFileTypes: true })).filter(entry => entry.isDirectory()).length !== 31) throw new Error('Skill readback mismatch')
     } else {

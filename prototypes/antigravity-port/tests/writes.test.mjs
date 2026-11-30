@@ -321,6 +321,25 @@ test('absent rollback refuses a backup changed after preview', async () => fixtu
   assert.match(retry.confirmationToken, /^[a-f0-9]{64}$/)
 }))
 
+test('absent rollback refuses a reference changed after preview without locking the library', async () => fixture(async ({ root, view }) => {
+  const bindingRoot = path.join(root, 'binding-v1')
+  const first = await previewWrite({ root: bindingRoot, view, request: { operation: 'skill.maintain' } })
+  const installed = await confirmWrite({ root: bindingRoot, view,
+    confirmationToken: first.confirmationToken, planHash: first.planHash })
+  const rollbackRequest = { operation: 'skill.rollback', input: { backupKey: installed.backupPath.split('.bak-').at(-1) } }
+  const rollback = await previewWrite({ root: bindingRoot, view, request: rollbackRequest })
+  const reference = path.join(root, 'skill-library', 'ask-matt', 'PHASE-BOUNDARIES.md')
+  const original = await readFile(reference)
+  await writeFile(reference, 'changed reference')
+  const result = await confirmWrite({ root: bindingRoot, view,
+    confirmationToken: rollback.confirmationToken, planHash: rollback.planHash })
+  assert.equal(result.status, 'rejected')
+  assert.match(result.detail, /Skill library changed/)
+  assert.equal(await readFile(reference, 'utf8'), 'changed reference')
+  await writeFile(reference, original)
+  assert.match((await previewWrite({ root: bindingRoot, view, request: rollbackRequest })).confirmationToken, /^[a-f0-9]{64}$/)
+}))
+
 test('absent rollback reconciliation requires this operation to have backed up the removed library', async () => fixture(async ({ root, view }) => {
   const bindingRoot = path.join(root, 'binding-v1')
   const library = path.join(root, 'skill-library')
@@ -331,6 +350,7 @@ test('absent rollback reconciliation requires this operation to have backed up t
     request: { operation: 'skill.rollback', input: { backupKey: installed.backupPath.split('.bak-').at(-1) } } })
   const operationId = sha256(rollback.confirmationToken)
   const plan = JSON.parse(await readFile(path.join(bindingRoot, 'write-plans', `${operationId}.json`), 'utf8')).plan
+  assert.match(plan.beforeFullHash, /^[a-f0-9]{64}$/)
   const scoped = sha256(`${view.projectId}\0${view.workspace}\0${plan.operation}\0${plan.target}`)
   const movedElsewhere = path.join(root, 'moved-elsewhere')
   await rename(library, movedElsewhere)
@@ -343,14 +363,23 @@ test('absent rollback reconciliation requires this operation to have backed up t
   assert.equal((await readdir(path.join(bindingRoot, 'write-blocks'))).length, 1)
   const operationBackup = `${library}.bak-${operationId}`
   await rename(movedElsewhere, operationBackup)
-  const skill = (await readdir(operationBackup, { withFileTypes: true })).find(entry => entry.isDirectory()).name
-  const skillFile = path.join(operationBackup, skill, 'SKILL.md')
-  const originalSkill = await readFile(skillFile)
-  await writeFile(skillFile, 'tampered skill')
+  const reference = path.join(operationBackup, 'ask-matt', 'PHASE-BOUNDARIES.md')
+  const originalReference = await readFile(reference)
+  await writeFile(reference, 'tampered reference')
   const changedBackup = await reconcileWrite({ root: bindingRoot, view, operationId })
   assert.equal(changedBackup.status, 'unknown')
   assert.match(changedBackup.detail, /backup readback mismatch/)
-  await writeFile(skillFile, originalSkill)
+  await writeFile(reference, originalReference)
+  const blockFile = path.join(bindingRoot, 'write-blocks', `${scoped}.json`)
+  const oldPlan = { ...plan }
+  delete oldPlan.beforeFullHash
+  await writeFile(blockFile, JSON.stringify({ operationId, plan: oldPlan,
+    view: sha256(`${view.conversationId}\0${view.projectId}\0${view.workspace}`), status: 'unknown', evidence: null }))
+  const stale = await reconcileWrite({ root: bindingRoot, view, operationId })
+  assert.equal(stale.status, 'unknown')
+  assert.match(stale.detail, /preview must be renewed/)
+  await writeFile(blockFile, JSON.stringify({ operationId, plan,
+    view: sha256(`${view.conversationId}\0${view.projectId}\0${view.workspace}`), status: 'unknown', evidence: null }))
   const proven = await reconcileWrite({ root: bindingRoot, view, operationId })
   assert.equal(proven.status, 'verified', proven.detail)
   assert.equal((await readdir(path.join(bindingRoot, 'write-blocks'))).length, 0)
