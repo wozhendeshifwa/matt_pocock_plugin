@@ -1,11 +1,13 @@
 import { App, applyDocumentTheme, applyHostStyleVariables } from '@modelcontextprotocol/ext-apps'
+import React from 'react'
+import { createRoot } from 'react-dom/client'
 import { issueActionRequest } from '../../../shared/mattskillsdeck/issue-actions.mjs'
+import { createProjectContent } from '../../../shared/mattskillsdeck/project-content.mjs'
 import { mountPromptComposer } from './prompt-composer.mjs'
 import { readSendBinding, sameBinding } from './prompt-send.mjs'
 import { mountWritePanel } from './write-panel.mjs'
 import { renderManagement } from './management.mjs'
 import { localizeDocument, resolveLocale, setLocale } from './locale.mjs'
-import { renderProjectView } from './project-view.mjs'
 
 const app = new App({ name: 'MattSkillsDeck', version: '0.1.1' }, {})
 const state = document.querySelector('.state')
@@ -14,6 +16,8 @@ const description = state.querySelector('p')
 const nav = document.querySelector('nav')
 const filters = document.querySelector('.filters')
 const content = document.querySelector('.content')
+const ProjectContent = createProjectContent(React)
+let contentRoot = null
 const publicSection = document.querySelector('.public')
 const views = ['board', 'map', 'issues', 'prs', 'git', 'diff', 'skills', 'settings', 'diagnostics']
 const labels = { board: '看板', map: '地图', issues: 'Issue', prs: 'PR', git: 'Git', diff: 'Diff', skills: '技能', settings: '设置', diagnostics: '诊断' }
@@ -83,6 +87,8 @@ function unbound(message = '在当前会话运行插件身份助手，再调用 
   publicSection.hidden = false
   title.textContent = '未绑定项目'
   description.textContent = message
+  contentRoot?.unmount()
+  contentRoot = null
   content.replaceChildren()
   if (oldToken) app.callServerTool({ name: 'mattskills_revoke', arguments: { viewToken: oldToken } }).catch(() => {})
 }
@@ -92,13 +98,19 @@ function randomToken() {
   return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
 }
 
-function showError(message) { content.textContent = message }
+function showError(message) {
+  contentRoot?.unmount()
+  contentRoot = null
+  content.textContent = message
+}
 
 function filtersFromForm() {
   return { state: document.querySelector('.state-filter').value, label: document.querySelector('.label-filter').value.trim() }
 }
 
 function display(data, kind) {
+  contentRoot?.unmount()
+  contentRoot = null
   content.replaceChildren()
   currentManagement = ['skills', 'settings', 'diagnostics'].includes(kind) ? { kind, data } : null
   if (currentManagement) {
@@ -124,12 +136,16 @@ function display(data, kind) {
     })
     content.append(edit)
   }
-  renderProjectView(content, kind, data, {
-    open: (type, number) => load(type, { number }),
-    next: page => load(kind, listing
+  const mount = document.createElement('div')
+  content.append(mount)
+  contentRoot = createRoot(mount)
+  contentRoot.render(React.createElement(ProjectContent, {
+    kind, data,
+    onOpen: (type, number) => load(type, { number }),
+    onNext: page => load(kind, listing
       ? { ...(listState?.extra ?? {}), page }
       : { number: kind === 'issue' ? data.issue.number : data.map.number, page }),
-  })
+  }))
 }
 
 async function load(kind, extra = {}) {

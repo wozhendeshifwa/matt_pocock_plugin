@@ -1,0 +1,47 @@
+import { projectView } from './project-view.mjs'
+
+// React is supplied by each host so a single renderer can run in Codex/DSH
+// and in the self-contained Antigravity MCP App without crossing host runtimes.
+export function createProjectContent(React) {
+  const h = React.createElement
+
+  return function ProjectContent({ kind, data, onOpen, onNext, renderActions, labels = {} }) {
+    const view = projectView(kind, data)
+    if (view.unavailable) return h('p', { className: 'msd-content-unavailable' }, view.unavailable)
+    const sections = view.sections.map((section, index) => h('section', {
+      key: `section-${index}`, className: 'msd-content-section',
+    }, h('h3', null, labels[section.label] ?? section.label),
+    h(kind === 'git' || kind === 'diff' ? 'pre' : 'p', null, section.body || labels.empty || '无')))
+    const comments = view.comments?.length ? h('section', { className: 'msd-content-comments' },
+      h('h3', null, labels.comments ?? '评论'),
+      view.comments.map((comment, index) => h('article', { key: `comment-${index}`, className: 'msd-content-comment' },
+        h('strong', null, comment.author || labels.unknownAuthor || '未知作者'),
+        h('p', null, comment.body || labels.empty || '无')))) : null
+    const rows = view.rows.map(item => h('div', { key: `${item.type}-${item.number}`, className: 'msd-content-row' },
+      h('button', {
+        type: 'button', className: 'msd-content-row-open',
+        'aria-label': `#${item.number} ${item.title}`,
+        onClick: () => onOpen?.(item.type, item.number),
+      }, h('strong', null, `#${item.number} ${item.title}`),
+      [item.state, ...item.labels, item.recommendation].filter(Boolean).length
+        ? h('span', { className: 'msd-content-row-facts' },
+            [item.state, ...item.labels, item.recommendation].filter(Boolean).join(' · ')) : null),
+      renderActions?.(item) ?? null))
+    return h('div', { className: 'msd-content', 'data-msd-view': kind },
+      view.title ? h('header', { className: 'msd-content-heading' },
+        h('h2', null, `#${view.number} ${view.title}`),
+        view.state ? h('p', null, view.state) : null,
+        view.labels?.length ? h('p', { className: 'msd-content-labels' }, view.labels.join(' · ')) : null) : null,
+      view.frontierCount != null ? h('p', { className: 'msd-content-frontier' },
+        (labels.frontier ?? '本页可执行：{count}；依赖未知的条目不计入可执行。').replace('{count}', String(view.frontierCount))) : null,
+      sections,
+      comments,
+      rows.length ? h('div', { className: 'msd-content-rows' }, rows)
+        : !view.title && ['board', 'issues', 'map', 'prs'].includes(kind)
+          ? h('p', null, labels.noRows ?? '本页没有可显示的条目。') : null,
+      view.hasMore ? h('button', { type: 'button', onClick: () => onNext?.(view.page + 1) },
+        kind === 'issue' ? (labels.nextComments ?? '下一页评论')
+          : kind === 'map' && data.map ? (labels.nextTickets ?? '下一页子票')
+            : (labels.nextPage ?? '下一页')) : null)
+  }
+}
