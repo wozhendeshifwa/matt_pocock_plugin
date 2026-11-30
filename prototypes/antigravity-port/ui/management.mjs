@@ -38,6 +38,7 @@ function backups(container, entries, operation) {
   for (const entry of entries) {
     const row = element('div', '', 'managed-backup')
     row.append(element('code', entry.key), element('p', entry.path), restoreButton(operation, entry.key))
+    if (entry.state === 'absent') row.insertBefore(element('p', '恢复后移除受管理技能库'), row.lastChild)
     section.append(row)
   }
   container.append(section)

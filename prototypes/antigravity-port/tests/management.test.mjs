@@ -3,7 +3,9 @@ import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
+import { JSDOM } from 'jsdom'
 import { readProject } from '../scripts/project-read.mjs'
+import { renderManagement } from '../ui/management.mjs'
 import { resolveLocale } from '../ui/locale.mjs'
 
 test('skills view derives packaged groups, actual managed state, and recoverable backups', async () => {
@@ -36,9 +38,12 @@ test('skills view derives packaged groups, actual managed state, and recoverable
     await writeFile(path.join(library, 'task-0', 'SKILL.md'), 'actual managed file')
     const key = 'a'.repeat(64)
     await mkdir(path.join(data, `skill-library.bak-${key}`))
+    const absentKey = 'b'.repeat(64)
+    await writeFile(path.join(data, `skill-library.bak-${absentKey}`), 'managed-skill-library:absent\n')
+    await writeFile(path.join(data, `skill-library.bak-${'c'.repeat(64)}`), 'unrelated file')
     const partial = await readProject(view, { kind: 'skills' })
     assert.deepEqual(partial.installation.installed, ['task-0'])
-    assert.deepEqual(partial.backups.map(entry => entry.key), [key])
+    assert.deepEqual(partial.backups.map(entry => [entry.key, entry.state]), [[key, 'present'], [absentKey, 'absent']])
     await writeFile(path.join(data, 'settings.json'), JSON.stringify({ locale: 'en', theme: 'dark' }))
     await writeFile(path.join(data, `settings.json.bak-${key}`), '{}')
     const settings = await readProject(view, { kind: 'settings' })
@@ -63,4 +68,33 @@ test('unknown locale falls back to Chinese; supported English variants select En
   assert.equal(resolveLocale('zh-CN'), 'zh')
   assert.equal(resolveLocale('fr-FR'), 'zh')
   assert.equal(resolveLocale(undefined), 'zh')
+})
+
+test('skills panel offers the absent backup as a rollback selection', () => {
+  const browser = new JSDOM('<div class="write-panel"><select><option value="skill.maintain"></option><option value="skill.rollback"></option></select><input data-name="backupKey"></div><main></main>')
+  const previousDocument = globalThis.document
+  const previousEvent = globalThis.Event
+  try {
+    globalThis.document = browser.window.document
+    globalThis.Event = browser.window.Event
+    browser.window.HTMLElement.prototype.scrollIntoView = () => {}
+    const key = 'a'.repeat(64)
+    renderManagement(browser.window.document.querySelector('main'), 'skills', {
+      catalog: { taskSkills: [], orchestrationProfiles: [], descriptions: {}, sources: { baseline: 'frozen', supplemental: [] } },
+      installation: { status: 'present', installed: [] },
+      build: { sha256: 'digest', sourceCommit: 'source', vendorSha256: 'vendor' },
+      paths: { packagedSkills: 'package', library: 'managed', readme: 'readme' },
+      backups: [{ key, path: 'managed-backup', state: 'absent' }],
+    })
+    assert.match(browser.window.document.querySelector('main').textContent, /恢复后移除受管理技能库/)
+    browser.window.document.querySelector('.managed-backup button').click()
+    assert.equal(browser.window.document.querySelector('select').value, 'skill.rollback')
+    assert.equal(browser.window.document.querySelector('[data-name="backupKey"]').value, key)
+  } finally {
+    if (previousDocument === undefined) delete globalThis.document
+    else globalThis.document = previousDocument
+    if (previousEvent === undefined) delete globalThis.Event
+    else globalThis.Event = previousEvent
+    browser.window.close()
+  }
 })

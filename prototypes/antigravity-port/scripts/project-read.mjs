@@ -87,10 +87,15 @@ async function managedEntries(root, prefix, directory) {
     if (error.code === 'ENOENT') return []
     throw error
   })
-  return entries.filter(entry => entry.name.startsWith(`${prefix}.bak-`)
+  return (await Promise.all(entries.filter(entry => entry.name.startsWith(`${prefix}.bak-`)
     && /^[a-f0-9]{64}$/.test(entry.name.slice(prefix.length + 5))
-    && (directory ? entry.isDirectory() : entry.isFile()))
-    .map(entry => ({ key: entry.name.slice(prefix.length + 5), path: path.join(root, entry.name) }))
+    && (directory ? entry.isDirectory() || prefix === 'skill-library' && entry.isFile() : entry.isFile()))
+    .map(async entry => {
+      const backupPath = path.join(root, entry.name)
+      if (prefix === 'skill-library' && entry.isFile() && await readFile(backupPath, 'utf8') !== 'managed-skill-library:absent\n') return null
+      return { key: entry.name.slice(prefix.length + 5), path: backupPath,
+        ...(prefix === 'skill-library' ? { state: entry.isFile() ? 'absent' : 'present' } : {}) }
+    }))).filter(Boolean)
     .sort((a, b) => a.key.localeCompare(b.key))
 }
 

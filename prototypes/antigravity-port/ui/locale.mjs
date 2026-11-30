@@ -22,6 +22,7 @@ const english = {
   '写入预览': 'Write preview', '确认并执行': 'Confirm and execute',
   '技能库': 'Skill library', '构建信息': 'Build information', '可恢复备份': 'Recoverable backups',
   '尚无已核实的备份。': 'No verified backups found.', '使用此备份恢复': 'Restore this backup',
+  '恢复后移除受管理技能库': 'Restoring removes the managed skill library',
   '包内技能目录': 'Packaged skills directory', '受管理技能目录': 'Managed skills directory',
   '版本与重装说明': 'Version and reinstall instructions',
   '版本说明：此包提供 31 项任务技能、7 项编排 profile 和受控技能维护；实际宿主发现与运行仍需原生验收。': 'Release note: this package provides 31 task skills, 7 orchestration profiles, and controlled skill maintenance. Actual host discovery and execution still require native acceptance.',

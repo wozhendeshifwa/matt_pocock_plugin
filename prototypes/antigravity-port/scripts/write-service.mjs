@@ -9,6 +9,7 @@ import { replaceProgressSection } from '../../../shared/mattskillsdeck/tracker.m
 
 const executeFile = promisify(execFile)
 const tokenPattern = /^[a-f0-9]{64}$/
+const absentSkillBackup = 'managed-skill-library:absent\n'
 const labelPattern = /^[A-Za-z0-9][A-Za-z0-9:._-]{0,63}$/
 const refPattern = /^(?!-)(?!.*\.\.)(?!.*@\{)[A-Za-z0-9._/-]{1,200}$/
 const number = value => {
@@ -120,7 +121,7 @@ async function directoryContent(directory, skills = false) {
 
 async function currentContent(plan, run, workspace) {
   if (plan.command === 'local') return localContent(plan.target)
-  if (plan.command === 'local-clear' || plan.command === 'local-skills' || plan.command === 'local-skills-restore') return directoryContent(plan.target, plan.command !== 'local-clear')
+  if (plan.command === 'local-clear' || plan.command === 'local-skills' || plan.command === 'local-skills-restore' || plan.command === 'local-skills-restore-absent') return directoryContent(plan.target, plan.command !== 'local-clear')
   if (plan.command === 'gh-publish' || plan.command === 'git-origin') return run('git', ['remote'], workspace)
   if (plan.command === 'git-init') {
     const dotGit = await lstat(path.join(workspace, '.git')).catch(error => { if (error.code === 'ENOENT') return null; throw error })
@@ -231,7 +232,9 @@ export async function writePlan(view, request, run = defaultRun, root = null) {
       if (!tokenPattern.test(input.backupKey ?? '')) throw new Error('Invalid backup key')
       const backup = `${target}.bak-${input.backupKey}`
       await ensureOwnedPath(base, backup)
-      if (!(await lstat(backup)).isDirectory()) throw new Error('Skill backup missing')
+      const backupType = await lstat(backup)
+      if (backupType.isFile() && await readFile(backup, 'utf8') === absentSkillBackup) command = 'local-skills-restore-absent'
+      else if (!backupType.isDirectory()) throw new Error('Skill backup missing')
       argv = [backup]
     }
     await ensureOwnedPath(base, target)
@@ -355,7 +358,8 @@ export async function writePlan(view, request, run = defaultRun, root = null) {
     operation === 'git.publishCreate' ? { repository: target, visibility: input.visibility, effect: 'Creates a GitHub repository' } :
     operation === 'git.publishOrigin' ? { remote: 'origin', url: argv.at(-1) } :
     operation.startsWith('git.') ? { command: argv, status: before } :
-    operation === 'local.logClear' || operation === 'skill.maintain' || operation === 'skill.rollback' ? { existing: before, restoreFrom: argv[0] } :
+    operation === 'local.logClear' || operation === 'skill.maintain' || operation === 'skill.rollback' ?
+      { existing: before, restoreFrom: argv[0], ...(command === 'local-skills-restore-absent' ? { restoreState: 'absent' } : {}) } :
     { action: operation, input }
   return { operation, target, workspace: view.workspace, projectId: view.projectId,
     conversationId: view.conversationId, command, argv, inspect, beforeHash: digest(before),
@@ -592,16 +596,23 @@ export async function confirmWrite({ root, view, confirmationToken, planHash, ru
         if (await localContent(plan.target) !== plan.argv[1]) throw new Error('Local write readback mismatch')
         readbackHash = digest(await localContent(plan.target))
       } else {
+        if (plan.command === 'local-skills-restore-absent' && await readFile(plan.argv[0], 'utf8') !== absentSkillBackup) throw new Error('Skill backup changed')
         if (before) {
           backupPath = `${plan.target}.bak-${key}`
           await rename(plan.target, backupPath)
+        } else if (plan.command === 'local-skills') {
+          backupPath = `${plan.target}.bak-${key}`
+          await createExclusive(backupPath, absentSkillBackup)
         }
         if (plan.command === 'local-skills') {
           await mkdir(plan.target, { recursive: true })
           for (const name of TASK_SKILLS) await cp(path.join(plan.argv[0], name), path.join(plan.target, name), { recursive: true, errorOnExist: true, force: false })
         } else if (plan.command === 'local-skills-restore') await cp(plan.argv[0], plan.target, { recursive: true, errorOnExist: true, force: false })
+        else if (plan.command === 'local-skills-restore-absent') {
+          if (await lstat(plan.target).then(() => true, error => { if (error.code === 'ENOENT') return false; throw error })) throw new Error('Skill absence readback mismatch')
+        }
         else await mkdir(plan.target, { recursive: true })
-        if (plan.command !== 'local-clear' && (await readdir(plan.target, { withFileTypes: true })).filter(entry => entry.isDirectory()).length !== 31) throw new Error('Skill readback mismatch')
+        if (plan.command !== 'local-clear' && plan.command !== 'local-skills-restore-absent' && (await readdir(plan.target, { withFileTypes: true })).filter(entry => entry.isDirectory()).length !== 31) throw new Error('Skill readback mismatch')
         readbackHash = digest(await currentContent(plan, run, view.workspace))
       }
     } else {
@@ -689,6 +700,8 @@ export async function reconcileWrite({ root, view, operationId, observedUrl, run
       readbackHash = digest(content)
     } else if (plan.command === 'local-clear') {
       if ((await readdir(plan.target)).length) throw new Error('Log clear readback mismatch')
+    } else if (plan.command === 'local-skills-restore-absent') {
+      if (await lstat(plan.target).then(() => true, error => { if (error.code === 'ENOENT') return false; throw error })) throw new Error('Skill absence readback mismatch')
     } else if (plan.command === 'local-skills' || plan.command === 'local-skills-restore') {
       if ((await readdir(plan.target, { withFileTypes: true })).filter(entry => entry.isDirectory()).length !== 31) throw new Error('Skill readback mismatch')
     } else {
