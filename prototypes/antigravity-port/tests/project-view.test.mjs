@@ -240,9 +240,9 @@ test('the shared map detail composes semantic layers, blockers and host actions'
         renderBlocked: () => 'blocked by #2' },
     })))
     const mount = dom.window.document.getElementById('content')
-    assert.equal(mount.querySelectorAll('.dsws-layerbox').length, 2)
+    assert.equal(mount.querySelectorAll('.msd-map-layerbox').length, 2)
     assert.match(mount.textContent, /blocked by #2/)
-    assert.equal(mount.querySelector('.dsws-gate .lock').textContent, 'lock')
+    assert.equal(mount.querySelector('.msd-map-gate .lock').textContent, 'lock')
     await act(async () => mount.querySelector('button').click())
     await act(async () => mount.querySelector('[aria-label="#3 Blocked"]').dispatchEvent(
       new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
@@ -266,12 +266,14 @@ test('shared Issue detail and comments use semantic records while host owns inpu
   assert.match(detail, /ready-for-agent/)
   assert.match(detail, /\*\*Body\*\*/)
   assert.match(detail, /#1 Roadmap/)
+  assert.match(detail, /msd-issue-number/)
+  assert.doesNotMatch(detail, /dsws-/)
   const comments = renderToStaticMarkup(React.createElement(ProjectContent, {
     kind: 'issue-comments', data: { loaded: true, confirmedIndex: 0,
       comments: [{ author: { login: 'reviewer' }, body: 'Review', createdAt: '2026-12-01' }] },
   }))
   assert.match(comments, /@reviewer/)
-  assert.match(comments, /dsws-row-added/)
+  assert.match(comments, /msd-comment-added/)
   assert.doesNotMatch(comments, /textarea/)
   const relations = renderToStaticMarkup(React.createElement(ProjectContent, {
     kind: 'issue-relations', data: { children: [{ number: 8, title: 'Child', state: 'OPEN' }],
@@ -280,6 +282,23 @@ test('shared Issue detail and comments use semantic records while host owns inpu
   assert.match(relations, /#8/)
   assert.match(relations, /#9/)
   assert.match(relations, /阻塞关系/)
+  assert.match(relations, /msd-relation-row/)
+  assert.doesNotMatch(relations, /dsws-/)
+})
+
+test('host class injection preserves existing detail and relation selectors', () => {
+  const detail = renderToStaticMarkup(React.createElement(ProjectContent, {
+    kind: 'issue-detail', data: { issue: { number: 7, title: 'Task' }, open: true },
+    ui: { classes: { issueNumber: 'dsws-idnum', issueTitle: 'dsws-tt-wrap', chip: 'dsws-chip' } },
+  }))
+  assert.match(detail, /dsws-idnum/)
+  assert.match(detail, /dsws-tt-wrap/)
+  const relations = renderToStaticMarkup(React.createElement(ProjectContent, {
+    kind: 'issue-relations', data: { children: [{ number: 8, title: 'Child' }] },
+    ui: { classes: { row: 'dsws-aggrow', number: 'dsws-idnum' } },
+  }))
+  assert.match(relations, /dsws-aggrow/)
+  assert.match(relations, /dsws-idnum/)
 })
 
 test('shared relation rows preserve keyboard navigation and comment cards show loaded content', async () => {

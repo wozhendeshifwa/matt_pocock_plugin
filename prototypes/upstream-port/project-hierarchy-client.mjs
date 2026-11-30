@@ -77,6 +77,9 @@ export async function adaptProjectHierarchyRelations(client) {
           outOfScope: tr('map.outOfScope', { n: outOfScope.length }).replace(/\\s*\\([^)]*\\)$/, ''),
         },
         ui: {
+          classes: { mapProgress: 'dsws-layers', mapStart: 'dsws-start', mapLayerBox: 'dsws-layerbox',
+            mapLayerHeading: 'dsws-layerTag', mapLayerTickets: 'dsws-layer', mapLayerNumber: 'dsws-layerNo',
+            mapLayerTitle: 'dsws-layerTitle', mapGate: 'dsws-gate', mapEnd: 'dsws-dest' },
           renderTop: function () { return h(MapDetailTop, { st: st, m: m, navCrumb: navCrumb, effStats: effStats, goBack: goBack }) },
           renderHead: function () { return h(MapDetailHead, { st: st, m: m, mt: mt, multiEffort: multiEffort }) },
           renderError: function () { return m.error ? h('div', { style: { color: '#f87171', fontSize: 11, marginBottom: 6 } }, String((m.error && m.error.error) || tr('list.loadFail')).slice(0, 160)) : null },
@@ -142,6 +145,7 @@ export async function adaptProjectHierarchyRelations(client) {
           },
           labels: { body: '描述', noBody: tr('detail.noBody'), loading: tr('list.loading') },
           ui: {
+            classes: { issueNumber: 'dsws-idnum', issueTitle: 'dsws-tt-wrap', chip: 'dsws-chip' },
             renderTip: function (text, child) { return h(Tip, { content: text }, child) },
             renderStateIcon: function () { return Ic({ n: isOpen ? 'dot' : 'check', size: 9 }) },
             labelStyle: function (l) { const col = l.color || ''; return { fontSize: 10, background: hexA ? hexA(col, 0.18) : ('#' + col), color: col ? '#' + col : '#bc8cff', border: '1px solid ' + (darken ? darken(col, 0.16) : 'rgba(188,140,255,.6)') } },
@@ -171,6 +175,8 @@ export async function adaptProjectHierarchyRelations(client) {
           },
           labels: { children: '子票', blockers: tr('detail.blockedPrefix').trim(), unavailable: '（无加载）' },
           ui: {
+            classes: { section: 'dsws-relation', heading: 'dsws-relation-heading', list: 'dsws-relation-list',
+              row: 'dsws-aggrow', number: 'dsws-idnum', title: 'dsws-tt-wrap' },
             onOpen: enterSubDetail,
             renderTitle: function (item, title) { return h(Tip, { content: title }, h('span', { className: 'dsws-tt-wrap', style: { flex: 1, fontSize: 12 } }, title)) },
             renderState: function (item) { const closed = item.state === 'CLOSED'; const color = closed ? '#3fb950' : '#8b8b95'; return h('span', { className: 'dsws-chip', style: { fontSize: 10, background: closed ? 'rgba(63,185,80,.12)' : 'rgba(139,148,158,.12)', color: color, border: '1px solid ' + color } }, closed ? '已关闭' : 'Open') },
@@ -190,6 +196,7 @@ export async function adaptProjectHierarchyRelations(client) {
             loadingText: mode === 'err' ? tr('detail.notYet') : tr('list.loading') },
           labels: { comments: '评论', noComments: tr('detail.noComments') },
           ui: {
+            classes: { commentItem: 'dsws-cmt-item', commentAdded: 'dsws-row-added', chip: 'dsws-chip' },
             renderAuthorIcon: function () { return Ic({ n: 'person', size: 10 }) },
             renderMarkdown: function (body) { return typeof mdToHtml === 'function' ? mdToHtml(body, { st: st }) : body },
           },

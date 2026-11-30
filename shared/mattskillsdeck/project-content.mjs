@@ -143,20 +143,20 @@ export function createProjectContent(React) {
     if (kind === 'issue-relations') {
       const ui = hostProps.ui || {}
       const styles = { section: { padding: '6px 0' },
-        heading: { fontSize: 11, fontWeight: 600, color: 'var(--dsw-alias-label-secondary,#a1a1aa)', marginBottom: 6 },
+        heading: { fontSize: 11, fontWeight: 600, color: 'var(--msd-color-secondary,#a1a1aa)', marginBottom: 6 },
         list: { display: 'flex', flexDirection: 'column', gap: 4 },
         row: { cursor: 'pointer', padding: '6px 8px' },
         content: { display: 'flex', alignItems: 'center', gap: 6 },
         title: { flex: 1, fontSize: 12 } }
-      const classes = { section: 'dsws-relation', heading: 'dsws-relation-heading', list: 'dsws-relation-list',
-        row: 'dsws-aggrow', number: 'dsws-idnum', title: 'dsws-tt-wrap' }
+      const classes = { section: 'msd-relation', heading: 'msd-relation-heading', list: 'msd-relation-list',
+        row: 'msd-relation-row', number: 'msd-relation-number', title: 'msd-relation-title', ...ui.classes }
       return [
         h(ProjectRelations, { key: 'children', label: labels.children || '子票',
           items: data.children || [], total: data.childrenTotal,
           showEmpty: !!data.childrenHeading, headingText: data.childrenHeading,
           unavailableText: labels.unavailable || '（无加载）',
           attributes: { 'data-spec-children': data.childrenHeading ? 1 : undefined },
-          footer: data.childrenFooter ? h('div', { style: { fontSize: 11, color: 'var(--dsw-alias-label-caption,#8b8b95)', marginTop: 6 } }, [
+          footer: data.childrenFooter ? h('div', { style: { fontSize: 11, color: 'var(--msd-color-caption,#8b8b95)', marginTop: 6 } }, [
             h('span', { key: 'count' }, data.childrenFooter.text),
             data.childrenFooter.url
               ? h('a', { key: 'link', href: data.childrenFooter.url, target: '_blank', rel: 'noreferrer' }, data.childrenFooter.label)
@@ -165,12 +165,12 @@ export function createProjectContent(React) {
           headingAs: 'div', classNames: classes, onOpen: ui.onOpen,
           renderTitle: ui.renderTitle,
           renderState: ui.renderState,
-          styles: { ...styles, number: item => { const color = item.state === 'CLOSED' ? '#3fb950' : '#8b8b95'; return { color, borderColor: color, fontSize: 11 } } },
+          styles: { ...styles, number: item => { const color = item.state === 'CLOSED' ? 'var(--msd-state-success,#3fb950)' : 'var(--msd-color-caption,#8b8b95)'; return { color, borderColor: color, fontSize: 11 } } },
         }),
         h(ProjectRelations, { key: 'blockers', label: labels.blockers || '阻塞关系',
           items: data.blockers || [], headingAs: 'div', classNames: classes,
           onOpen: ui.onOpen, renderTitle: ui.renderTitle, renderLeading: ui.renderBlockerIcon,
-          styles: { ...styles, number: { color: '#f0883e', borderColor: '#f0883e', fontSize: 11 } },
+          styles: { ...styles, number: { color: 'var(--msd-state-warning,#f0883e)', borderColor: 'var(--msd-state-warning,#f0883e)', fontSize: 11 } },
         }),
       ]
     }

@@ -9,6 +9,14 @@
   --dsw-alias-label-secondary: var(--color-text-secondary, var(--muted-foreground, light-dark(#595959, #b8b8b8)));
   --dsw-alias-label-caption: var(--color-text-tertiary, var(--muted-foreground, light-dark(#686868, #a8a8a8)));
   --dsw-alias-border-l1: var(--color-border-primary, var(--border, light-dark(#dedede, #3b3b3b)));
+  --msd-color-primary: var(--dsw-alias-label-primary);
+  --msd-color-secondary: var(--dsw-alias-label-secondary);
+  --msd-color-caption: var(--dsw-alias-label-caption);
+  --msd-color-border: var(--dsw-alias-border-l1);
+  --msd-accent: var(--dsw-alias-state-info-primary);
+  --msd-state-success: var(--dsw-alias-state-success-primary);
+  --msd-state-warning: var(--dsw-alias-state-warning-primary);
+  --msd-map-accent: #c084fc;
   --dsw-alias-border-l2: var(--color-border-secondary, color-mix(in srgb, var(--dsw-alias-border-l1) 65%, var(--dsw-alias-label-primary) 35%));
   --dsw-alias-focus-ring: var(--color-ring-primary, var(--ring, var(--dsw-alias-label-primary)));
   --dsw-alias-interactive-bg-hover: color-mix(in srgb, var(--dsw-alias-label-primary) 7%, var(--dsw-alias-bg-layer-1));
