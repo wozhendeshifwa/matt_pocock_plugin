@@ -42,3 +42,10 @@
 - #147/#148/#149/#150：明确发送、所有受控写入、31 项技能与七项 profile、原生 swarm、主题/尺寸/语言、跨平台自动化及双轴审查。
 
 本记录只写实际观察；本地包测试为 `node --test prototypes/antigravity-port/tests/package.test.mjs`，2/2 通过，属于自动化证据。
+
+## 2026-12-01 续验
+
+- 已将集成分支 `f1e7efb` 的候选包复制到隔离项目 `.agents/plugins/mattskills-antigravity`；复制前版本留在同目录的 `mattskills-antigravity.backup-20261201-before-refresh`，其 manifest 改为 `.bak`，避免重复扫描。新旧面板文件摘要不相同；新安装副本与构建源的 `ui/panel.html` SHA-256 均为 `0969F5D0D8B1DA9345667A75546A865423502F1B572AAF8CAE1A85503121B820`。这只证明文件复制，不证明宿主重新加载。
+- Computer Use `list_apps` 返回真实 `Antigravity.exe` 窗口，辅助功能树列出隔离项目及其既有验收会话。第一次截图错误地显示 Codex；对该 Antigravity 窗口执行 `activate_window` 后，截图和辅助功能树一致。点击隔离项目的 `New Conversation in Project` 后，界面显示当前项目 `antigravity-v1-native-acceptance`、分支 `acceptance`。未触碰 Docker Swarm 会话。
+- 准备输入一条仅调用 Lazy `open_mattskillsdeck({})` 的验收提示时，Computer Use 返回 `aborted before dispatch`。没有证据表明提示发出或插件工具运行。身份桥成功、面板项目读取以及其余原生矩阵仍待验。
+- 重读界面确认输入框仍空白；再次尝试写入时 Computer Use 返回 `user input was detected in this window; call get_window_state before continuing`，未确认有草稿或发送。为保留用户当前窗口操作，本批暂停向该窗口输入。
