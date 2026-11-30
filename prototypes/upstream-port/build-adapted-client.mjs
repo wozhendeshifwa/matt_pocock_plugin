@@ -65,6 +65,15 @@ export async function buildAdaptedClient() {
   adapted = adaptVersionControlPaths(adapted)
   adapted = adaptNativeVisualSurfaces(adapted)
 
+  // A map ticket is present in the map payload, but that does not make it a
+  // row in the Issue list. Keep it when a historical Issue page supplies it.
+  const pagePoolAnchor = "        ;(Array.isArray(snap.maps) ? snap.maps : []).forEach(function (m) { (m && m.tickets || []).forEach(put) })"
+  if (adapted.split(pagePoolAnchor).length !== 2) throw new Error('Historical Issue pool boundary changed')
+  adapted = adapted.replace(pagePoolAnchor, '')
+  const closedFoldAnchor = "(st.stateFilter === 'all' && !String(st.specSearch || '').trim() && closedRows.length) ?"
+  if (adapted.split(closedFoldAnchor).length !== 2) throw new Error('Closed Issue fold boundary changed')
+  adapted = adapted.replace(closedFoldAnchor, "(st.stateFilter === 'all' && !String(st.specSearch || '').trim() && (closedRows.length || (foldCounts && foldCounts.closed > 0))) ?")
+
   const cacheAnchor = 'const diskGetSnapshot = function (k) {'
   const boardAnchor = '          // 这一行右侧两个各自独立的控件'
   if (adapted.split(boardAnchor).length !== 2) throw new Error('Upstream board action boundary changed')

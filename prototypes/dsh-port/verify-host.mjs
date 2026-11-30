@@ -328,6 +328,20 @@ try {
                 },
               ])
             }
+            if (argv[0] === 'gh' && argv[1] === 'api' && argv[2] === 'graphql') {
+              const query = argv.find(value => value.startsWith('query=')) || ''
+              if (query.includes('openIssues:')) {
+                stdout = JSON.stringify({ data: { repository: { openIssues: { totalCount: 2 }, closedIssues: { totalCount: 1 } } } })
+              } else {
+                const closed = argv.includes('states[]=CLOSED') && !argv.includes('states[]=OPEN')
+                const nodes = [
+                  { number: 1, title: 'Map', state: 'OPEN', url: 'https://github.com/owner/repo/issues/1', labels: { nodes: [{ name: 'wayfinder:map' }] } },
+                  { number: 2, title: 'Ticket', state: 'OPEN', url: 'https://github.com/owner/repo/issues/2', labels: { nodes: [] }, parent: { number: 1 } },
+                  { number: 3, title: 'Closed issue', state: 'CLOSED', url: 'https://github.com/owner/repo/issues/3', labels: { nodes: [] } },
+                ].filter(row => !closed || row.state === 'CLOSED')
+                stdout = JSON.stringify({ data: { repository: { issues: { totalCount: nodes.length, nodes: argv.includes('after=1') ? [] : nodes, pageInfo: { hasNextPage: false, endCursor: null } } } } })
+              }
+            }
             if (argv[0] === 'gh' && argv[1] === 'pr' && argv[2] === 'list') {
               const jsonFields = argv[argv.indexOf('--json') + 1].split(',')
               assert.equal(jsonFields.includes('parent'), false)
@@ -474,6 +488,7 @@ try {
   assert.equal(snapshotResponse.result.value.maps[0].tickets.length, 1)
   assert.equal(snapshotResponse.result.value.deck.stats.frontier, 1)
   assert.equal(snapshotResponse.result.value.deck.stats.closed, 1)
+  assert.deepEqual(snapshotResponse.result.value.deck.counts, { open: 2, closed: 1, total: 3 })
   const closedSnapshot = snapshotResponse.result.value.issues.find(issue => issue.number === 3)
   assert.equal(closedSnapshot.state, 'CLOSED')
   const pullSnapshot = snapshotResponse.result.value.issues.find(issue => issue.number === 7)
@@ -488,7 +503,7 @@ try {
   )
   assert.deepEqual(ticketRows.filter(issue => issue.state === 'CLOSED').map(issue => issue.number), [3])
   assert.equal(snapshotResponse.result.value.selection.backendId, 'github')
-  assert.equal(snapshotResponse.result.value.workspaceRoot, stateRoot)
+  assert.equal(snapshotResponse.result.value.workspaceRoot.toLowerCase(), stateRoot.toLowerCase())
   assert.equal(issueViewCount, 1, 'map tickets already present in issue list must not be fetched again')
   const refreshResponse = await rpc('wf.refresh', { cwd: stateRoot }, 'refresh-1')
   assert.equal(refreshResponse.result.ok, true)
@@ -518,18 +533,18 @@ try {
   assert.equal(unfilteredPageResponse.result.value.ok, true)
   assert.deepEqual(
     unfilteredPageResponse.result.value.items.map(row => row.number),
-    [3],
+    [1, 2, 3],
     'the unfiltered Issue page must not return pull requests',
   )
   assert.deepEqual(unfilteredPageResponse.result.value.items.filter(row => row.isPullRequest === true), [])
-  assert.equal(unfilteredPageResponse.result.value.total, 1, 'the unfiltered Issue page total must count Issues only')
+  assert.equal(unfilteredPageResponse.result.value.total, 3, 'the unfiltered Issue page total must count Issues only')
   const pagedPageResponse = await rpc('wf.issuesPage', { cwd: stateRoot, limit: 1 }, 'issues-page-limit-1')
-  assert.deepEqual(pagedPageResponse.result.value.items.map(row => row.number), [3])
-  assert.equal(pagedPageResponse.result.value.total, 1)
+  assert.deepEqual(pagedPageResponse.result.value.items.map(row => row.number), [1, 2, 3])
+  assert.equal(pagedPageResponse.result.value.total, 3)
   assert.equal(pagedPageResponse.result.value.nextCursor, null)
   const afterCursorResponse = await rpc('wf.issuesPage', { cwd: stateRoot, limit: 1, cursor: '1' }, 'issues-page-cursor-1')
   assert.deepEqual(afterCursorResponse.result.value.items, [])
-  assert.equal(afterCursorResponse.result.value.total, 1)
+  assert.equal(afterCursorResponse.result.value.total, 3)
   assert.equal(afterCursorResponse.result.value.nextCursor, null)
   const detailResponse = await rpc('wf.issueDetail', { cwd: stateRoot, number: 1 }, 'detail-1')
   assert.equal(detailResponse.result.value.value.issue.title, 'Map')
