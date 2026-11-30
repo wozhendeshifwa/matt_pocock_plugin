@@ -1,8 +1,8 @@
 {
-  "sourceCommit": "2e93559c5dc8f850313fab84ec71cf04ef8867e9",
+  "sourceCommit": "03d937be979daa0db582e41f54e05d163659e841",
   "vendorSha256": "67077c0222aa8ff1b1b53c70158ffbaa12d3842566390a7bcc709369f377418e",
   "files": {
-    "ui/panel.html": "0969f5d0d8b1da9345667a75546a865423502f1b572aaf8cae1a85503121b820",
+    "ui/panel.html": "a5ee90e0494a465c936409894e38f2bdf7d510dea97cd9ecb30eb75867922aec",
     "plugin.json": "3f6e67c54437af8ede95135827afb56c74e96ca6bb872b60a7e1675f34929032",
     "mcp_config.json": "a0ae4cc20b8865368cd14d78c3baf7a30e961db189d593ca68ef4875d938178a",
     "hooks.json": "3142dc76a1cc4384142798bc0101b797dc3667942247e6fd0ddabb6e70d50f64",
@@ -11,7 +11,7 @@
     "scripts/binding-store.mjs": "b21187b4b04c563c9d93b769f2e473100f070ad259d4910d4a604e5efb253e04",
     "scripts/identity-helper.mjs": "04f6f5f43daea014fe5660d7a491e3b16dfbf05f3b0d29a05787031eab19bf14",
     "scripts/pretool-claim.mjs": "242b276e896f95798b8b2e17d3d27a3f2acfc8c54e2f2f2f81c873397b6a013b",
-    "scripts/project-read.mjs": "634b9141394ff75cc7ad73952e232c35b8708880d4034d25403718948f4e3392",
+    "scripts/project-read.mjs": "a821039a34f07720af351d42a6f8b38a68857d892bd0ef8382981226d9572a2b",
     "scripts/write-service.mjs": "94eabcfd22f0d3d4247c91d281ab8e79e777dcc73fc17e86a5ef4ee1bbe135fa",
     "scripts/orchestration.mjs": "78f81641688ec01627aeb61fb8df1c13d7302793ad13038541463d37317ca972",
     "host-adaptation.md": "8a2ed671656bc0e3f3fbcb29346736b9045ab36e53e4a0f822fa547b797055e0",
@@ -140,5 +140,5 @@
     "LICENSE": "0e7ac423bf2c6e223b7c5b156f8cf72da49d748e56a1641402c31f22ad07dbb5",
     "skill-catalog.json": "d3111a1549c7878a80bcf3302725bb33535114baeacdbc3175b7e8497735717d"
   },
-  "sha256": "18efe55eb8b070f1117a651b34a6a8942465b914ac1e7719c65cd66d2981ff64"
+  "sha256": "db75e58a60839bd9f71e6edd7b1fdb3e3ff2d4983e87c6f88f4ccdd29628e122"
 }
