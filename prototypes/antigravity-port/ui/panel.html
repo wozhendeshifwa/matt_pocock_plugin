@@ -22,7 +22,7 @@
     h1 { font-size: 1.15rem; margin: 0 0 20px; }
     .state { border: 1px solid var(--deck-border); border-radius: 12px; padding: 16px; background: var(--deck-surface); }
     .state strong { display: block; margin-bottom: 8px; }
-    .state p { margin: 0; line-height: 1.5; }
+    .state p { margin: 0; line-height: 1.5; overflow-wrap: anywhere; }
     nav { display: flex; flex-wrap: wrap; gap: 6px; margin: 14px 0; }
     button { font: inherit; padding: 6px 10px; border: 1px solid var(--deck-border); border-radius: 8px; background: var(--deck-surface); color: var(--deck-fg); cursor: pointer; }
     button:focus-visible { outline: 2px solid Highlight; }
@@ -34,7 +34,7 @@
     .msd-git-identity { display: grid; gap: 4px; min-width: 0; padding: 8px 0; border-bottom: 1px solid var(--deck-border); }
     .msd-git-identity-main, .msd-git-identity-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; min-width: 0; }
     .msd-git-identity-meta { font-size: .85rem; opacity: .78; }
-    .msd-git-identity [data-vc-path] { overflow: hidden; text-overflow: ellipsis; }
+    .msd-git-identity [data-vc-path] { min-width: 0; overflow-wrap: anywhere; }
     .msd-content-row[data-msd-pr-state=merged] { border-left: 3px solid #a855f7; padding-left: 8px; }
     .msd-content-row[data-msd-pr-state=draft] { border-left: 3px solid #6b7280; padding-left: 8px; }
     .msd-pr-heading, .msd-pr-meta { display: flex; align-items: center; gap: 6px; min-width: 0; }
@@ -43,6 +43,7 @@
     .msd-pr-author { display: inline-flex; align-items: center; gap: 3px; }
     .msd-pr-state, .msd-pr-label, .msd-pr-number { border: 1px solid; border-radius: 5px; padding: 1px 5px; font-size: .78rem; }
     .msd-pr-updated { opacity: .8; }
+    .content { min-width: 0; overflow-wrap: anywhere; }
     .msd-content-section, .msd-content-comment { border-top: 1px solid var(--deck-border); margin-top: 12px; padding-top: 8px; }
     .msd-content-section h3 { font-size: .95rem; margin: 4px 0; }
     .msd-content-section p, .msd-content-comment > div { white-space: pre-wrap; overflow-wrap: anywhere; }
