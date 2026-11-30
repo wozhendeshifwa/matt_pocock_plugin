@@ -79,8 +79,8 @@ test('real Git merge refuses dirt and changed target; conflict retains the resul
     assert.equal(fs.readFileSync(path.join(root, 'kept.txt'), 'utf8'), 'do not overwrite');
     assert.notEqual(base, updated.targetHead);
   } finally {
-    const relative = path.relative(os.tmpdir(), fs.realpathSync(root));
-    assert.ok(relative.startsWith('sandbox-merge-') && !relative.includes('..'));
+    const relative = path.relative(fs.realpathSync(os.tmpdir()), fs.realpathSync(root));
+    assert.ok(path.dirname(relative) === '.' && relative.startsWith('sandbox-merge-'));
     fs.rmSync(root, { recursive: true });
   }
 });
