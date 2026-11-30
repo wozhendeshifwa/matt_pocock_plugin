@@ -139,9 +139,9 @@ test('board frontier excludes unknown and blocked issues; diff uses fixed git ar
   }
   const githubClient = async (_repo, endpoint) => {
     if (endpoint.startsWith('issues?')) return [
-      { number: 1, title: 'Ready', state: 'open', labels: [], assignees: [] },
-      { number: 2, title: 'Blocked', state: 'open', labels: [], assignees: [] },
-      { number: 3, title: 'Unknown', state: 'open', labels: [], assignees: [] },
+      { number: 1, title: 'Ready', state: 'open', labels: [{ name: 'ready-for-agent' }], assignees: [] },
+      { number: 2, title: 'Blocked', state: 'open', labels: [{ name: 'ready-for-agent' }], assignees: [] },
+      { number: 3, title: 'Unknown', state: 'open', labels: [{ name: 'ready-for-agent' }], assignees: [] },
     ]
     if (endpoint.includes('issues/1/dependencies')) return []
     if (endpoint.includes('issues/2/dependencies')) return [{ number: 9, title: 'Gate', state: 'open' }]

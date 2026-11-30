@@ -125,7 +125,11 @@ export async function readProject(view, args, { runner = run, githubClient = git
       const dependencies = await relations(repo, issue.number, githubClient)
       if (!dependencies.known) return { ...issue, dependencies, recommendation: '依赖未核实', executable: false }
       if (dependencies.blockedBy.some(item => item.state !== 'closed')) return { ...issue, dependencies, recommendation: '等待依赖', executable: false }
-      if (issue.labels.includes('needs-human')) return { ...issue, dependencies, recommendation: '需要真人处理', executable: false }
+      if (issue.labels.includes('wontfix')) return { ...issue, dependencies, recommendation: '不处理', executable: false }
+      if (issue.labels.includes('needs-info')) return { ...issue, dependencies, recommendation: '等待补充信息', executable: false }
+      if (issue.labels.includes('ready-for-human')) return { ...issue, dependencies, recommendation: '需要真人处理', executable: false }
+      if (issue.labels.includes('needs-triage')) return { ...issue, dependencies, recommendation: '先分流', executable: false }
+      if (!issue.labels.includes('ready-for-agent')) return { ...issue, dependencies, recommendation: '核对可执行状态', executable: false }
       return { ...issue, dependencies, recommendation: issue.assignees.length ? '继续执行' : '可认领执行', executable: true }
     })
     return { repo, page: page(args.page), filters: { state, label }, issues: enriched,
