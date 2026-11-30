@@ -120,7 +120,7 @@ test('PR content distinguishes merged and draft rows and keeps the selected PR n
   assert.match(html, /data-msd-pr-state="merged"/)
   assert.match(html, /data-msd-pr-state="draft"/)
   assert.match(html, /@alice/)
-  assert.match(html, /class="dsws-chip msd-pr-label" style="color:#a855f7/)
+  assert.match(html, /class="msd-pr-label" style="color:#a855f7/)
   assert.match(html, /<svg[^>]+aria-hidden="true"/)
   const tree = ProjectContent({ kind: 'prs', data, onOpen: (...args) => opened.push(args) })
   const rows = tree.props.children.find(child => child?.props?.className === 'msd-content-rows')
