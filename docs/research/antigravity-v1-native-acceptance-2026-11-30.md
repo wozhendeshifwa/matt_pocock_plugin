@@ -24,7 +24,8 @@
 
 ## 仍待验
 
-- #145：完整包的本地与 GitHub URL 安装/回滚、严格 `agy plugin validate`。当前 App 支持的 `.agents/plugins/` 手动安装已通过；本机尚无 `agy` CLI。集成分支现已推送，可在后续干净配置中验证 URL 安装。
+- #145 最小包：当前 App 支持的 `.agents/plugins/` 手动安装与原生 aux pane 已通过。官方发布清单的 `agy` 1.5.20 二进制下载到工作区临时目录，SHA-512 核验通过；未运行安装器。本地最小包与已推送 GitHub 子目录 URL 的 `agy plugin validate --strict --json` 均退出 0；#146/#149 合并后的本地包也退出 0，识别 1 hook、1 MCP server、38 skills。
+- 在两个独立的临时 `USERPROFILE`/`APPDATA`/`LOCALAPPDATA` 下，`agy plugin list --json` 初始为空；分别从当前本地包和已推送 GitHub 子目录 URL 执行 `agy plugin install`，退出 0，manifest 落在各自隔离配置根，列表显示启用。本地安装识别 38 skills、1 MCP server、1 hook；URL 安装取得当时已推送的最小包，识别 1 MCP server。逐个核对安装路径确在对应隔离目录内后，`agy plugin uninstall mattskills-antigravity` 均退出 0，列表归零且 manifest 消失。用户现有全局 `config.json` 散列前后相同。最终完整包的 URL 安装与 App 运行仍属 #150 门槛。
 - #146：两个项目和两个会话的真实身份桥、hook 时序、view token、项目读取与切换/撤销。
 - #147/#148/#149/#150：明确发送、所有受控写入、31 项技能与七项 profile、原生 swarm、主题/尺寸/语言、跨平台自动化及双轴审查。
 
