@@ -19,6 +19,7 @@
 | 工作区手动安装 | 宿主发现 `plugin.json` 与 MCP server | Antigravity 诊断显示 `mattskills-antigravity_deck` 已启用，`open_mattskillsdeck` 以 Lazy 模式注册；本地 MCP 工具描述存在。 |
 | 首次自然语言请求 | Agent 找到入口 | Agent 只检查预先列出的 Eager 工具，误报“插件未安装或未启用”；这是 Agent 发现错误，尚不能作为宿主未安装证据。 |
 | 明确 `call_mcp_tool` 调用 `open_mattskillsdeck({})` | 侧栏打开只读最小页 | 一次性 MCP 权限确认后工具返回“MattSkillsDeck 已打开。未绑定项目。”；右侧出现原生 `MattSkillsDeck` aux pane 标签。AX 树中 App iframe 文档含“未绑定项目／连接项目后可查看看板与地图”。通过。 |
+| 当前包身份桥只读尝试 | 同会话绑定当前隔离项目 | 新会话确认 projectId 与工作区均属隔离项目；`identity-helper.mjs` 退出 0，随后打开工具仍显示“未绑定项目”。宿主注册缓存 `~/.gemini/antigravity/mcp/mattskills-antigravity_deck/open_mattskillsdeck.json` 保留旧空参数 schema，未声明 `bridgeToken`；其时间早于当前包脚本。此项未通过，待刷新隔离宿主的工具注册后重验。 |
 
 权限仅选“本次允许”，没有改为全局始终允许。调用后的未绑定状态符合最小包 fail-closed 设计；它不证明身份桥、项目数据或写入能力已实现。
 
@@ -26,7 +27,7 @@
 
 - #145 最小包：当前 App 支持的 `.agents/plugins/` 手动安装与原生 aux pane 已通过。官方发布清单的 `agy` 1.5.20 二进制下载到工作区临时目录，SHA-512 核验通过；未运行安装器。本地最小包与已推送 GitHub 子目录 URL 的 `agy plugin validate --strict --json` 均退出 0；#146/#149 合并后的本地包也退出 0，识别 1 hook、1 MCP server、38 skills。
 - 在两个独立的临时 `USERPROFILE`/`APPDATA`/`LOCALAPPDATA` 下，`agy plugin list --json` 初始为空；分别从当前本地包和已推送 GitHub 子目录 URL 执行 `agy plugin install`，退出 0，manifest 落在各自隔离配置根，列表显示启用。本地安装识别 38 skills、1 MCP server、1 hook；URL 安装取得当时已推送的最小包，识别 1 MCP server。逐个核对安装路径确在对应隔离目录内后，`agy plugin uninstall mattskills-antigravity` 均退出 0，列表归零且 manifest 消失。用户现有全局 `config.json` 散列前后相同。最终完整包的 URL 安装与 App 运行仍属 #150 门槛。
-- #146：两个项目和两个会话的真实身份桥、hook 时序、view token、项目读取与切换/撤销。
+- #146：当前一次绑定尝试被旧工具注册缓存阻断；两个项目和两个会话的真实身份桥、hook 时序、view token、项目读取与切换/撤销仍待验。
 - #147/#148/#149/#150：明确发送、所有受控写入、31 项技能与七项 profile、原生 swarm、主题/尺寸/语言、跨平台自动化及双轴审查。
 
 本记录只写实际观察；本地包测试为 `node --test prototypes/antigravity-port/tests/package.test.mjs`，2/2 通过，属于自动化证据。

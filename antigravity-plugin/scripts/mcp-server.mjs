@@ -36,7 +36,7 @@ const revokeTool = { name: 'mattskills_revoke', title: 'Revoke MattSkillsDeck vi
 export async function handle(request, { root = null, reader = readProject } = {}) {
   switch (request.method) {
     case 'initialize': return { protocolVersion: request.params?.protocolVersion ?? '2025-06-18',
-      capabilities: { tools: {}, resources: {} }, serverInfo: { name: 'mattskills-antigravity', version: '0.1.0' } }
+      capabilities: { tools: {}, resources: {} }, serverInfo: { name: 'mattskills-antigravity', version: '0.1.1' } }
     case 'ping': return {}
     case 'tools/list': return { tools: [openTool, readTool, revokeTool] }
     case 'resources/list': return { resources: [{ uri, name: 'MattSkillsDeck', mimeType }] }

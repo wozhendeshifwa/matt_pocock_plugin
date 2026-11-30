@@ -64,7 +64,7 @@ test('helper verifies ConversationService identity; hook denies mismatched bindi
   await assert.rejects(getConversation(env, async () => ({ ok: true, json: async () => ({ id: 'ca', metadata: { projectId: 'pb' } }) })), /mismatch/)
   const token = (await prepare({ root: path.join(data, 'binding-v1'), conversationId: 'ca', projectId: 'pa', cwd: a })).bridgeToken
   const input = { conversationId: 'ca', workspacePaths: [b], cwd: b,
-    toolCall: { id: 'x', name: 'mcp_mattskills-antigravity_deck_open_mattskillsdeck', args: { bridgeToken: token } } }
+    toolCall: { id: 'x', name: 'mcp_mattskills-antigravity_deck_binding_open_mattskillsdeck', args: { bridgeToken: token } } }
   assert.equal((await checkHook(input, env, fetcher)).decision, 'deny')
   input.workspacePaths = [a]
   input.cwd = a
@@ -76,7 +76,7 @@ test('helper verifies ConversationService identity; hook denies mismatched bindi
   assert.equal(JSON.stringify(opened.structuredContent).includes('viewToken'), false)
   const viewToken = opened._meta['com.google.antigravity/view-binding'].viewToken
   const requestToken = newToken()
-  input.toolCall = { id: 'read-1', name: 'mcp_mattskills-antigravity_deck_mattskills_read', args: { viewToken, requestToken, kind: 'binding' } }
+  input.toolCall = { id: 'read-1', name: 'mcp_mattskills-antigravity_deck_binding_mattskills_read', args: { viewToken, requestToken, kind: 'binding' } }
   assert.equal((await checkHook(input, env, fetcher)).decision, 'allow')
   const read = await handle({ method: 'tools/call', params: { name: 'mattskills_read', arguments: { viewToken, requestToken, kind: 'binding' } } },
     { root: path.join(data, 'binding-v1'), reader: view => ({ projectId: view.projectId }) })

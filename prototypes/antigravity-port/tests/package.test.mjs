@@ -34,8 +34,10 @@ test('built package opens a read-only Antigravity MCP App resource', async () =>
     const manifest = JSON.parse(await readFile(path.join(output, 'plugin.json'), 'utf8'))
     const config = JSON.parse(await readFile(path.join(output, 'mcp_config.json'), 'utf8'))
     assert.equal(manifest.name, 'mattskills-antigravity')
-    assert.equal(config.mcpServers.deck.command, 'node')
-    assert.deepEqual(config.mcpServers.deck.args, ['${PLUGIN_ROOT}/scripts/mcp-server.mjs'])
+    assert.equal(manifest.version, '0.1.1')
+    assert.deepEqual(Object.keys(config.mcpServers), ['deck_binding'])
+    assert.equal(config.mcpServers.deck_binding.command, 'node')
+    assert.deepEqual(config.mcpServers.deck_binding.args, ['${PLUGIN_ROOT}/scripts/mcp-server.mjs'])
     server = spawn(process.execPath, [path.join(output, 'scripts/mcp-server.mjs')], {
       stdio: ['pipe', 'pipe', 'pipe'],
     })
@@ -43,8 +45,11 @@ test('built package opens a read-only Antigravity MCP App resource', async () =>
       method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } },
     })
     assert.equal(initialized.result.serverInfo.name, 'mattskills-antigravity')
+    assert.equal(initialized.result.serverInfo.version, manifest.version)
     const listed = await exchange(server, { method: 'tools/list' })
     const opener = listed.result.tools.find(tool => tool.name === 'open_mattskillsdeck')
+    assert.deepEqual(opener.inputSchema.properties, { bridgeToken: { type: 'string' } })
+    assert.match(opener.description, /bridgeToken/)
     assert.deepEqual(opener._meta['com.google.antigravity/ui'].entrypoints, [
       { type: 'aux_pane', title: 'MattSkillsDeck' },
     ])
