@@ -29,6 +29,15 @@
     .prompt-editor dialog::backdrop { background: rgb(0 0 0 / 50%); }
     .prompt-destination { overflow-wrap: anywhere; }
     .prompt-editor pre { max-height: 45vh; overflow: auto; user-select: text; }
+    .write-panel { margin: 16px 0; border: 1px solid color-mix(in srgb, CanvasText 24%, Canvas); border-radius: 12px; padding: 12px; }
+    .write-panel label { display: grid; gap: 4px; margin: 8px 0; }
+    .write-panel input, .write-panel select, .write-panel textarea { box-sizing: border-box; max-width: 100%; min-width: 0; font: inherit; }
+    .write-panel textarea { width: 100%; min-height: 5rem; resize: vertical; }
+    .write-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+    .write-panel dialog { box-sizing: border-box; max-width: min(38rem, calc(100% - 20px)); }
+    .write-panel dialog::backdrop { background: rgb(0 0 0 / 50%); }
+    .write-panel p { overflow-wrap: anywhere; }
+    .write-panel pre { max-height: 45vh; overflow: auto; }
   </style>
 </head>
 <body>
@@ -74,6 +83,31 @@
       </dialog>
     </section>
     <section class="content" aria-live="polite"></section>
+    <section class="write-panel" aria-labelledby="write-heading" hidden>
+      <h2 id="write-heading">写入操作</h2>
+      <select aria-label="操作"></select>
+      <div class="write-fields"></div>
+      <button type="button" class="write-preview">预览写入</button>
+      <p class="write-status" role="status" tabindex="-1"></p>
+      <p class="write-evidence"></p>
+      <div class="write-recovery" hidden>
+        <p class="write-recovery-message">结果待核对。</p>
+        <div class="write-actions">
+          <button type="button" class="write-refresh">刷新视图</button>
+          <button type="button" class="write-acknowledge">已核对实际结果</button>
+        </div>
+      </div>
+      <dialog aria-labelledby="write-confirm-heading">
+        <h3 id="write-confirm-heading">确认写入</h3>
+        <p class="write-target"></p>
+        <p class="write-destructive" hidden>此操作可能覆盖现有内容或影响远端。请先核对目标与变化。</p>
+        <pre tabindex="0" aria-label="写入预览"></pre>
+        <div class="write-actions">
+          <button type="button" class="write-cancel">取消</button>
+          <button type="button" class="write-confirm">确认并执行</button>
+        </div>
+      </dialog>
+    </section>
   </main>
   <!-- APP_SCRIPT -->
 </body>

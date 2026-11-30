@@ -2,6 +2,7 @@ import { App, applyDocumentTheme, applyHostStyleVariables } from '@modelcontextp
 import { issueActionRequest } from '../../../shared/mattskillsdeck/issue-actions.mjs'
 import { mountPromptComposer } from './prompt-composer.mjs'
 import { readSendBinding, sameBinding } from './prompt-send.mjs'
+import { mountWritePanel } from './write-panel.mjs'
 
 const app = new App({ name: 'MattSkillsDeck', version: '0.1.1' }, {})
 const state = document.querySelector('.state')
@@ -15,8 +16,10 @@ const views = ['board', 'map', 'issues', 'prs', 'git', 'diff', 'skills', 'settin
 const labels = { board: '看板', map: '地图', issues: 'Issue', prs: 'PR', git: 'Git', diff: 'Diff', skills: '技能', settings: '设置' }
 let viewToken = null
 let epoch = 0
+let readSequence = 0
 let listState = null
 let hostBinding = null
+const writePanel = mountWritePanel({ app, nextToken: randomToken, refresh: load })
 const composer = mountPromptComposer({
   app,
   verifyBinding: verifySendBinding,
@@ -47,6 +50,7 @@ function unbound(message = '在当前会话运行插件身份助手，再调用 
   viewToken = null
   hostBinding = null
   composer.setBinding(null)
+  writePanel.setView(null)
   epoch++
   listState = null
   nav.hidden = true
@@ -116,23 +120,30 @@ function display(data, kind) {
 }
 
 async function load(kind, extra = {}) {
-  if (!viewToken) return
+  if (!viewToken) return false
   composer.cancelPreview()
   const token = viewToken
   const currentEpoch = epoch
+  const requestSequence = ++readSequence
+  const scope = { ...hostBinding, viewToken: token }
+  writePanel.setView(scope)
   const listing = ['board', 'issues', 'map', 'prs'].includes(kind) && extra.number === undefined
   if (listing) listState = { kind, extra: { ...extra } }
   filters.hidden = !['board', 'issues', 'map'].includes(kind)
   showError('加载中…')
   try {
     const response = await app.callServerTool({ name: 'mattskills_read', arguments: { viewToken: token, requestToken: randomToken(), kind, ...extra } })
-    if (currentEpoch !== epoch || token !== viewToken) return
+    if (currentEpoch !== epoch || token !== viewToken || requestSequence !== readSequence) return false
     if (response.isError || response.structuredContent?.status !== 'ok') throw new Error('读取失败，请重新绑定。')
-    display(response.structuredContent.data, kind)
+    const data = response.structuredContent.data
+    display(data, kind)
+    writePanel.setView(scope, kind, extra, data)
+    return true
   } catch (error) {
-    if (currentEpoch !== epoch) return
+    if (currentEpoch !== epoch || requestSequence !== readSequence) return false
     unbound('项目读取未能重新验证当前会话；请重新绑定。')
     showError(error.message)
+    return false
   }
 }
 
