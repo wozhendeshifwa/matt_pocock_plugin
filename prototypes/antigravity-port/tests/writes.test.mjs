@@ -120,7 +120,9 @@ test('map create reports completed steps when a later relationship fails and kee
     if (argv[0] === 'issue' && argv[1] === 'edit') throw new Error('Relationship unavailable')
     throw new Error('Unexpected command')
   }
-  const request = { operation: 'map.create', input: { title: 'Map', body: 'Plan', parent: 7 } }
+  await assert.rejects(previewWrite({ root, view, request: { operation: 'map.create', input: { title: 'Map', body: 'Plan', parent: 7, labels: [] } }, run }), /role label/)
+  await assert.rejects(previewWrite({ root, view, request: { operation: 'map.create', input: { title: 'Map', body: 'Plan', labels: ['wayfinder:task'] } }, run }), /role label/)
+  const request = { operation: 'map.create', input: { title: 'Map', body: 'Plan', parent: 7, labels: ['wayfinder:task'] } }
   const preview = await previewWrite({ root, view, request, run })
   const result = await confirmWrite({ root, view, confirmationToken: preview.confirmationToken, planHash: preview.planHash, run })
   assert.equal(created, true)

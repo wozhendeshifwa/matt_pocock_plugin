@@ -15,7 +15,7 @@ function mapCreate(parent) {
     ...operation('map.create', parent ? '创建地图子票' : '创建 Wayfinder 地图', [
       ...create.fields,
       text('blockers', '阻塞 Issue 编号，每行一个（可省略）', { type: 'number-lines', optional: true }),
-      text('labels', '标签名称，每行一个（可省略）', { type: 'lines', optional: true, initial: parent ? 'wayfinder:task' : 'wayfinder:map' }),
+      text('labels', '标签名称，每行一个（须含一个 Wayfinder 角色标签）', { type: 'lines', initial: parent ? 'wayfinder:task' : 'wayfinder:map' }),
     ]),
     fixed: parent ? { parent } : undefined,
   }
@@ -41,7 +41,7 @@ const git = [
   operation('git.fetch', '获取远端更新', [remote]),
   operation('git.pull', '快进拉取', [remote, text('remoteBranch', '远端分支（留空使用当前分支名）', { optional: true })]),
   operation('git.push', '推送指定分支', [remote, ...refs]),
-  operation('git.retryPush', '重新推送到已有 origin', refs),
+  operation('git.retryPush', '核对失败后重新推送到已有 origin', [...refs, text('priorOperationId', '待核对推送的操作标识')]),
   operation('git.publishCreate', '首次发布 1/3 · 创建 GitHub 仓库', [
     repository, text('visibility', '仓库可见性', { choices: ['', 'private', 'public'], choiceLabels: { private: '私有', public: '公开' } }),
   ]),

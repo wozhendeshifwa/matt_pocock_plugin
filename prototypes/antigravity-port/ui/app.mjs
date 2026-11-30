@@ -81,7 +81,7 @@ function display(data, kind) {
   }
   if (['board', 'issues', 'map', 'prs'].includes(kind) && data.map === undefined) {
     const rows = data.issues ?? data.prs ?? []
-    if (!rows.length) { content.textContent = '没有可显示的条目。'; return }
+    if (!rows.length) content.append('本页没有可显示的条目。')
     if (kind === 'board') {
       const summary = document.createElement('p')
       summary.textContent = `本页可执行：${data.frontier?.length ?? 0}；依赖未知的条目不计入可执行。`
@@ -94,10 +94,12 @@ function display(data, kind) {
       button.onclick = () => load(data.prs ? 'pr' : kind === 'map' ? 'map' : 'issue', { number: row.number })
       content.append(button)
     }
-    const next = document.createElement('button')
-    next.textContent = '下一页'
-    next.onclick = () => load(kind, { ...(listState?.extra ?? {}), page: (data.page ?? 1) + 1 })
-    content.append(next)
+    if (data.hasMore) {
+      const next = document.createElement('button')
+      next.textContent = '下一页'
+      next.onclick = () => load(kind, { ...(listState?.extra ?? {}), page: (data.page ?? 1) + 1 })
+      content.append(next)
+    }
     return
   }
   if (listState) {
@@ -121,6 +123,21 @@ function display(data, kind) {
   const pre = document.createElement('pre')
   pre.textContent = JSON.stringify(data, null, 2)
   content.append(pre)
+  if (kind === 'map' && data.map && Array.isArray(data.tickets)) {
+    for (const ticket of data.tickets) {
+      const button = document.createElement('button')
+      button.className = 'item'
+      button.textContent = `#${ticket.number} ${ticket.title}`
+      button.onclick = () => load('issue', { number: ticket.number })
+      content.append(button)
+    }
+  }
+  if (data.hasMore && ((kind === 'map' && data.map) || kind === 'issue')) {
+    const next = document.createElement('button')
+    next.textContent = kind === 'issue' ? '下一页评论' : '下一页子票'
+    next.onclick = () => load(kind, { number: kind === 'issue' ? data.issue.number : data.map.number, page: (data.page ?? 1) + 1 })
+    content.append(next)
+  }
 }
 
 async function load(kind, extra = {}) {

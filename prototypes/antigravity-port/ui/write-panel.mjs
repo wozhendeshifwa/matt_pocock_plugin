@@ -63,7 +63,8 @@ export function mountWritePanel({ app, nextToken, refresh }) {
     operation.hidden = !actions.length
     fields.hidden = !actions.length
     preview.hidden = !actions.length
-    preview.disabled = busy || !flow.canPreview()
+    const retry = operation.value === 'git.retryPush' && flow.recovery()?.here && flow.recovery()?.operation === 'git.push'
+    preview.disabled = busy || (!flow.canPreview() && !retry)
     recovery.hidden = !unresolved
     refreshButton.hidden = !unresolved?.here || !context?.kind
     refreshButton.disabled = busy
@@ -106,6 +107,7 @@ export function mountWritePanel({ app, nextToken, refresh }) {
       if (field.type === 'number') control.inputMode = 'numeric'
       if (field.choices) options(control, field.choices.map(value => ({ value, label: field.choiceLabels?.[value] ?? (value || '请选择') })))
       if (field.type === 'json') control.value = JSON.stringify(field.initial ?? {}, null, 2)
+      else if (field.name === 'priorOperationId' && flow.recovery()?.here) control.value = flow.recovery().operationId ?? ''
       else if (field.initial !== undefined) control.value = field.initial
       control.dataset.name = field.name
       control.addEventListener('input', cancelPreview)
@@ -117,7 +119,7 @@ export function mountWritePanel({ app, nextToken, refresh }) {
 
   preview.onclick = async () => {
     const action = actions.find(item => item.id === operation.value)
-    if (!action || action.disabled || !flow.canPreview()) return
+    if (!action || action.disabled || (!flow.canPreview() && action.id !== 'git.retryPush')) return
     const scope = context
     let input
     try {
@@ -175,6 +177,7 @@ export function mountWritePanel({ app, nextToken, refresh }) {
     changeAction()
     setStatus('')
     clearEvidence()
+    updateControls()
   }
 
   confirm.onclick = async () => {

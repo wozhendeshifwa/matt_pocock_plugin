@@ -32,9 +32,16 @@ export function createWriteFlow({ callTool, nextToken, now = Date.now }) {
     return Boolean(context?.viewToken && !saving && !recovery)
   }
 
+  function canRetryPush(request) {
+    return Boolean(context?.viewToken && !saving && recovery?.operation === 'git.push' &&
+      recovery.operationId && sameRecoveryScope(context, recovery.context) &&
+      request?.operation === 'git.retryPush' && request.input?.priorOperationId === recovery.operationId)
+  }
+
   return {
     invalidate,
     canPreview,
+    canRetryPush,
     recovery() {
       if (!recovery) return null
       return sameRecoveryScope(context, recovery.context)
@@ -45,7 +52,7 @@ export function createWriteFlow({ callTool, nextToken, now = Date.now }) {
       if (recovery?.manual && sameRecoveryScope(context, recovery.context)) recovery = undefined
     },
     async preview(request) {
-      if (!canPreview()) return unavailable
+      if (!canPreview() && !canRetryPush(request)) return unavailable
       invalidate()
       const version = revision
       try {
@@ -72,7 +79,7 @@ export function createWriteFlow({ callTool, nextToken, now = Date.now }) {
     async confirm() {
       const confirmed = plan
       plan = undefined
-      if (!confirmed || !canPreview()) return stale
+      if (!confirmed || (!canPreview() && !canRetryPush(confirmed.request))) return stale
       if (confirmed.expiresAt <= now()) return { status: 'expired' }
       const origin = context
       saving = true
@@ -82,6 +89,13 @@ export function createWriteFlow({ callTool, nextToken, now = Date.now }) {
         }))
         if (response?.operation === confirmed.operation && response.target === confirmed.target) {
           if (response.status === 'verified') {
+            if (confirmed.operation === 'git.retryPush' && recovery?.operation === 'git.push' && recovery.operationId) {
+              const original = recovery
+              try {
+                const readback = await callTool('mattskills_write_reconcile', args(origin.viewToken, { operationId: original.operationId }))
+                if (readback?.status === 'verified' && readback.operation === 'git.push') recovery = undefined
+              } catch { /* Keep the old write lock until its readback is verified. */ }
+            }
             return { status: 'verified', context: origin, target: confirmed.target, evidence: response.evidence, backupPath: response.backupPath }
           }
           if (response.status === 'partial') {

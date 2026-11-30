@@ -51,3 +51,20 @@ test('A project without its own Git repository can open Git and project views wi
   assert.equal(board.repo, null)
   assert.match(board.readUnavailable, /GitHub/)
 }))
+
+test('label filtering is sent to GitHub before pagination and an empty raw page remains navigable', () => fixture(async workspace => {
+  git(workspace, 'init', '--quiet', '--initial-branch=fixture')
+  git(workspace, 'remote', 'add', 'origin', 'https://github.com/example/write-fixture.git')
+  const queried = []
+  const githubClient = async (_repo, endpoint) => {
+    queried.push(endpoint)
+    if (endpoint.startsWith('issues?')) return Array.from({ length: 30 }, (_, i) => ({
+      number: i + 1, title: `Issue ${i + 1}`, state: 'open', labels: [{ name: 'wayfinder:map' }], assignees: [],
+    }))
+    throw new Error('Unexpected endpoint')
+  }
+  const result = await readProject({ workspace }, { kind: 'map', label: 'needs-info' }, { githubClient })
+  assert.match(queried[0], /labels=wayfinder%3Amap%2Cneeds-info/)
+  assert.equal(result.hasMore, true)
+  assert.deepEqual(result.issues, [])
+}))

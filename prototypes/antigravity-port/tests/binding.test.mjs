@@ -210,7 +210,7 @@ test('project reads use verified root and fixed read-only GitHub endpoints', asy
   const result = await readProject(view, { kind: 'map', page: 2 }, { runner, githubClient })
   assert.equal(result.repo, 'example/test')
   assert.deepEqual(result.issues.map(issue => issue.number), [4])
-  assert.deepEqual(calls.map(call => call.endpoint).filter(Boolean), ['issues?state=all&per_page=30&page=2'])
+  assert.deepEqual(calls.map(call => call.endpoint).filter(Boolean), ['issues?state=all&labels=wayfinder%3Amap&per_page=30&page=2'])
   const detail = await readProject(view, { kind: 'map', number: 4 }, { runner, githubClient })
   assert.equal(detail.tickets[0].dependencies.blockedBy[0].number, 3)
   await assert.rejects(readProject(view, { kind: 'issue', number: '../5' }, { runner, githubClient }), /Invalid issue number/)

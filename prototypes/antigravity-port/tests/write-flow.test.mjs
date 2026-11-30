@@ -100,6 +100,30 @@ test('unknown outcome blocks re-preview until reviewed in the matching project',
   }
 })
 
+test('an unknown push can be explicitly retried with its scoped operation ID and then reconciled', async () => {
+  const calls = []
+  const push = { operation: 'git.push', input: { localBranch: 'main', remoteBranch: 'main' } }
+  const flow = createWriteFlow({
+    nextToken: () => String(calls.length + 1), now: () => 0,
+    async callTool(name, args) {
+      calls.push({ name, args })
+      if (name === 'mattskills_write_preview') return { operation: args.request.operation, target: '/work/a', confirmationToken: 'token', planHash: 'hash', expiresAt: 100, changes: {}, destructive: true }
+      if (name === 'mattskills_write_reconcile') return { status: 'verified', operation: 'git.push', operationId: 'a'.repeat(64), target: '/work/a' }
+      if (args.requestToken === '2') return { status: 'unknown', operation: 'git.push', target: '/work/a', operationId: 'a'.repeat(64) }
+      return { status: 'verified', operation: 'git.retryPush', target: '/work/a' }
+    },
+  })
+  flow.invalidate(scope)
+  await flow.preview(push)
+  assert.equal((await flow.confirm()).status, 'unknown')
+  const retry = { operation: 'git.retryPush', input: { ...push.input, priorOperationId: 'a'.repeat(64) } }
+  assert.equal(flow.canRetryPush(retry), true)
+  assert.equal((await flow.preview(retry)).status, 'preview')
+  assert.equal((await flow.confirm()).status, 'verified')
+  assert.equal(flow.recovery(), null)
+  assert.equal(calls.at(-1).name, 'mattskills_write_reconcile')
+})
+
 test('contextual entry points constrain issue number, preserve Git paths and omit PR writes', () => {
   const actions = writeOperations('issue', { issue: { number: 7, state: 'open' } })
   assert.equal(actions[0].id, 'issue.close')
