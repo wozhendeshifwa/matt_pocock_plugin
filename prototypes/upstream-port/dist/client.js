@@ -8525,6 +8525,12 @@ const _snapInstallBody = function (st, snap) {
     // R5 视觉：有变化才提示 + 定时清除高亮（防堆积）
     if (_df.removed.length) flash(st, tr('panel.diffRemoved', { n: _df.removed.length }), 'info')
     scheduleFlashClear(st)
+    const previousPageRevision = st.snapshot && (st.snapshot.version || st.snapshot.generatedMs)
+    const nextPageRevision = snap.version || snap.generatedMs
+    if (st.snapshot && st.snapshot !== snap && st.issuePages && (st.refreshing || (previousPageRevision && nextPageRevision && previousPageRevision !== nextPageRevision))) {
+      st.issuePages = {}
+      if (st.closedFoldOpen === true || st.stateFilter === 'closed') Promise.resolve().then(function () { loadIssuePage(st, { view: 'list' }) })
+    }
     st.snapshot = snap
     try { if (snap.setupLayout && typeof setCachedSetupLayout === 'function') setCachedSetupLayout(st.cwd, snap.setupLayout) } catch (eSL) {} // #683（F1 · R6）：宿主记住的布局回填本地（两壳各答一样时按时刻仲裁，本地刚点的那一下不会被顶回去）
     // #635：这份快照如果是「保存前就发出去、保存后才回来」的那一次刷新拿回来的，它不知道刚改过的
@@ -9018,6 +9024,7 @@ const _installLateSnapshot = function (st, snap, reqNorm, mine) {
                     if (_df.removed && _df.removed.length) try{ flash(st2, tr('panel.diffRemoved',{n:_df.removed.length}), 'info') }catch(eFlash){}
                   }
                 } catch(e2){}
+                if (st2.issuePages) { st2.issuePages = {}; if (st2.closedFoldOpen === true || st2.stateFilter === 'closed') Promise.resolve().then(function () { loadIssuePage(st2, { view: 'list' }) }) }
                 st2.snapshot = newSnap
                 st2.snapMode = 'real'
                 st2.snapError = null
@@ -11090,7 +11097,7 @@ const _installLateSnapshot = function (st, snap, reqNorm, mine) {
       b.error = null
       b.notice = 'loading'
       emit(st)
-      const args = { state: 'closed', cursor: cursor, limit: ISSUE_PAGE_LIMIT, effortId: effortId, backendId: '' }
+      const args = { state: 'closed', cursor: cursor, limit: ISSUE_PAGE_LIMIT, effortId: effortId, backendId: '', labels: ((st.lblFilters || []).length === 1 && st.lblFilters[0] !== 'needs-triage') ? st.lblFilters.slice() : [] }
       return fetchIssuesPage(st, args).then(function (res) {
         b.loading = false
         if (res && res.ok) {
@@ -22652,7 +22659,7 @@ const useClosedPageScroll = function (st, enabled) {
 const closedPagesNode = function (h, st, loadedCount) {
       const stat = issuePageStatOf(st, 'list')
       const x = (typeof loadedCount === 'number') ? loadedCount : stat.loaded
-      const n = (stat.total != null) ? stat.total : x
+      const n = ((st.lblFilters || []).length === 1 && st.lblFilters[0] !== 'needs-triage' && !(st.effFilters || []).length) ? (stat.total == null ? '?' : stat.total) : (((st.lblFilters || []).length || (st.effFilters || []).length) ? ((stat.pages && !stat.hasMore && !stat.trimmed) ? x : '?') : ((stat.total != null) ? stat.total : x))
       const started = stat.pages > 0 || stat.loading || !!stat.notice
       if (!started) return null
       const bits = []
@@ -23096,6 +23103,7 @@ const ListTab = ({ st, narrow }) => {
       const filteredOpen = showOpen ? (st.stateFilter === 'blocked' ? openFiltered.filter(function (x) { return isOccupied(st, x) })
         : (st.stateFilter === 'frontier' ? openFiltered.filter(function (x) { return !isOccupied(st, x) }) : openFiltered)) : []
       const filteredClosed = showClosedList ? ((st.lblFilters && st.lblFilters.length) ? closedRows.filter(byLabel) : closedRows) : []
+      const filteredFoldRows = closedRows.filter(byLabel)
       // v14-18：chips 常显深一档边框（边框色 = label 色 HSL 亮度 -16%）
       const chip = (nm, withCount, on, isAll) => {
         const c = colorOf[nm]
@@ -23140,6 +23148,10 @@ const ListTab = ({ st, narrow }) => {
       // 折叠行那两个数：N（一共多少张）来自后端计数、x（列表里已经加载了多少张）就是手上这些行。
       //   带任何筛选时 N 退回手上的行数 —— 后端给的是全仓总数，与筛过的列表对不上会让人以为少了票。
       const foldCounts = deckCountsOf(st, !!(((st.effFilters || []).length) || ((st.lblFilters || []).length)))
+      const foldPage = issuePageStatOf(st, 'list')
+      const singleLabel = (st.lblFilters || []).length === 1 && st.lblFilters[0] !== 'needs-triage' && !(st.effFilters || []).length
+      const scopedFold = (st.lblFilters || []).length || (st.effFilters || []).length
+      const filteredFoldTotal = singleLabel ? (foldPage.total == null ? '?' : foldPage.total) : (scopedFold && !(foldPage.pages && !foldPage.hasMore && !foldPage.trimmed) ? '?' : filteredFoldRows.length)
       const kpi = (num, lab, icon, color) => h('div', { style: { display: 'inline-flex', alignItems: 'center', gap: 3, fontSize: 11, color: 'var(--dsw-alias-label-secondary,#a1a1aa)' } }, [Ic({ n: icon, size: 11, color: color }), h('span', null, String(num) + ' ' + lab)])
       return h('div', null, [
         // v1.5：已选标签过滤条（仅标签 · 颜色 = 该标签配置色 · 点 ✕ 关闭）
@@ -23229,7 +23241,7 @@ const ListTab = ({ st, narrow }) => {
         ]),
         // #690：历史票翻页那一行 —— 「已加载 x / 共 N」、翻页位置失效、取不到、后端不支持翻页各说各的
         //   （出处见 views/ListTabClosed.js 的注释；x 与折叠行那两个数同源：就是当前列表里真的画出来的行数）。
-        closedPagesNode(h, st, closedRows.length),
+        closedPagesNode(h, st, filteredFoldRows.length),
         // T3 #5：加载遮罩（替代单行文本，全屏遮罩 + 转圈 + 禁点）
         // v1.3.3 修复：加载遮罩仅首开无数据时显示（手动刷新已走静默路径，不再叠加）
         // #58 缓存优先：已有快照（本 store 或 per-cwd 缓存）时不显示全屏 loading，秒开旧列表 + 后台静默刷新；行形骨架见 #953（同一时刻只用一个主力过程）。
@@ -23254,12 +23266,12 @@ const ListTab = ({ st, narrow }) => {
         // v14-4⑤：列表底部「已关闭 (N)」折叠行（仅「全部」状态显示；默认收起，只占一行，展开可见）
         // #689：文案改成「已关闭 N（已加载 x）」—— N 是后端计数说的总数，x 是列表里真加载到的行数；
         //   两个不一样时（本仓现在就是）用户一眼能看出「还有多少没装进来」，而不是以为列表就是全部。
-        (st.stateFilter === 'all' && !String(st.specSearch || '').trim() && (closedRows.length || (foldCounts && foldCounts.closed > 0))) ? h('details', { style: { marginTop: 8 }, onToggle: function (e) { const open = !!(e && e.target && e.target.open); st.closedFoldOpen = open; emit(st); if (open) loadIssuePage(st, { view: 'list' }) } }, [
+        (st.stateFilter === 'all' && !String(st.specSearch || '').trim() && (filteredFoldRows.length || (foldCounts && foldCounts.closed > 0) || (st.lblFilters || []).length > 0)) ? h('details', { style: { marginTop: 8 }, onToggle: function (e) { const open = !!(e && e.target && e.target.open); st.closedFoldOpen = open; emit(st); if (open) loadIssuePage(st, { view: 'list' }) } }, [
           h('summary', { style: { fontSize: 11, color: 'var(--dsw-alias-label-caption,#8b8b95)', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 4, padding: '4px 2px', userSelect: 'none' } }, [
             Ic({ n: 'check', size: 11 }),
-            h('span', null, tr('list.closedN', { n: foldCounts ? foldCounts.closed : closedRows.length, x: closedRows.length })),
+            h('span', null, tr('list.closedN', { n: foldCounts ? foldCounts.closed : filteredFoldTotal, x: filteredFoldRows.length })),
           ]),
-          h('div', null, closedRows.map(function (x) { return listIssueRow(h, st, x, false, narrow, blockOf, colorOf, multiEffort) })),
+          h('div', null, filteredFoldRows.map(function (x) { return listIssueRow(h, st, x, false, narrow, blockOf, colorOf, multiEffort) })),
         ]) : null,
       ])
     }

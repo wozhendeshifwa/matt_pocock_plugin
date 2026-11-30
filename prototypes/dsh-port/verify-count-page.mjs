@@ -12,6 +12,7 @@ let registration
 let closedTotal = 3
 let failCounts = false
 let failPage = false
+let staleCursor = false
 const mapLabel = [{ name: 'wayfinder:map', color: '5319e7' }]
 const rows = [
   { number: 5, title: 'Open map', state: 'OPEN', body: '## Destination\nShip', labels: mapLabel, createdAt: '2026-11-01T00:00:00Z' },
@@ -42,6 +43,7 @@ async function run(command, args) {
     const bug = args.includes('labels[]=bug')
     const selected = rows.filter(row => (!closed || row.state === 'CLOSED') && (!bug || row.labels.some(label => label.name === 'bug')))
     const after = args.find(arg => arg.startsWith('after='))?.slice(6) || ''
+    if (staleCursor && after) return { exitCode: 0, stdout: JSON.stringify({ errors: [{ message: 'The cursor provided is invalid' }] }) }
     const first = Number(args.find(arg => arg.startsWith('first='))?.slice(6) || 50)
     const start = after === 'page-one' ? 1 : 0
     return { exitCode: 0, stdout: JSON.stringify({ data: { repository: { issues: { totalCount: selected.length, nodes: selected.slice(start, start + first), pageInfo: { hasNextPage: start + first < selected.length, endCursor: 'page-one' } } } } }) }
@@ -91,6 +93,14 @@ try {
   assert.equal(filtered.value.total, 2)
   assert.equal(filtered.value.nextCursor, null)
   assert.equal(filtered.value.items.some(issue => issue.isPullRequest), false)
+  const allFiltered = await rpc('wf.issuesPage', { state: 'all', labels: ['bug'], limit: 10 })
+  assert.deepEqual(allFiltered.value.items.map(issue => issue.number), [3, 2])
+  assert.equal(allFiltered.value.total, 2)
+  staleCursor = true
+  const stale = await rpc('wf.issuesPage', { state: 'closed', limit: 1, cursor: 'expired' })
+  assert.equal(stale.value.ok, false)
+  assert.match(stale.value.error.kind, /^(not-found|parse)$/)
+  staleCursor = false
   rows.unshift({ number: 6, title: 'New closed issue', state: 'CLOSED', body: 'New', labels: [], createdAt: '2026-11-02T00:00:00Z', url: 'https://github.com/owner/repo/issues/6', assignees: [] })
   closedTotal = 4
   const refreshed = await rpc('wf.refresh')
@@ -105,8 +115,8 @@ try {
   assert.equal(degraded.value.deck.counts, undefined)
   failPage = true
   const failedPage = await rpc('wf.issuesPage', { state: 'closed' })
-  assert.equal(failedPage.ok, false)
-  assert.match(failedPage.error.message, /network unavailable/)
+  assert.equal(failedPage.value.ok, false)
+  assert.match(failedPage.value.error.message, /network unavailable/)
   console.log('PASS DSH full-repository counts, history paging, filters, refresh and failures')
 } finally {
   await rm(cwd, { recursive: true, force: true })

@@ -484,40 +484,8 @@ export function createReadRpc({ ctx, run, logger, service } = {}) {
 
   async function issuesPage(payload) {
     const { repo, cwd } = await target(payload?.cwd)
-    const state = String(payload?.state || '').toLowerCase()
-    const labels = [...new Set((Array.isArray(payload?.labels) ? payload.labels : []).filter(label => typeof label === 'string').map(label => label.trim()).filter(Boolean))]
-    const limit = Number.isInteger(payload?.limit) && payload.limit > 0 ? Math.min(payload.limit, 200) : 50
-    const cursor = typeof payload?.cursor === 'string' ? payload.cursor.trim() : ''
-    const states = state === 'open' ? ['OPEN'] : state === 'closed' ? ['CLOSED'] : ['OPEN', 'CLOSED']
-    const queries = await githubModule('queries.js')
-    // The shared listPage query defines ordering, filters and cursor semantics.
-    // DSH also needs the native parent edge so paged child rows retain their relationship.
-    const baseQuery = labels.length ? queries.LIST_PAGE_QUERY_WITH_LABELS : queries.LIST_PAGE_QUERY
-    const needle = `nodes{ ${queries.PAGE_ISSUE_FRAGMENT} }`
-    if (!baseQuery.includes(needle)) throw new Error('GitHub page query shape changed')
-    const query = baseQuery.replace(needle, `nodes{ ${queries.PAGE_ISSUE_FRAGMENT} parent{number} }`)
-    const [owner, name] = repo.split('/')
-    const args = ['api', 'graphql', '-f', `query=${query}`, '-F', `owner=${owner}`, '-F', `name=${name}`, '-F', `first=${limit}`, '-F', `after=${cursor}`]
-    for (const item of states) args.push('-F', `states[]=${item}`)
-    for (const label of labels) args.push('-F', `labels[]=${label}`)
-    const data = JSON.parse(output(await read('gh', args, cwd), 'gh api graphql'))
-    if (data?.errors) throw new Error(`GitHub page query failed: ${JSON.stringify(data.errors).slice(0, 400)}`)
-    const connection = data?.data?.repository?.issues
-    if (!Array.isArray(connection?.nodes) || !Number.isSafeInteger(connection.totalCount) || connection.totalCount < 0) {
-      throw new Error('GitHub page response is incomplete')
-    }
-    const nextCursor = connection.pageInfo?.hasNextPage === true ? connection.pageInfo.endCursor : null
-    if (connection.pageInfo?.hasNextPage === true && (typeof nextCursor !== 'string' || !nextCursor)) {
-      throw new Error('GitHub page response has no next cursor')
-    }
-    const tracker = await sharedModule('tracker.mjs')
-    const items = connection.nodes.map(row => viewIssue(withIssueNumber(tracker.normalizeIssue(row), row)))
-    return {
-      ok: true,
-      items,
-      total: connection.totalCount,
-      nextCursor,
-    }
+    const page = await sharedModule('issue-page.mjs')
+    return page.listIssuePage({ repo, cwd, state: payload?.state, labels: payload?.labels, limit: payload?.limit, cursor: payload?.cursor, run: read })
   }
 
   async function mapTickets(payload) {
