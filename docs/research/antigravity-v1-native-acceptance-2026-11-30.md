@@ -23,11 +23,22 @@
 
 权限仅选“本次允许”，没有改为全局始终允许。调用后的未绑定状态符合最小包 fail-closed 设计；它不证明身份桥、项目数据或写入能力已实现。
 
+## 后续原生重验（同日）
+
+- 隔离项目 A 新会话 `8790dd54-5834-441e-8268-d8b90efc6bea` 触发 `mattskills-antigravity_deck_binding/open_mattskillsdeck` 注册；宿主工具 JSON 实际声明 `bridgeToken:string`。Agent 首轮只查 Eager/已声明工具而误报缺失；跟进提示后用 Lazy `call_mcp_tool` 成功调用。
+- 身份助手读得当前 projectId 和隔离工作区；新 opener 返回“项目绑定未通过验证”。独立 UI 截图与 AX 树均显示真实 aux pane“未绑定项目”。插件数据根仅见 `pending` 两项、`consumed` 一项、`claims` 零项；此证据将故障定位到 PreToolUse hook claim 未落盘，不能认定视图绑定成功。
+- 已整合针对 `call_mcp_tool` 包装调用的 hook 修复，集成提交 `e538582`，重建包提交 `2b70f98`；候选包摘要 `83569e850b6ec33909e5b1890d54bb76a7aa7e1a9e1609a76d3fb3a7bef6edcb`，面板与隔离安装副本 SHA-256 同为 `979BEC02CA504AABB49F7BCB575DAFE9D35613AAEB6F9DDFB4C34B39929CF687`。自动化 36/36、`agy plugin validate --strict --json` 退出 0；修复后的真实 hook/绑定仍待新会话重验。
+- 另一隔离会话 `1bd243e7-e47e-4d8a-9d20-af6c7d1ca647` 的宿主 Available skills 仅列本插件 15 项，纯技能显式读取 `SKILL.md` 成功；七 profile 不在该自动调用清单。随后源码核对发现包内恰有 23 项 `disable-model-invocation:true`（16 项任务技能、七 profile），与 38 减 15 相符。手动 `/` 发现与 worker 显式加载尚待原生确认；不据此宣称包丢失。
+- 新会话 `67ecd69d-90a3-4f81-a402-033c8821a8b3` 再次通过 Lazy `call_mcp_tool` 调用 opener，但真实面板仍未绑定；数据根 `pending=3`、`consumed=2`、`claims=0`。工作区级 hook 临时安装于隔离项目 `.agents/hooks.json`；首次命令因相对路径多一层 `.agents` 而 `MODULE_NOT_FOUND`，修正后宿主确实执行 hook。此配置只用于诊断，不能替代正式安装插件 hook 的验收。
+- 修正路径后的会话中，opener 返回“项目绑定未通过验证”，AX 树与截图显示真实面板“未绑定项目”。经显式开启的安全探针仅记录字段名称与布尔值：实际 `call_mcp_tool` 参数是 `ServerName`、`ToolName`、`Arguments`；hook 有 `conversationId`、`workspacePaths`、`stepIdx`，没有身份服务地址、CSRF、projectId 或 `PLUGIN_DATA` 环境变量。旧代码只解析小写参数，因此 `resolvedAction=null`、未产生 claim。诊断日志不含令牌值；隔离项目以外未安装诊断 hook。
+- AI 根据用户预先授权作出的决定：保留一次性身份桥，但让 hook 以宿主会话/工作区核对身份助手已向 ConversationService 验证后写入的 pending 记录；不从模型参数推断 projectId。已提交源码 `bce0b97`、`0079395`，针对真实大写参数且无身份服务环境变量的自动化通过；新包摘要 `473b7198231b6adc785eaad5ad8c1d2b46dd7fa4b7f76f83e40ee24303cb2e7b`，严格校验识别 38 skills、1 MCP、1 hook。**该修正尚无原生成功证据**。
+- 集成包完整自动化 49/49 在允许临时本地 Git 仓库写入的环境通过；普通沙箱的临时本地 push 用例退出 128，单独提权重跑通过。后两次 Computer Use 检测到实体 Esc 并中止，之后重开窗口返回画面与目标 App 不符，未再向其发送测试输入；身份桥原生复验仍待执行。
+
 ## 仍待验
 
 - #145 最小包：当前 App 支持的 `.agents/plugins/` 手动安装与原生 aux pane 已通过。官方发布清单的 `agy` 1.5.20 二进制下载到工作区临时目录，SHA-512 核验通过；未运行安装器。本地最小包与已推送 GitHub 子目录 URL 的 `agy plugin validate --strict --json` 均退出 0；#146/#149 合并后的本地包也退出 0，识别 1 hook、1 MCP server、38 skills。
 - 在两个独立的临时 `USERPROFILE`/`APPDATA`/`LOCALAPPDATA` 下，`agy plugin list --json` 初始为空；分别从当前本地包和已推送 GitHub 子目录 URL 执行 `agy plugin install`，退出 0，manifest 落在各自隔离配置根，列表显示启用。本地安装识别 38 skills、1 MCP server、1 hook；URL 安装取得当时已推送的最小包，识别 1 MCP server。逐个核对安装路径确在对应隔离目录内后，`agy plugin uninstall mattskills-antigravity` 均退出 0，列表归零且 manifest 消失。用户现有全局 `config.json` 散列前后相同。最终完整包的 URL 安装与 App 运行仍属 #150 门槛。
-- #146：当前一次绑定尝试被旧工具注册缓存阻断；两个项目和两个会话的真实身份桥、hook 时序、view token、项目读取与切换/撤销仍待验。
+- #146：旧 schema 缓存已由新会话注册解除；第一次新 opener 的 hook claim 未发生，修复候选已安装但原生重试、两个项目和两个会话的绑定、view token、项目读取与切换/撤销仍待验。
 - #147/#148/#149/#150：明确发送、所有受控写入、31 项技能与七项 profile、原生 swarm、主题/尺寸/语言、跨平台自动化及双轴审查。
 
 本记录只写实际观察；本地包测试为 `node --test prototypes/antigravity-port/tests/package.test.mjs`，2/2 通过，属于自动化证据。
