@@ -524,8 +524,9 @@ html:root body .mattskills-shell .sandbox-tasks [aria-selected=true] { backgroun
 html:root body .mattskills-shell .msd-content[data-msd-view=prs] { display: grid; gap: 4px; min-width: 0; }
 html:root body .mattskills-shell .msd-content[data-msd-view=prs] .msd-content-row {
   min-width: 0; border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px;
-  background: var(--dsw-alias-bg-layer-1); padding: 7px 8px;
+  background: var(--dsw-alias-bg-layer-1); padding: 7px 8px; cursor: pointer;
 }
+html:root body .mattskills-shell .msd-pr-row:focus-visible { outline: 2px solid var(--dsw-alias-label-primary); }
 html:root body .mattskills-shell .msd-content-row-open {
   width: 100%; min-width: 0; text-align: left; border: 0; background: transparent;
   color: var(--dsw-alias-label-primary); cursor: pointer; padding: 0; font: inherit;
@@ -535,7 +536,10 @@ html:root body .mattskills-shell .msd-content-row-facts { display: block; overfl
 html:root body .mattskills-shell .msd-content-row-facts { margin-top: 4px; color: var(--dsw-alias-label-secondary); font-size: 11px; }
 html:root body .mattskills-shell .msd-pr-heading,
 html:root body .mattskills-shell .msd-pr-meta { display: flex; align-items: center; gap: 6px; min-width: 0; width: 100%; }
-html:root body .mattskills-shell .msd-pr-heading .dsws-tt-wrap { flex: 1; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+html:root body .mattskills-shell .msd-pr-title { flex: 1; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+html:root body .mattskills-shell .msd-pr-number,
+html:root body .mattskills-shell .msd-pr-state,
+html:root body .mattskills-shell .msd-pr-label { border: 1px solid; border-radius: 5px; padding: 1px 5px; }
 html:root body .mattskills-shell .msd-pr-meta { margin-top: 2px; flex-wrap: wrap; font-size: 11px; color: var(--dsw-alias-label-secondary); }
 html:root body .mattskills-shell .msd-pr-author { display: inline-flex; align-items: center; gap: 3px; }
 html:root body .mattskills-shell .msd-pr-updated { font-size: 10px; color: var(--dsw-alias-label-caption); }

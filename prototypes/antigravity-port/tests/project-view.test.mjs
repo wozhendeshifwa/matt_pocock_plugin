@@ -75,7 +75,8 @@ test('PR content distinguishes merged and draft rows and keeps the selected PR n
   assert.match(html, /data-msd-pr-state="merged"/)
   assert.match(html, /data-msd-pr-state="draft"/)
   assert.match(html, /@alice/)
-  assert.match(html, /class="dsws-chip msd-pr-label" style="color:#a855f7/)
+  assert.match(html, /class="msd-pr-label" style="color:#a855f7/)
+  assert.doesNotMatch(html, /class="[^"]*dsws-/)
   assert.match(html, /<svg[^>]+aria-hidden="true"/)
   const tree = ProjectContent({ kind: 'prs', data, onOpen: (...args) => opened.push(args) })
   const rows = tree.props.children.find(child => child?.props?.className === 'msd-content-rows')
@@ -172,9 +173,6 @@ test('map hierarchy follows known dependency depth and leaves unknown edges sepa
 })
 
 test('shared relation rows preserve keyboard navigation and comment cards show loaded content', async () => {
-  const Relations = createProjectRelations(React)
-  const Comment = createProjectComment(React)
-  const Hierarchy = createProjectHierarchy(React)
   const dom = new JSDOM('<main id="content"></main>')
   const previous = { window: globalThis.window, document: globalThis.document,
     act: globalThis.IS_REACT_ACT_ENVIRONMENT }
@@ -185,10 +183,10 @@ test('shared relation rows preserve keyboard navigation and comment cards show l
   const opened = []
   try {
     await act(async () => root.render(React.createElement('div', null,
-      React.createElement(Relations, { label: '阻塞关系', items: [{ number: 9, title: 'Blocker' }],
+      React.createElement(ProjectContent, { slot: 'relation', label: '阻塞关系', items: [{ number: 9, title: 'Blocker' }],
         onOpen: item => opened.push(item.number) }),
-      React.createElement(Comment, { comment: { author: 'reviewer', body: '**Review**', date: '2026-12-01' } }),
-      React.createElement(Hierarchy, { layers: [{ number: 1, tickets: [{ number: 2 }] }],
+      React.createElement(ProjectContent, { slot: 'comment', comment: { author: 'reviewer', body: '**Review**', date: '2026-12-01' } }),
+      React.createElement(ProjectContent, { slot: 'hierarchy', layers: [{ number: 1, tickets: [{ number: 2 }] }],
         renderTicket: item => React.createElement('span', null, `#${item.number}`) }))))
     const row = dom.window.document.querySelector('[data-msd-relation] [role="button"]')
     await act(async () => row.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
@@ -228,6 +226,37 @@ test('shared row keeps effort identity, keyboard navigation and independent acti
     await act(async () => row.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
     await act(async () => row.querySelector('button').click())
     assert.deepEqual(events, [['open', 'issue', 7, 'alpha'], ['action']])
+  } finally {
+    await act(async () => root.unmount())
+    globalThis.window = previous.window
+    globalThis.document = previous.document
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous.act
+    dom.window.close()
+  }
+})
+
+test('host row slots render substantive shared structure and keep action isolation', async () => {
+  const dom = new JSDOM('<main id="content"></main>')
+  const previous = { window: globalThis.window, document: globalThis.document,
+    act: globalThis.IS_REACT_ACT_ENVIRONMENT }
+  globalThis.window = dom.window
+  globalThis.document = dom.window.document
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true
+  const root = createRoot(dom.window.document.getElementById('content'))
+  const events = []
+  try {
+    await act(async () => root.render(React.createElement(ProjectContent,
+      { slot: 'row', className: 'host-row', onOpen: () => events.push('open') },
+      React.createElement(ProjectContent, { slot: 'row-header' },
+        React.createElement(ProjectContent, { slot: 'identity', title: 'Task', number: 7, showNumber: true })),
+      React.createElement(ProjectContent, { slot: 'row-footer' },
+        React.createElement('button', { onClick: event => { event.stopPropagation(); events.push('action') } }, 'Act')))))
+    const row = dom.window.document.querySelector('.host-row')
+    assert.match(row.textContent, /#7 TaskAct/)
+    assert.equal(row.querySelectorAll(':scope > div').length, 2)
+    await act(async () => row.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+    await act(async () => row.querySelector('button').click())
+    assert.deepEqual(events, ['open', 'action'])
   } finally {
     await act(async () => root.unmount())
     globalThis.window = previous.window

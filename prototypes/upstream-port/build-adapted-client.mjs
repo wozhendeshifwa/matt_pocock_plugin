@@ -160,5 +160,30 @@ export async function buildAdaptedClient() {
 
   adapted = await adaptProjectHierarchyRelations(adapted)
 
+  // The host keeps its mature controls and navigation, while every public
+  // content node is rendered by the same ProjectContent React contract used
+  // for complete pages in Antigravity.
+  for (const [component, slot] of [
+    ['SharedProjectRow', 'row'],
+    ['SharedProjectBody', 'body'],
+    ['SharedProjectIdentity', 'identity'],
+    ['SharedProjectHierarchy', 'hierarchy'],
+    ['SharedProjectRelations', 'relation'],
+    ['SharedProjectComment', 'comment'],
+    ['SharedGitIdentity', 'git-identity'],
+  ]) {
+    const needle = `h(${component}, {`
+    if (!adapted.includes(needle)) throw new Error(`${component} content boundary changed`)
+    adapted = adapted.replaceAll(needle, `h(SharedProjectContent, { slot: '${slot}',`)
+  }
+  for (const [component, slot] of [
+    ['SharedProjectRowHeader', 'row-header'],
+    ['SharedProjectRowFooter', 'row-footer'],
+  ]) {
+    const needle = `h(${component}, null,`
+    if (!adapted.includes(needle)) throw new Error(`${component} content boundary changed`)
+    adapted = adapted.replaceAll(needle, `h(SharedProjectContent, { slot: '${slot}' },`)
+  }
+
   return { original, adapted }
 }

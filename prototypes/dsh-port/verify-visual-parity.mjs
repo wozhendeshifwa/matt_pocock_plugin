@@ -43,13 +43,13 @@ assert.match(builtClient, /nativeDraftRequest: true/)
 assert.match(builtClient, /reliableDraft: true/)
 assert.match(builtClient, /const SharedProjectBody = createProjectBody\(React\)/)
 assert.match(builtClient, /const SharedProjectIdentity = createProjectIdentity\(React\)/)
-assert.match(builtClient, /h\(SharedProjectBody, \{/)
-assert.match(builtClient, /h\(SharedProjectIdentity, \{/)
 assert.match(builtClient, /const \{ ProjectRow: SharedProjectRow, ProjectRowHeader: SharedProjectRowHeader, ProjectRowFooter: SharedProjectRowFooter \} = createProjectRow\(React\)/)
-assert.match(builtClient, /h\(SharedProjectRowHeader, null, \[/)
-assert.match(builtClient, /h\(SharedProjectRowFooter, null, \[/)
 assert.match(builtClient, /const SharedProjectContent = createProjectContent\(React\)/)
 assert.match(builtClient, /h\(SharedProjectContent, \{/)
+for (const slot of ['row', 'row-header', 'row-footer', 'identity', 'body', 'hierarchy', 'relation', 'comment', 'git-identity']) {
+  assert(builtClient.includes(`h(SharedProjectContent, { slot: '${slot}'`), `shared content slot missing: ${slot}`)
+}
+assert.doesNotMatch(builtClient, /h\(SharedProject(?:Row|Body|Identity|Hierarchy|Relations|Comment|GitIdentity),/)
 assert.match(builtClient, /className: 'msd-git-identity'/)
 
 assert.match(readRpc, /repositoryRef/)

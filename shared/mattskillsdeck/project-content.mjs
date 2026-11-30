@@ -22,7 +22,20 @@ export function createProjectContent(React) {
   const hexColor = value => /^[0-9a-f]{6}$/i.test(String(value || '').replace(/^#/, ''))
     ? `#${String(value).replace(/^#/, '')}` : ''
 
-  return function ProjectContent({ kind, data, onOpen, onNext, onNextChildren, renderActions, labels = {}, labelColors = {} }) {
+  return function ProjectContent(props) {
+    // The frozen Codex/DSH client supplies navigation and write controls. Its
+    // content slots still render through this same React content contract.
+    const { slot, children, ...slotProps } = props
+    if (slot === 'row') return h(ProjectRow, slotProps, children)
+    if (slot === 'row-header') return h(ProjectRowHeader, slotProps, children)
+    if (slot === 'row-footer') return h(ProjectRowFooter, slotProps, children)
+    if (slot === 'identity') return h(ProjectIdentity, slotProps, children)
+    if (slot === 'body') return h(ProjectBody, slotProps, children)
+    if (slot === 'hierarchy') return h(ProjectHierarchy, slotProps, children)
+    if (slot === 'relation') return h(ProjectRelations, slotProps, children)
+    if (slot === 'comment') return h(ProjectComment, slotProps, children)
+    if (slot === 'git-identity') return h(GitIdentity, slotProps, children)
+    const { kind, data, onOpen, onNext, onNextChildren, renderActions, labels = {}, labelColors = {} } = props
     const view = projectView(kind, data)
     if (view.unavailable) return h('p', { className: 'msd-content-unavailable' }, view.unavailable)
     const sections = view.sections.map((section, index) => h('section', {
@@ -44,9 +57,9 @@ export function createProjectContent(React) {
       const prColor = prColors[item.state] || prColors.closed
       const prContents = item.type === 'pr' ? [
         h('span', { key: 'heading', className: 'msd-pr-heading' },
-          h('span', { className: 'dsws-idnum', style: { color: prColor, borderColor: prColor } }, `#${item.number}`),
-          h(ProjectIdentity, { className: 'dsws-tt-wrap', title: item.title }),
-          h('span', { className: 'dsws-chip msd-pr-state', style: { color: prColor, borderColor: prColor,
+          h('span', { className: 'msd-pr-number', style: { color: prColor, borderColor: prColor } }, `#${item.number}`),
+          h(ProjectIdentity, { className: 'msd-pr-title', title: item.title }),
+          h('span', { className: 'msd-pr-state', style: { color: prColor, borderColor: prColor,
             background: `color-mix(in srgb, ${prColor} 15%, transparent)` } }, labels.prStates?.[item.state] ?? item.state)),
         h('span', { key: 'meta', className: 'msd-pr-meta' },
           item.author ? h('span', { className: 'msd-pr-author' },
@@ -55,7 +68,7 @@ export function createProjectContent(React) {
             `@${item.author}`) : null,
           item.labelDetails.map((label, index) => {
             const color = hexColor(labelColors[label.name] || label.color)
-            return h('span', { key: `label-${index}`, className: 'dsws-chip msd-pr-label',
+            return h('span', { key: `label-${index}`, className: 'msd-pr-label',
               style: color ? { color, borderColor: color,
                 background: `color-mix(in srgb, ${color} 18%, transparent)` } : undefined }, label.name)
           }),
@@ -63,7 +76,7 @@ export function createProjectContent(React) {
       ] : null
       return h(ProjectRow, {
       key: `${item.type}-${item.effortId}-${item.key}`,
-      className: `msd-content-row${item.type === 'pr' ? ' dsws-aggrow' : ''}`,
+      className: `msd-content-row${item.type === 'pr' ? ' msd-pr-row' : ''}`,
       'data-msd-pr-state': item.type === 'pr' ? item.state : undefined,
       'aria-label': `#${item.key} ${item.title}`,
       onOpen: () => onOpen?.(item.type, item.number, ...(item.effortId ? [item.effortId] : [])),
