@@ -133,6 +133,22 @@ test('Agent hook rejects App-only tools even when invoked through the MCP wrappe
   assert.equal((await checkHook({ toolCall: { name: 'call_mcp_tool', args: {
     ServerName: 'another-plugin', ToolName: names[0], Arguments: {},
   } } })).decision, 'allow')
+  for (const name of names) {
+    const unrelated = { toolCall: { name: `mcp_another-plugin_server_${name}`, args: {} } }
+    assert.equal(resolveMcpCall(unrelated).action, null)
+    assert.equal((await checkHook(unrelated)).decision, 'allow')
+  }
+  const unrelatedOpen = { toolCall: { name: 'mcp_another-plugin_server_open_mattskillsdeck', args: {} } }
+  assert.equal(resolveMcpCall(unrelatedOpen).action, null)
+  assert.equal((await checkHook(unrelatedOpen)).decision, 'allow')
+  const unrelatedRead = { toolCall: { name: 'mcp_another-plugin_server_mattskills_read', args: {} } }
+  assert.equal(resolveMcpCall(unrelatedRead).action, null)
+  assert.equal((await checkHook(unrelatedRead)).decision, 'allow')
+  const hooks = JSON.parse(await readFile(new URL('../hooks.json', import.meta.url)))
+  const matcher = new RegExp(hooks['mattskills-binding'].PreToolUse[0].matcher)
+  assert.equal(matcher.test('call_mcp_tool'), true)
+  assert.equal(matcher.test('mcp_mattskills-antigravity_deck_binding_app_write_preview'), true)
+  assert.equal(matcher.test('mcp_another-plugin_server_app_write_preview'), false)
 })
 
 test('every namespaced plugin tool fits Antigravity registration limit', async () => {
@@ -240,7 +256,7 @@ test('an app send revalidates its view without Agent PreToolUse and fails after 
     conversationId: first.conversationId,
     workspacePaths: [first.workspace],
     stepIdx: 9,
-    toolCall: { id: newToken(), name: 'open_mattskillsdeck', args: { bridgeToken: pending.bridgeToken } },
+    toolCall: { id: newToken(), name: 'mcp_mattskills-antigravity_deck_binding_open_mattskillsdeck', args: { bridgeToken: pending.bridgeToken } },
   }, {
     PLUGIN_DATA: data,
     ANTIGRAVITY_CONVERSATION_ID: first.conversationId,
