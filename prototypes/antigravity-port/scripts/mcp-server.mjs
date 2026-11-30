@@ -55,7 +55,7 @@ const revokeTool = { name: 'mattskills_revoke', title: 'Revoke MattSkillsDeck vi
 const previewTool = { name: 'mattskills_write_preview', title: 'Preview MattSkillsDeck write',
   inputSchema: { type: 'object', required: ['viewToken', 'requestToken', 'request'], properties: {
     viewToken: { type: 'string' }, requestToken: { type: 'string' }, request: { type: 'object' },
-  }, additionalProperties: false }, _meta: { ui: { visibility: ['app'] } },
+  }, additionalProperties: false }, annotations: { readOnlyHint: true }, _meta: { ui: { visibility: ['app'] } },
 }
 const confirmTool = { name: 'mattskills_write_confirm', title: 'Confirm MattSkillsDeck write once',
   inputSchema: { type: 'object', required: ['viewToken', 'requestToken', 'confirmationToken', 'planHash'], properties: {
