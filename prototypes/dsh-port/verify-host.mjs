@@ -505,6 +505,32 @@ try {
   const mapTicketsResponse = await rpc('wf.mapTickets', { cwd: stateRoot, key: '1' }, 'map-tickets-1')
   assert.equal(mapTicketsResponse.result.value.ok, true)
   assert.equal(mapTicketsResponse.result.value.items.length, 1)
+  const closedPageResponse = await rpc('wf.issuesPage', { cwd: stateRoot, state: 'closed' }, 'issues-page-closed-1')
+  assert.equal(closedPageResponse.result.value.ok, true)
+  assert.deepEqual(
+    closedPageResponse.result.value.items.map(row => row.number),
+    [3],
+    'the closed Issue page must not return pull requests',
+  )
+  assert.equal(closedPageResponse.result.value.total, 1, 'the closed Issue page total must count Issues only')
+  assert.deepEqual(closedPageResponse.result.value.items.filter(row => row.isPullRequest === true), [])
+  const unfilteredPageResponse = await rpc('wf.issuesPage', { cwd: stateRoot }, 'issues-page-all-1')
+  assert.equal(unfilteredPageResponse.result.value.ok, true)
+  assert.deepEqual(
+    unfilteredPageResponse.result.value.items.map(row => row.number),
+    [3],
+    'the unfiltered Issue page must not return pull requests',
+  )
+  assert.deepEqual(unfilteredPageResponse.result.value.items.filter(row => row.isPullRequest === true), [])
+  assert.equal(unfilteredPageResponse.result.value.total, 1, 'the unfiltered Issue page total must count Issues only')
+  const pagedPageResponse = await rpc('wf.issuesPage', { cwd: stateRoot, limit: 1 }, 'issues-page-limit-1')
+  assert.deepEqual(pagedPageResponse.result.value.items.map(row => row.number), [3])
+  assert.equal(pagedPageResponse.result.value.total, 1)
+  assert.equal(pagedPageResponse.result.value.nextCursor, null)
+  const afterCursorResponse = await rpc('wf.issuesPage', { cwd: stateRoot, limit: 1, cursor: '1' }, 'issues-page-cursor-1')
+  assert.deepEqual(afterCursorResponse.result.value.items, [])
+  assert.equal(afterCursorResponse.result.value.total, 1)
+  assert.equal(afterCursorResponse.result.value.nextCursor, null)
   const detailResponse = await rpc('wf.issueDetail', { cwd: stateRoot, number: 1 }, 'detail-1')
   assert.equal(detailResponse.result.value.value.issue.title, 'Map')
   const closedDetailResponse = await rpc('wf.issueDetail', { cwd: stateRoot, number: 3 }, 'closed-detail-1')
