@@ -71,7 +71,8 @@ test('helper verifies ConversationService identity; hook denies mismatched bindi
   assert.equal((await checkHook(input, env)).decision, 'allow')
   const opened = await handle({ method: 'tools/call', params: { name: 'open_mattskillsdeck', arguments: { bridgeToken: token } } }, { root: path.join(data, 'binding-v1') })
   assert.equal(opened.structuredContent.status, 'bound')
-  const read = await handle({ method: 'tools/call', params: { name: 'mattskills_read', arguments: { viewToken: opened.structuredContent.binding.viewToken, kind: 'binding' } } },
+  assert.equal(JSON.stringify(opened.structuredContent).includes('viewToken'), false)
+  const read = await handle({ method: 'tools/call', params: { name: 'mattskills_read', arguments: { viewToken: opened._meta['com.google.antigravity/view-binding'].viewToken, kind: 'binding' } } },
     { root: path.join(data, 'binding-v1'), reader: view => ({ projectId: view.projectId }) })
   assert.equal(read.structuredContent.data.projectId, 'pa')
 }))

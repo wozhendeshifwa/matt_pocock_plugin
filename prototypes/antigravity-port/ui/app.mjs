@@ -53,7 +53,7 @@ async function load(kind, extra = {}) {
 }
 
 app.ontoolresult = result => {
-  viewToken = result.structuredContent?.status === 'bound' ? result.structuredContent.binding?.viewToken : null
+  viewToken = result.structuredContent?.status === 'bound' ? result._meta?.['com.google.antigravity/view-binding']?.viewToken : null
   nav.hidden = !viewToken
   content.replaceChildren()
   if (!viewToken) {
