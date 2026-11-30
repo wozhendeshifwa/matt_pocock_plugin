@@ -1,5 +1,5 @@
 {
-  "sourceCommit": "7c13fea2ba8b9371fa9149b5929e857ca10a85aa",
+  "sourceCommit": "eb7065374b8ed55b113dceefea3c4550e67c7e2f",
   "vendorSha256": "67077c0222aa8ff1b1b53c70158ffbaa12d3842566390a7bcc709369f377418e",
   "files": {
     "ui/panel.html": "d2d95169f18140d652171d0a4014b5827bf8d78a594abeea849f9de21b68b565",
@@ -11,7 +11,7 @@
     "scripts/binding-store.mjs": "b31aa88a69728999966481d41019dd57bb7808fdf05df0da3e7e29675c45858a",
     "scripts/identity-helper.mjs": "04f6f5f43daea014fe5660d7a491e3b16dfbf05f3b0d29a05787031eab19bf14",
     "scripts/pretool-claim.mjs": "72ea99d83304ceea2c861aec7a8d8bd077c3ad044f98d5edb4e3f1df5cddfada",
-    "scripts/project-read.mjs": "6d4c9bf9746e9c6d1f4530d8b510a24799f42d3b5165a052db04c3a28553dfd0",
+    "scripts/project-read.mjs": "18417f749236e4514bc0e0a9d94df32a0e7f853f3c985d6ce8b66c769139730a",
     "scripts/write-service.mjs": "ba6c8df271ba3276270cf19e52e8f6abc830769d54185a5c56463311c547126c",
     "scripts/orchestration.mjs": "78f81641688ec01627aeb61fb8df1c13d7302793ad13038541463d37317ca972",
     "host-adaptation.md": "8a2ed671656bc0e3f3fbcb29346736b9045ab36e53e4a0f822fa547b797055e0",
@@ -140,5 +140,5 @@
     "LICENSE": "0e7ac423bf2c6e223b7c5b156f8cf72da49d748e56a1641402c31f22ad07dbb5",
     "skill-catalog.json": "d3111a1549c7878a80bcf3302725bb33535114baeacdbc3175b7e8497735717d"
   },
-  "sha256": "205298d11f2984cf3920b2e06ce636b560d2f898fd1cd281397fcbb5358f9636"
+  "sha256": "279188c493acf71b06f7fd8690c1f81eaf70a2ab007348aa7004a3b6b24b5099"
 }
