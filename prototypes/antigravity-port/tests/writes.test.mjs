@@ -246,12 +246,18 @@ test('local settings write keeps a recoverable prior version and reads the saved
   const file = path.join(root, 'settings.json')
   const first = await previewWrite({ root: path.join(root, 'binding-v1'), view,
     request: { operation: 'local.settings', input: { value: { locale: 'zh' } } } })
+  assert.equal(first.destructive, false)
+  assert.match(first.changes.impact, /创建设置文件/)
+  assert.match(first.changes.recovery, /无设置文件/)
   const written = await confirmWrite({ root: path.join(root, 'binding-v1'), view,
     confirmationToken: first.confirmationToken, planHash: first.planHash })
   assert.equal(written.status, 'verified')
   assert.equal(JSON.parse(await readFile(file, 'utf8')).locale, 'zh')
   const second = await previewWrite({ root: path.join(root, 'binding-v1'), view,
     request: { operation: 'local.settings', input: { value: { locale: 'en' } } } })
+  assert.equal(second.destructive, true)
+  assert.match(second.changes.impact, /覆盖/)
+  assert.match(second.changes.recovery, /备份/)
   const secondResult = await confirmWrite({ root: path.join(root, 'binding-v1'), view,
     confirmationToken: second.confirmationToken, planHash: second.planHash })
   assert.equal(JSON.parse(await readFile(file, 'utf8')).locale, 'en')
@@ -272,7 +278,7 @@ test('first settings write can restore absence and preserves the new settings as
   const written = await confirmWrite({ root: bindingRoot, view,
     confirmationToken: first.confirmationToken, planHash: first.planHash })
   assert.equal(written.status, 'verified')
-  assert.equal(await readFile(written.backupPath, 'utf8'), 'managed-settings:absent\n')
+  assert.deepEqual(await readdir(written.backupPath), [])
   const listed = await readProject(view, { kind: 'settings' }, { pluginDataRoot: bindingRoot })
   assert.deepEqual(listed.backups.map(entry => [entry.path, entry.state]), [[written.backupPath, 'absent']])
   const restore = await previewWrite({ root: bindingRoot, view,
@@ -307,7 +313,7 @@ test('settings absence restore rejects target and backup changes after preview',
   assert.equal(rejectedTarget.status, 'rejected')
   assert.equal(JSON.parse(await readFile(file, 'utf8')).locale, 'zh')
   const changedBackup = await previewWrite({ root: bindingRoot, view, request })
-  await writeFile(written.backupPath, 'tampered')
+  await writeFile(path.join(written.backupPath, 'tampered'), 'tampered')
   const rejectedBackup = await confirmWrite({ root: bindingRoot, view,
     confirmationToken: changedBackup.confirmationToken, planHash: changedBackup.planHash })
   assert.equal(rejectedBackup.status, 'rejected')
@@ -324,6 +330,89 @@ test('first settings write does not replace a file created after preview', async
     confirmationToken: preview.confirmationToken, planHash: preview.planHash })
   assert.equal(result.status, 'rejected')
   assert.equal(await readFile(file, 'utf8'), '{}')
+}))
+
+test('settings update and restore compete for one target lock', async () => fixture(async ({ root, view }) => {
+  const bindingRoot = path.join(root, 'binding-v1')
+  const file = path.join(root, 'settings.json')
+  const backupKey = 'a'.repeat(64)
+  await writeFile(file, '{"locale":"original"}\n')
+  await writeFile(`${file}.bak-${backupKey}`, '{"locale":"restored"}\n')
+  const update = await previewWrite({ root: bindingRoot, view,
+    request: { operation: 'local.settings', input: { value: { locale: 'updated' } } } })
+  const restore = await previewWrite({ root: bindingRoot, view,
+    request: { operation: 'local.restore', input: { kind: 'settings', backupKey } } })
+  const confirm = preview => confirmWrite({ root: bindingRoot, view,
+    confirmationToken: preview.confirmationToken, planHash: preview.planHash })
+  const results = await Promise.allSettled([confirm(update), confirm(restore)])
+  assert.equal(results.filter(result => result.status === 'fulfilled' && result.value.status === 'verified').length, 1)
+  assert.equal(results.filter(result => result.status === 'rejected' && /EEXIST/.test(result.reason.message)).length, 1)
+  const winner = results[0].status === 'fulfilled' ? 'updated' : 'restored'
+  assert.equal(JSON.parse(await readFile(file, 'utf8')).locale, winner)
+  const lockKey = sha256(`${view.projectId}\0${view.workspace}\0local.target\0${file}`)
+  await mkdir(path.join(bindingRoot, 'write-active'), { recursive: true })
+  await writeFile(path.join(bindingRoot, 'write-active', `${lockKey}.json`), JSON.stringify({ operationId: 'active', view: sha256(`${view.conversationId}\0${view.projectId}\0${view.workspace}`) }))
+  const blocked = await previewWrite({ root: bindingRoot, view,
+    request: { operation: 'local.restore', input: { kind: 'settings', backupKey } } })
+  assert.equal(blocked.status, 'blocked')
+}))
+
+test('a real settings file equal to the old absence marker is backed up and restored byte for byte', async () => fixture(async ({ root, view }) => {
+  const bindingRoot = path.join(root, 'binding-v1')
+  const file = path.join(root, 'settings.json')
+  const original = Buffer.from('managed-settings:absent\n')
+  await writeFile(file, original)
+  const preview = await previewWrite({ root: bindingRoot, view,
+    request: { operation: 'local.settings', input: { value: { locale: 'en' } } } })
+  const written = await confirmWrite({ root: bindingRoot, view,
+    confirmationToken: preview.confirmationToken, planHash: preview.planHash })
+  assert.equal(written.status, 'verified')
+  assert.deepEqual(await readFile(written.backupPath), original)
+  const listed = await readProject(view, { kind: 'settings' }, { pluginDataRoot: bindingRoot })
+  assert.equal(listed.backups.find(entry => entry.path === written.backupPath)?.state, 'present')
+  const restore = await previewWrite({ root: bindingRoot, view,
+    request: { operation: 'local.restore', input: { kind: 'settings', backupKey: written.backupPath.split('.bak-').at(-1) } } })
+  assert.notEqual(restore.changes.restoreState, 'absent')
+  assert.equal((await confirmWrite({ root: bindingRoot, view,
+    confirmationToken: restore.confirmationToken, planHash: restore.planHash })).status, 'verified')
+  assert.deepEqual(await readFile(file), original)
+}))
+
+test('ordinary restore refuses a backup rewritten or removed after preview', async () => fixture(async ({ root, view }) => {
+  const bindingRoot = path.join(root, 'binding-v1')
+  const file = path.join(root, 'settings.json')
+  const backupKey = 'b'.repeat(64)
+  const backup = `${file}.bak-${backupKey}`
+  await writeFile(file, '{"locale":"current"}\n')
+  await writeFile(backup, '{"locale":"saved"}\n')
+  const request = { operation: 'local.restore', input: { kind: 'settings', backupKey } }
+  const changed = await previewWrite({ root: bindingRoot, view, request })
+  await writeFile(backup, '{"locale":"changed"}\n')
+  const changedResult = await confirmWrite({ root: bindingRoot, view,
+    confirmationToken: changed.confirmationToken, planHash: changed.planHash })
+  assert.equal(changedResult.status, 'rejected')
+  assert.match(changedResult.detail, /Local backup changed/)
+  const removed = await previewWrite({ root: bindingRoot, view, request })
+  await rm(backup)
+  const removedResult = await confirmWrite({ root: bindingRoot, view,
+    confirmationToken: removed.confirmationToken, planHash: removed.planHash })
+  assert.equal(removedResult.status, 'rejected')
+  assert.match(removedResult.detail, /Local backup changed/)
+  assert.equal(JSON.parse(await readFile(file, 'utf8')).locale, 'current')
+}))
+
+test('ordinary restore preserves non-UTF-8 backup bytes', async () => fixture(async ({ root, view }) => {
+  const bindingRoot = path.join(root, 'binding-v1')
+  const file = path.join(root, 'settings.json')
+  const backupKey = 'c'.repeat(64)
+  const original = Buffer.from([0xff, 0xfe, 0x00, 0x80])
+  await writeFile(file, '{}\n')
+  await writeFile(`${file}.bak-${backupKey}`, original)
+  const preview = await previewWrite({ root: bindingRoot, view,
+    request: { operation: 'local.restore', input: { kind: 'settings', backupKey } } })
+  assert.equal((await confirmWrite({ root: bindingRoot, view,
+    confirmationToken: preview.confirmationToken, planHash: preview.planHash })).status, 'verified')
+  assert.deepEqual(await readFile(file), original)
 }))
 
 test('diagnostic log clear keeps a backup and skill maintenance copies the fixed catalog', async () => fixture(async ({ root, view }) => {

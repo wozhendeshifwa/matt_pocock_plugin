@@ -89,11 +89,12 @@ async function managedEntries(root, prefix, directory) {
   })
   return (await Promise.all(entries.filter(entry => entry.name.startsWith(`${prefix}.bak-`)
     && /^[a-f0-9]{64}$/.test(entry.name.slice(prefix.length + 5))
-    && (directory ? entry.isDirectory() || prefix === 'skill-library' && entry.isFile() : entry.isFile()))
+    && (directory ? entry.isDirectory() || prefix === 'skill-library' && entry.isFile() : entry.isFile() || prefix === 'settings.json' && entry.isDirectory()))
     .map(async entry => {
       const backupPath = path.join(root, entry.name)
       if (prefix === 'skill-library' && entry.isFile() && await readFile(backupPath, 'utf8') !== 'managed-skill-library:absent\n') return null
-      const absentSettings = prefix === 'settings.json' && await readFile(backupPath, 'utf8') === 'managed-settings:absent\n'
+      const absentSettings = prefix === 'settings.json' && entry.isDirectory() && !(await readdir(backupPath)).length
+      if (prefix === 'settings.json' && entry.isDirectory() && !absentSettings) return null
       const state = prefix === 'skill-library' ? entry.isFile() ? 'absent' : 'present'
         : absentSettings ? 'absent' : 'present'
       return { key: entry.name.slice(prefix.length + 5), path: backupPath,
