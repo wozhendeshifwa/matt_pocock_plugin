@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
-import { appendFile, cp, copyFile, lstat, mkdir, open, opendir, readFile, realpath, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { constants } from 'node:fs'
+import { appendFile, cp, copyFile, link, lstat, mkdir, open, opendir, readFile, realpath, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
@@ -10,6 +11,7 @@ import { replaceProgressSection } from '../../../shared/mattskillsdeck/tracker.m
 const executeFile = promisify(execFile)
 const tokenPattern = /^[a-f0-9]{64}$/
 const absentSkillBackup = 'managed-skill-library:absent\n'
+const absentSettingsBackup = 'managed-settings:absent\n'
 const labelPattern = /^[A-Za-z0-9][A-Za-z0-9:._-]{0,63}$/
 const refPattern = /^(?!-)(?!.*\.\.)(?!.*@\{)[A-Za-z0-9._/-]{1,200}$/
 const number = value => {
@@ -107,6 +109,12 @@ async function localContent(file) {
   try { return await readFile(file, 'utf8') } catch (error) { if (error.code === 'ENOENT') return ''; throw error }
 }
 
+async function localFileExists(file) {
+  const info = await lstat(file).catch(error => { if (error.code === 'ENOENT') return null; throw error })
+  if (info && !info.isFile()) throw new Error('Local target is not a file')
+  return Boolean(info)
+}
+
 async function directoryContent(directory, skills = false) {
   let entries
   try { entries = await readdir(directory, { withFileTypes: true }) } catch (error) { if (error.code === 'ENOENT') return ''; throw error }
@@ -162,7 +170,7 @@ async function verifyAbsentSkillRollback(plan, operationId) {
 }
 
 async function currentContent(plan, run, workspace) {
-  if (plan.command === 'local') return localContent(plan.target)
+  if (plan.command === 'local' || plan.command === 'local-restore-absent') return localContent(plan.target)
   if (plan.command === 'local-clear' || plan.command === 'local-skills' || plan.command === 'local-skills-restore' || plan.command === 'local-skills-restore-absent') return directoryContent(plan.target, plan.command !== 'local-clear')
   if (plan.command === 'gh-publish' || plan.command === 'git-origin') return run('git', ['remote'], workspace)
   if (plan.command === 'git-init') {
@@ -300,7 +308,11 @@ export async function writePlan(view, request, run = defaultRun, root = null) {
       const backup = `${target}.bak-${input.backupKey}`
       await ensureOwnedPath(target.startsWith(view.workspace + path.sep) ? view.workspace : base, backup)
       if (!(await lstat(backup)).isFile()) throw new Error('Local backup missing')
-      argv = [target, await readFile(backup, 'utf8')]
+      const backupContent = await readFile(backup, 'utf8')
+      if (input.kind === 'settings' && backupContent === absentSettingsBackup) {
+        command = 'local-restore-absent'
+        argv = [target, backup]
+      } else argv = [target, backupContent]
     } else argv = [target, JSON.stringify(input.value, null, 2) + '\n']
     inspect = [target]
   } else if (operation === 'git.init') {
@@ -384,13 +396,20 @@ export async function writePlan(view, request, run = defaultRun, root = null) {
   }
   if (!argv) throw new Error('Unsupported write operation')
   const before = await currentContent({ command, target, inspect, operation, remoteUrl, remote: input.remote ?? 'origin' }, run, view.workspace)
+  const beforeExists = target && path.basename(target) === 'settings.json' && operation.startsWith('local.')
+    ? await localFileExists(target) : undefined
+  if (command === 'local-restore-absent' && !beforeExists) throw new Error('Settings already absent')
   if (command === 'local-skills-restore-absent' && !before) throw new Error('Skill library already absent')
   const beforeFullHash = command === 'local-skills-restore-absent' ? await skillTreeHash(target) : undefined
   const baselineHead = operation === 'git.commit' || operation === 'git.pull'
     ? (await run('git', gitArgs('rev-parse', 'HEAD'), view.workspace).catch(() => '')).trim() : ''
   const current = command === 'gh' || command === 'gh-map' ? JSON.parse(before) : null
   if ((operation === 'issue.create' || operation === 'map.create') && current.full_name !== target) throw new Error('Repository identity changed')
-  const changes = command === 'local' ? { before, after: argv[1] } :
+  const changes = command === 'local-restore-absent' ? {
+    before, after: null, restoreState: 'absent',
+    impact: '设置文件将被移除，设置恢复默认值。',
+    recovery: '当前设置将在移除前保存为新备份，可从设置页选择恢复。',
+  } : command === 'local' ? { before, after: argv[1] } :
     operation === 'issue.progress' ? { body: { before: current.body, after: argv.at(-1) } } :
     operation === 'issue.edit' ? { title: input.title === undefined ? undefined : { before: current.title, after: input.title },
       body: input.body === undefined ? undefined : { before: current.body, after: input.body } } :
@@ -411,7 +430,7 @@ export async function writePlan(view, request, run = defaultRun, root = null) {
         } : {}) } :
     { action: operation, input }
   return { operation, target, workspace: view.workspace, projectId: view.projectId,
-    conversationId: view.conversationId, command, argv, inspect, beforeHash: digest(before), beforeFullHash,
+    conversationId: view.conversationId, command, argv, inspect, beforeHash: digest(before), beforeExists, beforeFullHash,
     baselineHead, remoteUrl, notBefore: operation === 'git.publishCreate' ? Date.now() : undefined,
     expected: operation === 'issue.progress' ? { body: argv.at(-1) } :
       operation === 'issue.edit' ? { title: input.title, body: input.body } :
@@ -429,7 +448,7 @@ export async function writePlan(view, request, run = defaultRun, root = null) {
     remote: operation.startsWith('git.') ? input.remote ?? 'origin' : undefined,
     localBranch: ['git.push', 'git.retryPush', 'git.publishPush'].includes(operation) ? input.localBranch : undefined,
     remoteBranch: ['git.push', 'git.retryPush', 'git.publishPush'].includes(operation) ? input.remoteBranch ?? input.localBranch : undefined,
-     summary: { operation, target, changes, destructive: ['issue.close', 'git.push', 'git.retryPush', 'git.publishCreate', 'git.publishPush', 'local.logClear', 'skill.rollback'].includes(operation) } }
+     summary: { operation, target, changes, destructive: command === 'local-restore-absent' || ['issue.close', 'git.push', 'git.retryPush', 'git.publishCreate', 'git.publishPush', 'local.logClear', 'skill.rollback'].includes(operation) } }
 }
 
 async function verifyOutcome(plan, output, after, run, beforeHead) {
@@ -577,6 +596,11 @@ export async function confirmWrite({ root, view, confirmationToken, planHash, ru
   try {
     const before = await currentContent(plan, run, view.workspace)
     if (digest(before) !== plan.beforeHash) throw new Error('Target changed; preview again')
+    if (plan.beforeExists !== undefined && await localFileExists(plan.target) !== plan.beforeExists) throw new Error('Target changed; preview again')
+    if (plan.command === 'local-restore-absent') {
+      await ensureOwnedPath(path.dirname(root), plan.argv[1])
+      if (await readFile(plan.argv[1], 'utf8') !== absentSettingsBackup) throw new Error('Settings backup changed')
+    }
     if (plan.command === 'local-skills-restore-absent' &&
         (!tokenPattern.test(plan.beforeFullHash ?? '') || await skillTreeHash(plan.target) !== plan.beforeFullHash)) throw new Error('Skill library changed; preview again')
     if (plan.command === 'local-skills-restore-absent' && await readFile(plan.argv[0], 'utf8') !== absentSkillBackup) throw new Error('Skill backup changed')
@@ -638,15 +662,27 @@ export async function confirmWrite({ root, view, confirmationToken, planHash, ru
       await ensureOwnedPath(plan.target.startsWith(view.workspace + path.sep) ? view.workspace : path.dirname(root), plan.target)
       await mkdir(path.dirname(plan.target), { recursive: true })
       if (plan.command === 'local') {
-        if (before) {
+        if (before || plan.beforeExists) {
           backupPath = `${plan.target}.bak-${key}`
-          await copyFile(plan.target, backupPath)
+          await copyFile(plan.target, backupPath, constants.COPYFILE_EXCL)
+        } else if (plan.operation === 'local.settings') {
+          backupPath = `${plan.target}.bak-${key}`
+          await createExclusive(backupPath, absentSettingsBackup)
         }
         const temporary = `${plan.target}.tmp-${key}`
         await writeFile(temporary, plan.argv[1], { flag: 'wx', mode: 0o600 })
-        await rename(temporary, plan.target)
+        if (plan.operation === 'local.settings' && plan.beforeExists === false) {
+          await link(temporary, plan.target)
+          await rm(temporary)
+        } else await rename(temporary, plan.target)
         if (await localContent(plan.target) !== plan.argv[1]) throw new Error('Local write readback mismatch')
         readbackHash = digest(await localContent(plan.target))
+      } else if (plan.command === 'local-restore-absent') {
+        backupPath = `${plan.target}.bak-${key}`
+        if (await lstat(backupPath).then(() => true, error => { if (error.code === 'ENOENT') return false; throw error })) throw new Error('Settings backup target already exists')
+        await rename(plan.target, backupPath)
+        if (await localFileExists(plan.target) || await localContent(backupPath) !== before) throw new Error('Settings absence readback mismatch')
+        readbackHash = digest('')
       } else {
         if (before) {
           backupPath = `${plan.target}.bak-${key}`
@@ -745,6 +781,12 @@ export async function reconcileWrite({ root, view, operationId, observedUrl, run
       const url = (await run('git', ['remote', 'get-url', 'origin'], view.workspace)).trim()
       if (url !== plan.expected.url) throw new Error('Origin readback mismatch')
       readbackHash = digest(url)
+    } else if (plan.command === 'local-restore-absent') {
+      if (await localFileExists(plan.target)) throw new Error('Settings absence readback mismatch')
+      const backup = `${plan.target}.bak-${operationId}`
+      await ensureOwnedPath(path.dirname(root), backup)
+      if (!await localFileExists(backup) || digest(await localContent(backup)) !== plan.beforeHash) throw new Error('Settings backup readback mismatch')
+      readbackHash = digest('')
     } else if (plan.command === 'local') {
       const content = await localContent(plan.target)
       if (content !== plan.argv[1]) throw new Error('Local write readback mismatch')

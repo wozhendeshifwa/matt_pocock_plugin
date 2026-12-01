@@ -47,9 +47,10 @@ test('skills view derives packaged groups, actual managed state, and recoverable
     assert.deepEqual(partial.backups.map(entry => [entry.key, entry.state]), [[key, 'present'], [absentKey, 'absent']])
     await writeFile(path.join(data, 'settings.json'), JSON.stringify({ locale: 'en', theme: 'dark' }))
     await writeFile(path.join(data, `settings.json.bak-${key}`), '{}')
+    await writeFile(path.join(data, `settings.json.bak-${absentKey}`), 'managed-settings:absent\n')
     const settings = await readProject(view, { kind: 'settings' })
     assert.equal(settings.locale, 'en')
-    assert.deepEqual(settings.backups.map(entry => entry.key), [key])
+    assert.deepEqual(settings.backups.map(entry => [entry.key, entry.state]), [[key, 'present'], [absentKey, 'absent']])
     assert.equal(settings.paths.settings, path.join(data, 'settings.json'))
     await mkdir(path.join(data, `logs.bak-${key}`))
     const diagnostics = await readProject(view, { kind: 'diagnostics' })
@@ -90,6 +91,32 @@ test('skills panel offers the absent backup as a rollback selection', () => {
     assert.match(browser.window.document.querySelector('main').textContent, /恢复后移除受管理技能库/)
     browser.window.document.querySelector('.managed-backup button').click()
     assert.equal(browser.window.document.querySelector('select').value, 'skill.rollback')
+    assert.equal(browser.window.document.querySelector('[data-name="backupKey"]').value, key)
+  } finally {
+    if (previousDocument === undefined) delete globalThis.document
+    else globalThis.document = previousDocument
+    if (previousEvent === undefined) delete globalThis.Event
+    else globalThis.Event = previousEvent
+    browser.window.close()
+  }
+})
+
+test('settings panel offers the absent backup with its removal effect', () => {
+  const browser = new JSDOM('<div class="write-panel"><select><option value="local.settings"></option><option value="local.restore"></option></select><input data-name="backupKey"><select data-name="kind"><option value="settings"></option></select></div><main></main>')
+  const previousDocument = globalThis.document
+  const previousEvent = globalThis.Event
+  try {
+    globalThis.document = browser.window.document
+    globalThis.Event = browser.window.Event
+    browser.window.HTMLElement.prototype.scrollIntoView = () => {}
+    const key = 'a'.repeat(64)
+    renderManagement(browser.window.document.querySelector('main'), 'settings', {
+      locale: 'en', theme: 'dark', paths: { dataRoot: 'data', settings: 'settings', logs: 'logs' },
+      backups: [{ key, path: 'backup', state: 'absent' }],
+    })
+    assert.match(browser.window.document.querySelector('main').textContent, /恢复后移除设置文件/)
+    browser.window.document.querySelector('.managed-backup button').click()
+    assert.equal(browser.window.document.querySelector('.write-panel > select').value, 'local.restore')
     assert.equal(browser.window.document.querySelector('[data-name="backupKey"]').value, key)
   } finally {
     if (previousDocument === undefined) delete globalThis.document

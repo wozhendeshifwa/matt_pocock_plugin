@@ -264,6 +264,68 @@ test('local settings write keeps a recoverable prior version and reads the saved
   assert.equal(JSON.parse(await readFile(file, 'utf8')).locale, 'zh')
 }))
 
+test('first settings write can restore absence and preserves the new settings as a backup', async () => fixture(async ({ root, view }) => {
+  const bindingRoot = path.join(root, 'binding-v1')
+  const file = path.join(root, 'settings.json')
+  const first = await previewWrite({ root: bindingRoot, view,
+    request: { operation: 'local.settings', input: { value: { locale: 'en' } } } })
+  const written = await confirmWrite({ root: bindingRoot, view,
+    confirmationToken: first.confirmationToken, planHash: first.planHash })
+  assert.equal(written.status, 'verified')
+  assert.equal(await readFile(written.backupPath, 'utf8'), 'managed-settings:absent\n')
+  const listed = await readProject(view, { kind: 'settings' }, { pluginDataRoot: bindingRoot })
+  assert.deepEqual(listed.backups.map(entry => [entry.path, entry.state]), [[written.backupPath, 'absent']])
+  const restore = await previewWrite({ root: bindingRoot, view,
+    request: { operation: 'local.restore', input: { kind: 'settings', backupKey: written.backupPath.split('.bak-').at(-1) } } })
+  assert.equal(restore.changes.restoreState, 'absent')
+  const restored = await confirmWrite({ root: bindingRoot, view,
+    confirmationToken: restore.confirmationToken, planHash: restore.planHash })
+  assert.equal(restored.status, 'verified')
+  await assert.rejects(stat(file), { code: 'ENOENT' })
+  assert.equal(JSON.parse(await readFile(restored.backupPath, 'utf8')).locale, 'en')
+  const backups = await readProject(view, { kind: 'settings' }, { pluginDataRoot: bindingRoot })
+  assert.deepEqual(backups.backups.map(entry => entry.state).sort(), ['absent', 'present'])
+  const recover = await previewWrite({ root: bindingRoot, view,
+    request: { operation: 'local.restore', input: { kind: 'settings', backupKey: restored.backupPath.split('.bak-').at(-1) } } })
+  assert.equal((await confirmWrite({ root: bindingRoot, view,
+    confirmationToken: recover.confirmationToken, planHash: recover.planHash })).status, 'verified')
+  assert.equal(JSON.parse(await readFile(file, 'utf8')).locale, 'en')
+}))
+
+test('settings absence restore rejects target and backup changes after preview', async () => fixture(async ({ root, view }) => {
+  const bindingRoot = path.join(root, 'binding-v1')
+  const file = path.join(root, 'settings.json')
+  const first = await previewWrite({ root: bindingRoot, view,
+    request: { operation: 'local.settings', input: { value: { locale: 'en' } } } })
+  const written = await confirmWrite({ root: bindingRoot, view,
+    confirmationToken: first.confirmationToken, planHash: first.planHash })
+  const request = { operation: 'local.restore', input: { kind: 'settings', backupKey: written.backupPath.split('.bak-').at(-1) } }
+  const changedTarget = await previewWrite({ root: bindingRoot, view, request })
+  await writeFile(file, '{"locale":"zh"}\n')
+  const rejectedTarget = await confirmWrite({ root: bindingRoot, view,
+    confirmationToken: changedTarget.confirmationToken, planHash: changedTarget.planHash })
+  assert.equal(rejectedTarget.status, 'rejected')
+  assert.equal(JSON.parse(await readFile(file, 'utf8')).locale, 'zh')
+  const changedBackup = await previewWrite({ root: bindingRoot, view, request })
+  await writeFile(written.backupPath, 'tampered')
+  const rejectedBackup = await confirmWrite({ root: bindingRoot, view,
+    confirmationToken: changedBackup.confirmationToken, planHash: changedBackup.planHash })
+  assert.equal(rejectedBackup.status, 'rejected')
+  assert.equal(JSON.parse(await readFile(file, 'utf8')).locale, 'zh')
+}))
+
+test('first settings write does not replace a file created after preview', async () => fixture(async ({ root, view }) => {
+  const bindingRoot = path.join(root, 'binding-v1')
+  const file = path.join(root, 'settings.json')
+  const preview = await previewWrite({ root: bindingRoot, view,
+    request: { operation: 'local.settings', input: { value: { locale: 'en' } } } })
+  await writeFile(file, '{}')
+  const result = await confirmWrite({ root: bindingRoot, view,
+    confirmationToken: preview.confirmationToken, planHash: preview.planHash })
+  assert.equal(result.status, 'rejected')
+  assert.equal(await readFile(file, 'utf8'), '{}')
+}))
+
 test('diagnostic log clear keeps a backup and skill maintenance copies the fixed catalog', async () => fixture(async ({ root, view }) => {
   const bindingRoot = path.join(root, 'binding-v1')
   const logs = path.join(root, 'logs')

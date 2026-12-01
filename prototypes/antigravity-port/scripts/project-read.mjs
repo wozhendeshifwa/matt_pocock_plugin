@@ -93,8 +93,11 @@ async function managedEntries(root, prefix, directory) {
     .map(async entry => {
       const backupPath = path.join(root, entry.name)
       if (prefix === 'skill-library' && entry.isFile() && await readFile(backupPath, 'utf8') !== 'managed-skill-library:absent\n') return null
+      const absentSettings = prefix === 'settings.json' && await readFile(backupPath, 'utf8') === 'managed-settings:absent\n'
+      const state = prefix === 'skill-library' ? entry.isFile() ? 'absent' : 'present'
+        : absentSettings ? 'absent' : 'present'
       return { key: entry.name.slice(prefix.length + 5), path: backupPath,
-        ...(prefix === 'skill-library' ? { state: entry.isFile() ? 'absent' : 'present' } : {}) }
+        ...(prefix === 'skill-library' || prefix === 'settings.json' ? { state } : {}) }
     }))).filter(Boolean)
     .sort((a, b) => a.key.localeCompare(b.key))
 }
