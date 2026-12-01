@@ -47,7 +47,7 @@ test('skills view derives packaged groups, actual managed state, and recoverable
     assert.deepEqual(partial.backups.map(entry => [entry.key, entry.state]), [[key, 'present'], [absentKey, 'absent']])
     await writeFile(path.join(data, 'settings.json'), JSON.stringify({ locale: 'en', theme: 'dark' }))
     await writeFile(path.join(data, `settings.json.bak-${key}`), '{}')
-    await writeFile(path.join(data, `settings.json.bak-${absentKey}`), 'managed-settings:absent\n')
+    await mkdir(path.join(data, `settings.json.bak-${absentKey}`))
     const settings = await readProject(view, { kind: 'settings' })
     assert.equal(settings.locale, 'en')
     assert.deepEqual(settings.backups.map(entry => [entry.key, entry.state]), [[key, 'present'], [absentKey, 'absent']])
