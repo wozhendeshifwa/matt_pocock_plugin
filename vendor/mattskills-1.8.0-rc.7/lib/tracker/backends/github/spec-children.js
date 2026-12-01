@@ -25,7 +25,8 @@ async function readChildDependencies(c, parsed, raw, ctx) {
 export async function enrichSpecChildren(issues, parsed, ctx, { dependenciesKnown = true } = {}) {
   const c = ghClient(ctx)
   const byKey = new Map(issues.filter(issue => issue.isPullRequest !== true).map(issue => [issue.key, issue]))
-  const specs = issues.filter(issue => issue.type !== 'map' && issue.labels.some(label => label.name === 'spec'))
+  const parentKeys = new Set(issues.map(issue => issue.parentKey).filter(Boolean))
+  const specs = issues.filter(issue => issue.type !== 'map' && (parentKeys.has(issue.key) || issue.labels.some(label => label.name === 'spec')))
   for (const spec of specs) {
     const children = []
     const seen = new Set()

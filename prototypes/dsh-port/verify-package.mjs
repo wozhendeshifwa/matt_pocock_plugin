@@ -66,6 +66,8 @@ for (const required of [
   'client/index.mjs',
   'shared/mattskillsdeck/index.mjs',
   'vendor/mattskills-1.8.0-rc.7/package.json',
+  'vendor/mattskills-1.8.0-rc.7/lib/tracker/backends/github/counts.js',
+  'vendor/mattskills-1.8.0-rc.7/lib/tracker/backends/github/queries.js',
 ]) {
   assert(packedFiles.has(required), `packed artifact is missing ${required}`)
 }

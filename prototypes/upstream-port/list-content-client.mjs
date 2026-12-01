@@ -23,10 +23,10 @@ export function adaptListContent(client) {
           author: x.author, viewerLogin: ((st.snapshot && (st.snapshot.viewer && st.snapshot.viewer.login || st.snapshot.viewerLogin)) || ''),
           authorColor: x.author && x.author.login ? authorColor(x.author.login) : '',
           authorBackground: x.author && x.author.login ? hexA(authorColor(x.author.login), 0.18) : '',
-          blocked, blockedMap: blk && blk.map, specProgress: specInfo(st, x) && !specComplete(specInfo(st, x)) ? specCount(specInfo(st, x)) : '',
+          blocked, blockedMap: blk && blk.map, specProgress: specInfo(st, x) && (!specTagged(x) || !specComplete(specInfo(st, x))) ? specCount(specInfo(st, x)) : '',
           signals: [
             specOpenWork(st, x) && x.state === 'CLOSED' ? { kind: 'spec-status', text: specStateText(st, x) } : null,
-            specFor(st, x) ? { kind: 'spec-owner', text: '所属规格 #' + specFor(st, x).number } : null,
+            specFor(st, x) ? { kind: 'spec-owner', text: (specTagged(specFor(st, x)) ? '所属规格 #' : '所属父票 #') + specFor(st, x).number } : null,
             specDependenciesUnknown(st, x) ? { kind: 'dependencies-unknown', text: '依赖读取未知 · 暂停执行' } : null,
             !specDependenciesUnknown(st, x) && specExecutionHeld(st, x)
               ? { kind: 'dependencies-blocked', text: '被阻塞 · ' + (x.dependenciesRead?.openKeys || []).map(key => '#' + key).join('、') } : null,

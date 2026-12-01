@@ -22,6 +22,14 @@ async function sharedModule(name) {
   }
 }
 
+async function githubModule(name) {
+  try {
+    return await import(new URL(`../vendor/mattskills-1.8.0-rc.7/lib/tracker/backends/github/${name}`, import.meta.url))
+  } catch {
+    return import(new URL(`../../../vendor/mattskills-1.8.0-rc.7/lib/tracker/backends/github/${name}`, import.meta.url))
+  }
+}
+
 function parseGithubRemote(raw) {
   const value = String(raw || '').trim()
   const match = /^(?:https?:\/\/github\.com\/|git@github\.com:)([^/]+)\/([^/]+?)(?:\.git)?$/u.exec(value)
@@ -147,6 +155,17 @@ export function createReadRpc({ ctx, run, logger, service } = {}) {
     return run(command, argv, { cwd })
   }
 
+  function githubContext(cwd) {
+    return {
+      cwd,
+      platform: { resolveExecutable: async command => command },
+      exec: async (command, argv, options) => {
+        const result = await run(command, argv, { cwd: options?.cwd || cwd, signal: options?.signal })
+        return { code: result?.exitCode, stdout: result?.stdout, stderr: result?.stderr }
+      },
+    }
+  }
+
   async function target(cwd, { github = true } = {}) {
     const requested = String(cwd || '')
     if (!requested) throw new Error('cwd is required')
@@ -197,6 +216,9 @@ export function createReadRpc({ ctx, run, logger, service } = {}) {
           : 'Choose GitHub to load the project board')
     }
     const { repo, cwd } = await target(payload?.cwd)
+    const countsPromise = githubModule('counts.js').then(module =>
+      module.countIssues(repositoryRef(repo), {}, githubContext(cwd)))
+      .catch(error => ({ ok: false, error: { kind: 'internal', message: String(error?.message || error) } }))
     const issueJson = output(await read('gh', [
       'issue', 'list', '--repo', repo, '--state', 'all', '--limit', '200',
       '--json', 'number,title,state,body,url,labels,assignees,author,createdAt,updatedAt,closedAt,parent,blockedBy',
@@ -281,6 +303,10 @@ export function createReadRpc({ ctx, run, logger, service } = {}) {
     }
     const standaloneIssues = normalizedIssues.filter(issue => issue.type !== 'map' && !mapTicketKeys.has(issue.key))
     const deck = tracker.deriveDeck({ maps, issues: standaloneIssues })
+    const counts = await countsPromise
+    deck.partial = counts.ok !== true || counts.data.total !== normalizedIssues.length
+    if (counts.ok === true) deck.counts = counts.data
+    else logger?.warn?.('github-counts-unavailable', { kind: counts.error?.kind || 'unknown' })
     const issues = standaloneIssues.map(viewIssue).concat(pullRequests)
     const repository = repositoryRef(repo)
     const thinTickets = normalizedIssues.concat(normalizedPulls).map(issue => ({
@@ -457,24 +483,9 @@ export function createReadRpc({ ctx, run, logger, service } = {}) {
   }
 
   async function issuesPage(payload) {
-    const snapshotValue = await snapshot(payload)
-    const state = payload?.state ? String(payload.state).toLowerCase() : ''
-    const labels = Array.isArray(payload?.labels) ? payload.labels.map(String) : []
-    const offset = Math.max(0, Number.parseInt(String(payload?.cursor || '0'), 10) || 0)
-    const limit = Math.min(Math.max(Number(payload?.limit) || 50, 1), 100)
-    const rows = (snapshotValue.issues || []).filter(issue => {
-      if (issue?.isPullRequest === true) return false
-      if (state && String(issue.state || '').toLowerCase() !== state) return false
-      const names = (issue.labels || []).map(label => typeof label === 'string' ? label : label?.name).filter(Boolean)
-      return labels.every(label => names.includes(label))
-    })
-    const items = rows.slice(offset, offset + limit)
-    return {
-      ok: true,
-      items,
-      total: rows.length,
-      nextCursor: offset + limit < rows.length ? String(offset + limit) : null,
-    }
+    const { repo, cwd } = await target(payload?.cwd)
+    const page = await sharedModule('issue-page.mjs')
+    return page.listIssuePage({ repo, cwd, state: payload?.state, labels: payload?.labels, limit: payload?.limit, cursor: payload?.cursor, run: read })
   }
 
   async function mapTickets(payload) {

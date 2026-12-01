@@ -98,7 +98,7 @@ export function createProjectContent(React) {
             color: data.isOpen ? undefined : data.closedTitleColor } }))),
         authorNode ? h(React.Fragment, { key: 'author' }, authorNode) : null,
       ]),
-      data.specProgress ? h('span', { key: 'spec', style: { fontSize: 11 } }, data.specProgress) : null,
+      data.specProgress ? h('span', { key: 'spec', 'data-child-count': 1, style: { fontSize: 11 } }, data.specProgress) : null,
       ...(data.signals || []).map(signal => h('span', {
         key: signal.kind, [`data-${signal.kind}`]: 1,
         style: { fontSize: 11, ...(signal.kind === 'spec-owner' ? { flex: 'none' } : {}) },

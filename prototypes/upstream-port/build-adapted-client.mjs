@@ -127,6 +127,42 @@ export async function buildAdaptedClient() {
   adapted = adaptNativeVisualSurfaces(adapted)
   adapted = await adaptPrGitContent(adapted)
 
+  // A map ticket is present in the map payload, but that does not make it a
+  // row in the Issue list. Keep it when a historical Issue page supplies it.
+  const pagePoolAnchor = "        ;(Array.isArray(snap.maps) ? snap.maps : []).forEach(function (m) { (m && m.tickets || []).forEach(put) })"
+  if (adapted.split(pagePoolAnchor).length !== 2) throw new Error('Historical Issue pool boundary changed')
+  adapted = adapted.replace(pagePoolAnchor, '')
+  const closedFoldAnchor = "(st.stateFilter === 'all' && !String(st.specSearch || '').trim() && closedRows.length) ?"
+  if (adapted.split(closedFoldAnchor).length !== 2) throw new Error('Closed Issue fold boundary changed')
+  adapted = adapted.replace(closedFoldAnchor, "(st.stateFilter === 'all' && !String(st.specSearch || '').trim() && (filteredFoldRows.length || (foldCounts && foldCounts.closed > 0) || (st.lblFilters || []).length > 0)) ?")
+  const filteredClosedAnchor = "      const filteredClosed = showClosedList ? ((st.lblFilters && st.lblFilters.length) ? closedRows.filter(byLabel) : closedRows) : []"
+  if (adapted.split(filteredClosedAnchor).length !== 2) throw new Error('Closed Issue filter boundary changed')
+  adapted = adapted.replace(filteredClosedAnchor, filteredClosedAnchor + "\n      const filteredFoldRows = closedRows.filter(byLabel)")
+  const foldSummaryAnchor = "tr('list.closedN', { n: foldCounts ? foldCounts.closed : closedRows.length, x: closedRows.length })"
+  if (adapted.split(foldSummaryAnchor).length !== 2) throw new Error('Closed Issue summary boundary changed')
+  adapted = adapted.replace(foldSummaryAnchor, "tr('list.closedN', { n: foldCounts ? foldCounts.closed : filteredFoldTotal, x: filteredFoldRows.length })")
+  const foldCountsAnchor = "      const foldCounts = deckCountsOf(st, !!(((st.effFilters || []).length) || ((st.lblFilters || []).length)))"
+  if (adapted.split(foldCountsAnchor).length !== 2) throw new Error('Closed Issue count boundary changed')
+  adapted = adapted.replace(foldCountsAnchor, foldCountsAnchor + "\n      const foldPage = issuePageStatOf(st, 'list')\n      const singleLabel = (st.lblFilters || []).length === 1 && st.lblFilters[0] !== 'needs-triage' && !(st.effFilters || []).length\n      const scopedFold = (st.lblFilters || []).length || (st.effFilters || []).length\n      const filteredFoldTotal = singleLabel ? (foldPage.total == null ? '?' : foldPage.total) : (scopedFold && !(foldPage.pages && !foldPage.hasMore && !foldPage.trimmed) ? '?' : filteredFoldRows.length)")
+  const foldRowsAnchor = "h('div', null, closedRows.map(function (x) { return listIssueRow(h, st, x, false, narrow, blockOf, colorOf, multiEffort) }))"
+  if (adapted.split(foldRowsAnchor).length !== 2) throw new Error('Closed Issue rows boundary changed')
+  adapted = adapted.replace(foldRowsAnchor, "h('div', null, filteredFoldRows.map(function (x) { return listIssueRow(h, st, x, false, narrow, blockOf, colorOf, multiEffort) }))")
+  const pageSummaryAnchor = "closedPagesNode(h, st, closedRows.length)"
+  if (adapted.split(pageSummaryAnchor).length !== 2) throw new Error('Closed page summary boundary changed')
+  adapted = adapted.replace(pageSummaryAnchor, "closedPagesNode(h, st, filteredFoldRows.length)")
+  const pageTotalAnchor = "const n = (stat.total != null) ? stat.total : x"
+  if (adapted.split(pageTotalAnchor).length !== 2) throw new Error('Closed page total boundary changed')
+  adapted = adapted.replace(pageTotalAnchor, "const n = ((st.lblFilters || []).length === 1 && st.lblFilters[0] !== 'needs-triage' && !(st.effFilters || []).length) ? (stat.total == null ? '?' : stat.total) : (((st.lblFilters || []).length || (st.effFilters || []).length) ? ((stat.pages && !stat.hasMore && !stat.trimmed) ? x : '?') : ((stat.total != null) ? stat.total : x))")
+  const pageArgsAnchor = "const args = { state: 'closed', cursor: cursor, limit: ISSUE_PAGE_LIMIT, effortId: effortId, backendId: '' }"
+  if (adapted.split(pageArgsAnchor).length !== 2) throw new Error('Closed Issue page request boundary changed')
+  adapted = adapted.replace(pageArgsAnchor, "const args = { state: 'closed', cursor: cursor, limit: ISSUE_PAGE_LIMIT, effortId: effortId, backendId: '', labels: ((st.lblFilters || []).length === 1 && st.lblFilters[0] !== 'needs-triage') ? st.lblFilters.slice() : [] }")
+  const snapshotInstallAnchor = '    st.snapshot = snap\n    try { if (snap.setupLayout'
+  if (adapted.split(snapshotInstallAnchor).length !== 2) throw new Error('Snapshot install boundary changed')
+  adapted = adapted.replace(snapshotInstallAnchor, "    const previousPageRevision = st.snapshot && (st.snapshot.version || st.snapshot.generatedMs)\n    const nextPageRevision = snap.version || snap.generatedMs\n    if (st.snapshot && st.snapshot !== snap && st.issuePages && (st.refreshing || (previousPageRevision && nextPageRevision && previousPageRevision !== nextPageRevision))) {\n      st.issuePages = {}\n      if (st.closedFoldOpen === true || st.stateFilter === 'closed') Promise.resolve().then(function () { loadIssuePage(st, { view: 'list' }) })\n    }\n" + snapshotInstallAnchor)
+  const fanoutInstallAnchor = '                st2.snapshot = newSnap'
+  if (adapted.split(fanoutInstallAnchor).length !== 2) throw new Error('Snapshot fanout boundary changed')
+  adapted = adapted.replace(fanoutInstallAnchor, "                if (st2.issuePages) { st2.issuePages = {}; if (st2.closedFoldOpen === true || st2.stateFilter === 'closed') Promise.resolve().then(function () { loadIssuePage(st2, { view: 'list' }) }) }\n" + fanoutInstallAnchor)
+
   const cacheAnchor = 'const diskGetSnapshot = function (k) {'
   const boardAnchor = '          // 这一行右侧两个各自独立的控件'
   if (adapted.split(boardAnchor).length !== 2) throw new Error('Upstream board action boundary changed')
