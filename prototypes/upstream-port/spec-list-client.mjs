@@ -67,7 +67,8 @@ function specOpenWork(st, row) {
 }
 function specStateText(st, row) {
   const spec = specInfo(st, row);
-  return (spec?.children || []).some(child => child.state !== 'CLOSED') ? '规格已关闭 · 还有未完成子票' : '规格已关闭 · 子票读取未完成';
+  const kind = specTagged(row) ? '规格' : '父票';
+  return (spec?.children || []).some(child => child.state !== 'CLOSED') ? kind + '已关闭 · 还有未完成子票' : kind + '已关闭 · 子票读取未完成';
 }
 function specListRows(st, rows) {
   const index = buildSpecIndex(st, rows);
