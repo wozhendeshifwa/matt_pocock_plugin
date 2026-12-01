@@ -100,29 +100,42 @@ function detectionResult(service, repository = null, cwd = '') {
   }
 }
 
-function chainSnapshot(service, language) {
-  const backendId = backendIdOf(service)
-  const steps = [
-    {
-      id: 'backend',
-      status: backendId === 'github' ? 'done' : 'fail',
-      show: {
-        label: language === 'en' ? 'Tracker backend' : '任务源后端',
-        desc: backendId === 'github'
-          ? (language === 'en' ? 'GitHub is ready' : 'GitHub 已就绪')
-          : (language === 'en' ? `Configured backend: ${backendId}` : `当前后端：${backendId}`),
-      },
-    },
-  ]
+function chainSnapshot(steps) {
+  const firstNotDone = steps.findIndex(step => step.status !== 'done')
   return {
     steps,
-    currentIndex: steps.some(step => step.status !== 'done') ? 0 : null,
+    currentIndex: firstNotDone < 0 ? null : firstNotDone,
     doneCount: steps.filter(step => step.status === 'done').length,
     applicableCount: steps.length,
     totalCount: steps.length,
-    chainState: steps.every(step => step.status === 'done') ? 'allDone' : 'hasCurrent',
+    chainState: firstNotDone < 0 ? 'allDone' : steps[firstNotDone].status === 'pending' ? 'pending' : 'hasCurrent',
     version: 'dsh-v1',
   }
+}
+
+function checkStep(id, status, label, desc) {
+  return { id, status, show: { label, desc } }
+}
+
+function fieldCounts(issues) {
+  const counts = { present: 0, empty: 0, missing: 0 }
+  const fields = ['author', 'assignees', 'labels', 'milestone', 'customFields', 'reason', 'blockedBy', 'comments', 'closedAt']
+  for (const issue of issues) for (const field of fields) {
+    const value = issue[field]
+    if (value === undefined) counts.missing++
+    else if (value === null || value === '' || (Array.isArray(value) && value.length === 0)) counts.empty++
+    else counts.present++
+  }
+  return counts
+}
+
+function backendStep(service, language) {
+  const backendId = backendIdOf(service)
+  return checkStep('backend', backendId === 'github' ? 'done' : 'fail',
+    language === 'en' ? 'Tracker backend' : '任务源后端',
+    backendId === 'github'
+      ? (language === 'en' ? 'GitHub selected' : '已选择 GitHub')
+      : (language === 'en' ? `Configured backend: ${backendId}` : `当前后端：${backendId}`))
 }
 
 async function mapLimit(items, limit, operation) {
@@ -185,6 +198,7 @@ export function createReadRpc({ ctx, run, logger, service } = {}) {
         issues: [],
         maps: [],
         pullRequests: [],
+        capabilities: { pullRequests: true, versionControl: true, skills: true, ...fieldCounts([]) },
         deck: { stats: { open: 0, closed: 0, frontier: 0, claimed: 0, blocked: 0 } },
       }
     }
@@ -315,6 +329,7 @@ export function createReadRpc({ ctx, run, logger, service } = {}) {
         pullRequests: true,
         versionControl: true,
         skills: true,
+        ...fieldCounts(issues),
       },
       thinTickets,
       rev: 1,
@@ -401,15 +416,69 @@ export function createReadRpc({ ctx, run, logger, service } = {}) {
 
   async function chain(payload) {
     const language = payload?.lang === 'en' ? 'en' : 'zh'
+    const en = language === 'en'
+    const steps = [backendStep(service, language)]
+    let project = null
+    try { project = await target(payload?.cwd, { github: false }) } catch (error) {
+      steps.push(checkStep('workspace', 'fail', en ? 'Workspace' : '工作区', String(error.message)))
+    }
+    if (project) {
+      steps.push(checkStep('workspace', 'done', en ? 'Workspace' : '工作区', project.cwd))
+      try {
+        const remote = parseGithubRemote(output(await read('git', ['config', '--get', 'remote.origin.url'], project.cwd), 'git config'))
+        steps.push(checkStep('gh:remote', 'done', en ? 'GitHub repository' : 'GitHub 仓库', remote))
+        project.repo = remote
+      } catch (error) {
+        steps.push(checkStep('gh:remote', 'fail', en ? 'GitHub repository' : 'GitHub 仓库', String(error.message)))
+      }
+      try {
+        output(await read('gh', ['--version'], project.cwd), 'gh --version')
+        steps.push(checkStep('gh:cli', 'done', en ? 'GitHub CLI' : 'GitHub CLI', en ? 'Available' : '已安装'))
+      } catch (error) {
+        steps.push(checkStep('gh:cli', 'fail', en ? 'GitHub CLI' : 'GitHub CLI', String(error.message)))
+      }
+      if (steps.some(step => step.id === 'gh:cli' && step.status === 'done')) {
+        try {
+          output(await read('gh', ['auth', 'status'], project.cwd), 'gh auth status')
+          steps.push(checkStep('gh:authed', 'done', en ? 'GitHub sign-in' : 'GitHub 登录', en ? 'Signed in' : '已登录'))
+        } catch (error) {
+          const detail = String(error.message)
+          const unauthenticated = /not logged in|authentication failed|gh auth login|no accounts/i.test(detail)
+          steps.push(checkStep('gh:authed', unauthenticated ? 'fail' : 'pending',
+            en ? 'GitHub sign-in' : 'GitHub 登录', detail))
+        }
+      } else {
+        steps.push(checkStep('gh:authed', 'pending', en ? 'GitHub sign-in' : 'GitHub 登录', en ? 'CLI unavailable' : 'CLI 不可用'))
+      }
+      if (project.repo && steps.some(step => step.id === 'gh:authed' && step.status === 'done')) {
+        try {
+          output(await read('gh', ['api', `repos/${project.repo}`], project.cwd), 'gh api')
+          steps.push(checkStep('gh:repoAccess', 'done', en ? 'Repository access' : '仓库访问', project.repo))
+        } catch (error) {
+          steps.push(checkStep('gh:repoAccess', 'pending', en ? 'Repository access' : '仓库访问', String(error.message)))
+        }
+      } else {
+        steps.push(checkStep('gh:repoAccess', 'pending', en ? 'Repository access' : '仓库访问', en ? 'Repository or sign-in unverified' : '仓库或登录尚未验证'))
+      }
+    }
+    try {
+      const skills = await service.skillCatalog.summary()
+      steps.push(checkStep('skills', skills.complete ? 'done' : 'fail', en ? 'Skills catalog' : '技能目录',
+        skills.complete ? (en ? `${skills.counts.available} available` : `可用 ${skills.counts.available} 项`)
+          : (en ? `${skills.missing.length} missing` : `缺少 ${skills.missing.length} 项`)))
+    } catch (error) {
+      steps.push(checkStep('skills', 'pending', en ? 'Skills catalog' : '技能目录', String(error.message)))
+    }
+    const fullSnapshot = chainSnapshot(steps)
     return {
       ok: true,
       backendId: backendIdOf(service),
       chain: [],
       resolved: {},
-      snapshot: chainSnapshot(service, language),
+      snapshot: fullSnapshot,
       backendChain: null,
       fullChain: [],
-      fullSnapshot: chainSnapshot(service, language),
+      fullSnapshot,
       chainSource: 'background',
     }
   }

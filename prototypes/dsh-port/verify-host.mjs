@@ -292,6 +292,7 @@ try {
   let readRpcDisposed = 0
   let issueViewCount = 0
   let prViewCount = 0
+  let simulateAuthFailure = false
   const ctx = {
     get(name) {
       if (name === 'profileContext') return { home: stateRoot, dir: path.join(stateRoot, 'profile') }
@@ -376,12 +377,13 @@ try {
                   : { blockedBy: { nodes: [] } }),
               })
             }
+            const authFailure = simulateAuthFailure && argv[0] === 'gh' && argv[1] === 'auth'
             return {
-              done: Promise.resolve({ exitCode: 0 }),
+              done: Promise.resolve({ exitCode: authFailure ? 1 : 0 }),
               terminate() {},
               collected: {
                 stdout: { readFrom: () => ({ text: stdout }) },
-                stderr: { readFrom: () => ({ text: '' }) },
+                stderr: { readFrom: () => ({ text: authFailure ? 'You are not logged in. Run gh auth login' : '' }) },
               },
             }
           },
@@ -488,7 +490,10 @@ try {
   )
   assert.deepEqual(ticketRows.filter(issue => issue.state === 'CLOSED').map(issue => issue.number), [3])
   assert.equal(snapshotResponse.result.value.selection.backendId, 'github')
-  assert.equal(snapshotResponse.result.value.workspaceRoot, stateRoot)
+  assert.equal(snapshotResponse.result.value.workspaceRoot.toLowerCase(), stateRoot.toLowerCase())
+  const fieldCounts = snapshotResponse.result.value.capabilities
+  assert.equal(fieldCounts.present + fieldCounts.empty + fieldCounts.missing,
+    snapshotResponse.result.value.issues.length * 9)
   assert.equal(issueViewCount, 1, 'map tickets already present in issue list must not be fetched again')
   const refreshResponse = await rpc('wf.refresh', { cwd: stateRoot }, 'refresh-1')
   assert.equal(refreshResponse.result.ok, true)
@@ -499,7 +504,22 @@ try {
   const chainResponse = await rpc('wf.chain', { cwd: stateRoot, lang: 'zh' }, 'chain-1')
   assert.equal(chainResponse.result.value.ok, true)
   assert.equal(chainResponse.result.value.backendId, 'github')
-  assert.equal(chainResponse.result.value.fullSnapshot.steps[0].status, 'done')
+  const chainSteps = chainResponse.result.value.fullSnapshot.steps
+  assert(chainSteps.length > 1, 'environment check must include real host probes')
+  assert.equal(chainSteps.find(step => step.id === 'workspace').status, 'done')
+  assert.equal(chainSteps.find(step => step.id === 'gh:remote').status, 'done')
+  assert.equal(chainResponse.result.value.fullSnapshot.applicableCount, chainSteps.length)
+  assert.equal(chainResponse.result.value.fullSnapshot.doneCount,
+    chainSteps.filter(step => step.status === 'done').length)
+  simulateAuthFailure = true
+  const unauthenticated = (await rpc('wf.chain', { cwd: stateRoot, lang: 'en' }, 'chain-auth-fail')).result.value.fullSnapshot
+  assert.equal(unauthenticated.steps.find(step => step.id === 'gh:authed').status, 'fail')
+  assert.equal(unauthenticated.steps.find(step => step.id === 'gh:repoAccess').status, 'pending')
+  assert.notEqual(unauthenticated.chainState, 'allDone')
+  simulateAuthFailure = false
+  const unbound = (await rpc('wf.chain', { lang: 'en' }, 'chain-unbound')).result.value.fullSnapshot
+  assert.equal(unbound.steps.find(step => step.id === 'workspace').status, 'fail')
+  assert.notEqual(unbound.chainState, 'allDone')
   const selectionResponse = await rpc('wf.selection', { cwd: stateRoot }, 'selection-1')
   assert.equal(selectionResponse.result.value.selection.backendId, 'github')
   const mapTicketsResponse = await rpc('wf.mapTickets', { cwd: stateRoot, key: '1' }, 'map-tickets-1')
