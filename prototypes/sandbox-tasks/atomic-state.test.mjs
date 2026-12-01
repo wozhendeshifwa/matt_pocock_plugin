@@ -23,8 +23,8 @@ function fixture() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sandbox-state-lock-'));
   const file = path.join(root, 'state.json'); atomicJson(file, { n: 1 });
   return { root, file, clean() {
-    const relative = path.relative(os.tmpdir(), fs.realpathSync(root));
-    assert.ok(relative.startsWith('sandbox-state-lock-') && !relative.includes('..'));
+    const relative = path.relative(fs.realpathSync(os.tmpdir()), fs.realpathSync(root));
+    assert.ok(path.dirname(relative) === '.' && relative.startsWith('sandbox-state-lock-'));
     fs.rmSync(root, { recursive: true });
   } };
 }

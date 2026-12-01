@@ -17755,25 +17755,16 @@ const VersionControlTab = function (props) {
       return h('div', { key: i, 'data-vc-band-item': it.key, style: { display: 'flex', gap: 9, alignItems: 'flex-start', color: tone(it.tone), background: 'var(--vc-inset,#16181d)', border: '1px solid var(--vc-line,#2a2d35)', borderLeft: '3px solid ' + tone(it.tone), borderRadius: 'var(--vc-radius,6px)', padding: '9px 11px', lineHeight: 1.6 } }, [it.tone === 'caption' ? null : h('span', { key: 'mark', style: { flex: 'none', fontWeight: 800, fontSize: 11, paddingTop: 1 } }, '!'), h('div', { key: 'main', style: { flex: 1, minWidth: 0 } }, [tipNode(it.tip, h('span', { key: 'text', style: { fontWeight: 650 } }, it.text)), it.tip ? h('div', { key: 'body', style: { color: tone('caption'), marginTop: 2 } }, it.tip) : null]), it.ai ? h('span', { key: 'ai', style: { flex: 'none', marginLeft: 6 } }, vcAiButtonNode(h, { ai: it.ai, tr: tr, onOpen: openHandoff })) : null])
     }))
     // 身份区按 854 布局 C 原型并成两行：首行仓库名加分支加同步状态右对齐，次行路径加读取时间加远端更新加重新读一次右对齐；拉取推送搬进视图条（模型仍在身份块里）。
-    if (b.kind === 'identity') return h('div', { key: b.key, 'data-vc-identity': 1, style: { display: 'flex', flexDirection: 'column', gap: 4 } }, [
-      h('div', { key: 'head', style: { display: 'flex', alignItems: 'baseline', gap: 8, minWidth: 0 } }, [
-        tipNode(b.nameTip, h('span', { key: 'name', className: 'dsws-vc-id', 'data-vc-worktree': 1, style: { color: tone('primary'), whiteSpace: 'nowrap' } }, b.name)),
-        // 原型身份行里仓库名与分支之间有个灰色斜杠分隔（854 的 sep），实现之前漏了它。
-        h('span', { key: 'sep', style: { color: tone('caption') } }, '/'),
-        tipNode(b.detached ? b.oidTip : b.branchText, h('span', { key: 'branch', className: 'dsws-vc-id', 'data-vc-branch': 1, style: { color: tone(b.branchTone), whiteSpace: 'nowrap' } }, b.branchText)),
-        b.oidText ? h('span', { key: 'oid', className: 'dsws-vc-mono', style: { fontSize: 11.5, color: tone('caption'), whiteSpace: 'nowrap' } }, b.oidText) : null,
-        tipNode(b.sync.tip, h('span', { key: 'sync', className: 'dsws-vc-count', 'data-vc-sync': 1, style: { marginLeft: 'auto', whiteSpace: 'nowrap', fontSize: 11.5 } }, b.sync.text)),
-      ]),
-      h('div', { key: 'sub', className: 'dsws-vc-caption', 'data-vc-readat': 1, style: { display: 'flex', gap: 8, alignItems: 'baseline', minWidth: 0 } }, [
-        tipNode(b.pathTip, h('span', { key: 'path', className: 'dsws-vc-mono', 'data-vc-path': 1, style: { flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, b.pathText)),
-        // 原型次行用中点分隔路径、读取时间、远端更新三段（854 的 sub），有哪段才画哪段前面的点。
-        b.readAtText ? h('span', { key: 'dot1', style: { flex: 'none' } }, '·') : null,
-        b.readAtText ? h('span', { key: 'when', style: { flex: 'none' } }, b.readAtText) : null,
-        b.sync.basis ? h('span', { key: 'dot2', style: { flex: 'none' } }, '·') : null,
-        b.sync.basis ? tipNode(b.sync.basisTip, h('span', { key: 'basis', 'data-vc-basis': 1, style: { flex: 'none' } }, b.sync.basis)) : null,
-        h('button', { key: 'reload', className: 'dsws-btn' + (screenState === 'loading' ? ' dsws-fb-busy' : ''), type: 'button', 'data-vc-reload': 1, disabled: screenState === 'loading', onClick: reloadNow }, screenState === 'loading' ? [h('span', { key: 't', className: 'fb-t', 'aria-hidden': 'true' }, tr('vc.reload')), h('span', { key: 's', className: 'fb-spin', 'aria-hidden': 'true' }, h('span', { className: 'dsws-spinner', style: { width: 11, height: 11, borderWidth: 2 } }))] : tr('vc.reload')),
-      ]),
-    ])
+    if (b.kind === 'identity') return h(SharedGitIdentity, {
+      key: b.key, name: b.name, nameTip: b.nameTip,
+      branch: b.branchText, branchTip: b.detached ? b.oidTip : b.branchText,
+      oid: b.oidText, sync: b.sync && b.sync.text, syncTip: b.sync && b.sync.tip,
+      path: b.pathText, pathTip: b.pathTip,
+      readAt: b.readAtText, basis: b.sync && b.sync.basis,
+      basisTip: b.sync && b.sync.basisTip,
+      onReload: retryScreen, reloadLabel: tr('vc.reload'),
+      loading: screenState === 'loading',
+    })
     const changeTail = b.kind === 'changes' ? [b.note ? h('div', { key: 'note', 'data-vc-note': 1, style: { fontSize: 11, color: tone('caption'), marginTop: 4, lineHeight: 1.6 } }, b.note) : null,
       b.retry ? h('div', { key: 'retry', style: { marginTop: 6 } }, button(b.retry, retryCommit)) : null,
       b.empty ? h('div', { key: 'empty', className: 'dsws-vc-empty', style: { color: tone('caption'), marginTop: 4, textAlign: 'center' } }, b.emptyText) : null,
@@ -21084,6 +21075,150 @@ const MapDetailTop = ({ st, m, navCrumb, effStats, goBack }) => {
  */
     // ---- 5.4 地图详情（v1.4 · T2 #443：漏斗分层 + 战争迷雾 + 72px 仪式环 + 四态动作，D1-D8 规格）----
     //   层 = blockedBy DAG 最长路径深度（T1 #442 已算 stats.levels + 每票 t.level）
+// The content and its empty state are shared; each host supplies trusted
+// formatting and its own container style without moving permission logic here.
+function createProjectBody(React) {
+  return function ProjectBody({ body, renderBody, emptyText = '无', emptyWhenBlank = true, as = 'p', className, style }) {
+    const content = typeof body === 'string' ? body : ''
+    const hasBody = emptyWhenBlank ? content.trim().length > 0 : content.length > 0
+    return React.createElement(as, { className, style },
+      hasBody ? (renderBody ? renderBody(content) : content) : emptyText)
+  }
+}
+
+function createProjectIdentity(React) {
+  return function ProjectIdentity({ number, title, showNumber = false, as = 'span', className, style }) {
+    const label = String(title ?? '')
+    const text = showNumber && number != null ? `#${number} ${label}`.trim() : label
+    return React.createElement(as, { className, style }, text)
+  }
+}
+
+function createProjectRow(React) {
+  const h = React.createElement
+
+  function ProjectRowHeader({ children }) {
+    return h('div', { style: { display: 'flex', alignItems: 'flex-start', gap: 8, width: '100%' } }, children)
+  }
+
+  function ProjectRowFooter({ children }) {
+    return h('div', { style: { marginTop: 2, display: 'flex', alignItems: 'center', gap: 6, width: '100%' } }, children)
+  }
+
+  function ProjectRow({ onOpen, onClick, onKeyDown, children, ...attributes }) {
+    const keyDown = event => {
+      if (event.target !== event.currentTarget) return
+      if (onKeyDown) return onKeyDown(event)
+      if (event.key !== 'Enter' && event.key !== ' ') return
+      event.preventDefault()
+      event.currentTarget.click()
+    }
+    return h('div', {
+      tabIndex: 0,
+      role: 'button',
+      ...attributes,
+      onClick: onClick ?? onOpen,
+      onKeyDown: keyDown,
+    }, children)
+  }
+
+  return { ProjectRow, ProjectRowHeader, ProjectRowFooter }
+}
+
+const SharedProjectBody = createProjectBody(React)
+const SharedProjectIdentity = createProjectIdentity(React)
+const { ProjectRow: SharedProjectRow, ProjectRowHeader: SharedProjectRowHeader, ProjectRowFooter: SharedProjectRowFooter } = createProjectRow(React)
+// Hosts calculate levels, fog and navigation. This component owns the common
+// hierarchy structure and leaves ticket actions to the verified host adapter.
+function createProjectHierarchy(React) {
+  const h = React.createElement
+  return function ProjectHierarchy({ layers, renderTicket, renderGate, renderTitle,
+    classNames = {}, emptyText = '' }) {
+    if (!layers?.length) return emptyText ? h('p', null, emptyText) : null
+    return layers.map((layer, index) => {
+      const number = layer.number ?? index + 1
+      const tickets = layer.tickets ?? []
+      return h(React.Fragment, { key: layer.key ?? number },
+        h('div', { className: `${classNames.box ?? 'msd-layer'}${layer.current ? ` ${classNames.current ?? 'current'}` : ''}` },
+          h('div', { className: classNames.heading ?? 'msd-layer-heading' },
+            renderTitle ? renderTitle(layer, number) : [
+              h('span', { key: 'number', className: classNames.number ?? 'msd-layer-number' }, String(number)),
+              h('span', { key: 'title', className: classNames.title ?? 'msd-layer-title' }, layer.title ?? `第 ${number} 层`),
+            ]),
+          h('div', { className: classNames.tickets ?? 'msd-layer-tickets' },
+            tickets.map((ticket, ticketIndex) => h(React.Fragment,
+              { key: ticket.key ?? ticket.number ?? ticketIndex }, renderTicket(ticket, layer))))),
+        renderGate?.(layer, index) ?? null)
+    })
+  }
+}
+
+
+// A relation remains a navigable item even when its title or state is unknown.
+// The host supplies routing and styling; the shared tree owns the relationship.
+function createProjectRelations(React) {
+  const h = React.createElement
+  const Identity = createProjectIdentity(React)
+  return function ProjectRelations({ label, headingText, headingAs = 'h3', items, total = items?.length ?? 0,
+    unavailableText, emptyText, showEmpty = false, onOpen, renderLeading, renderTitle, renderState,
+    page = 1, hasMore = false, onPage, previousLabel = '上一页', nextLabel = '下一页', footer,
+    classNames = {}, styles = {}, attributes = {} }) {
+    if (!items?.length && !total && !showEmpty) return null
+    return h('section', { className: classNames.section, style: styles.section,
+      'data-msd-relation': classNames.relation ?? 'related', ...attributes },
+      h(headingAs, { className: classNames.heading, style: styles.heading },
+        headingText ?? `${label} ${total ?? '?'}${!items?.length && unavailableText ? unavailableText : ''}`),
+      h('div', { className: classNames.list, style: styles.list },
+        (items ?? []).map((item, index) => {
+          const title = item.title || `#${item.number}`
+          const activate = () => onOpen?.(item)
+          return h('div', { key: item.key ?? `${item.effortId ?? ''}#${item.number ?? index}`,
+            className: classNames.row, style: styles.row, role: 'button', tabIndex: 0,
+            'aria-label': `#${item.number} ${item.title || ''}`.trim(),
+            onClick: activate,
+            onKeyDown: event => {
+              if (event.target !== event.currentTarget) return
+              if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault()
+                activate()
+              }
+            } },
+            h('div', { className: classNames.content, style: styles.content },
+              renderLeading?.(item) ?? null,
+              h(Identity, { as: 'span', number: item.number, title: '', showNumber: true,
+                className: classNames.number, style: typeof styles.number === 'function' ? styles.number(item) : styles.number }),
+              renderTitle ? renderTitle(item, title) : h(Identity, { title,
+                className: classNames.title, style: styles.title }),
+              renderState?.(item) ?? null))
+        })),
+      !items?.length && emptyText ? h('p', null, emptyText) : null,
+      onPage && (page > 1 || hasMore) ? h('nav', { 'aria-label': label, className: classNames.pagination },
+        page > 1 ? h('button', { type: 'button', onClick: () => onPage(page - 1) }, previousLabel) : null,
+        h('span', null, String(page)),
+        hasMore ? h('button', { type: 'button', onClick: () => onPage(page + 1) }, nextLabel) : null) : null,
+      footer ?? null)
+  }
+}
+
+
+function createProjectComment(React) {
+  const h = React.createElement
+  const Body = createProjectBody(React)
+  return function ProjectComment({ comment, renderBody, renderAuthorIcon,
+    className, style, styles = {}, unknownAuthor = 'ghost', emptyText = '' }) {
+    const author = comment.author || unknownAuthor
+    return h('article', { className, style, 'data-msd-comment': true },
+      h('header', { style: styles.header },
+        renderAuthorIcon?.() ?? null,
+        h('span', { style: styles.author }, `@${author}`),
+        comment.association ? h('span', { className: styles.associationClass, style: styles.association }, comment.association) : null,
+        h('span', { style: { flex: 1 } }),
+        comment.date ? h('time', { style: styles.date, dateTime: comment.date }, comment.date.slice(0, 10)) : null),
+      h(Body, { as: 'div', body: comment.body ?? '', emptyWhenBlank: false,
+        emptyText, renderBody, style: styles.body }))
+  }
+}
+
 const MapDetail = ({ st, g, drill }) => {
       const cx = React.useContext(DswsCtx)
       const h = cx ? cx.h : React.createElement
@@ -21195,65 +21330,28 @@ const MapDetail = ({ st, g, drill }) => {
         // 悬浮面板内到此为止（只去雾与展示）；停靠栏内才进详情压栈。
         if (canDrill) enterDetail(t)
       }
-      const node = function (t) {
-        const blocked = isFog(t)
-        // T15：acts 恒渲染容器（CLOSED/fog 空占位）→ 卡片高度恒定
-        // 补齐「新会话」按钮（与列表页 issueRow 一致）：primary 色随 actionColorOf，浅色自动深字，marginLeft 4 与 mkRowAction 成组
-        const acts = h('div', { className: 'acts' }, (t.state === 'OPEN' && !blocked) ? [
-          mkRowAction(st, t, false, colorOf),
-
-          (function(){ const _u=issueUrlFor(st, t.number, effortOf(t)); const _isHttp=/^https?:\/\//i.test(String(_u||'')); const _open=function(e){ e.stopPropagation(); const u=issueUrlFor(st, t.number, effortOf(t)); if(!u) return; if(/^https?:\/\//i.test(String(u))) { try{ window.open(u,'_blank','noreferrer') }catch{} } else { try{ if(typeof host!=='undefined'&&host.call) host.call('wf.openPath',{path:u}) }catch{} } }; return _isHttp ? h(Tip, {content: tr('list.openInTrackerTitle', { n: t.number })}, h('a', { className: 'dsws-btn ghost', href: _u, target: '_blank', rel: 'noreferrer', onClick: function (e) { e.stopPropagation() }, style: { textDecoration: 'none', display: 'inline-flex', alignItems: 'center', padding: '2px 4px' }, 'aria-label': tr('list.openInTrackerTitle', { n: t.number }) }, Ic({ n: 'link', size: 11 }))) : h(Tip, {content: tr('list.openInTrackerTitle', { n: t.number })}, h('button', { className: 'dsws-btn ghost', onClick: _open, style: { textDecoration: 'none', display: 'inline-flex', alignItems: 'center', padding: '2px 4px' }, 'aria-label': tr('list.openInTrackerTitle', { n: t.number }) }, Ic({ n: 'link', size: 11 }))); })(),
-        ] : [])
-        // v1.4 修复：图标名必须用 Ic 支持的（search/hammer/chat/gear），原 mag/bolt/wrench 不存在 → 节点图标空白
-        // #626：末位兜底改成中性灰点 —— 原来兜到 gear，与任务票的齿轮撞脸，普通票看不出自己是普通票
-        const _wt = wayfinderTypeOf(t); const ic = _wt === 'research' ? 'search' : _wt === 'prototype' ? 'hammer' : _wt === 'grilling' ? 'chat' : _wt === 'map' ? 'map' : _wt === 'task' ? 'gear' : 'dot'
-        return h('div', {
-          key: idOf(t),
-          className: nodeCls(t),
-          style: { cursor: 'pointer' },
-          onClick: function (e) { e.stopPropagation(); onNodeClick(t) },
-        }, [
-          h('div', { className: 'row1' }, [
-            h('span', { className: 'icbox' }, Ic({ n: ic, size: 12 })),
-            h('div', { style: { flex: 1, minWidth: 0 } }, [
-              h('div', { className: 'meta' }, [
-                h('span', { className: 'no' }, '#' + (t.key != null ? t.key : t.number)),
-                TypeChip({ type: wayfinderTypeOf(t) }),
-              ]),
-              h(Tip, { content: h('div', { style: { display: 'flex', flexDirection: 'column', gap: 2 } }, [h('div', { style: { fontSize: 10, color: '#8b8b95', lineHeight: '14px' } }, tr('tip.header.fullTitle')), h('div', { style: { fontSize: 11, color: '#e6edf3', lineHeight: '16px', wordBreak: 'break-word', whiteSpace: 'normal' } }, t.title)]) }, h('div', { className: 'tt' }, t.title)),
-              h('div', { className: 'sub', style: { fontSize: 8, color: 'var(--dsw-alias-label-caption,#8b8b95)', marginTop: 1, minHeight: 12, display: 'flex', gap: 5, flexWrap: 'wrap' } }, [
-                t.state === 'CLOSED' ? h('span', { style: { color: '#3fb950', display: 'inline-flex', alignItems: 'center', gap: 2 } }, [Ic({ n: 'check', size: 8 }), h('span', null, tr('map.subClosed'))]) : null,
-                t.claimedBy ? h('span', { style: { color: '#58a6ff', display: 'inline-flex', alignItems: 'center', gap: 2 } }, [Ic({ n: 'person', size: 8 }), h('span', null, t.claimedBy)]) : null,
-                blocked ? h('span', { style: { color: '#f0883e', display: 'inline-flex', alignItems: 'center', gap: 2 } }, [Ic({ n: 'lock', size: 8 }), h('span', null, tr('map.subBlocked', { who: blockerNames(t, m) }))]) : null,
-              ]),
-              // v1.5 T12：进度条 + 状态徽章（open 票显示真实进度 · 修 0/13）
-              tProgressBar(t),
-              h('div', { style: { marginTop: 2, minHeight: 14, display: 'flex', alignItems: 'center', gap: 2 } }, [tStatusBadge(t)]),
-            ]),
-          ]),
-          acts,
-          (isFog(t) || isFogTitle(t)) ? h('svg', { className: 'qmark', viewBox: '0 0 24 24' }, [h('path', { d: 'M9.5 9a2.5 2.5 0 1 1 3.7 2.2c-.9.4-1.2 1-1.2 1.8' }), h('circle', { cx: '12', cy: '18', r: '.6' })]) : null,
-        ])
-      }
-      const layerBlock = function (layerIndex) {
-        const lv = levels[layerIndex]
-        if (!lv) return null
-        const layerTickets = byLevel[layerIndex] || []
-        const gate = gateState(layerIndex)
-        const isCur = layerIndex === curLevel
-        // T15：层容器 + 明显层号（当前层高亮）；层内网格自适应
+      const mapTicketActions = function (t, ticket) {
+        if (t.state !== 'OPEN' || ticket.blocked) return null
+        const actionColor = actionColorOf(t, colorOf)
+        const url = issueUrlFor(st, t.number, effortOf(t))
         return [
-          h('div', { className: 'dsws-layerbox' + (isCur ? ' cur' : '') }, [
-            h('div', { className: 'dsws-layerTag' }, [
-              h('span', { className: 'dsws-layerNo' }, String(layerIndex + 1)),
-              h('span', { className: 'dsws-layerTitle' }, tr('map.layer', { n: layerIndex + 1 }) + ' · ' + lv.open + ' open'),
-              h('span', { className: 'sp' }),
-            ]),
-            h('div', { className: 'dsws-layer' }, layerTickets.map(function (t) { return node(t) })),
-          ]),
-          h('div', { className: 'dsws-gate' }, [
-            h('span', { className: 'g ' + gate }, Ic({ n: gate === 'open' ? 'check' : 'lock', size: 12 })),
-          ]),
+          mkRowAction(st, t, false, colorOf),
+          h(Tip, { content: tr('tip.newSession', { n: t.number }) }, h('button', {
+            className: 'dsws-btn primary',
+            onClick: function (e) { e.stopPropagation(); openInNewSession(st, t) },
+            style: { textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: 3, padding: '1px 6px', fontSize: 11, flex: 'none', marginLeft: 4, background: actionColor, borderColor: 'transparent', color: isLightHex(actionColor) ? '#140a1e' : '#ffffff' },
+          }, [Ic({ n: 'external-link', size: 10 }), h('span', null, tr('list.newSessionLabel'))])),
+          /^https?:\/\//i.test(String(url || ''))
+            ? h(Tip, { content: tr('list.openInTrackerTitle', { n: t.number }) }, h('a', {
+                className: 'dsws-btn ghost', href: url, target: '_blank', rel: 'noreferrer',
+                onClick: function (e) { e.stopPropagation() },
+                style: { textDecoration: 'none', display: 'inline-flex', alignItems: 'center', padding: '2px 4px' },
+                'aria-label': tr('list.openInTrackerTitle', { n: t.number }),
+              }, Ic({ n: 'link', size: 11 })))
+            : h(Tip, { content: tr('list.openInTrackerTitle', { n: t.number }) }, h('button', {
+                className: 'dsws-btn ghost', 'aria-label': tr('list.openInTrackerTitle', { n: t.number }),
+                onClick: function (e) { e.stopPropagation(); if (url && typeof host !== 'undefined' && host.call) host.call('wf.openPath', { path: url }) },
+              }, Ic({ n: 'link', size: 11 }))),
         ]
       }
       // 完成态：全 closed → 进度条全绿 + 环满圈
@@ -21278,110 +21376,81 @@ const MapDetail = ({ st, g, drill }) => {
       // T4 #554：顶部返回只弹一层（上一级是地图就回到上一级地图，是工单就回到该工单，
       // 栈空才回列表）。直接调弹栈，不经过按种类守卫的旧入口，混合栈也只退一级。
       const goBack = function () { popNav(st) }
-      return h('div', { 'data-native-map': true }, [
-        // 顶部操作行拆到 MapDetailTop.js（#807：本文件贴着 350 行上限；不换行/逐字折叠/新会话实心/补图标都在那一份）。
-        h(MapDetailTop, { st: st, m: m, navCrumb: navCrumb, effStats: effStats, goBack: goBack }),
-        // #691：编号 + 标题 + 「本图 N 张子票（已关闭 M 张）」那一行，整块拆到 MapDetailHead.js
-        //   （本文件贴着 350 行上限；头部那一块连同它的取数状态一起搬走，形态一字未改）。
-        h(MapDetailHead, { st: st, m: m, mt: mt, multiEffort: multiEffort }),
-        m.error ? h('div', { style: { color: '#f87171', fontSize: 11, marginBottom: 6, display: 'flex', alignItems: 'center', gap: 4 } }, [Ic({ n: 'alert', size: 11 }), h('span', null, String((m.error && m.error.error) || tr('list.loadFail')).slice(0, 160))]) : null,
-        // D2：分段静态进度条 = 地图层缩略图（无动画，唯一真相源）
-        (levels.length > 0) ? h('div', { className: 'dsws-layers' }, [
-          h('div', { className: 'row1' }, [
-            h('span', { className: 'cap' }, tr('map.progressCap')),
-            h('div', { className: 'segs' }, levels.map(function (l, i) {
-              const segCls = i < curLevel ? 'seg past' : (i === curLevel ? 'seg curr' : 'seg future')
-              return h(Tip, { content: tr('map.layer', { n: i + 1 }) }, h('div', { key: i, className: segCls }))
-            })),
-          ]),
-          h('div', { className: 'row2' }, [
-            h('span', { className: 'cur' }, [Ic({ n: 'play', size: 9 }), h('span', null, tr('map.curLayer', { n: curLevel + 1 }))]),
-            h('span', { className: 'pos' }, tr('map.layersPassed', { n: passedLayers, t: totalLayers })),
-          ]),
-        ]) : null,
-        // T17 修订：Destination 走 markdown 渲染（**加粗** 等不再裸露；去 ellip 允许换行）
-        h('div', { 'data-native-map-destination': true, style: { display: 'flex', alignItems: 'flex-start', gap: 4, fontSize: 12, color: '#4ade80', margin: '4px 0 2px' } }, [Ic({ n: 'target', size: 12, style: { marginTop: 2, flex: 'none' } }), h('div', { style: { flex: 1, minWidth: 0 } }, m.destination ? mdToHtml(m.destination, { st: st }) : tr('list.noDest'))]),
-        // T17 修订：正文详情（Notes）默认折叠 —— <details> 收起，点击展开
-        h('details', { style: { margin: '2px 0 4px' } }, [
-          h('summary', { style: { fontSize: 11, color: 'var(--dsw-alias-label-secondary,#a1a1aa)', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 4 } }, [
-            Ic({ n: 'note', size: 11 }),
-            h('span', null, tr('map.notesCap')),
-          ]),
-          m.notes ? h('div', { style: { fontSize: 11, color: 'var(--dsw-alias-label-secondary,#a1a1aa)', marginTop: 4, paddingLeft: 8, borderLeft: '2px solid var(--dsw-alias-border-l1,#2a2d35)' } }, mdToHtml(m.notes, { st: st })) : h('div', { style: { fontSize: 11, color: 'var(--dsw-alias-label-caption,#8b8b95)', marginTop: 4, paddingLeft: 8 } }, tr('list.noNotes')),
-        ]),
-        // 漏斗分层主体
-        h('div', { style: { marginTop: 2 } }, [
-          h('div', { className: 'dsws-start' }, [
-            h('span', { className: 'cap' }, tr('map.startCap')),
-          ]),
-          levels.map(function (l, i) { return layerBlock(i) }),
-          // D3：Destination 72px 仪式环（环心旗帜，无数字）
-          h('div', { className: 'dsws-dest' }, [
-            h('div', { className: 'ring' }, [
-              h('svg', { width: 72, height: 72, viewBox: '0 0 72 72' }, [
-                h('circle', { className: 'track', cx: 36, cy: 36, r: 31 }),
-                h('circle', { className: 'prog', cx: 36, cy: 36, r: 31, strokeDasharray: String(C), strokeDashoffset: String(ringOff) }),
-              ]),
-              h('div', { className: 'core' }, h('svg', { viewBox: '0 0 24 24' }, [h('path', { d: 'M5 3v18' }), h('path', { d: 'M5 4c4-2 6 2 12 0v9c-6 2-8-2-12 0' })])),
-            ]),
-            h('div', { className: 'title' }, tr('map.destCap')),
-            h('div', { className: 'acts' }, [
-              // v1.4：底部按钮与顶部同语义 —— 完成态「完成」（COMPLETE_PROMPT 同列表）/ 未完成「执行」（execute 模板）
-              (effStats && effStats.total === 0)
-                ? h(Tip, { content: tr('map.inspectTitle') }, h('button', { className: 'dsws-btn primary', onClick: function () {
-                    let t2b = ''
-                    try { t2b = inspectPrompt(st, m.number, m.title) } catch(e) { try { t2b = promptTextFor(st, 'mapInspect', { n: String(m.number||''), ['title']: String(m.title||''), url: issueUrlFor(st, m.number) }); if (t2b) t2b = '/wayfinder ' + issueUrlFor(st, m.number) + '\n\n' + t2b } catch(_){ t2b = startText(st, m)} }
-                    inject(st, t2b)
-                  }, style: { display: 'inline-flex', alignItems: 'center', gap: 4, padding: '4px 12px', fontSize: 11, background: '#f59e0b', borderColor: 'transparent', color: '#140a1e', fontWeight: 700 } }, [
-                    Ic({ n: 'search', size: 11 }),
-                    h('span', null, tr('act.inspect')),
-                  ]))
-                : (effStats && effStats.total > 0 && effStats.closed === effStats.total)
-                ? h(Tip, { content: tr('map.doneTitle') }, h('button', { className: 'dsws-btn primary', onClick: function () {
-                    const text = completePrompt(st, m.number, m.title, effStats.total, effStats.closed)
-                    inject(st, text)
-                  }, style: { display: 'inline-flex', alignItems: 'center', gap: 4, padding: '4px 12px', fontSize: 11, background: '#3fb950', borderColor: 'transparent', color: '#0c1a10', fontWeight: 700 } }, [
-                    Ic({ n: 'check', size: 11 }),
-                    h('span', null, tr('act.done')),
-                  ]))
-                : h(Tip, { content: tr('map.executeTitle') }, h('button', { className: 'dsws-btn primary', onClick: function () {
-                    // v1.4：map 推进式执行（startText 检测 wayfinder:map → MAP_EXECUTE_PROMPT）
-                    inject(st, startText(st, m))
-                    // #836：执行态与顶部同色（紫 #c084fc），不再写死绿色 #4ade80
-                  }, style: { display: 'inline-flex', alignItems: 'center', gap: 4, padding: '4px 12px', fontSize: 11, background: '#c084fc', borderColor: 'transparent', color: '#140a1e', fontWeight: 700 } }, [
-                    Ic({ n: 'play', size: 11 }),
-                    h('span', null, tr('act.execute')),
-                  ])),
-              (function(){ const _u=issueUrlFor(st, m.number); const _isHttp=/^https?:\/\//i.test(String(_u||'')); const _open=function(e){ e.stopPropagation(); const u=issueUrlFor(st, m.number); if(!u) return; if(/^https?:\/\//i.test(String(u))) { try{ window.open(u,'_blank','noreferrer') }catch{} } else { try{ if(typeof host!=='undefined'&&host.call) host.call('wf.openPath',{path:u}) }catch{} } }; return _isHttp ? h('a', { className: 'dsws-btn ghost', href: _u, target: '_blank', rel: 'noreferrer', style: { textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: 4, padding: '4px 10px', fontSize: 11 } }, [Ic({ n: 'link', size: 11 }), h('span', null, tr('map.archive'))]) : h('button', { className: 'dsws-btn ghost', onClick: _open, style: { textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: 4, padding: '4px 10px', fontSize: 11 } }, [Ic({ n: 'link', size: 11 }), h('span', null, tr('map.archive'))]); })(),
-            ]),
-          ]),
-        ]),
-        // 折叠块：Decisions / Fog / Out of scope（保留信息展示）
-        h('details', { style: { marginTop: 10, marginBottom: 4 } }, [
-          h('summary', { style: { fontSize: 11, color: 'var(--dsw-alias-label-secondary,#a1a1aa)', cursor: 'pointer' } }, tr('map.decisions', { n: decisions.length })),
-          h('div', { style: { fontSize: 12, paddingLeft: 8 } }, decisions.map(function (d, i) {
-            return h('div', { key: i, style: { margin: '2px 0' } }, [
-              h('span', { style: { color: 'var(--dsw-alias-label-secondary,#a1a1aa)' } }, '· '),
-              (d.url ? h('a', { href: d.url, target: '_blank', rel: 'noreferrer', style: { textDecoration: 'underline' } }, d.title) : h('span', null, d.title)),
-              d.gist ? h('span', { style: { color: 'var(--dsw-alias-label-caption,#8b8b95)' } }, ' — ' + d.gist) : null,
-            ])
-          })),
-        ]),
-        h('details', { style: { marginBottom: 4 } }, [
-          h('summary', { style: { fontSize: 11, color: 'var(--dsw-alias-label-secondary,#a1a1aa)', cursor: 'pointer' } }, tr('map.fog', { n: fogList.length })),
-          h('div', { style: { fontSize: 12, paddingLeft: 8 } }, fogList.map(function (f, i) {
-            return h('div', { key: i, style: { margin: '2px 0' } }, mdToHtml('· ' + f, { st: st }))
-          })),
-        ]),
-        h('details', { style: { marginBottom: 4 } }, [
-          h('summary', { style: { fontSize: 11, color: 'var(--dsw-alias-label-secondary,#a1a1aa)', cursor: 'pointer' } }, tr('map.outOfScope', { n: outOfScope.length })),
-          h('div', { style: { fontSize: 12, paddingLeft: 8 } }, outOfScope.map(function (o, i) {
-            return h('div', { key: i, style: { margin: '2px 0' } }, mdToHtml('· ' + o, { st: st }))
-          })),
-        ]),
-        // 图片放大浮层（与议题详情共用同一渲染函数与同一共享状态）
-        (typeof mdImgOverlay === 'function' ? mdImgOverlay(st) : null),
-      ])
+      return h(SharedProjectContent, {
+        kind: 'map-detail',
+        data: {
+          map: m, decisions: decisions, fog: fogList, outOfScope: outOfScope,
+          currentLayer: curLevel,
+          allClosed: !!(effStats && effStats.total > 0 && effStats.closed === effStats.total),
+          layers: levels.map(function (lv, i) { return {
+            number: i + 1, current: i === curLevel, gate: gateState(i),
+            title: tr('map.layer', { n: i + 1 }) + ' · ' + lv.open + ' open',
+            tickets: (byLevel[i] || []).map(function (t) { return {
+              item: t, key: idOf(t), className: nodeCls(t),
+              closed: t.state === 'CLOSED', blocked: isFog(t),
+              fog: isFog(t) || isFogTitle(t), blockerText: blockerNames(t, m),
+            } }),
+          } }),
+        },
+        labels: {
+          progress: tr('map.progressCap'), notes: tr('map.notesCap'),
+          noNotes: tr('list.noNotes'), noDestination: tr('list.noDest'),
+          start: tr('map.startCap'), destination: tr('map.destCap'),
+          decisions: tr('map.decisions', { n: decisions.length }).replace(/\s*\([^)]*\)$/, ''),
+          fog: tr('map.fog', { n: fogList.length }).replace(/\s*\([^)]*\)$/, ''),
+          outOfScope: tr('map.outOfScope', { n: outOfScope.length }).replace(/\s*\([^)]*\)$/, ''),
+        },
+        ui: {
+          classes: { mapProgress: 'dsws-layers', mapStart: 'dsws-start', mapLayerBox: 'dsws-layerbox',
+            mapLayerHeading: 'dsws-layerTag', mapLayerTickets: 'dsws-layer', mapLayerNumber: 'dsws-layerNo',
+            mapLayerTitle: 'dsws-layerTitle', mapGate: 'dsws-gate', mapEnd: 'dsws-dest' },
+          renderTop: function () { return h(MapDetailTop, { st: st, m: m, navCrumb: navCrumb, effStats: effStats, goBack: goBack }) },
+          renderHead: function () { return h(MapDetailHead, { st: st, m: m, mt: mt, multiEffort: multiEffort }) },
+          renderError: function () { return m.error ? h('div', { style: { color: '#f87171', fontSize: 11, marginBottom: 6 } }, String((m.error && m.error.error) || tr('list.loadFail')).slice(0, 160)) : null },
+          renderMarkdown: function (body) { return mdToHtml(body, { st: st }) },
+          renderDestinationIcon: function () { return Ic({ n: 'target', size: 12, style: { marginTop: 2, flex: 'none' } }) },
+          renderNotesIcon: function () { return Ic({ n: 'note', size: 11 }) },
+          renderCurrentLayer: function (n) { return [Ic({ n: 'play', size: 9 }), h('span', null, tr('map.curLayer', { n: n }))] },
+          renderPassedLayers: function (n, total) { return tr('map.layersPassed', { n: n, t: total }) },
+          renderGateIcon: function (layer) { return Ic({ n: layer.gate === 'open' ? 'check' : 'lock', size: 12 }) },
+          renderTicketIcon: function (t) { const kind = wayfinderTypeOf(t); return Ic({ n: kind === 'research' ? 'search' : kind === 'prototype' ? 'hammer' : kind === 'grilling' ? 'chat' : kind === 'map' ? 'map' : kind === 'task' ? 'gear' : 'dot', size: 12 }) },
+          renderType: function (t) { return TypeChip({ type: wayfinderTypeOf(t) }) },
+          renderTip: function (title, child) { return h(Tip, { content: title }, child) },
+          renderClosed: function () { return [Ic({ n: 'check', size: 8 }), h('span', null, tr('map.subClosed'))] },
+          renderClaim: function (t) { return [Ic({ n: 'person', size: 8 }), h('span', null, t.claimedBy)] },
+          renderBlocked: function (t) { return [Ic({ n: 'lock', size: 8 }), h('span', null, tr('map.subBlocked', { who: blockerNames(t, m) }))] },
+          renderProgress: tProgressBar,
+          renderStatus: tStatusBadge,
+          renderFogMark: function () { return h('svg', { className: 'qmark', viewBox: '0 0 24 24' }, [h('path', { d: 'M9.5 9a2.5 2.5 0 1 1 3.7 2.2c-.9.4-1.2 1-1.2 1.8' }), h('circle', { cx: 12, cy: 18, r: '.6' })]) },
+          onTicketOpen: onNodeClick,
+          renderTicketActions: mapTicketActions,
+          renderDestinationMark: function () { return h('svg', { viewBox: '0 0 24 24' }, [h('path', { d: 'M5 3v18' }), h('path', { d: 'M5 4c4-2 6 2 12 0v9c-6 2-8-2-12 0' })]) },
+          renderMapActions: function () {
+            const empty = !!(effStats && effStats.total === 0)
+            const done = !!(effStats && effStats.total > 0 && effStats.closed === effStats.total)
+            const color = empty ? '#f59e0b' : done ? '#3fb950' : '#c084fc'
+            const label = empty ? tr('act.inspect') : done ? tr('act.done') : tr('act.execute')
+            const tip = empty ? tr('map.inspectTitle') : done ? tr('map.doneTitle') : tr('map.executeTitle')
+            const url = issueUrlFor(st, m.number, effortOf(m))
+            const archive = /^https?:\/\//i.test(String(url || ''))
+              ? h('a', { className: 'dsws-btn ghost', href: url, target: '_blank', rel: 'noreferrer', style: { textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: 4, padding: '4px 10px', fontSize: 11 } }, [Ic({ n: 'link', size: 11 }), h('span', null, tr('map.archive'))])
+              : h('button', { className: 'dsws-btn ghost', onClick: function (e) { e.stopPropagation(); if (url && typeof host !== 'undefined' && host.call) host.call('wf.openPath', { path: url }) }, style: { textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: 4, padding: '4px 10px', fontSize: 11 } }, [Ic({ n: 'link', size: 11 }), h('span', null, tr('map.archive'))])
+            return [
+              h(Tip, { content: tip }, h('button', { className: 'dsws-btn primary', onClick: function () {
+                if (empty) {
+                  let prompt = ''
+                  try { prompt = inspectPrompt(st, m.number, m.title) }
+                  catch (e) { try { prompt = promptTextFor(st, 'mapInspect', { n: String(m.number || ''), title: String(m.title || ''), url: url }); if (prompt) prompt = '/wayfinder ' + url + '\n\n' + prompt } catch (_) { prompt = startText(st, m) } }
+                  inject(st, prompt)
+                } else if (done) inject(st, completePrompt(st, m.number, m.title, effStats.total, effStats.closed))
+                else inject(st, startText(st, m))
+              }, style: { display: 'inline-flex', alignItems: 'center', gap: 4, padding: '4px 12px', fontSize: 11, background: color, borderColor: 'transparent', color: done ? '#0c1a10' : '#140a1e', fontWeight: 700 } }, [Ic({ n: empty ? 'search' : done ? 'check' : 'play', size: 11 }), h('span', null, label)])),
+              archive,
+            ]
+          },
+          renderOverlay: function () { return typeof mdImgOverlay === 'function' ? mdImgOverlay(st) : null },
+        },
+      })
     }
 
     // views/IssueDetailComments.js — Issue 详情评论区（从 IssueDetail.js 拆出，V3 #463，纯结构、行为零变化）
@@ -21447,27 +21516,18 @@ const renderIssueDetailComments = function (h, st, issueNumber, detail, mode, co
         })
       }
       return [
-        // #693：详情还没回来时不许报「评论 (0)」—— 那是把「还没拿到」说成「没有」。
-        h('div', { style: { fontSize: 11, fontWeight: 600, color: 'var(--dsw-alias-label-secondary,#a1a1aa)', marginBottom: 6 } }, detail
-          ? '评论 ' + (commentsNodes.length ? '(' + commentsNodes.length + ')' : '(0)')
-          : '评论 · ' + (mode === 'err' ? tr('detail.notYet') : tr('list.loading'))),
-        commentsNodes.length ? h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6 } }, commentsNodes.map(function (c, i) {
-          const login = c.author && c.author.login || 'ghost'
-          const t = c.createdAt ? String(c.createdAt).slice(0,10) : ''
-          const itemCls = (typeof confirmedIdx === 'number' && confirmedIdx === i) ? ' dsws-row-added' : ''
-          return h('div', { key: i, className: 'dsws-cmt-item' + itemCls, style: { padding: '6px 8px', background: 'rgba(255,255,255,.02)', border: '1px solid var(--dsw-alias-border-l1,#2a2d35)', borderRadius: 6 } }, [
-            h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, marginBottom: 4, fontSize: 11, color: 'var(--dsw-alias-label-secondary,#a1a1aa)' } }, [
-              Ic({ n: 'person', size: 10 }),
-              h('span', { style: { fontWeight: 600, color: '#58a6ff' } }, '@' + login),
-              c.authorAssociation ? h('span', { className: 'dsws-chip', style: { fontSize: 9, padding: '0 4px', background: 'rgba(88,166,255,.08)', color: '#8b8b95', border: '1px solid rgba(88,166,255,.2)' } }, c.authorAssociation) : null,
-              h('span', { style: { flex: 1 } }),
-              h('span', { style: { fontSize: 10, color: 'var(--dsw-alias-label-caption,#8b8b95)' } }, t),
-            ]),
-            h('div', { style: { fontSize: 12, lineHeight: 1.5 } }, (typeof mdToHtml === 'function' ? mdToHtml(c.body || '', { st: st }) : (c.body || ''))),
-          ])
-        })) : h('div', { style: { fontSize: 11, color: 'var(--dsw-alias-label-caption,#8b8b95)', padding: '8px', background: 'rgba(255,255,255,.03)', borderRadius: 6, border: '1px dashed rgba(255,255,255,.1)' } }, detail
-          ? tr('detail.noComments')
-          : (mode === 'loading' ? '加载中…' : tr('detail.notYet'))),
+        h(SharedProjectContent, {
+          kind: 'issue-comments',
+          data: { comments: commentsNodes, loaded: !!detail,
+            confirmedIndex: confirmedIdx,
+            loadingText: mode === 'err' ? tr('detail.notYet') : tr('list.loading') },
+          labels: { comments: '评论', noComments: tr('detail.noComments') },
+          ui: {
+            classes: { commentItem: 'dsws-cmt-item', commentAdded: 'dsws-row-added', chip: 'dsws-chip' },
+            renderAuthorIcon: function () { return Ic({ n: 'person', size: 10 }) },
+            renderMarkdown: function (body) { return typeof mdToHtml === 'function' ? mdToHtml(body, { st: st }) : body },
+          },
+        }),
         // 加载下 50 按钮（T5 反向分页 cursor，节流 600ms，失败重试与 3 次兜底）
         commentsNodes.length ? (function(){
           const fail = st.issueCommentsFailCount || 0
@@ -21968,9 +22028,13 @@ const IssueDetail = function (props) {
       // #693 正文格：**只有详情回来了才能说「无描述」**。详情没回来时说加载中，取不到时说「还没拿到」。
       //   取数失败的失败原因与重试在页面顶部那条横幅上（这里不重复放一个按钮）。
       const bodySlot = detail
-        ? ((detail.body && String(detail.body).trim())
-            ? h('div', { style: { fontSize: 12, lineHeight: 1.6, color: 'var(--dsw-alias-label-primary,#e6edf3)' } }, (typeof mdToHtml === 'function' ? mdToHtml(detail.body, { st: st }) : String(detail.body)))
-            : h('div', { style: { fontSize: 12, color: 'var(--dsw-alias-label-caption,#8b8b95)' } }, tr('detail.noBody')))
+        ? h(SharedProjectBody, {
+            as: 'div', body: String(detail.body || ''), emptyText: tr('detail.noBody'),
+            renderBody: function (body) { return typeof mdToHtml === 'function' ? mdToHtml(body, { st: st }) : body },
+            style: (detail.body && String(detail.body).trim())
+              ? { fontSize: 12, lineHeight: 1.6, color: 'var(--dsw-alias-label-primary,#e6edf3)' }
+              : { fontSize: 12, color: 'var(--dsw-alias-label-caption,#8b8b95)' },
+          })
         : h('div', { style: { fontSize: 12, color: 'var(--dsw-alias-label-caption,#8b8b95)', display: 'flex', alignItems: 'center', gap: 6 } }, [
             mode === 'err' ? null : h('div', { className: 'dsws-spinner', style: { width: 11, height: 11, border: '2px solid rgba(255,255,255,.15)', borderTopColor: '#c084fc', borderRadius: '50%', animation: 'dsws-spin 1s linear infinite' } }),
             h('span', null, mode === 'err' ? tr('detail.bodyNotYet') : tr('list.loading')),
@@ -22071,72 +22135,52 @@ const IssueDetail = function (props) {
           h('button', { className: 'dsws-btn', onClick: doRetry, style: { padding: '1px 6px', fontSize: 11 } }, '重试'),
           !detail && snapIssue ? h('span', { style: { fontSize: 10, color: '#f59e0b' } }, '（显示快照降级）') : null,
         ]) : null,
-        // header
-        h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginTop: 2 } }, [
-          h('span', { className: 'dsws-idnum', style: { color: actColor, borderColor: actColor, flex: 'none' } }, '#' + issueNumber),
-          h(Tip, { content: h('div', { style: { display: 'flex', flexDirection: 'column', gap: 2 } }, [h('div', { style: { fontSize: 10, color: '#8b8b95', lineHeight: '14px' } }, tr('tip.header.fullTitle')), h('div', { style: { fontSize: 11, color: '#e6edf3', lineHeight: '16px', wordBreak: 'break-word', whiteSpace: 'normal' } }, title)]) }, h('span', { className: 'dsws-tt-wrap', style: { flex: 1, fontSize: 14, fontWeight: 600 } }, title)),
-          h('span', { className: 'dsws-chip', style: { fontSize: 10, background: isOpen ? 'rgba(63,185,80,.15)' : 'rgba(139,148,158,.15)', color: stateColor, border: '1px solid ' + stateColor, flex: 'none' } }, [Ic({ n: isOpen ? 'dot' : 'check', size: 9 }), h('span', { style: { marginLeft: 3 } }, stateLabel)]),
-        ]),
-        h('div', { style: { display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' } }, [
-          labelArr.map(function (l, i) {
-            const nm = l.name || l
-            const col = l.color || ''
-            return h('span', { key: i, className: 'dsws-chip', style: { fontSize: 10, background: hexA ? hexA(col, 0.18) : ('#' + col), color: col ? '#' + col : '#bc8cff', border: '1px solid ' + (darken ? darken(col, 0.16) : 'rgba(188,140,255,.6)') } }, nm)
-          }),
-          assignees.map(function (a, i) {
-            const login = (typeof a === 'string') ? a : (a.login || '')
-            return h('span', { key: 'a' + i, className: 'dsws-chip', style: { fontSize: 10, background: 'rgba(88,166,255,.12)', color: '#58a6ff', border: '1px solid rgba(88,166,255,.4)' } }, [Ic({ n: 'person', size: 9 }), h('span', { style: { marginLeft: 3 } }, '@' + login)])
-          }),
-          src.updatedAt ? h('span', { style: { fontSize: 10, color: 'var(--dsw-alias-label-caption,#8b8b95)' } }, '· 更新 ' + String(src.updatedAt).slice(0,10)) : null,
-          src.createdAt ? h('span', { style: { fontSize: 10, color: 'var(--dsw-alias-label-caption,#8b8b95)' } }, '· 创建 ' + String(src.createdAt).slice(0,10)) : null,
-          // #155 Q6 2🟡新增：author + closedAt（仅当字段存在时显示，undefined → 不渲染；符合 §2 不新增隐藏逻辑）
-          (src.author && src.author.login) ? h('span', { style:{ fontSize:10, color:'#8b8b95', display:'inline-flex', alignItems:'center', gap:3 } }, [
-            src.author.avatarUrl ? h('img', { src: src.author.avatarUrl, style:{ width:12, height:12, borderRadius:'50%' } }) : Ic({n:'person',size:10}),
-            h('span', null, '@' + src.author.login)
-          ]) : null,
-          (!isOpen && src.closedAt) ? h('span', { style:{ fontSize:10, color:'#8b8b95' } }, '· 关闭 ' + String(src.closedAt).slice(0,10)) : null,
-        ]),
-        parentMap ? h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, padding: '6px 8px', background: 'rgba(188,140,255,.06)', border: '1px solid rgba(188,140,255,.2)', borderRadius: 6, fontSize: 11 } }, [
-          Ic({ n: 'map', size: 11, color: '#c084fc' }),
-          h('span', { style: { color: 'var(--dsw-alias-label-secondary,#a1a1aa)' } }, '属于'),
-          // T4 #554：所属地图链接压栈进下一层（保留返回路径，不断掉上一级）。
-          h('a', { href: '#', onClick: function (e) { e.preventDefault(); pushNav(st, 'map', parentMap.number, effortOf(parentMap)) }, style: { color: '#c084fc', textDecoration: 'underline', fontWeight: 600 } }, '#' + parentMap.number + ' ' + parentMap.title),
-        ]) : null,
-        // body
-        h('div', { style: { padding: '8px 0', borderTop: '1px solid var(--dsw-alias-border-l1,#2a2d35)', borderBottom: '1px solid var(--dsw-alias-border-l1,#2a2d35)' } }, [
-          h('div', { style: { fontSize: 11, fontWeight: 600, color: 'var(--dsw-alias-label-secondary,#a1a1aa)', marginBottom: 4 } }, '描述'),
-          bodySlot,
-        ]),
-        parentSpec ? h('div', { 'data-parent-spec': 1, style: { padding: '6px 0', fontSize: 12 } }, [specTagged(parentSpec) ? '所属规格：' : '所属父票：', h('a', { href: '#', onClick: function(e) { e.preventDefault(); pushNav(st, 'issue', parentSpec.number, effortOf(parentSpec)) } }, '#' + parentSpec.number + ' ' + parentSpec.title)]) : null,
-        // sub-issues
-        (spec || subTotal > 0) ? h('div', { 'data-spec-children': spec ? 1 : undefined, style: { padding: '6px 0' } }, [
-          h('div', { style: { fontSize: 11, fontWeight: 600, color: 'var(--dsw-alias-label-secondary,#a1a1aa)', marginBottom: 6 } }, spec ? specCount(spec) : ('子票 ' + subTotal + (subNodes.length ? '' : '（无加载）'))),
-          h('div', { style: { display: 'flex', flexDirection: 'column', gap: 4 } }, subNodes.map(function (s) {
-            const sc = s.state === 'CLOSED' ? '#3fb950' : '#8b8b95'
-            // T4 整改 #554：子票按上面 enterSubDetail 分流（有标签按标签，无标签按快照找图）。
-            return h('div', { key: idOfParts((s.effortId!==undefined&&s.effortId!==null)?s.effortId:issueEffort, s.number), className: 'dsws-aggrow', tabIndex: 0, role: 'button', 'aria-label': '#' + s.number + ' ' + (s.title || ''), onClick: function () { enterSubDetail(s) }, onKeyDown: function (e) { if (!e || e.target !== e.currentTarget) return; const k = e && e.key; if (k === 'Enter' || k === ' ') { try { if (e.preventDefault) e.preventDefault() } catch (_) {} try { if (e.currentTarget) e.currentTarget.click() } catch (_) {} } }, style: { cursor: 'pointer', padding: '6px 8px' } }, [
-              h('div', { style: { display: 'flex', alignItems: 'center', gap: 6 } }, [
-                h('span', { className: 'dsws-idnum', style: { color: sc, borderColor: sc, fontSize: 11 } }, '#' + s.number),
-                h(Tip, { content: h('div', { style: { display: 'flex', flexDirection: 'column', gap: 2 } }, [h('div', { style: { fontSize: 10, color: '#8b8b95', lineHeight: '14px' } }, tr('tip.header.fullTitle')), h('div', { style: { fontSize: 11, color: '#e6edf3', lineHeight: '16px', wordBreak: 'break-word', whiteSpace: 'normal' } }, s.title)]) }, h('span', { className: 'dsws-tt-wrap', style: { flex: 1, fontSize: 12 } }, s.title)),
-                h('span', { className: 'dsws-chip', style: { fontSize: 10, background: s.state === 'CLOSED' ? 'rgba(63,185,80,.12)' : 'rgba(139,148,158,.12)', color: sc, border: '1px solid ' + sc } }, s.state === 'CLOSED' ? '已关闭' : 'Open'),
-              ])
-            ])
-          })),
-        ]) : null,
-        // blockers
-        blockedNodes.length ? h('div', { style: { padding: '6px 0' } }, [
-          h('div', { style: { fontSize: 11, fontWeight: 600, color: 'var(--dsw-alias-label-secondary,#a1a1aa)', marginBottom: 6 } }, tr('detail.blockedPrefix') + blockedNodes.length),
-          h('div', { style: { display: 'flex', flexDirection: 'column', gap: 4 } }, blockedNodes.map(function (b) {
-            // T4 整改 #554：阻塞票同样按 enterSubDetail 分流（无标签时按快照找图）。
-            return h('div', { key: idOfParts((b.effortId!==undefined&&b.effortId!==null)?b.effortId:issueEffort, b.number), className: 'dsws-aggrow', tabIndex: 0, role: 'button', 'aria-label': '#' + b.number + ' ' + (b.title || ''), onClick: function () { enterSubDetail(b) }, onKeyDown: function (e) { if (!e || e.target !== e.currentTarget) return; const k = e && e.key; if (k === 'Enter' || k === ' ') { try { if (e.preventDefault) e.preventDefault() } catch (_) {} try { if (e.currentTarget) e.currentTarget.click() } catch (_) {} } }, style: { cursor: 'pointer', padding: '6px 8px' } }, [
-              h('div', { style: { display: 'flex', alignItems: 'center', gap: 6 } }, [
-                Ic({ n: 'lock', size: 10, color: '#f0883e' }),
-                h('span', { className: 'dsws-idnum', style: { color: '#f0883e', borderColor: '#f0883e', fontSize: 11 } }, '#' + b.number),
-                h(Tip, { content: h('div', { style: { display: 'flex', flexDirection: 'column', gap: 2 } }, [h('div', { style: { fontSize: 10, color: '#8b8b95', lineHeight: '14px' } }, tr('tip.header.fullTitle')), h('div', { style: { fontSize: 11, color: '#e6edf3', lineHeight: '16px', wordBreak: 'break-word', whiteSpace: 'normal' } }, b.title || ('#' + b.number))]) }, h('span', { style: { flex: 1, fontSize: 12 } }, b.title || ('#' + b.number))),
-              ])
-            ])
-          })),
-        ]) : null,
+        h(SharedProjectContent, {
+          kind: 'issue-detail',
+          data: {
+            issue: { number: issueNumber, title: title, state: stateRaw,
+              body: detail && detail.body, updatedAt: src.updatedAt,
+              createdAt: src.createdAt, closedAt: src.closedAt, author: src.author },
+            actionColor: actColor, stateColor: stateColor, stateLabel: stateLabel,
+            open: isOpen, labels: labelArr, assignees: assignees,
+            parentMap: parentMap, parentSpec: parentSpec, bodyLoaded: !!detail,
+            bodyLoadingText: mode === 'err' ? tr('detail.bodyNotYet') : tr('list.loading'),
+          },
+          labels: { body: '描述', noBody: tr('detail.noBody'), loading: tr('list.loading') },
+          ui: {
+            classes: { issueNumber: 'dsws-idnum', issueTitle: 'dsws-tt-wrap', chip: 'dsws-chip' },
+            renderTip: function (text, child) { return h(Tip, { content: text }, child) },
+            renderStateIcon: function () { return Ic({ n: isOpen ? 'dot' : 'check', size: 9 }) },
+            labelStyle: function (l) { const col = l.color || ''; return { fontSize: 10, background: hexA ? hexA(col, 0.18) : ('#' + col), color: col ? '#' + col : '#bc8cff', border: '1px solid ' + (darken ? darken(col, 0.16) : 'rgba(188,140,255,.6)') } },
+            renderAssignee: function (a) { return [Ic({ n: 'person', size: 9 }), h('span', { style: { marginLeft: 3 } }, '@' + (typeof a === 'string' ? a : a.login || ''))] },
+            renderAuthor: function (a) { return [a.avatarUrl ? h('img', { src: a.avatarUrl, style: { width: 12, height: 12, borderRadius: '50%' } }) : Ic({ n: 'person', size: 10 }), h('span', null, '@' + a.login)] },
+            renderMapIcon: function () { return Ic({ n: 'map', size: 11, color: '#c084fc' }) },
+            onParentOpen: function (map) { pushNav(st, 'map', map.number, effortOf(map)) },
+            onParentSpecOpen: function (spec) { pushNav(st, 'issue', spec.number, effortOf(spec)) },
+            renderMarkdown: function (body) { return typeof mdToHtml === 'function' ? mdToHtml(body, { st: st }) : body },
+          },
+        }),
+        h(SharedProjectContent, {
+          kind: 'issue-relations',
+          data: {
+            children: subNodes, childrenTotal: subTotal,
+            childrenHeading: spec ? specCount(spec) : null,
+            childrenFooter: !spec && Number.isInteger(subTotal) && subTotal > subNodes.length
+              ? { text: '已加载 ' + subNodes.length + '/' + subTotal + ' 张子票；',
+                  url: /^https?:\/\//i.test(String(issueUrlFor(st, issueNumber, issueEffort) || '')) ? issueUrlFor(st, issueNumber, issueEffort) : '',
+                  label: '在跟踪器查看全部' } : null,
+            blockers: blockedNodes,
+          },
+          labels: { children: '子票', blockers: tr('detail.blockedPrefix').trim(), unavailable: '（无加载）' },
+          ui: {
+            classes: { section: 'dsws-relation', heading: 'dsws-relation-heading', list: 'dsws-relation-list',
+              row: 'dsws-aggrow', number: 'dsws-idnum', title: 'dsws-tt-wrap' },
+            onOpen: enterSubDetail,
+            renderTitle: function (item, title) { return h(Tip, { content: title }, h('span', { className: 'dsws-tt-wrap', style: { flex: 1, fontSize: 12 } }, title)) },
+            renderState: function (item) { const closed = item.state === 'CLOSED'; const color = closed ? '#3fb950' : '#8b8b95'; return h('span', { className: 'dsws-chip', style: { fontSize: 10, background: closed ? 'rgba(63,185,80,.12)' : 'rgba(139,148,158,.12)', color: color, border: '1px solid ' + color } }, closed ? '已关闭' : 'Open') },
+            renderBlockerIcon: function () { return Ic({ n: 'lock', size: 10, color: '#f0883e' }) },
+          },
+        }),
       // comments（列表 + 输入区收进 views/IssueDetailComments.js，纯结构搬移，行为零变化）
       // #693：评论区也只喂详情那一份（快照那一行可能不带评论，喂进去会把「没拿到」画成「没有」）。
       h('div', { style: { padding: '8px 0 4px' } }, renderIssueDetailComments(h, st, issueNumber, detail, mode, commentsNodes, canComment, issueEffort)),
@@ -22761,60 +22805,7 @@ const listIssueRow = function (h, st, x, isOpen, narrow, blockOf, colorOf, multi
       }
       // R5：变化行视觉（变更琥珀渐隐 / 新增绿闪）
       const _flashCls = (st.rowFlash && st.rowFlash[idOf(x)]) ? (st.rowFlash[idOf(x)] === 'added' ? ' dsws-row-added' : ' dsws-row-changed') : ''
-      return h(Tip, { content: (isMap && mapObj) ? tr('list.mapTitle') : tr('list.issueDetailTitle') }, h('div', {
-        key: idOf(x),
-        className: 'dsws-aggrow' + _flashCls,
-        // #949 瞬间底座：整行可点就要能被键盘走到。tabIndex 让 Tab 停留，
-        //   外圈描边走 styles.js 里 .dsws-panel :focus-visible，不占布局；
-        //   回车与空格沿用鼠标同一条路（调起 click），不另写分支。
-        tabIndex: 0,
-        role: 'button',
-        'aria-label': '#' + (x.key != null ? x.key : x.number) + ' ' + (x.title || ''),
-        onClick: function () {
-          if (isMap && mapObj) { setActiveMap(st, x.number, effortOf(x)) }
-          else { setActiveIssue(st, x.number, effortOf(x)) }
-        },
-        onKeyDown: function (e) {
-          // #956 评审修正：事件从子孙冒上来时不重复触发 —— 行内还有小药丸与复制、外链、新会话等真按钮，
-          //   不拦的话「在复制按钮上按回车」会既复制又打开这张票。只认落在整行自己身上的那一次。
-          if (!e || e.target !== e.currentTarget) return
-          chipKeyDown(e)
-        },
-        style: isMap ? { cursor: 'pointer', borderLeft: '3px solid #c084fc', background: 'rgba(188,140,255,.07)' } : { cursor: 'pointer' },
-      }, [
-        // 行1：idcol 竖排（编号上 map 徽章下）+ 标题 + 圆环进度（T1 Map #120：gap 6→8，idcol↔标题 8、标题↔圆环 8）
-        h('div', { style: { display: 'flex', alignItems: 'flex-start', gap: 8, width: '100%' } }, [
-          h('span', { className: 'dsws-idcol' }, [
-            isMap ? h('span', { className: 'dsws-chip dsws-chip-m', style: { fontSize: 11, fontWeight: 600, lineHeight: 1.7, padding: '0 8px' } }, [Ic({ n: 'map', size: 11 }), h('span', null, tr('list.mapChip'))]) : null,
-            // effort 维度：一个仓库多个 effort 时，每行标出它属于哪个 effort（同号票靠这一眼区分）
-            (multiEffort && effortOf(x)) ? h(Tip, { content: effortOf(x) }, h('span', { className: 'dsws-chip dsws-eff', 'aria-label': effortOf(x), style: { fontSize: 10, lineHeight: 1.6, padding: '0 6px', maxWidth: 130, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', background: 'rgba(88,166,255,.14)', color: '#58a6ff', border: '1px solid rgba(88,166,255,.45)' } }, effortOf(x))) : null,
-            h('span', { className: 'dsws-idnum', style: { color: numColor, borderColor: numColor } }, '#' + (x.key != null ? x.key : x.number)),
-            // #715：写入窗口期给这一行加一枚极轻的「更新中」标记 —— 不改状态、不改布局：
-            //   只是编号下面多一小片虚边框的字，窗口一过（budget.ts 的 PATCH_MERGE_WINDOW_MS）自己就不画了。
-            //   事实来源：写入成功那一处记下的时刻（kernel/api-io.js 的 markRowWrite → st.writeAt）。
-            truthWriteWindowOpen(st.writeAt && (st.writeAt[String(x.number)] || st.writeAt[idOf(x)]), Date.now()) ? h('span', { className: 'dsws-chip dsws-writing', style: { fontSize: 9, lineHeight: 1.5, padding: '0 4px', flex: 'none', opacity: 0.75, background: 'rgba(88,166,255,.10)', color: '#58a6ff', border: '1px dashed rgba(88,166,255,.45)' } }, tr('truth.writing')) : null,
-          ]),
-          h('span', { style: { flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 6 } }, [h(Tip, { content: h('div', { style: { display: 'flex', flexDirection: 'column', gap: 2 } }, [h('div', { style: { fontSize: 10, color: '#8b8b95', lineHeight: '14px' } }, tr('tip.header.fullTitle')), h('div', { style: { fontSize: 11, color: '#e6edf3', lineHeight: '16px', wordBreak: 'break-word', whiteSpace: 'normal' } }, x.title)]) }, h('span', { className: 'dsws-tt-wrap', style: { flex: 1, minWidth: 0, fontWeight: isMap ? 600 : undefined, color: isOpen ? undefined : 'var(--dsw-alias-label-secondary,#a1a1aa)' } }, x.title)), (x.author && x.author.login && x.author.login !== ((st.snapshot && (st.snapshot.viewer && st.snapshot.viewer.login || st.snapshot.viewerLogin)) || '')) ? (x.author.avatarUrl ? h(Tip, { content: (x.author.name ? x.author.name + ' (@' + x.author.login + ')' : '@' + x.author.login) }, h('img', { src: x.author.avatarUrl, style: { width: 16, height: 16, borderRadius: '50%', border: '2px solid ' + authorColor(x.author.login), flex: 'none' }, alt: x.author.login })) : h(Tip, { content: (x.author.name ? x.author.name + ' (@' + x.author.login + ')' : '@' + x.author.login) }, h('span', { style: { width: 16, height: 16, borderRadius: '50%', background: hexA(authorColor(x.author.login), 0.18), border: '2px solid ' + authorColor(x.author.login), display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flex: 'none' } }, [Ic({ n: 'person', size: 10 })]))) : null]),
-          specInfo(st, x) && (!specTagged(x) || !specComplete(specInfo(st, x))) ? h('span', { 'data-child-count': 1, style: { fontSize: 11 } }, specCount(specInfo(st, x))) : null,
-          specOpenWork(st, x) && x.state === 'CLOSED' ? h('span', { 'data-spec-status': 1, style: { fontSize: 11 } }, specStateText(st, x)) : null,
-          specFor(st, x) ? h('span', { 'data-spec-owner': 1, style: { fontSize: 11, flex: 'none' } }, (specTagged(specFor(st, x)) ? '所属规格 #' : '所属父票 #') + specFor(st, x).number) : null,
-          specDependenciesUnknown(st, x) ? h('span', { 'data-dependencies-unknown': 1, style: { fontSize: 11 } }, '依赖读取未知 · 暂停执行') : null,
-          !specDependenciesUnknown(st, x) && specExecutionHeld(st, x) ? h('span', { 'data-dependencies-blocked': 1, style: { fontSize: 11 } }, '被阻塞 · ' + (x.dependenciesRead?.openKeys || []).map(key => '#' + key).join('、')) : null,
-          (isMap && mapObj && mapObj.stats && !mapClosed) ? ringOf(mapObj.stats) : null,
-          !isOpen ? h('span', { className: 'dsws-chip', style: { fontSize: 10, marginRight: 0, flex: 'none', background: 'rgba(139,139,149,.12)', color: '#8b8b95', border: '1px solid rgba(139,139,149,.35)' } }, [Ic({ n: 'check', size: 9 }), h('span', null, tr('map.subClosed'))]) : null,
-        ]),
-        // 行2：标签贪心折叠（单行不换行）+ 按钮组（常显）（T1 Map #120：marginTop 8→2，全局收紧至 8px = gap6+mt2，所有行一致）
-        h('div', { style: { marginTop: 2, display: 'flex', alignItems: 'center', gap: 6, width: '100%' } }, [
-          h('div', { className: 'dsws-tags', 'data-dsws-labels': JSON.stringify(labels.map(function (l) { return l.name })) }, [
-            labels.map(function (l, i) {
-              return h('span', { key: i, 'data-spec-count': l.name === 'spec' && specInfo(st, x) ? 1 : undefined, title: l.name === 'spec' && specInfo(st, x) ? specCount(specInfo(st, x)) : undefined, 'aria-label': l.name === 'spec' && specInfo(st, x) ? 'spec · ' + specCount(specInfo(st, x)) : undefined, className: 'dsws-chip', style: { fontSize: 10, background: hexA(l.color, 0.18) || 'rgba(188,140,255,.16)', color: l.color ? '#' + l.color : '#bc8cff', border: '1px solid ' + (darken(l.color, 0.16) || 'rgba(188,140,255,.6)') } }, l.name === 'spec' && specInfo(st, x) ? specLabel(specInfo(st, x)) : l.name)
-            }),
-            labels.length > 0 ? h(Tip, { content: tr('list.tagsTitle', { names: allNames }) }, h('span', chipProps({ key: 'more', className: 'dsws-chip dsws-more', onClick: openPop }), '+0')) : null,
-            blocked ? ((blk.map === null || blk.map === undefined)
-              ? h(Tip, { content: tr('map.subBlocked', { who: blockedTip }) }, h('span', { key: 'blk', className: 'dsws-chip dsws-blocked', style: { fontSize: 10, background: 'rgba(248,113,113,.16)', color: '#f87171', border: '1px solid rgba(248,113,113,.55)' } }, [Ic({ n: 'lock', size: 10 }), h('span', null, tr('list.blocked'))]))
-              : h(Tip, { content: tr('list.blockedTitle', { by: blockedTip }) }, h('span', chipProps({ key: 'blk', className: 'dsws-chip dsws-blocked', onClick: function (e) { e.stopPropagation(); openBlocked(blk) }, style: { fontSize: 10, background: 'rgba(248,113,113,.16)', color: '#f87171', border: '1px solid rgba(248,113,113,.55)', cursor: 'pointer' } }), [Ic({ n: 'lock', size: 10 }), h('span', null, tr('list.blocked'))]))) : null,
-          ]),
-          h('div', { style: { display: 'flex', alignItems: 'center', gap: 3, flex: '0 1 auto', minWidth: 0, maxWidth: '100%', whiteSpace: 'normal', marginLeft: 'auto' } }, [
+      const actionsNode = h('div', { style: { display: 'flex', alignItems: 'center', gap: 3, flex: '0 1 auto', minWidth: 0, maxWidth: '100%', whiteSpace: 'normal', marginLeft: 'auto' } }, [
             isOpen && !blocked ? h('div', { style: { minWidth: 0 } }, mkRowAction(st,x,narrow,colorOf)) : null,
             isOpen ? h('div', { className: 'dsws-aux', style: { display: 'flex', gap: 2, alignItems: 'center', flex: 'none' } }, [
               // v1.3.3：复制/外链图标增大 11 → 13；Q6 解耦：复制=绝对路径/链接，跳转=按 url 前缀分流（https 开网页，file 盘符调 wf.openPath）
@@ -22825,9 +22816,55 @@ const listIssueRow = function (h, st, x, isOpen, narrow, blockOf, colorOf, multi
                 return _isHttp ? h(Tip, { content: tr('tip.openInTracker', { n: x.number }) }, h('a', { className: 'dsws-btn ghost', href: _u, target: '_blank', rel: 'noreferrer', style: { textDecoration: 'none', display: 'inline-flex', alignItems: 'center', padding: '2px 4px', flex: 'none' } }, Ic({ n: 'link', size: 13 }))) : h(Tip, { content: tr('tip.openInTracker', { n: x.number }) }, h('button', { className: 'dsws-btn ghost', onClick: _openLocal, style: { textDecoration: 'none', display: 'inline-flex', alignItems: 'center', padding: '2px 4px', flex: 'none' } }, Ic({ n: 'link', size: 13 })));
               })(),
             ]) : null,
-          ]),
-        ]),
-      ]))
+          ]);
+      return h(SharedProjectContent, {
+        kind: 'list-row',
+        data: {
+          identity: idOf(x), number: x.number, key: x.key, title: x.title,
+          isMap, isOpen, multiEffort, effortId: effortOf(x),
+          mapStats: mapObj && mapObj.stats, mapClosed,
+          numberColor: numColor, flashClass: _flashCls,
+          closedTitleColor: 'var(--dsw-alias-label-secondary,#a1a1aa)',
+          writePending: truthWriteWindowOpen(st.writeAt && (st.writeAt[String(x.number)] || st.writeAt[idOf(x)]), Date.now()),
+          author: x.author, viewerLogin: ((st.snapshot && (st.snapshot.viewer && st.snapshot.viewer.login || st.snapshot.viewerLogin)) || ''),
+          authorColor: x.author && x.author.login ? authorColor(x.author.login) : '',
+          authorBackground: x.author && x.author.login ? hexA(authorColor(x.author.login), 0.18) : '',
+          blocked, blockedMap: blk && blk.map, specProgress: specInfo(st, x) && (!specTagged(x) || !specComplete(specInfo(st, x))) ? specCount(specInfo(st, x)) : '',
+          signals: [
+            specOpenWork(st, x) && x.state === 'CLOSED' ? { kind: 'spec-status', text: specStateText(st, x) } : null,
+            specFor(st, x) ? { kind: 'spec-owner', text: (specTagged(specFor(st, x)) ? '所属规格 #' : '所属父票 #') + specFor(st, x).number } : null,
+            specDependenciesUnknown(st, x) ? { kind: 'dependencies-unknown', text: '依赖读取未知 · 暂停执行' } : null,
+            !specDependenciesUnknown(st, x) && specExecutionHeld(st, x)
+              ? { kind: 'dependencies-blocked', text: '被阻塞 · ' + (x.dependenciesRead?.openKeys || []).map(key => '#' + key).join('、') } : null,
+          ].filter(Boolean),
+          labels: labels.map(function (l) { const info = l.name === 'spec' ? specInfo(st, x) : null; return {
+            name: l.name, text: info ? specLabel(info) : l.name, specCount: info ? specCount(info) : '',
+            color: l.color, background: hexA(l.color, 0.18), border: darken(l.color, 0.16),
+          } }),
+          text: {
+            rowTip: (isMap && mapObj) ? tr('list.mapTitle') : tr('list.issueDetailTitle'),
+            mapChip: tr('list.mapChip'), writing: tr('truth.writing'), fullTitle: tr('tip.header.fullTitle'),
+            closed: tr('map.subClosed'), tagsTitle: tr('list.tagsTitle', { names: allNames }),
+            blocked: tr('list.blocked'),
+            blockedTip: (blk && (blk.map === null || blk.map === undefined))
+              ? tr('map.subBlocked', { who: blockedTip }) : tr('list.blockedTitle', { by: blockedTip }),
+          },
+        },
+        classes: {
+          row: 'dsws-aggrow', idColumn: 'dsws-idcol', mapChip: 'dsws-chip dsws-chip-m',
+          effort: 'dsws-chip dsws-eff', number: 'dsws-idnum', writing: 'dsws-chip dsws-writing',
+          title: 'dsws-tt-wrap', ring: 'dsws-ring', ringText: 'dsws-ring-txt',
+          chip: 'dsws-chip', tags: 'dsws-tags', more: 'dsws-chip dsws-more',
+          blocked: 'dsws-chip dsws-blocked', labelDataAttribute: 'data-dsws-labels',
+        },
+        Tip, Icon: Ic, chipProps, actions: actionsNode,
+        onMore: openPop,
+        onBlocked: function (e) { e.stopPropagation(); openBlocked(blk) },
+        onOpen: function () {
+          if (isMap && mapObj) setActiveMap(st, x.number, effortOf(x));
+          else setActiveIssue(st, x.number, effortOf(x));
+        },
+      })
 } /**
  * views/ListTab.js — 主列表（排序/过滤/chips/行动作，5.5）
  * 契约：模块真源（ESM 导出）；scripts/build.mjs 构建时剥行首 export 拼回
@@ -22943,7 +22980,8 @@ function specOpenWork(st, row) {
 }
 function specStateText(st, row) {
   const spec = specInfo(st, row);
-  return (spec?.children || []).some(child => child.state !== 'CLOSED') ? '规格已关闭 · 还有未完成子票' : '规格已关闭 · 子票读取未完成';
+  const kind = specTagged(row) ? '规格' : '父票';
+  return (spec?.children || []).some(child => child.state !== 'CLOSED') ? kind + '已关闭 · 还有未完成子票' : kind + '已关闭 · 子票读取未完成';
 }
 function specListRows(st, rows) {
   const index = buildSpecIndex(st, rows);
@@ -23291,6 +23329,607 @@ const ListTab = ({ st, narrow }) => {
  * #599：状态显示三种（打开 / 已关闭 / 已合并）；「是不是已合并」的判据收在 views/shared/stateKind.js
  * （与单票详情页共用一份，避免两处各判各的）。
  */
+// Host-neutral content description. Hosts own navigation, controls and styling.
+const text = value => value == null ? '' : String(value)
+
+function row(item, type) {
+  return {
+    type,
+    number: item.number,
+    key: item.key ?? item.number,
+    effortId: text(item.effortId),
+    title: text(item.title),
+    state: type === 'pr' ? prState(item) : text(item.state),
+    url: text(item.url),
+    labels: Array.isArray(item.labels) ? item.labels.map(label => text(typeof label === 'string' ? label : label?.name)).filter(Boolean) : [],
+    labelDetails: Array.isArray(item.labels) ? item.labels.map(label => ({
+      name: text(label?.name ?? label), color: text(label?.color),
+    })) : [],
+    author: text(item.author?.login ?? item.author),
+    updatedAt: text(item.updatedAt ?? item.updated_at),
+    recommendation: text(item.recommendation),
+    draft: item.draft === true,
+    dependenciesKnown: item.dependencies?.known === true,
+    dependencySummary: item.dependencies?.known === true
+      ? (item.dependencies.blockedBy?.length ? `被 ${item.dependencies.blockedBy.map(blocker => `#${blocker.number}`).join('、')} 阻塞` : '')
+      : item.dependencies ? '依赖未知' : '',
+  }
+}
+
+function prState(item) {
+  if (item.merged === true || item.mergedAt || item.merged_at) return 'merged'
+  if (item.draft === true && String(item.state).toLowerCase() === 'open') return 'draft'
+  return text(item.state).toLowerCase()
+}
+
+function section(label, body) {
+  return { label, body: text(body) }
+}
+
+function projectView(kind, data) {
+  if (data.readUnavailable) return { kind, unavailable: text(data.readUnavailable), rows: [], sections: [] }
+  if (['board', 'issues', 'map', 'prs'].includes(kind) && data.map === undefined) {
+    const type = kind === 'prs' ? 'pr' : kind === 'map' ? 'map' : 'issue'
+    return {
+      kind,
+      rows: (data.prs ?? data.issues ?? []).map(item => row(item, type)),
+      sections: [],
+      frontierCount: kind === 'board' ? (data.frontier?.length ?? 0) : null,
+      page: data.page ?? 1,
+      hasMore: data.hasMore === true,
+    }
+  }
+  if (kind === 'issue') {
+    const issue = data.issue ?? {}
+    const blockedBy = data.dependencies?.blockedBy
+    return {
+      kind, title: text(issue.title), number: issue.number, state: text(issue.state), url: text(issue.url),
+      labels: Array.isArray(issue.labels) ? issue.labels.map(text) : [],
+      sections: [section('正文', issue.body), section('阻塞关系',
+        data.dependencies?.known === true ? (blockedBy?.length ? blockedBy.map(item => `#${item.number}`).join('、') : '无') : '未知')],
+      comments: (data.comments ?? []).map(comment => ({
+        author: text(comment.user?.login), body: text(comment.body), url: text(comment.html_url),
+        date: text(comment.created_at), association: text(comment.author_association),
+      })),
+      relations: {
+        parent: data.parent ? row(data.parent, data.parent.labels?.includes('wayfinder:map') ? 'map' : 'issue') : null,
+        parentKnown: data.parentKnown !== false,
+        children: (data.children ?? []).map(item => row(item, item.labels?.includes('wayfinder:map') ? 'map' : 'issue')),
+        childrenKnown: data.childrenKnown !== false,
+        childrenPage: data.childrenPage ?? 1,
+        childrenHasMore: data.childrenHasMore === true,
+        childrenCapped: data.childrenCapped === true,
+        blockedBy: data.dependencies?.known === true ? (blockedBy ?? []).map(item => row(item, 'issue')) : [],
+      },
+      rows: [], page: data.page ?? 1, hasMore: data.hasMore === true,
+    }
+  }
+  if (kind === 'map' && data.map) return {
+    kind, title: text(data.map.title), number: data.map.number, url: text(data.map.url),
+    sections: [section('目标与说明', data.map.body)],
+    rows: (data.tickets ?? []).map(item => row(item, 'issue')),
+    layers: projectMapLevels(data.tickets ?? []).map(layer => ({ ...layer,
+      title: (data.page > 1 || data.hasMore) && layer.number !== '?'
+        ? `本页${layer.title}（全图未汇总）` : layer.title,
+      tickets: layer.tickets.map(item => row(item, item.labels?.includes('wayfinder:map') ? 'map' : 'issue')) })),
+    page: data.page ?? 1, hasMore: data.hasMore === true,
+  }
+  if (kind === 'pr') {
+    const pr = data.pr ?? {}
+    return {
+      kind, title: text(pr.title), number: pr.number, state: prState(pr), url: text(pr.url),
+      sections: [section('说明', pr.body), section('分支', `${text(pr.head)} → ${text(pr.base)}`)],
+      rows: [],
+    }
+  }
+  if (kind === 'git') return {
+    kind, rows: [], sections: [section('工作区状态', data.status), section('最近提交', data.log)],
+    initialized: data.initialized === true, headExists: data.headExists === true,
+  }
+  if (kind === 'diff') return {
+    kind, rows: [], sections: [section('未暂存改动', data.working), section('已暂存改动', data.staged)],
+  }
+  throw new Error(`Unsupported project view: ${kind}`)
+}
+
+// Public Git identity only. Hosts retain reads, refresh, and all write decisions.
+function createGitIdentity(React) {
+  const h = React.createElement
+  return function GitIdentity({ name, nameTip, branch, branchTip, oid, sync, syncTip,
+    path, pathTip, readAt, basis, basisTip, onReload, reloadLabel = '重新读取', loading = false }) {
+    return h('div', { className: 'msd-git-identity', 'data-msd-git-identity': 1, 'data-vc-identity': 1 },
+      h('div', { className: 'msd-git-identity-main' },
+        h('strong', { 'data-vc-worktree': 1, title: nameTip || undefined }, String(name || 'Git')),
+        branch ? h('span', { 'data-vc-branch': 1, title: branchTip || undefined }, String(branch)) : null,
+        oid ? h('span', { className: 'dsws-vc-mono' }, String(oid)) : null,
+        sync ? h('span', { 'data-vc-sync': 1, title: syncTip || undefined }, String(sync)) : null),
+      path || readAt || basis || onReload ? h('div', { className: 'msd-git-identity-meta', 'data-vc-readat': 1 },
+        path ? h('span', { 'data-vc-path': 1, title: pathTip || String(path) }, String(path)) : null,
+        readAt ? h('span', null, String(readAt)) : null,
+        basis ? h('span', { 'data-vc-basis': 1, title: basisTip || undefined }, String(basis)) : null,
+        onReload ? h('button', { type: 'button', className: 'dsws-btn', 'data-vc-reload': 1,
+          disabled: loading, onClick: onReload }, reloadLabel) : null) : null)
+  }
+}
+
+
+// The hosts supply capabilities and visual tokens; this component owns the
+// public detail hierarchy and turns semantic records into React content.
+function createProjectDetailContent(React) {
+  const h = React.createElement
+  const Body = createProjectBody(React)
+  const Identity = createProjectIdentity(React)
+  const Hierarchy = createProjectHierarchy(React)
+  const Comment = createProjectComment(React)
+  const keyed = (key, value) => h(React.Fragment, { key }, value)
+  const cls = (ui, key, fallback) => ui.classes?.[key] || fallback
+
+  function mapTicket(ticket, ui) {
+    const t = ticket.item || ticket
+    const controls = ui.renderTicketActions?.(t, ticket)
+    return h('div', {
+      key: ticket.key ?? t.key ?? t.number,
+      className: ticket.className ?? 'msd-content-row msd-map-ticket',
+      style: { cursor: 'pointer' },
+      onClick: event => { event.stopPropagation(); ui.onTicketOpen?.(t, ticket) },
+      role: 'button', tabIndex: 0,
+      'aria-label': `#${t.key ?? t.number} ${t.title || ''}`,
+      onKeyDown: event => {
+        if (event.target !== event.currentTarget) return
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault()
+          ui.onTicketOpen?.(t, ticket)
+        }
+      },
+    }, [
+      h('div', { key: 'row', className: 'row1' }, [
+        h('span', { key: 'icon', className: 'icbox' }, ui.renderTicketIcon?.(t, ticket)),
+        h('div', { key: 'content', style: { flex: 1, minWidth: 0 } }, [
+          h('div', { key: 'meta', className: 'meta' }, [
+            h('span', { key: 'number', className: 'no' }, `#${t.key ?? t.number} `),
+            keyed('type', ui.renderType?.(t, ticket)),
+          ]),
+          ui.renderTip ? ui.renderTip(t.title,
+            h(Identity, { key: 'title', as: 'div', className: 'tt', title: t.title }))
+            : h(Identity, { key: 'title', as: 'div', className: 'tt', title: t.title }),
+          h('div', { key: 'sub', className: 'sub', style: { fontSize: 8, color: 'var(--msd-color-caption,#8b8b95)', marginTop: 1, minHeight: 12, display: 'flex', gap: 5, flexWrap: 'wrap' } }, [
+            ticket.closed ? h('span', { key: 'closed', style: { color: 'var(--msd-state-success,#3fb950)', display: 'inline-flex', alignItems: 'center', gap: 2 } }, ui.renderClosed?.(t, ticket) ?? '已关闭') : null,
+            t.claimedBy ? h('span', { key: 'claim', style: { color: 'var(--msd-accent,#58a6ff)', display: 'inline-flex', alignItems: 'center', gap: 2 } }, ui.renderClaim?.(t, ticket) ?? t.claimedBy) : null,
+            ticket.blocked ? h('span', { key: 'blocked', style: { color: 'var(--msd-state-warning,#f0883e)', display: 'inline-flex', alignItems: 'center', gap: 2 } }, ui.renderBlocked?.(t, ticket) ?? ticket.blockerText) : null,
+            t.dependencySummary ? h('span', { key: 'dependency' }, t.dependencySummary) : null,
+          ]),
+          keyed('progress', ui.renderProgress?.(t, ticket)),
+          h('div', { key: 'status', style: { marginTop: 2, minHeight: 14, display: 'flex', alignItems: 'center', gap: 2 } }, ui.renderStatus?.(t, ticket)),
+        ]),
+      ]),
+      h('div', { key: 'actions', className: 'acts' }, controls),
+      ticket.fog ? keyed('fog', ui.renderFogMark?.(t, ticket)) : null,
+    ])
+  }
+
+  function mapDetail({ data, ui = {}, labels = {} }) {
+    const map = data.map || {}
+    const levels = data.layers || []
+    const current = data.currentLayer ?? 0
+    const passed = levels.filter((_, index) => index < current).length
+    const total = levels.length
+    const fraction = data.allClosed ? 1 : total ? Math.min(1, (passed + 1) / total) : 0
+    const circumference = 2 * Math.PI * 31
+    const md = value => ui.renderMarkdown ? ui.renderMarkdown(value) : value
+    const info = (name, items, label) => h('details', { key: name, style: { marginBottom: 4, ...(name === 'decisions' ? { marginTop: 10 } : {}) } }, [
+      h('summary', { key: 'summary', style: { fontSize: 11, color: 'var(--msd-color-secondary,#a1a1aa)', cursor: 'pointer' } }, `${label} (${items.length})`),
+      h('div', { key: 'items', style: { fontSize: 12, paddingLeft: 8 } }, items.map((item, index) =>
+        h('div', { key: index, style: { margin: '2px 0' } }, name === 'decisions' ? [
+          h('span', { key: 'dot', style: { color: 'var(--msd-color-secondary,#a1a1aa)' } }, '· '),
+          item.url ? h('a', { key: 'link', href: item.url, target: '_blank', rel: 'noreferrer', style: { textDecoration: 'underline' } }, item.title) : h('span', { key: 'title' }, item.title),
+          item.gist ? h('span', { key: 'gist', style: { color: 'var(--msd-color-caption,#8b8b95)' } }, ` — ${item.gist}`) : null,
+        ] : md(`· ${item}`))))])
+    return h('div', { 'data-msd-map-detail': true }, [
+      keyed('top', ui.renderTop?.()), keyed('head', ui.renderHead?.() ?? h('header', { className: 'msd-content-heading' },
+        h(Identity, { as: 'h2', number: map.number, title: map.title, showNumber: true }))), keyed('error', ui.renderError?.()),
+      levels.length ? h('div', { key: 'progress', className: cls(ui, 'mapProgress', 'msd-map-progress') }, [
+        h('div', { key: 'row1', className: 'row1' }, [
+          h('span', { key: 'caption', className: 'cap' }, labels.progress || '进度'),
+          h('div', { key: 'segments', className: 'segs' }, levels.map((layer, index) =>
+            h('div', { key: index, className: index < current ? 'seg past' : index === current ? 'seg curr' : 'seg future', title: layer.title }))),
+        ]),
+        h('div', { key: 'row2', className: 'row2' }, [
+          h('span', { key: 'current', className: 'cur' }, ui.renderCurrentLayer?.(current + 1) ?? `${labels.current || '当前层'} ${current + 1}`),
+          h('span', { key: 'passed', className: 'pos' }, ui.renderPassedLayers?.(passed, total) ?? `${passed}/${total}`),
+        ]),
+      ]) : null,
+      h('div', { key: 'destination', 'data-native-map-destination': true,
+        style: { display: 'flex', alignItems: 'flex-start', gap: 4, fontSize: 12, color: 'var(--msd-color-primary,#e6edf3)', margin: '4px 0 2px' } }, [
+        keyed('icon', ui.renderDestinationIcon?.()),
+        h(Body, { key: 'body', as: 'div', body: String(map.destination || ''), emptyText: labels.noDestination || '无目标', emptyWhenBlank: false,
+          renderBody: md, style: { flex: 1, minWidth: 0 } }),
+      ]),
+      h('details', { key: 'notes', style: { margin: '2px 0 4px' } }, [
+        h('summary', { key: 'summary', style: { fontSize: 11, color: 'var(--msd-color-secondary,#a1a1aa)', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 4 } }, [keyed('icon', ui.renderNotesIcon?.()), labels.notes || '说明']),
+        h(Body, { key: 'body', as: 'div', body: String(map.notes || ''), emptyText: labels.noNotes || '无说明', emptyWhenBlank: false,
+          renderBody: md, style: map.notes ? { fontSize: 11, color: 'var(--msd-color-secondary,#a1a1aa)', marginTop: 4, paddingLeft: 8, borderLeft: '2px solid var(--msd-color-border,#2a2d35)' } : { fontSize: 11, color: 'var(--msd-color-caption,#8b8b95)', marginTop: 4, paddingLeft: 8 } }),
+      ]),
+      h('div', { key: 'hierarchy', style: { marginTop: 2 } }, [
+        h('div', { key: 'start', className: cls(ui, 'mapStart', 'msd-map-start') }, h('span', { className: 'cap' }, labels.start || '起点')),
+        h(Hierarchy, { key: 'layers', layers: levels, renderTicket: ticket => mapTicket(ticket, ui),
+          classNames: { box: cls(ui, 'mapLayerBox', 'msd-map-layerbox'), current: 'cur', heading: cls(ui, 'mapLayerHeading', 'msd-map-layer-heading'), tickets: cls(ui, 'mapLayerTickets', 'msd-map-layer-tickets') },
+          renderTitle: (layer, number) => [
+            h('span', { key: 'number', className: cls(ui, 'mapLayerNumber', 'msd-map-layer-number') }, String(number)),
+            h('span', { key: 'title', className: cls(ui, 'mapLayerTitle', 'msd-map-layer-title') }, layer.title || `${labels.layer || '层'} ${number}`),
+            h('span', { key: 'space', className: 'sp' }),
+          ], renderGate: (layer, index) => h('div', { key: `gate-${index}`, className: cls(ui, 'mapGate', 'msd-map-gate') },
+            h('span', { className: `g ${layer.gate || 'open'}` }, ui.renderGateIcon?.(layer, index))) }),
+        h('div', { key: 'end', className: cls(ui, 'mapEnd', 'msd-map-end') }, [
+          h('div', { key: 'ring', className: 'ring' }, [
+            h('svg', { key: 'svg', width: 72, height: 72, viewBox: '0 0 72 72' }, [
+              h('circle', { key: 'track', className: 'track', cx: 36, cy: 36, r: 31 }),
+              h('circle', { key: 'progress', className: 'prog', cx: 36, cy: 36, r: 31,
+                strokeDasharray: String(circumference), strokeDashoffset: String(circumference * (1 - fraction)) }),
+            ]), h('div', { key: 'core', className: 'core' }, ui.renderDestinationMark?.()),
+          ]),
+          h('div', { key: 'title', className: 'title' }, labels.destination || '目标'),
+          h('div', { key: 'actions', className: 'acts' }, ui.renderMapActions?.(map, data)),
+        ]),
+      ]),
+      info('decisions', data.decisions || [], labels.decisions || '决策'),
+      info('fog', data.fog || [], labels.fog || '迷雾'),
+      info('outOfScope', data.outOfScope || [], labels.outOfScope || '范围外'),
+      ui.renderOverlay?.(),
+    ])
+  }
+
+  function issueComments({ data, ui = {}, labels = {} }) {
+    const comments = data.comments || []
+    return [
+      h('div', { key: 'heading', style: { fontSize: 11, fontWeight: 600, color: 'var(--msd-color-secondary,#a1a1aa)', marginBottom: 6 } },
+        data.loaded ? `${labels.comments || '评论'} (${comments.length})` : `${labels.comments || '评论'} · ${data.loadingText || labels.loading || '加载中'}`),
+      comments.length ? h('div', { key: 'list', style: { display: 'flex', flexDirection: 'column', gap: 6 } }, comments.map((comment, index) =>
+        h(Comment, { key: index, comment: {
+          author: comment.author?.login || comment.author || 'ghost',
+          date: comment.createdAt || comment.date || '', association: comment.authorAssociation || comment.association,
+          body: comment.body || '',
+        }, className: cls(ui, 'commentItem', 'msd-comment-item') + (index === data.confirmedIndex ? ' ' + cls(ui, 'commentAdded', 'msd-comment-added') : ''),
+        style: { padding: '6px 8px', background: 'color-mix(in srgb,var(--msd-color-primary,currentColor) 2%,transparent)', border: '1px solid var(--msd-color-border,#2a2d35)', borderRadius: 6 },
+        renderAuthorIcon: ui.renderAuthorIcon,
+        renderBody: ui.renderMarkdown,
+        styles: { header: { display: 'flex', alignItems: 'center', gap: 6, marginBottom: 4, fontSize: 11, color: 'var(--msd-color-secondary,#a1a1aa)' },
+          author: { fontWeight: 600, color: 'var(--msd-accent,#58a6ff)' }, associationClass: cls(ui, 'chip', 'msd-chip'),
+          association: { fontSize: 9, padding: '0 4px', background: 'color-mix(in srgb,var(--msd-accent,#58a6ff) 8%,transparent)', color: 'var(--msd-color-caption,#8b8b95)', border: '1px solid color-mix(in srgb,var(--msd-accent,#58a6ff) 20%,transparent)' },
+          date: { fontSize: 10, color: 'var(--msd-color-caption,#8b8b95)' }, body: { fontSize: 12, lineHeight: 1.5 } },
+      }))) : h('div', { key: 'empty', style: { fontSize: 11, color: 'var(--msd-color-caption,#8b8b95)', padding: '8px', background: 'color-mix(in srgb,var(--msd-color-primary,currentColor) 3%,transparent)', borderRadius: 6, border: '1px dashed var(--msd-color-border,#2a2d35)' } },
+        data.loaded ? (labels.noComments || '暂无评论') : data.loadingText || labels.loading || '加载中'),
+    ]
+  }
+
+  function issueDetail({ data, ui = {}, labels = {} }) {
+    const issue = data.issue || {}
+    return h('div', { 'data-msd-issue-detail': true }, [
+      h('div', { key: 'heading', style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginTop: 2 } }, [
+        h('span', { key: 'number', className: cls(ui, 'issueNumber', 'msd-issue-number'), style: { color: data.actionColor, borderColor: data.actionColor, flex: 'none' } }, `#${issue.number}`),
+        ui.renderTip ? keyed('title', ui.renderTip(issue.title, h(Identity, { className: cls(ui, 'issueTitle', 'msd-issue-title'), title: issue.title, style: { flex: 1, fontSize: 14, fontWeight: 600 } })))
+          : h(Identity, { key: 'title', className: cls(ui, 'issueTitle', 'msd-issue-title'), title: issue.title, style: { flex: 1, fontSize: 14, fontWeight: 600 } }),
+        h('span', { key: 'state', className: cls(ui, 'chip', 'msd-chip'), style: { fontSize: 10, background: data.open ? 'rgba(63,185,80,.15)' : 'rgba(139,148,158,.15)', color: data.stateColor, border: `1px solid ${data.stateColor}`, flex: 'none' } }, [
+          keyed('icon', ui.renderStateIcon?.(data)), h('span', { key: 'text', style: { marginLeft: 3 } }, data.stateLabel || issue.state),
+        ]),
+      ]),
+      h('div', { key: 'meta', style: { display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' } }, [
+        ...(data.labels || []).map((label, index) => h('span', { key: `label-${index}`, className: cls(ui, 'chip', 'msd-chip'), style: ui.labelStyle?.(label) }, label.name || label)),
+        ...(data.assignees || []).map((person, index) => h('span', { key: `assignee-${index}`, className: cls(ui, 'chip', 'msd-chip'), style: { fontSize: 10, background: 'color-mix(in srgb,var(--msd-accent,#58a6ff) 12%,transparent)', color: 'var(--msd-accent,#58a6ff)', border: '1px solid color-mix(in srgb,var(--msd-accent,#58a6ff) 40%,transparent)' } }, ui.renderAssignee?.(person) ?? `@${person.login || person}`)),
+        issue.updatedAt ? h('span', { key: 'updated', style: { fontSize: 10, color: 'var(--msd-color-caption,#8b8b95)' } }, `· 更新 ${String(issue.updatedAt).slice(0, 10)}`) : null,
+        issue.createdAt ? h('span', { key: 'created', style: { fontSize: 10, color: 'var(--msd-color-caption,#8b8b95)' } }, `· 创建 ${String(issue.createdAt).slice(0, 10)}`) : null,
+        issue.author?.login ? h('span', { key: 'author', style: { fontSize: 10, color: 'var(--msd-color-caption,#8b8b95)', display: 'inline-flex', alignItems: 'center', gap: 3 } }, ui.renderAuthor?.(issue.author) ?? `@${issue.author.login}`) : null,
+        !data.open && issue.closedAt ? h('span', { key: 'closed', style: { fontSize: 10, color: 'var(--msd-color-caption,#8b8b95)' } }, `· 关闭 ${String(issue.closedAt).slice(0, 10)}`) : null,
+      ]),
+      data.parentMap ? h('div', { key: 'parent', style: { display: 'flex', alignItems: 'center', gap: 6, padding: '6px 8px', background: 'color-mix(in srgb,var(--msd-map-accent,#c084fc) 6%,transparent)', border: '1px solid color-mix(in srgb,var(--msd-map-accent,#c084fc) 20%,transparent)', borderRadius: 6, fontSize: 11 } }, [
+        keyed('icon', ui.renderMapIcon?.()), h('span', { key: 'label', style: { color: 'var(--msd-color-secondary,#a1a1aa)' } }, labels.belongsTo || '属于'),
+        h('a', { key: 'link', href: '#', onClick: event => { event.preventDefault(); ui.onParentOpen?.(data.parentMap) }, style: { color: 'var(--msd-map-accent,#c084fc)', textDecoration: 'underline', fontWeight: 600 } }, `#${data.parentMap.number} ${data.parentMap.title}`),
+      ]) : null,
+      data.parentSpec ? h('div', { key: 'parent-spec', 'data-parent-spec': 1,
+        style: { padding: '6px 0', fontSize: 12 } }, [
+        labels.parentSpec || '所属规格：',
+        h('a', { key: 'link', href: '#', onClick: event => { event.preventDefault(); ui.onParentSpecOpen?.(data.parentSpec) } },
+          `#${data.parentSpec.number} ${data.parentSpec.title}`),
+      ]) : null,
+      h('div', { key: 'body', style: { padding: '8px 0', borderTop: '1px solid var(--msd-color-border,#2a2d35)', borderBottom: '1px solid var(--msd-color-border,#2a2d35)' } }, [
+        h('div', { key: 'label', style: { fontSize: 11, fontWeight: 600, color: 'var(--msd-color-secondary,#a1a1aa)', marginBottom: 4 } }, labels.body || '描述'),
+        data.bodyLoaded ? h(Body, { as: 'div', body: String(issue.body || ''), emptyText: labels.noBody || '无描述',
+          renderBody: ui.renderMarkdown, style: issue.body && String(issue.body).trim()
+            ? { fontSize: 12, lineHeight: 1.6, color: 'var(--msd-color-primary,#e6edf3)' }
+            : { fontSize: 12, color: 'var(--msd-color-caption,#8b8b95)' } })
+          : h('div', { style: { fontSize: 12, color: 'var(--msd-color-caption,#8b8b95)' } }, data.bodyLoadingText || labels.loading || '加载中'),
+      ]),
+    ])
+  }
+
+  return { mapDetail, issueDetail, issueComments }
+}
+
+
+// React is supplied by each host so a single renderer can run in Codex/DSH
+// and in the self-contained Antigravity MCP App without crossing host runtimes.
+function createProjectContent(React) {
+  const h = React.createElement
+  const ProjectBody = createProjectBody(React)
+  const ProjectIdentity = createProjectIdentity(React)
+  const ProjectHierarchy = createProjectHierarchy(React)
+  const ProjectRelations = createProjectRelations(React)
+  const ProjectComment = createProjectComment(React)
+  const { ProjectRow, ProjectRowHeader, ProjectRowFooter } = createProjectRow(React)
+  const GitIdentity = createGitIdentity(React)
+  const Details = createProjectDetailContent(React)
+  const prColors = { open: '#3fb950', closed: '#8b949e', merged: '#c084fc', draft: '#8b949e' }
+  const hexColor = value => /^[0-9a-f]{6}$/i.test(String(value || '').replace(/^#/, ''))
+    ? `#${String(value).replace(/^#/, '')}` : ''
+
+  function renderListRow({ data, classes = {}, Tip, Icon, chipProps, actions, onOpen, onBlocked, onMore }) {
+    const c = (name, fallback) => classes[name] || fallback
+    const icon = (name, size) => Icon?.({ n: name, size }) ?? null
+    const tip = (content, child, key) => Tip ? h(Tip, { content, key }, child) : child
+    const interactive = props => chipProps ? chipProps(props) : {
+      ...props, role: 'button', tabIndex: 0,
+      onKeyDown: event => {
+        if (event.key !== 'Enter' && event.key !== ' ') return
+        event.preventDefault()
+        props.onClick?.(event)
+      },
+    }
+    const number = data.key ?? data.number
+    const stats = data.mapStats
+    const total = stats?.total ?? 0
+    const closed = stats?.closed ?? 0
+    const percentage = total ? Math.round(closed / total * 100) : 0
+    const circumference = 2 * Math.PI * 7
+    const ringColor = percentage >= 100 ? '#4ade80' : '#bc8cff'
+    const author = data.author
+    const authorText = author?.name ? `${author.name} (@${author.login})` : `@${author?.login}`
+    const authorNode = author?.login && author.login !== data.viewerLogin
+      ? tip(authorText, author.avatarUrl
+        ? h('img', { src: author.avatarUrl, alt: author.login,
+          style: { width: 16, height: 16, borderRadius: '50%', border: `2px solid ${data.authorColor}`, flex: 'none' } })
+        : h('span', { style: { width: 16, height: 16, borderRadius: '50%',
+          background: data.authorBackground, border: `2px solid ${data.authorColor}`,
+          display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flex: 'none' } }, icon('person', 10))) : null
+    const ring = data.isMap && stats && !data.mapClosed ? h('span', { key: 'ring', className: c('ring', 'msd-row-ring') }, [
+      h('svg', { key: 'circle', width: 18, height: 18, viewBox: '0 0 18 18' }, [
+        h('circle', { key: 'track', cx: 9, cy: 9, r: 7, fill: 'none', stroke: 'rgba(255,255,255,.12)', strokeWidth: 2.4 }),
+        h('circle', { key: 'progress', cx: 9, cy: 9, r: 7, fill: 'none', stroke: ringColor, strokeWidth: 2.4,
+          strokeLinecap: 'round', strokeDasharray: String(circumference),
+          strokeDashoffset: String(circumference * (1 - percentage / 100)) }),
+      ]),
+      h('span', { key: 'count', className: c('ringText', 'msd-row-ring-text'), style: { color: ringColor } }, `${closed}/${total}`),
+    ]) : null
+    const labelNodes = (data.labels || []).map((label, index) => h('span', {
+      key: index, className: c('chip', 'msd-row-chip'),
+      'data-spec-count': label.specCount ? 1 : undefined,
+      title: label.specCount || undefined,
+      'aria-label': label.specCount ? `spec · ${label.specCount}` : undefined,
+      style: { fontSize: 10, background: label.background || 'rgba(188,140,255,.16)',
+        color: label.color ? `#${label.color}` : '#bc8cff',
+        border: `1px solid ${label.border || 'rgba(188,140,255,.6)'}` },
+    }, label.text ?? label.name))
+    const labelNames = (data.labels || []).map(label => label.name)
+    const labelAttributes = { className: c('tags', 'msd-row-tags') }
+    labelAttributes[classes.labelDataAttribute || 'data-msd-labels'] = JSON.stringify(labelNames)
+    const heading = h(ProjectRowHeader, { key: 'heading' }, [
+      h('span', { key: 'identity', className: c('idColumn', 'msd-row-id-column') }, [
+        data.isMap ? h('span', { key: 'map', className: c('mapChip', 'msd-row-map-chip'),
+          style: { fontSize: 11, fontWeight: 600, lineHeight: 1.7, padding: '0 8px' } },
+        icon('map', 11), h('span', null, data.text.mapChip)) : null,
+        data.multiEffort && data.effortId ? h(React.Fragment, { key: 'effort' }, tip(data.effortId,
+          h('span', { key: 'effort', className: c('effort', 'msd-row-effort'), 'aria-label': data.effortId,
+            style: { fontSize: 10, lineHeight: 1.6, padding: '0 6px', maxWidth: 130,
+              overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+              background: 'rgba(88,166,255,.14)', color: '#58a6ff', border: '1px solid rgba(88,166,255,.45)' } }, data.effortId))) : null,
+        h('span', { key: 'number', className: c('number', 'msd-row-number'),
+          style: { color: data.numberColor, borderColor: data.numberColor } }, `#${number}`),
+        data.writePending ? h('span', { key: 'writing', className: c('writing', 'msd-row-writing'),
+          style: { fontSize: 9, lineHeight: 1.5, padding: '0 4px', flex: 'none', opacity: 0.75,
+            background: 'rgba(88,166,255,.10)', color: '#58a6ff', border: '1px dashed rgba(88,166,255,.45)' } }, data.text.writing) : null,
+      ]),
+      h('span', { key: 'title-group', style: { flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 6 } }, [
+        h(React.Fragment, { key: 'title' }, tip(h('div', { style: { display: 'flex', flexDirection: 'column', gap: 2 } }, [
+          h('div', { key: 'label', style: { fontSize: 10, color: '#8b8b95', lineHeight: '14px' } }, data.text.fullTitle),
+          h('div', { key: 'title', style: { fontSize: 11, color: '#e6edf3', lineHeight: '16px', wordBreak: 'break-word', whiteSpace: 'normal' } }, data.title),
+        ]), h(ProjectIdentity, { className: c('title', 'msd-row-title'), title: data.title,
+          style: { flex: 1, minWidth: 0, fontWeight: data.isMap ? 600 : undefined,
+            color: data.isOpen ? undefined : data.closedTitleColor } }))),
+        authorNode ? h(React.Fragment, { key: 'author' }, authorNode) : null,
+      ]),
+      data.specProgress ? h('span', { key: 'spec', 'data-child-count': 1, style: { fontSize: 11 } }, data.specProgress) : null,
+      ...(data.signals || []).map(signal => h('span', {
+        key: signal.kind, [`data-${signal.kind}`]: 1,
+        style: { fontSize: 11, ...(signal.kind === 'spec-owner' ? { flex: 'none' } : {}) },
+      }, signal.text)),
+      ring,
+      !data.isOpen ? h('span', { key: 'closed', className: c('chip', 'msd-row-chip'),
+        style: { fontSize: 10, marginRight: 0, flex: 'none', background: 'rgba(139,139,149,.12)',
+          color: '#8b8b95', border: '1px solid rgba(139,139,149,.35)' } },
+        icon('check', 9), h('span', null, data.text.closed)) : null,
+    ])
+    const footer = h(ProjectRowFooter, { key: 'footer' }, [
+      h('div', { key: 'tags', ...labelAttributes }, [
+        ...labelNodes,
+        labelNodes.length ? h(React.Fragment, { key: 'more' }, tip(data.text.tagsTitle,
+          h('span', interactive({ key: 'more', className: c('more', 'msd-row-more'),
+            onClick: onMore }), '+0'))) : null,
+        data.blocked ? (data.blockedMap == null
+          ? h(React.Fragment, { key: 'blocked' }, tip(data.text.blockedTip, h('span', { key: 'blocked', className: c('blocked', 'msd-row-blocked'),
+            style: { fontSize: 10, background: 'rgba(248,113,113,.16)', color: '#f87171',
+              border: '1px solid rgba(248,113,113,.55)' } }, icon('lock', 10), h('span', null, data.text.blocked))))
+          : h(React.Fragment, { key: 'blocked' }, tip(data.text.blockedTip, h('span', interactive({ key: 'blocked', className: c('blocked', 'msd-row-blocked'),
+            onClick: onBlocked, style: { fontSize: 10, background: 'rgba(248,113,113,.16)',
+              color: '#f87171', border: '1px solid rgba(248,113,113,.55)', cursor: 'pointer' } }),
+          icon('lock', 10), h('span', null, data.text.blocked))))) : null,
+      ]),
+      actions ? h(React.Fragment, { key: 'actions' }, actions) : null,
+    ])
+    return tip(data.text.rowTip, h(ProjectRow, { key: data.identity,
+      className: c('row', 'msd-row') + (data.flashClass || ''),
+      'aria-label': `#${number} ${data.title || ''}`,
+      onOpen, style: data.isMap
+        ? { cursor: 'pointer', borderLeft: '3px solid #c084fc', background: 'rgba(188,140,255,.07)' }
+        : { cursor: 'pointer' },
+    }, [heading, footer]), data.identity)
+  }
+
+  return function ProjectContent({ kind, data, onOpen, onNext, onNextChildren, renderActions, labels = {}, labelColors = {}, ...hostProps }) {
+    if (kind === 'list-row') return renderListRow({ data, onOpen, ...hostProps })
+    if (kind === 'map-detail') return Details.mapDetail({ data, ui: hostProps.ui, labels })
+    if (kind === 'issue-detail') return Details.issueDetail({ data, ui: hostProps.ui, labels })
+    if (kind === 'issue-comments') return Details.issueComments({ data, ui: hostProps.ui, labels })
+    if (kind === 'issue-relations') {
+      const ui = hostProps.ui || {}
+      const styles = { section: { padding: '6px 0' },
+        heading: { fontSize: 11, fontWeight: 600, color: 'var(--msd-color-secondary,#a1a1aa)', marginBottom: 6 },
+        list: { display: 'flex', flexDirection: 'column', gap: 4 },
+        row: { cursor: 'pointer', padding: '6px 8px' },
+        content: { display: 'flex', alignItems: 'center', gap: 6 },
+        title: { flex: 1, fontSize: 12 } }
+      const classes = { section: 'msd-relation', heading: 'msd-relation-heading', list: 'msd-relation-list',
+        row: 'msd-relation-row', number: 'msd-relation-number', title: 'msd-relation-title', ...ui.classes }
+      return [
+        h(ProjectRelations, { key: 'children', label: labels.children || '子票',
+          items: data.children || [], total: data.childrenTotal,
+          showEmpty: !!data.childrenHeading, headingText: data.childrenHeading,
+          unavailableText: labels.unavailable || '（无加载）',
+          attributes: { 'data-spec-children': data.childrenHeading ? 1 : undefined },
+          footer: data.childrenFooter ? h('div', { style: { fontSize: 11, color: 'var(--msd-color-caption,#8b8b95)', marginTop: 6 } }, [
+            h('span', { key: 'count' }, data.childrenFooter.text),
+            data.childrenFooter.url
+              ? h('a', { key: 'link', href: data.childrenFooter.url, target: '_blank', rel: 'noreferrer' }, data.childrenFooter.label)
+              : h('span', { key: 'fallback' }, data.childrenFooter.fallbackLabel || '可在跟踪器查看全部'),
+          ]) : null,
+          headingAs: 'div', classNames: classes, onOpen: ui.onOpen,
+          renderTitle: ui.renderTitle,
+          renderState: ui.renderState,
+          styles: { ...styles, number: item => { const color = item.state === 'CLOSED' ? 'var(--msd-state-success,#3fb950)' : 'var(--msd-color-caption,#8b8b95)'; return { color, borderColor: color, fontSize: 11 } } },
+        }),
+        h(ProjectRelations, { key: 'blockers', label: labels.blockers || '阻塞关系',
+          items: data.blockers || [], headingAs: 'div', classNames: classes,
+          onOpen: ui.onOpen, renderTitle: ui.renderTitle, renderLeading: ui.renderBlockerIcon,
+          styles: { ...styles, number: { color: 'var(--msd-state-warning,#f0883e)', borderColor: 'var(--msd-state-warning,#f0883e)', fontSize: 11 } },
+        }),
+      ]
+    }
+    const view = projectView(kind, data)
+    if (view.unavailable) return h('p', { className: 'msd-content-unavailable' }, view.unavailable)
+    if (kind === 'map' && data.map) return h('div', { className: 'msd-content', 'data-msd-view': kind },
+      h(Details.mapDetail, { data: {
+        map: { ...data.map, destination: data.map.destination ?? data.map.body },
+        layers: view.layers,
+        currentLayer: Math.max(0, view.layers.findIndex(layer => layer.tickets.some(ticket => ticket.state !== 'CLOSED'))),
+      }, labels: { ...labels, noDestination: labels.empty || '无', destination: labels.destination || '目标' },
+      ui: { onTicketOpen: ticket => onOpen?.(ticket.type || 'issue', ticket.number, ...(ticket.effortId ? [ticket.effortId] : [])) } }),
+      view.hasMore ? h('button', { type: 'button', onClick: () => onNext?.(view.page + 1) }, labels.nextTickets ?? '下一页子票') : null)
+    const sections = view.sections.map((section, index) => h('section', {
+      key: `section-${index}`, className: 'msd-content-section',
+    }, h('h3', null, labels[section.label] ?? section.label),
+    (index === 0 && (kind === 'issue' || kind === 'map'))
+      ? h(ProjectBody, { body: section.body, emptyText: labels.empty || '无', emptyWhenBlank: false })
+      : h(kind === 'git' || kind === 'diff' ? 'pre' : 'p', null, section.body || labels.empty || '无')))
+    const comments = kind === 'issue' ? h('section', { className: 'msd-content-comments' },
+      h(Details.issueComments, { data: { comments: view.comments || [], loaded: Array.isArray(data.comments),
+        loadingText: '尚未取得' }, labels }))
+      : view.comments?.length ? h('section', { className: 'msd-content-comments' },
+      h('h3', null, labels.comments ?? '评论'),
+      view.comments.map((comment, index) => h(ProjectComment, { key: `comment-${index}`,
+        comment, className: 'msd-content-comment', unknownAuthor: labels.unknownAuthor || '未知作者',
+        emptyText: labels.empty || '无' }))) : null
+    const renderRow = item => {
+      const facts = [item.type === 'pr' ? (labels.prStates?.[item.state] ?? item.state) : item.state,
+        item.type === 'pr' && item.author && `@${item.author}`,
+        ...item.labels, item.recommendation, item.dependencySummary,
+        item.type === 'pr' && item.updatedAt?.slice(0, 10)].filter(Boolean)
+      const prColor = prColors[item.state] || prColors.closed
+      const prContents = item.type === 'pr' ? [
+        h('span', { key: 'heading', className: 'msd-pr-heading' },
+          h('span', { className: 'msd-pr-number', style: { color: prColor, borderColor: prColor } }, `#${item.number}`),
+          h(ProjectIdentity, { className: 'msd-pr-title', title: item.title }),
+          h('span', { className: 'msd-pr-state', style: { color: prColor, borderColor: prColor,
+            background: `color-mix(in srgb, ${prColor} 15%, transparent)` } }, labels.prStates?.[item.state] ?? item.state)),
+        h('span', { key: 'meta', className: 'msd-pr-meta' },
+          item.author ? h('span', { className: 'msd-pr-author' },
+            h('svg', { width: 10, height: 10, viewBox: '0 0 16 16', 'aria-hidden': 'true' },
+              h('path', { fill: 'currentColor', d: 'M8 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm0 2c-3.1 0-5 1.7-5 4v1h10v-1c0-2.3-1.9-4-5-4Z' })),
+            `@${item.author}`) : null,
+          item.labelDetails.map((label, index) => {
+            const color = hexColor(labelColors[label.name] || label.color)
+            return h('span', { key: `label-${index}`, className: 'msd-pr-label',
+              style: color ? { color, borderColor: color,
+                background: `color-mix(in srgb, ${color} 18%, transparent)` } : undefined }, label.name)
+          }),
+          item.updatedAt ? h('span', { className: 'msd-pr-updated' }, item.updatedAt.slice(0, 10)) : null),
+      ] : null
+      return h(ProjectRow, {
+      key: `${item.type}-${item.effortId}-${item.key}`,
+      className: `msd-content-row${item.type === 'pr' ? ' msd-pr-row' : ''}`,
+      'data-msd-pr-state': item.type === 'pr' ? item.state : undefined,
+      'aria-label': `#${item.key} ${item.title}`,
+      onOpen: () => onOpen?.(item.type, item.number, ...(item.effortId ? [item.effortId] : [])),
+    }, h(ProjectRowHeader, null, ...(prContents || [
+      h(ProjectIdentity, { as: 'strong', number: item.key, title: item.title, showNumber: true }),
+      facts.length ? h('span', { className: 'msd-content-row-facts' }, facts.join(' · ')) : null])),
+      renderActions ? h(ProjectRowFooter, null, renderActions(item)) : null)
+    }
+    const rows = view.rows.map(renderRow)
+    const relations = kind === 'issue' && view.relations ? [
+      view.relations.parent ? h(ProjectRelations, { key: 'parent', label: labels.parent || '父级',
+        items: [view.relations.parent], onOpen: item => onOpen?.(item.type || 'issue', item.number),
+        classNames: { relation: 'parent' } }) : view.relations.parentKnown === false
+          ? h(ProjectRelations, { key: 'parent', label: labels.parent || '父级', items: [], showEmpty: true,
+            emptyText: labels.parentUnknown || '父级尚未取得', classNames: { relation: 'parent' } }) : null,
+      (view.relations.children?.length || view.relations.childrenPage > 1 || view.relations.childrenHasMore)
+        ? h(ProjectRelations, { key: 'children', label: labels.children || '子票',
+        headingText: view.relations.childrenKnown === false ? (labels.childrenUnknown || '子票暂不可用') : null,
+        items: view.relations.children, onOpen: item => onOpen?.(item.type || 'issue', item.number),
+        page: view.relations.childrenPage, hasMore: view.relations.childrenHasMore,
+        onPage: onNextChildren,
+        previousLabel: labels.previousChildren || '上一页子票', nextLabel: labels.nextChildren || '下一页子票',
+        emptyText: labels.noChildrenOnPage || '本页没有子票', showEmpty: true,
+        footer: view.relations.childrenCapped && view.url
+          ? h('a', { href: view.url, target: '_blank', rel: 'noreferrer' },
+            labels.childrenCap || '更多子票请在 GitHub 查看') : null,
+        classNames: { relation: 'children' } }) : view.relations.childrenKnown === false
+          ? h(ProjectRelations, { key: 'children', label: labels.children || '子票', items: [], showEmpty: true,
+            emptyText: labels.childrenUnknown || '子票尚未取得', classNames: { relation: 'children' } }) : null,
+      view.relations.blockedBy?.length ? h(ProjectRelations, { key: 'blocked-by', label: labels.blockedBy || '阻塞关系',
+        items: view.relations.blockedBy, onOpen: item => onOpen?.(item.type || 'issue', item.number),
+        classNames: { relation: 'blocked-by' } }) : null,
+    ] : null
+    return h('div', { className: 'msd-content', 'data-msd-view': kind },
+      kind === 'git' && view.initialized ? h(GitIdentity, {
+        name: labels.gitName ?? 'Git',
+        branch: String(data.status || '').match(/^## (.+)/m)?.[1]?.split('...')[0]?.trim() ?? '',
+      }) : null,
+      kind === 'issue' ? h(Details.issueDetail, { data: {
+        issue: data.issue || {}, labels: data.issue?.labels || [], open: String(data.issue?.state || '').toUpperCase() === 'OPEN',
+        stateColor: String(data.issue?.state || '').toUpperCase() === 'OPEN' ? '#3fb950' : '#8b949e',
+        stateLabel: data.issue?.state || '', bodyLoaded: true,
+      }, labels: { ...labels, body: labels.body || '正文' } })
+        : view.title ? h('header', { className: 'msd-content-heading' },
+        h(ProjectIdentity, { as: 'h2', number: view.number, title: view.title, showNumber: true }),
+        view.state ? h('p', null, kind === 'pr' ? (labels.prStates?.[view.state] ?? view.state) : view.state) : null,
+        view.labels?.length ? h('p', { className: 'msd-content-labels' }, view.labels.join(' · ')) : null) : null,
+      view.frontierCount != null ? h('p', { className: 'msd-content-frontier' },
+        (labels.frontier ?? '本页可执行：{count}；依赖未知的条目不计入可执行。').replace('{count}', String(view.frontierCount))) : null,
+      kind === 'issue' ? null : sections,
+      relations,
+      comments,
+      kind === 'map' && data.map && rows.length ? h(ProjectHierarchy, {
+        layers: view.layers || [{ number: 1, title: labels.tickets || '子票', tickets: view.rows }],
+        renderTicket: renderRow,
+      }) : rows.length ? h('div', { className: 'msd-content-rows' }, rows)
+        : !view.title && ['board', 'issues', 'map', 'prs'].includes(kind)
+          ? h('p', null, labels.noRows ?? '本页没有可显示的条目。') : null,
+      view.hasMore ? h('button', { type: 'button', onClick: () => onNext?.(view.page + 1) },
+        kind === 'issue' ? (labels.nextComments ?? '下一页评论')
+          : kind === 'map' && data.map ? (labels.nextTickets ?? '下一页子票')
+            : (labels.nextPage ?? '下一页')) : null)
+  }
+}
+
+const SharedProjectContent = createProjectContent(React)
+const SharedGitIdentity = createGitIdentity(React)
 const PrTab = function (props) {
   const cx = React.useContext(DswsCtx)
   const h = cx ? cx.h : React.createElement
@@ -23332,39 +23971,15 @@ const PrTab = function (props) {
     if (au !== bu) return au < bu ? 1 : -1
     return Number(a.number || a.key || 0) - Number(b.number || b.key || 0)
   })
-  const colorOf = (typeof buildColorOf === 'function') ? buildColorOf(st) : {}
-  // #599：状态显示三种（打开 / 已关闭 / 已合并）。契约与后端归一都只认两态（已合并归到已关闭、
-  //   合并时间留在 mergedAt），所以「是不是已合并」按合并时间判断 —— 判据收在 views/shared/stateKind.js，
-  //   与单票详情页共用一份，这里只管把三种状态画成三种样子。
-  const STATE_STYLE = {
-    open: { color: '#3fb950', bg: 'rgba(63,185,80,.15)', key: 'list.state.open' },
-    closed: { color: '#8b949e', bg: 'rgba(139,148,158,.15)', key: 'list.state.closed' },
-    merged: { color: '#c084fc', bg: 'rgba(192,132,252,.16)', key: 'list.state.merged' },
-  }
-  return h('div', null, sorted.map(function (x) {
-    var key = (x.key != null ? x.key : x.number)
-    var stl = STATE_STYLE[prStateKind(x)]
-    var login = (x.author && x.author.login) ? String(x.author.login) : ''
-    var labels = Array.isArray(x.labels) ? x.labels : []
-    var upd = x.updatedAt ? String(x.updatedAt).slice(0, 10) : ''
-    return h('div', { key: String(key), className: 'dsws-aggrow', tabIndex: 0, role: 'button', 'aria-label': '#' + String(key) + ' ' + String(x.title || ''), onClick: function () { openPr(x) }, onKeyDown: function (e) { if (!e || e.target !== e.currentTarget) return; const k = e && e.key; if (k === 'Enter' || k === ' ') { try { if (e.preventDefault) e.preventDefault() } catch (_) {} try { if (e.currentTarget) e.currentTarget.click() } catch (_) {} } }, style: { cursor: 'pointer' } }, [
-      h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, width: '100%' } }, [
-        h('span', { className: 'dsws-idnum', style: { color: stl.color, borderColor: stl.color } }, '#' + String(key)),
-        h('span', { className: 'dsws-tt-wrap', style: { flex: 1, minWidth: 0, fontWeight: 600 } }, String(x.title || ('#' + String(key)))),
-        h('span', { className: 'dsws-chip', style: { fontSize: 10, flex: 'none', background: stl.bg, color: stl.color, border: '1px solid ' + stl.color } }, tr(stl.key)),
-      ]),
-      h('div', { style: { marginTop: 2, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', fontSize: 11, color: 'var(--dsw-alias-label-secondary,#a1a1aa)' } }, [
-        login ? h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: 3 } }, [Ic({ n: 'person', size: 10 }), h('span', null, '@' + login)]) : null,
-        labels.map(function (l, i) {
-          var nm = (l && l.name) ? String(l.name) : ''
-          var col = (l && l.color) ? String(l.color) : ''
-          var cc = colorOf[nm] || col.replace(/^#/, '')
-          return h('span', { key: i, className: 'dsws-chip', style: { fontSize: 10, background: (typeof hexA === 'function' ? hexA(cc, 0.18) : null) || 'rgba(188,140,255,.16)', color: cc ? '#' + cc : '#bc8cff', border: '1px solid ' + ((typeof darken === 'function' ? darken(cc, 0.16) : null) || 'rgba(188,140,255,.6)') } }, nm)
-        }),
-        upd ? h('span', { style: { fontSize: 10, color: 'var(--dsw-alias-label-caption,#8b8b95)' } }, upd) : null,
-      ]),
-    ])
-  }))
+  return h(SharedProjectContent, {
+    kind: 'prs', data: { prs: sorted },
+    onOpen: function (type, number) { openPr({ number: number }) },
+    labelColors: (typeof buildColorOf === 'function') ? buildColorOf(st) : {},
+    labels: { prStates: {
+      open: tr('list.state.open'), closed: tr('list.state.closed'),
+      merged: tr('list.state.merged'), draft: tr('list.state.open') === 'Open' ? 'Draft' : '草稿',
+    } },
+  })
 }
 
 

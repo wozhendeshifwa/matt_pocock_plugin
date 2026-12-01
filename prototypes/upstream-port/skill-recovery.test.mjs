@@ -15,7 +15,10 @@ async function writeSkill(root,name,revision) {
 }
 async function fixture(t) {
   assert.equal(MANAGED_SKILL_NAMES.length,31);
-  const root=await fs.mkdtemp(path.join(os.tmpdir(),'deck-skill-recovery-'));
+  // macOS exposes its temporary directory through /var -> /private/var.
+  // Use the canonical fixture root so the production guard still rejects
+  // symlinks inside the managed skill target.
+  const root=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'deck-skill-recovery-')));
   t.after(()=>fs.rm(root,{recursive:true,force:true}));
   const target=path.join(root,'skills'),source=path.join(root,'source');
   const control=path.join(target,'.mattskills-maintenance'),id=randomUUID();
@@ -90,4 +93,17 @@ test('over-capacity recovery journals are still rejected without changing instal
   await f.expectVersions('old');
   assert.equal(await fs.readFile(f.journal,'utf8'),original);
   assert.equal(await fs.readFile(f.sentinel,'utf8'),'preserve unrelated data');
+});
+
+test('canonical temporary root still rejects a symlink inside the managed target',async t=>{
+  const f=await fixture(t);
+  const name=MANAGED_SKILL_NAMES[0];
+  const outside=path.join(path.dirname(f.target),'outside-skill');
+  await fs.rm(path.join(f.target,name),{recursive:true});
+  await fs.mkdir(outside);
+  await fs.writeFile(path.join(outside,'SKILL.md'),body(name,'outside'));
+  await fs.symlink(outside,path.join(f.target,name),process.platform==='win32'?'junction':'dir');
+  const result=await f.manager().prepare({name});
+  assert.equal(result.bindings[0].errorKind,'symlink-target');
+  assert.equal(await fs.readFile(path.join(outside,'SKILL.md'),'utf8'),body(name,'outside'));
 });

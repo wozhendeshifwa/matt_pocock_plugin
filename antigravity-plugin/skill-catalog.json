@@ -1,0 +1,207 @@
+{
+  "taskSkills": [
+    "ask-matt",
+    "code-review",
+    "codebase-design",
+    "diagnosing-bugs",
+    "domain-modeling",
+    "grill-me",
+    "grill-with-docs",
+    "grilling",
+    "handoff",
+    "implement",
+    "implement-spec",
+    "improve-codebase-architecture",
+    "pr",
+    "prototype",
+    "research",
+    "retro",
+    "setup-matt-pocock-skills",
+    "tdd",
+    "teach",
+    "to-questionnaire",
+    "to-spec",
+    "to-tickets",
+    "triage",
+    "wait-what",
+    "wayfinder",
+    "wizard",
+    "writing-for-agents",
+    "git-guardrails-claude-code",
+    "migrate-to-shoehorn",
+    "scaffold-exercises",
+    "setup-pre-commit"
+  ],
+  "orchestrationProfiles": [
+    "swarm-orchestrator",
+    "swarm-researcher",
+    "swarm-implementer",
+    "swarm-verifier",
+    "swarm-standards-reviewer",
+    "swarm-spec-reviewer",
+    "swarm-integrator"
+  ],
+  "descriptions": {
+    "ask-matt": {
+      "en": "Ask which skill or flow fits your situation. A router over the skills in this repo.",
+      "zh": "问一问哪种技能或流程适合你眼下的处境。一个在本仓库各项技能之上做路由的入口。"
+    },
+    "code-review": {
+      "en": "Review the changes since a fixed point (commit, branch, tag, or merge-base) along two axes: Standards (does the code follow this repo's documented coding standards?) and Spec (does the code match what the originating issue/spec asked for?). Runs both reviews in parallel sub-agents and reports them side by side. Use when the user wants to review a branch, a PR, work-in-progress changes, or asks to \"review since X\".",
+      "zh": "沿两条轴评审从某个固定点（提交、分支、标签或合并基点）以来的改动：规范（代码是否遵循本仓库已记录的编码规范？）与规格（代码是否与最初那个议题／规格说明所要求的一致？）。两条评审都跑在并行子代理里，并排报告结果。当用户想评审一条分支、一个 PR、进行中的改动，或者说「评审自 X 以来」时使用。"
+    },
+    "codebase-design": {
+      "en": "Shared vocabulary for designing deep modules. Use when the user wants to design or improve a module's interface, find deepening opportunities, decide where a seam goes, make code more testable or AI-navigable, or when another skill needs the deep-module vocabulary.",
+      "zh": "设计深模块时共用的词汇。当用户想设计或改进一个模块的接口、寻找加深机会、决定接缝放在哪里、让代码更可测试或更适合 AI 导航，或者当另一个技能需要深模块词汇时使用。"
+    },
+    "diagnosing-bugs": {
+      "en": "Diagnosis loop for hard bugs and performance regressions. Use when the user says \"diagnose\"/\"debug this\", or reports something broken/throwing/failing/slow.",
+      "zh": "针对难缠缺陷和性能回归的诊断循环。当用户说「diagnose」「debug this」，或者报告有东西坏了／在抛错／在失败／很慢时使用。"
+    },
+    "domain-modeling": {
+      "en": "Build and sharpen a project's domain model. Use when discussing codebase terminology, writing or editing a GLOSSARY.md, or recording or editing an ADR.",
+      "zh": "构建并打磨项目的领域模型。当讨论代码库术语、编写或修改 GLOSSARY.md、记录或修改 ADR 时使用。"
+    },
+    "grill-me": {
+      "en": "A relentless interview to sharpen a plan or design.",
+      "zh": "一场不留情面的访谈，用来打磨方案或设计。"
+    },
+    "grill-with-docs": {
+      "en": "A relentless interview to sharpen a plan or design, which also creates docs (ADR's and glossary) as we go.",
+      "zh": "一场不留情面的访谈，用来打磨方案或设计，并在过程中顺手产出文档（ADR 与词汇表）。"
+    },
+    "grilling": {
+      "en": "Grill the user relentlessly about a plan, decision, or idea. Use when the user wants to stress-test their thinking, or uses any 'grill' trigger phrases.",
+      "zh": "就某个方案、决定或想法不留情面地盘问用户。当用户想对自己的思路做压力测试，或使用了任何 'grill' 触发短语时使用。"
+    },
+    "handoff": {
+      "en": "Compact the current conversation into a handoff document for another agent to pick up.",
+      "zh": "把当前这次对话压缩成一份交接文档，供另一个代理接手。"
+    },
+    "implement": {
+      "en": "Implement a piece of work based on a spec or set of tickets.",
+      "zh": "根据一份规格或一组工单实现一项工作。"
+    },
+    "implement-spec": {
+      "en": "Implement the result of /to-spec and /to-tickets in code.",
+      "zh": "把 /to-spec 和 /to-tickets 的成果用代码实现出来。"
+    },
+    "improve-codebase-architecture": {
+      "en": "Scan a codebase for deepening opportunities, present them as a visual HTML report, then grill through whichever one you pick.",
+      "zh": "扫描代码库找出加深机会，把它们做成一份可视化的 HTML 报告呈上，然后就你选中的那一个展开盘问。"
+    },
+    "pr": {
+      "en": "Use when writing a PR body.",
+      "zh": "写拉取请求正文时使用。"
+    },
+    "prototype": {
+      "en": "Build a throwaway prototype to answer a design question. Use when the user wants to sanity-check whether a state model or logic feels right, or explore what a UI should look like.",
+      "zh": "构建一个用完即弃的原型来回答某个设计问题。当用户想先验证某种状态模型或逻辑是否顺手，或者想探索界面该长什么样时使用。"
+    },
+    "research": {
+      "en": "Investigate a question against high-trust primary sources and capture the findings as a Markdown file in the repo. Use when the user wants a topic researched, docs or API facts gathered, or reading legwork delegated to a background agent.",
+      "zh": "针对某个问题去查高可信度的一手资料，并把结论写成仓库里的一个 Markdown 文件。当用户想研究某个主题、收集文档或 API 事实，或者想把查阅资料的体力活交给后台智能体时使用。"
+    },
+    "retro": {
+      "en": "Conduct a retrospective on a coding session.",
+      "zh": "对一次编码会话做复盘。"
+    },
+    "setup-matt-pocock-skills": {
+      "en": "Configure this repo for the engineering skills: set up its issue tracker, triage label vocabulary, and domain doc layout. Run once before first use of the other engineering skills.",
+      "zh": "为这个仓库配置好这几项工程技能所需的东西：搭好它的议题跟踪方式、分类标签词汇表和领域文档布局。在第一次使用其它工程技能之前运行一次。"
+    },
+    "tdd": {
+      "en": "Test-driven development. Use when the user wants to build features or fix bugs test-first, mentions \"red-green-refactor\", or wants integration tests.",
+      "zh": "测试驱动开发。当用户想以测试先行方式开发功能或修 bug、提到 \"red-green-refactor\"，或者想要集成测试时使用。"
+    },
+    "teach": {
+      "en": "Teach the user a new skill or concept, within this workspace.",
+      "zh": "在这个工作区里教用户一项新技能或新概念。"
+    },
+    "to-questionnaire": {
+      "en": "Turn a decision you can't fully answer into a questionnaire for someone else to fill in.",
+      "zh": "把一件你自己答不上来的决定，变成一份让别人填写的问卷。"
+    },
+    "to-spec": {
+      "en": "Turn the current conversation into a spec and publish it to the project issue tracker: no interview, just synthesis of what you've already discussed.",
+      "zh": "把当前对话整理成一份规格说明并发布到项目的议题跟踪器：不做访谈，只把你已经讨论过的内容综合出来。"
+    },
+    "to-tickets": {
+      "en": "Break a plan, spec, or the current conversation into a set of tracer-bullet tickets, each declaring its blocking edges, published to the configured tracker (edges as text in one file per ticket locally, or native blocking links on a real tracker).",
+      "zh": "把一份计划、规格说明或当前对话拆成一组曳光弹工单，每张工单都声明自己的阻塞边，并发布到已配置的跟踪器（本地是一张工单一文件、阻塞边写成文本，真实跟踪器上则是原生阻塞链接）。"
+    },
+    "triage": {
+      "en": "Move issues and external PRs through a state machine of triage roles, categorise, verify, grill if needed, and write agent-ready briefs.",
+      "zh": "让议题与外部 PR 走过一架由分诊角色组成的状态机：分类、核实、必要时盘问，最后写出代理可以直接上手的简报。"
+    },
+    "wait-what": {
+      "en": "Stop. That last message did not land: re-pitch it.",
+      "zh": "停。刚才那条消息没讲清楚：重新讲一遍。"
+    },
+    "wayfinder": {
+      "en": "Plan a huge chunk of work (more than one agent session can hold) as a shared map of decision tickets on your issue tracker, and resolve them one at a time until the way to the destination is clear.",
+      "zh": "把一大块工作（大到一个代理会话装不下）规划成议题跟踪器上一张共享的地图，地图由决策工单组成；然后一张一张地解决它们，直到通往目的地的路清楚了。"
+    },
+    "wizard": {
+      "en": "Generate an interactive bash wizard that walks a human through steps only they can perform. Use when provisioning infrastructure, setting up credentials or CI secrets, walking an unfamiliar third-party dashboard, or running a one-off migration or cutover. Don't invoke this for steps the agent can perform itself.",
+      "zh": "生成一个交互式 bash 向导，一步一步领着人走完只有人才能做的步骤。适用于开通基础设施、配置凭据或 CI 密钥、走一遍陌生的第三方控制台，或者执行一次性迁移或切换。代理自己能做的步骤不要用它。"
+    },
+    "writing-for-agents": {
+      "en": "Writing documents for agents. Use when creating or editing skills, or modifying AGENTS.md or CLAUDE.md.",
+      "zh": "为代理写文档。在创建或修改技能，或者修改 AGENTS.md 或 CLAUDE.md 时使用。"
+    },
+    "git-guardrails-claude-code": {
+      "en": "Set up Claude Code hooks to block dangerous git commands (push, reset --hard, clean, branch -D, etc.) before they execute. Use when user wants to prevent destructive git operations, add git safety hooks, or block git push/reset in Claude Code.",
+      "zh": "为 Claude Code 配置 Git 安全钩子，拦截危险命令"
+    },
+    "migrate-to-shoehorn": {
+      "en": "Migrate test files from `as` type assertions to @total-typescript/shoehorn. Use when user mentions shoehorn, wants to replace `as` in tests, or needs partial test data.",
+      "zh": "使用 shoehorn 替换测试中的类型断言"
+    },
+    "scaffold-exercises": {
+      "en": "Create exercise directory structures with sections, problems, solutions, and explainers that pass linting. Use when user wants to scaffold exercises, create exercise stubs, or set up a new course section.",
+      "zh": "创建包含题目、答案与讲解的练习目录"
+    },
+    "setup-pre-commit": {
+      "en": "Set up Husky pre-commit hooks with lint-staged (Prettier), type checking, and tests in the current repo. Use when user wants to add pre-commit hooks, set up Husky, configure lint-staged, or add commit-time formatting/typechecking/testing.",
+      "zh": "配置提交前的格式化、类型检查与测试"
+    },
+    "swarm-orchestrator": {
+      "en": "Coordinate an authorized implement-spec ticket graph with native Antigravity swarm, isolated authors, verification and serial local integration.",
+      "zh": "在授权的实施票图中协调 Antigravity 原生 swarm、隔离作者、验证和串行本地集成。"
+    },
+    "swarm-researcher": {
+      "en": "Collect bounded source evidence for an authorized Antigravity implementation swarm without editing product files.",
+      "zh": "为授权的实施 swarm 收集有界来源证据，不改产品文件。"
+    },
+    "swarm-implementer": {
+      "en": "Implement one disjoint ticket slice in an isolated Antigravity swarm working copy and report a committed result.",
+      "zh": "在隔离工作副本实现一张独立票并提交结果。"
+    },
+    "swarm-verifier": {
+      "en": "Independently verify an Antigravity swarm author's exact commit and report reproducible failures without editing it.",
+      "zh": "独立验证作者的指定提交并报告可复现故障。"
+    },
+    "swarm-standards-reviewer": {
+      "en": "Review the exact integrated Antigravity swarm commit against repository standards as an independent read-only reviewer.",
+      "zh": "按仓库规范独立审查指定集成提交。"
+    },
+    "swarm-spec-reviewer": {
+      "en": "Review the exact integrated Antigravity swarm commit against its specification and acceptance matrix as an independent read-only reviewer.",
+      "zh": "按规格和验收矩阵独立审查指定集成提交。"
+    },
+    "swarm-integrator": {
+      "en": "Serially integrate verified Antigravity swarm author commits into a local branch and preserve evidence.",
+      "zh": "串行整合已验证的作者提交并保留证据。"
+    }
+  },
+  "sources": {
+    "baseline": "vendor/mattskills-1.8.0-rc.7/bundled-skills",
+    "supplemental": [
+      "git-guardrails-claude-code",
+      "migrate-to-shoehorn",
+      "scaffold-exercises",
+      "setup-pre-commit"
+    ]
+  }
+}

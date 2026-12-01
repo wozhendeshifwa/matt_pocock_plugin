@@ -18,6 +18,8 @@
 3. 在 Windows 一次性环境验证宿主绑定、资源可见性、发送和插件安装契约。核对项目和会话一致性、视图撤销与新会话 bootstrap。若某项未证实，则保持降级并报告首版门槛缺口。采用 ADR-0005 已选候选方案：shell identity helper 读取并用 ConversationService 核验会话及项目，签发一次性 bridge token；opener 携 token 发起工具调用，PreToolUse hook 原子 claim 并记录 toolCall、conversation、project、workspace、cwd；MCP server 消费且复验 claim 后签发可撤销 view token。每次 App-only 工具调用重新验证 token、作用域和时效。冲突、重放、并发失败、过期或缺项均拒绝项目敏感能力。客户端仅渲染、请求和显示结果。
 4. 完成读视图、明确发送、写操作和回滚，再接入技能与原生协作。先做跨宿主回归和受控测试，再进入原生及隔离外部写入验收。将证据附于同一构建摘要和提交。
 
+Antigravity 2.36 注册 MCP 工具时会拼接 `mcp_<插件名>_<服务键>_<工具名>`，完整名称须符合 `[a-zA-Z0-9_-]{1,64}`。全部 `tools/list` 名称在测试中按实际 manifest 与服务键校验；App-only 工具也必须满足此限制，否则宿主会在调用前拒绝。
+
 架构边界见 [ADR-0003](../adr/0003-shared-core-host-adapters.md)、[ADR-0005](../adr/0005-antigravity-verified-binding-and-explicit-send.md) 和 [第三宿主架构决策](https://github.com/wozhendeshifwa/matt_pocock_plugin/issues/135)。
 
 ## 产品能力与降级
@@ -33,6 +35,8 @@
 | 主题与语言 | Antigravity 原生主题 token、浅色/深色和 zh/en；键盘、焦点和窄栏布局可用。 | 未知 locale 使用已支持的回退语言。 |
 
 31 项任务技能由冻结 vendor 的 27 项和 `git-guardrails-claude-code`、`migrate-to-shoehorn`、`scaffold-exercises`、`setup-pre-commit` 构成。保留全量正文、双语描述与有效参考。以固定研究清单逐项核对 18 项等价和 13 项宿主适配，独立验证宿主发现、运行入口和所需权限。任务技能与七项编排 profile 分开计数和显示。参见 [逐项基线](https://github.com/wozhendeshifwa/matt_pocock_plugin/blob/7ef41af0ba1a8c8ed39f029e9421995d725dac48/docs/research/antigravity-codex-parity-matrix-2026-11-30.md) 和 [功能对齐决策](https://github.com/wozhendeshifwa/matt_pocock_plugin/issues/136#issuecomment-7275062640)。
+
+固定研究清单将 `handoff` 标为等价支持，但同一行要求会话元数据由宿主注入。当前 [宿主适配表](../../antigravity-plugin/host-adaptation.md) 和技能清单测试均将它列入 13 项宿主适配；逐项验收按这份现行清单执行，不遗漏 `handoff`。
 
 ## 写入合同
 
@@ -83,6 +87,8 @@
 Windows 必须采集实际宿主版本、提交/构建摘要、测试夹具、入口、动作、预期、所见状态和证据位置。分别记录静态检查、自动化或受控回放、原生窗口、真实外部写入。Linux/macOS 做自动化检查并标明无原生证据。无法安全模拟的配额、停机或宿主能力按缺项记录，不能用受控回放抵扣必需原生证据。参见 [原生验收矩阵与交付边界](https://github.com/wozhendeshifwa/matt_pocock_plugin/issues/139)。
 
 ## 证据索引
+
+2026-12-01 的共享 UI 切片：Antigravity 使用共享 React `ProjectContent` 渲染项目读视图；三个宿主的列表行、标题、地图层级与依赖、Issue 正文及评论共用 `ProjectRow`、`ProjectIdentity`、`ProjectBody`、`ProjectDetailContent`。共享类名与颜色变量保持宿主中立，Codex/DSH 经宿主映射保留原视觉。各宿主的数据、动作、发送和写入确认仍由适配器注入。受控检查和原生窗口证据分别记录于原生验收文档；受控回归不能替代完整原生、安装或外部写入验收。后续范围仍按 [#154](https://github.com/wozhendeshifwa/matt_pocock_plugin/issues/154) 核对。
 
 - [主线地图](https://github.com/wozhendeshifwa/matt_pocock_plugin/issues/130)
 - [插件、MCP App 与会话契约研究](https://github.com/wozhendeshifwa/matt_pocock_plugin/issues/131)
