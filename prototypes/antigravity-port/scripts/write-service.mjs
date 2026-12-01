@@ -25,7 +25,13 @@ const text = (value, limit = 65_000) => {
 const token = () => randomBytes(32).toString('hex')
 const digest = value => createHash('sha256').update(value).digest('hex')
 const identity = view => `${view.conversationId}\0${view.projectId}\0${view.workspace}`
-const scopeKey = (view, plan) => digest(`${view.projectId}\0${view.workspace}\0${plan.operation.startsWith('local.') ? 'local.target' : plan.operation}\0${plan.target}`)
+const scopeKey = (view, plan) => {
+  if (plan.operation.startsWith('local.')) {
+    const target = path.resolve(plan.target)
+    return digest(`local.target\0${process.platform === 'win32' ? target.toLowerCase() : target}`)
+  }
+  return digest(`${view.projectId}\0${view.workspace}\0${plan.operation}\0${plan.target}`)
+}
 const blockedByNodes = relation => Array.isArray(relation.blockedBy?.nodes) ? relation.blockedBy.nodes :
   Array.isArray(relation.blockedBy) ? relation.blockedBy : []
 
@@ -315,8 +321,16 @@ export async function writePlan(view, request, run = defaultRun, root = null) {
       } else {
         if (!backupType.isFile()) throw new Error('Local backup missing')
         const backupBytes = await readFile(backup)
-        restoreBackup = { path: backup, hash: digest(backupBytes), bytes: backupBytes.toString('base64') }
-        argv = [target, backupBytes.toString('utf8')]
+        let backupText = null
+        try {
+          const decoded = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(backupBytes)
+          if (Buffer.from(decoded, 'utf8').equals(backupBytes)) backupText = decoded
+        } catch (error) {
+          if (!(error instanceof TypeError)) throw error
+        }
+        restoreBackup = { path: backup, hash: digest(backupBytes), bytes: backupBytes.toString('base64'), byteLength: backupBytes.length,
+          binary: backupText === null }
+        argv = [target, backupText]
       }
     } else argv = [target, JSON.stringify(input.value, null, 2) + '\n']
     inspect = [target]
@@ -414,7 +428,9 @@ export async function writePlan(view, request, run = defaultRun, root = null) {
     before, after: null, restoreState: 'absent',
     impact: '设置文件将被移除，设置恢复默认值。',
     recovery: '当前设置将在移除前保存为新备份，可从设置页选择恢复。',
-  } : command === 'local' ? { before, after: argv[1], ...(operation === 'local.settings' ? {
+  } : command === 'local' ? { before, after: restoreBackup?.binary ? {
+    type: 'binary', byteLength: restoreBackup.byteLength, sha256: restoreBackup.hash,
+  } : argv[1], ...(operation === 'local.settings' ? {
     impact: beforeExists ? '现有设置文件将被新设置覆盖。' : '将创建设置文件并启用这些设置。',
     recovery: beforeExists ? '覆盖前会保存现有文件的逐字节备份，可从设置页选择恢复。' :
       '首次创建前会记录原本无设置文件的状态，可从设置页恢复默认设置。',

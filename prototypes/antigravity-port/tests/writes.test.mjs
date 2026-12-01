@@ -349,12 +349,60 @@ test('settings update and restore compete for one target lock', async () => fixt
   assert.equal(results.filter(result => result.status === 'rejected' && /EEXIST/.test(result.reason.message)).length, 1)
   const winner = results[0].status === 'fulfilled' ? 'updated' : 'restored'
   assert.equal(JSON.parse(await readFile(file, 'utf8')).locale, winner)
-  const lockKey = sha256(`${view.projectId}\0${view.workspace}\0local.target\0${file}`)
+  const lockKey = sha256(`local.target\0${process.platform === 'win32' ? file.toLowerCase() : file}`)
   await mkdir(path.join(bindingRoot, 'write-active'), { recursive: true })
   await writeFile(path.join(bindingRoot, 'write-active', `${lockKey}.json`), JSON.stringify({ operationId: 'active', view: sha256(`${view.conversationId}\0${view.projectId}\0${view.workspace}`) }))
   const blocked = await previewWrite({ root: bindingRoot, view,
     request: { operation: 'local.restore', input: { kind: 'settings', backupKey } } })
   assert.equal(blocked.status, 'blocked')
+}))
+
+test('different project views sharing a plugin root serialize local writes by physical target', async () => fixture(async ({ root, view }) => {
+  const bindingRoot = path.join(root, 'binding-v1')
+  const otherWorkspace = path.join(root, 'project-b')
+  await mkdir(otherWorkspace)
+  const otherView = { conversationId: 'conversation-b', projectId: 'project-b', workspace: await realpath(otherWorkspace) }
+  const file = path.join(root, 'settings.json')
+  const backupKey = 'd'.repeat(64)
+  await writeFile(file, '{"locale":"original"}\n')
+  await writeFile(`${file}.bak-${backupKey}`, '{"locale":"restored"}\n')
+  const updateRequest = { operation: 'local.settings', input: { value: { locale: 'updated' } } }
+  const restoreRequest = { operation: 'local.restore', input: { kind: 'settings', backupKey } }
+  const update = await previewWrite({ root: bindingRoot, view, request: updateRequest })
+  const restore = await previewWrite({ root: bindingRoot, view: otherView, request: restoreRequest })
+  const confirm = (selectedView, preview) => confirmWrite({ root: bindingRoot, view: selectedView,
+    confirmationToken: preview.confirmationToken, planHash: preview.planHash })
+  const results = await Promise.allSettled([confirm(view, update), confirm(otherView, restore)])
+  assert.equal(results.filter(result => result.status === 'fulfilled' && result.value.status === 'verified').length, 1)
+  assert.equal(results.filter(result => result.status === 'rejected' && /EEXIST/.test(result.reason.message)).length, 1)
+  const winner = results[0].status === 'fulfilled' ? 'updated' : 'restored'
+  assert.equal(JSON.parse(await readFile(file, 'utf8')).locale, winner)
+
+  await mkdir(path.join(bindingRoot, 'write-active'), { recursive: true })
+  for (const [operation, target, input] of [
+    ['local.settings', file, { value: { locale: 'later' } }],
+    ['local.logSwitch', path.join(root, 'log-switch.json'), { value: { enabled: true } }],
+    ['local.handoff', path.join(root, 'handoff.json'), { value: { enabled: true } }],
+    ['local.logClear', path.join(root, 'logs'), undefined],
+  ]) {
+    const request = { operation, ...(input ? { input } : {}) }
+    const owner = await previewWrite({ root: bindingRoot, view, request })
+    assert.ok(owner.confirmationToken)
+    const lockKey = sha256(`local.target\0${process.platform === 'win32' ? target.toLowerCase() : target}`)
+    const activeFile = path.join(bindingRoot, 'write-active', `${lockKey}.json`)
+    await writeFile(activeFile, JSON.stringify({ operationId: 'held-by-a', view: sha256(`${view.conversationId}\0${view.projectId}\0${view.workspace}`) }))
+    const blocked = await previewWrite({ root: bindingRoot, view: otherView, request })
+    assert.equal(blocked.status, 'blocked', operation)
+    assert.equal(blocked.operationId, null, operation)
+    await rm(activeFile)
+  }
+
+  const projectRequest = { operation: 'local.labelColors', input: { value: { review: '#fff' } } }
+  const projectTarget = path.join(view.workspace, 'docs/agents/label-colors.json')
+  const projectLock = sha256(`local.target\0${process.platform === 'win32' ? projectTarget.toLowerCase() : projectTarget}`)
+  await writeFile(path.join(bindingRoot, 'write-active', `${projectLock}.json`), JSON.stringify({ operationId: 'held-by-a', view: sha256(`${view.conversationId}\0${view.projectId}\0${view.workspace}`) }))
+  const separate = await previewWrite({ root: bindingRoot, view: otherView, request: projectRequest })
+  assert.ok(separate.confirmationToken)
 }))
 
 test('a real settings file equal to the old absence marker is backed up and restored byte for byte', async () => fixture(async ({ root, view }) => {
@@ -410,6 +458,8 @@ test('ordinary restore preserves non-UTF-8 backup bytes', async () => fixture(as
   await writeFile(`${file}.bak-${backupKey}`, original)
   const preview = await previewWrite({ root: bindingRoot, view,
     request: { operation: 'local.restore', input: { kind: 'settings', backupKey } } })
+  assert.deepEqual(preview.changes.after, { type: 'binary', byteLength: original.length, sha256: sha256(original) })
+  assert.equal(JSON.stringify(preview.changes).includes('\ufffd'), false)
   assert.equal((await confirmWrite({ root: bindingRoot, view,
     confirmationToken: preview.confirmationToken, planHash: preview.planHash })).status, 'verified')
   assert.deepEqual(await readFile(file), original)
