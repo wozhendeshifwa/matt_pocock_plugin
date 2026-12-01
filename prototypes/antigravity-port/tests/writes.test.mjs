@@ -255,6 +255,7 @@ test('local settings write keeps a recoverable prior version and reads the saved
   assert.equal(JSON.parse(await readFile(file, 'utf8')).locale, 'zh')
   const second = await previewWrite({ root: path.join(root, 'binding-v1'), view,
     request: { operation: 'local.settings', input: { value: { locale: 'en' } } } })
+  assert.equal(JSON.parse(second.changes.before).locale, 'zh')
   assert.equal(second.destructive, true)
   assert.match(second.changes.impact, /覆盖/)
   assert.match(second.changes.recovery, /备份/)
@@ -463,6 +464,32 @@ test('ordinary restore preserves non-UTF-8 backup bytes', async () => fixture(as
   assert.equal((await confirmWrite({ root: bindingRoot, view,
     confirmationToken: preview.confirmationToken, planHash: preview.planHash })).status, 'verified')
   assert.deepEqual(await readFile(file), original)
+}))
+
+test('local preview shows binary current bytes and rejects a same-text byte replacement', async () => fixture(async ({ root, view }) => {
+  const bindingRoot = path.join(root, 'binding-v1')
+  const file = path.join(root, 'settings.json')
+  const original = Buffer.from([0xff])
+  const replacement = Buffer.from([0xfe])
+  assert.equal(original.toString('utf8'), replacement.toString('utf8'))
+  await writeFile(file, original)
+  const request = { operation: 'local.settings', input: { value: { locale: 'en' } } }
+  const stale = await previewWrite({ root: bindingRoot, view, request })
+  assert.deepEqual(stale.changes.before, { type: 'binary', byteLength: 1, sha256: sha256(original) })
+  assert.equal(JSON.stringify(stale.changes).includes('\ufffd'), false)
+  await writeFile(file, replacement)
+  const rejected = await confirmWrite({ root: bindingRoot, view,
+    confirmationToken: stale.confirmationToken, planHash: stale.planHash })
+  assert.equal(rejected.status, 'rejected')
+  assert.match(rejected.detail, /Target changed/)
+  assert.deepEqual(await readFile(file), replacement)
+
+  const fresh = await previewWrite({ root: bindingRoot, view, request })
+  assert.deepEqual(fresh.changes.before, { type: 'binary', byteLength: 1, sha256: sha256(replacement) })
+  const written = await confirmWrite({ root: bindingRoot, view,
+    confirmationToken: fresh.confirmationToken, planHash: fresh.planHash })
+  assert.equal(written.status, 'verified')
+  assert.deepEqual(await readFile(written.backupPath), replacement)
 }))
 
 test('diagnostic log clear keeps a backup and skill maintenance copies the fixed catalog', async () => fixture(async ({ root, view }) => {

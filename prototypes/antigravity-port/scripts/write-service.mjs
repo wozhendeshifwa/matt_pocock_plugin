@@ -120,6 +120,32 @@ async function localFileExists(file) {
   return Boolean(info)
 }
 
+function reversibleText(bytes) {
+  try {
+    const decoded = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
+    return Buffer.from(decoded, 'utf8').equals(bytes) ? decoded : null
+  } catch (error) {
+    if (error instanceof TypeError) return null
+    throw error
+  }
+}
+
+function binaryPreview(bytes) {
+  return { type: 'binary', byteLength: bytes.length, sha256: digest(bytes) }
+}
+
+async function localSnapshot(file) {
+  const exists = await localFileExists(file)
+  const bytes = exists ? await readFile(file) : Buffer.alloc(0)
+  const decoded = reversibleText(bytes)
+  return { exists, bytes, text: decoded ?? bytes.toString('utf8'), preview: decoded ?? binaryPreview(bytes) }
+}
+
+function matchesBeforeBytes(plan, bytes) {
+  return plan.beforeByteHash === undefined ? digest(bytes.toString('utf8')) === plan.beforeHash :
+    bytes.length === plan.beforeByteLength && digest(bytes) === plan.beforeByteHash
+}
+
 async function directoryContent(directory, skills = false) {
   let entries
   try { entries = await readdir(directory, { withFileTypes: true }) } catch (error) { if (error.code === 'ENOENT') return ''; throw error }
@@ -321,13 +347,7 @@ export async function writePlan(view, request, run = defaultRun, root = null) {
       } else {
         if (!backupType.isFile()) throw new Error('Local backup missing')
         const backupBytes = await readFile(backup)
-        let backupText = null
-        try {
-          const decoded = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(backupBytes)
-          if (Buffer.from(decoded, 'utf8').equals(backupBytes)) backupText = decoded
-        } catch (error) {
-          if (!(error instanceof TypeError)) throw error
-        }
+        const backupText = reversibleText(backupBytes)
         restoreBackup = { path: backup, hash: digest(backupBytes), bytes: backupBytes.toString('base64'), byteLength: backupBytes.length,
           binary: backupText === null }
         argv = [target, backupText]
@@ -414,9 +434,9 @@ export async function writePlan(view, request, run = defaultRun, root = null) {
     }
   }
   if (!argv) throw new Error('Unsupported write operation')
-  const before = await currentContent({ command, target, inspect, operation, remoteUrl, remote: input.remote ?? 'origin' }, run, view.workspace)
-  const beforeExists = target && path.basename(target) === 'settings.json' && operation.startsWith('local.')
-    ? await localFileExists(target) : undefined
+  const localBefore = command === 'local' || command === 'local-restore-absent' ? await localSnapshot(target) : null
+  const before = localBefore?.text ?? await currentContent({ command, target, inspect, operation, remoteUrl, remote: input.remote ?? 'origin' }, run, view.workspace)
+  const beforeExists = localBefore?.exists
   if (command === 'local-restore-absent' && !beforeExists) throw new Error('Settings already absent')
   if (command === 'local-skills-restore-absent' && !before) throw new Error('Skill library already absent')
   const beforeFullHash = command === 'local-skills-restore-absent' ? await skillTreeHash(target) : undefined
@@ -425,10 +445,10 @@ export async function writePlan(view, request, run = defaultRun, root = null) {
   const current = command === 'gh' || command === 'gh-map' ? JSON.parse(before) : null
   if ((operation === 'issue.create' || operation === 'map.create') && current.full_name !== target) throw new Error('Repository identity changed')
   const changes = command === 'local-restore-absent' ? {
-    before, after: null, restoreState: 'absent',
+    before: localBefore?.preview ?? before, after: null, restoreState: 'absent',
     impact: '设置文件将被移除，设置恢复默认值。',
     recovery: '当前设置将在移除前保存为新备份，可从设置页选择恢复。',
-  } : command === 'local' ? { before, after: restoreBackup?.binary ? {
+  } : command === 'local' ? { before: localBefore?.preview ?? before, after: restoreBackup?.binary ? {
     type: 'binary', byteLength: restoreBackup.byteLength, sha256: restoreBackup.hash,
   } : argv[1], ...(operation === 'local.settings' ? {
     impact: beforeExists ? '现有设置文件将被新设置覆盖。' : '将创建设置文件并启用这些设置。',
@@ -455,7 +475,9 @@ export async function writePlan(view, request, run = defaultRun, root = null) {
         } : {}) } :
     { action: operation, input }
   return { operation, target, workspace: view.workspace, projectId: view.projectId,
-    conversationId: view.conversationId, command, argv, inspect, beforeHash: digest(before), beforeExists, beforeFullHash, restoreBackup,
+    conversationId: view.conversationId, command, argv, inspect, beforeHash: digest(before), beforeExists,
+    beforeByteHash: localBefore ? digest(localBefore.bytes) : undefined, beforeByteLength: localBefore?.bytes.length,
+    beforeFullHash, restoreBackup,
     baselineHead, remoteUrl, notBefore: operation === 'git.publishCreate' ? Date.now() : undefined,
     expected: operation === 'issue.progress' ? { body: argv.at(-1) } :
       operation === 'issue.edit' ? { title: input.title, body: input.body } :
@@ -619,9 +641,11 @@ export async function confirmWrite({ root, view, confirmationToken, planHash, ru
   let attempted = false
   const completed = []
   try {
-    const before = await currentContent(plan, run, view.workspace)
-    if (digest(before) !== plan.beforeHash) throw new Error('Target changed; preview again')
-    if (plan.beforeExists !== undefined && await localFileExists(plan.target) !== plan.beforeExists) throw new Error('Target changed; preview again')
+    const localBefore = plan.beforeByteHash !== undefined ? await localSnapshot(plan.target) : null
+    const before = localBefore?.text ?? await currentContent(plan, run, view.workspace)
+    if (digest(before) !== plan.beforeHash || localBefore &&
+        (digest(localBefore.bytes) !== plan.beforeByteHash || localBefore.bytes.length !== plan.beforeByteLength)) throw new Error('Target changed; preview again')
+    if (plan.beforeExists !== undefined && (localBefore?.exists ?? await localFileExists(plan.target)) !== plan.beforeExists) throw new Error('Target changed; preview again')
     if (plan.restoreBackup) {
       await ensureOwnedPath(plan.target.startsWith(view.workspace + path.sep) ? view.workspace : path.dirname(root), plan.restoreBackup.path)
       const backupType = await lstat(plan.restoreBackup.path).catch(error => { if (error.code === 'ENOENT') return null; throw error })
@@ -713,7 +737,8 @@ export async function confirmWrite({ root, view, confirmationToken, planHash, ru
         backupPath = `${plan.target}.bak-${key}`
         if (await lstat(backupPath).then(() => true, error => { if (error.code === 'ENOENT') return false; throw error })) throw new Error('Settings backup target already exists')
         await rename(plan.target, backupPath)
-        if (await localFileExists(plan.target) || await localContent(backupPath) !== before) throw new Error('Settings absence readback mismatch')
+        const moved = await readFile(backupPath)
+        if (await localFileExists(plan.target) || !matchesBeforeBytes(plan, moved)) throw new Error('Settings absence readback mismatch')
         readbackHash = digest('')
       } else {
         if (before) {
@@ -817,7 +842,8 @@ export async function reconcileWrite({ root, view, operationId, observedUrl, run
       if (await localFileExists(plan.target)) throw new Error('Settings absence readback mismatch')
       const backup = `${plan.target}.bak-${operationId}`
       await ensureOwnedPath(path.dirname(root), backup)
-      if (!await localFileExists(backup) || digest(await localContent(backup)) !== plan.beforeHash) throw new Error('Settings backup readback mismatch')
+      const moved = await readFile(backup)
+      if (!await localFileExists(backup) || !matchesBeforeBytes(plan, moved)) throw new Error('Settings backup readback mismatch')
       readbackHash = digest('')
     } else if (plan.command === 'local') {
       const content = await localContent(plan.target)
