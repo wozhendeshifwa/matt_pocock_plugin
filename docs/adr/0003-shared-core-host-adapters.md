@@ -39,6 +39,12 @@ Antigravity 使用自己的原生主题、术语与布局，不要求像素级�
 - 实际持久化由宿主拥有；共享层只定义数据形状、版本、不变量和迁移接口。
 - 自动任务、PR 写操作、SandboxTaskView 和跨设备草稿不因宿主“能做”而自动进入首版。
 
+## 当前实现边界（2026-12-01）
+
+`shared/mattskillsdeck/project-view.mjs` 提供语义投影；`project-content.mjs` 在 Antigravity 中渲染 React 列表与详情。`project-identity.mjs` 的标题组件和 `project-body.mjs` 的正文组件也接入 Codex/DSH 的适配后客户端：列表行、地图子票和 Issue 详情使用共享标题；地图 Destination/Notes 与 Issue 已加载正文使用共享正文。构建时从共享源注入，不修改冻结 vendor。
+
+`project-row.mjs` 让三宿主共用列表行容器、标题层和标签/动作层的 React 结构。`project-detail-content.mjs` 和 `project-content.mjs` 还共用地图层级、依赖、Issue 详情及评论的内容结构，采用中性 `msd-*` 类和颜色变量；Codex/DSH 经宿主映射保留原视觉。Codex/DSH 的分页、排序、多 effort 标识、键盘处理与详情缓存仍由各自适配器负责。PR/Git 的宿主写入流程保持独立；Antigravity 原生窗口的完整矩阵仍待验收。
+
 Antigravity 的验证绑定、真实发送和自包含插件边界见 [ADR-0005](0005-antigravity-verified-binding-and-explicit-send.md)。
 
 DSH 的功能与验收边界见 [DSH 首版规格与验收矩阵](../specs/dsh-plugin-v1.md)，Antigravity 的边界见 [Antigravity 首版规格](../specs/antigravity-plugin-v1.md)。

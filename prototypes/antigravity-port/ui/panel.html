@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>MattSkillsDeck</title>
+  <style>
+    :root { font-family: var(--font-family, system-ui, sans-serif); color-scheme: light dark;
+      --deck-bg: var(--color-background-primary, Canvas); --deck-fg: var(--color-text-primary, CanvasText);
+      --deck-surface: var(--color-background-secondary, var(--deck-bg));
+      --deck-border: var(--color-border-primary, color-mix(in srgb, CanvasText 24%, Canvas));
+      --msd-color-primary: var(--deck-fg); --msd-color-secondary: var(--color-text-secondary, var(--deck-fg));
+      --msd-color-caption: var(--color-text-tertiary, var(--msd-color-secondary));
+      --msd-color-border: var(--deck-border); --msd-accent: var(--color-text-link, Highlight);
+      --msd-state-success: var(--color-text-success, #15803d);
+      --msd-state-warning: var(--color-text-warning, #92400e);
+      --msd-map-accent: var(--color-text-link, Highlight); }
+    [hidden] { display: none !important; }
+    body { margin: 0; padding: 16px; background: var(--deck-bg); color: var(--deck-fg); }
+    main { max-width: 64rem; margin: 0 auto; }
+    h1 { font-size: 1.15rem; margin: 0 0 20px; }
+    .state { border: 1px solid var(--deck-border); border-radius: 12px; padding: 16px; background: var(--deck-surface); }
+    .state strong { display: block; margin-bottom: 8px; }
+    .state p { margin: 0; line-height: 1.5; overflow-wrap: anywhere; }
+    nav { display: flex; flex-wrap: wrap; gap: 6px; margin: 14px 0; }
+    button { font: inherit; padding: 6px 10px; border: 1px solid var(--deck-border); border-radius: 8px; background: var(--deck-surface); color: var(--deck-fg); cursor: pointer; }
+    button:focus-visible { outline: 2px solid Highlight; }
+    .item { display: block; width: 100%; text-align: left; margin: 6px 0; }
+    .msd-content-row { box-sizing: border-box; width: 100%; text-align: left; margin: 6px 0; padding: 8px 10px; border: 1px solid var(--deck-border); border-radius: 8px; background: var(--deck-surface); cursor: pointer; }
+    .msd-content-row:focus-visible { outline: 2px solid Highlight; }
+    .msd-content-row strong, .msd-content-row-facts { display: block; }
+    .msd-content-row-facts, .msd-content-labels { margin-top: 4px; font-size: .85rem; opacity: .78; }
+    .msd-git-identity { display: grid; gap: 4px; min-width: 0; padding: 8px 0; border-bottom: 1px solid var(--deck-border); }
+    .msd-git-identity-main, .msd-git-identity-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; min-width: 0; }
+    .msd-git-identity-meta { font-size: .85rem; opacity: .78; }
+    .msd-git-identity [data-vc-path] { min-width: 0; overflow-wrap: anywhere; }
+    .msd-content-row[data-msd-pr-state=merged] { border-left: 3px solid #a855f7; padding-left: 8px; }
+    .msd-content-row[data-msd-pr-state=draft] { border-left: 3px solid #6b7280; padding-left: 8px; }
+    .msd-pr-heading, .msd-pr-meta { display: flex; align-items: center; gap: 6px; min-width: 0; }
+    .msd-pr-title { flex: 1; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+    .msd-pr-meta { margin-top: 4px; flex-wrap: wrap; font-size: .85rem; opacity: .85; }
+    .msd-pr-author { display: inline-flex; align-items: center; gap: 3px; }
+    .msd-pr-state, .msd-pr-label, .msd-pr-number { border: 1px solid; border-radius: 5px; padding: 1px 5px; font-size: .78rem; }
+    .msd-pr-updated { opacity: .8; }
+    .content { min-width: 0; overflow-wrap: anywhere; }
+    .msd-content-section, .msd-content-comment { border-top: 1px solid var(--deck-border); margin-top: 12px; padding-top: 8px; }
+    .msd-content-section h3 { font-size: .95rem; margin: 4px 0; }
+    .msd-content-section p, .msd-content-comment > div { white-space: pre-wrap; overflow-wrap: anywhere; }
+    .msd-layer { border-top: 1px solid var(--deck-border); margin-top: 12px; padding-top: 8px; }
+    .msd-layer-heading { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+    .msd-layer-number { opacity: .7; }
+    .msd-layer-tickets { display: grid; gap: 6px; }
+    .msd-content [data-msd-map-detail], .msd-content [data-msd-issue-detail] { display: grid; gap: 8px; min-width: 0; }
+    .msd-content [data-msd-map-detail] .msd-map-progress { padding: 8px 0; border-block: 1px solid var(--deck-border); }
+    .msd-content [data-msd-map-detail] .segs { display: flex; gap: 4px; margin: 6px 0; }
+    .msd-content [data-msd-map-detail] .seg { flex: 1; min-width: 8px; height: 5px; border-radius: 3px; background: var(--deck-border); }
+    .msd-content [data-msd-map-detail] .seg.past, .msd-content [data-msd-map-detail] .seg.curr { background: var(--color-text-link, Highlight); }
+    .msd-content [data-msd-map-detail] .row2 { display: flex; justify-content: space-between; font-size: .85rem; opacity: .8; }
+    .msd-content [data-msd-map-detail] .msd-map-layerbox { border-top: 1px solid var(--deck-border); padding-top: 10px; margin-top: 10px; }
+    .msd-content [data-msd-map-detail] .msd-map-layer-heading { display: flex; gap: 6px; font-weight: 600; margin-bottom: 6px; }
+    .msd-content [data-msd-map-detail] .msd-map-layer-tickets { display: grid; gap: 6px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); }
+    .msd-content [data-msd-map-detail] .msd-map-ticket .row1 { display: flex; gap: 6px; }
+    .msd-content [data-msd-map-detail] .msd-map-ticket .tt { font-weight: 600; overflow-wrap: anywhere; }
+    .msd-content [data-msd-map-detail] .msd-map-ticket .sub { font-size: .8rem !important; }
+    .msd-content [data-msd-map-detail] .msd-map-gate { text-align: center; opacity: .6; }
+    .msd-content [data-msd-map-detail] .msd-map-end { display: grid; justify-items: center; gap: 4px; margin: 14px 0; }
+    .msd-content [data-msd-map-detail] .msd-map-end .ring { display: none; }
+    .msd-content [data-msd-map-detail] .msd-map-end .title { font-weight: 600; }
+    .msd-content [data-msd-map-detail] details { overflow-wrap: anywhere; }
+    .msd-content [data-msd-relation] { border-top: 1px solid var(--deck-border); margin-top: 12px; padding-top: 8px; }
+    .msd-content [data-msd-relation] h3 { font-size: .95rem; margin: 4px 0; }
+    .msd-content [data-msd-relation] [role="button"] { cursor: pointer; padding: 4px 0; }
+    .msd-content [data-msd-relation] [role="button"]:focus-visible { outline: 2px solid currentColor; }
+    .msd-content .msd-issue-number, .msd-content .msd-relation-number, .msd-content .msd-chip { border: 1px solid var(--deck-border); border-radius: 5px; padding: 1px 5px; }
+    .msd-content .msd-issue-title, .msd-content .msd-relation-title { min-width: 0; overflow-wrap: anywhere; }
+    .msd-content [data-msd-relation] nav { display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: 8px; }
+    .msd-content-comment header { display: flex; gap: 6px; align-items: center; font-size: .85rem; }
+    pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+    .filters { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+    input, select { font: inherit; padding: 6px; min-width: 8rem; }
+    .prompt-editor { margin: 16px 0; border: 1px solid var(--deck-border); border-radius: 12px; padding: 12px; }
+    .prompt-editor label { display: grid; gap: 4px; margin: 8px 0; }
+    .prompt-editor textarea { box-sizing: border-box; width: 100%; min-height: 9rem; resize: vertical; font: inherit; }
+    .prompt-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+    .prompt-editor dialog { box-sizing: border-box; max-width: min(38rem, calc(100% - 20px)); }
+    .prompt-editor dialog::backdrop { background: rgb(0 0 0 / 50%); }
+    .prompt-destination { overflow-wrap: anywhere; }
+    .prompt-editor pre { max-height: 45vh; overflow: auto; user-select: text; }
+    .write-panel { margin: 16px 0; border: 1px solid var(--deck-border); border-radius: 12px; padding: 12px; }
+    .write-panel label { display: grid; gap: 4px; margin: 8px 0; }
+    .write-panel input, .write-panel select, .write-panel textarea { box-sizing: border-box; max-width: 100%; min-width: 0; font: inherit; }
+    .write-panel textarea { width: 100%; min-height: 5rem; resize: vertical; }
+    .write-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+    .write-panel dialog { box-sizing: border-box; max-width: min(38rem, calc(100% - 20px)); }
+    .write-panel dialog::backdrop { background: rgb(0 0 0 / 50%); }
+    .write-panel p { overflow-wrap: anywhere; }
+    .write-panel pre { max-height: 45vh; overflow: auto; }
+    .managed-path, .managed-backup p { overflow-wrap: anywhere; }
+    .skill-item { border-top: 1px solid var(--deck-border); padding: 8px 0; }
+    .skill-item summary { cursor: pointer; }
+    .managed-backup { border-top: 1px solid var(--deck-border); padding: 8px 0; }
+    .language-control { display: block; margin: 0 0 12px; }
+    @media (max-width: 420px) { body { padding: 8px; } .state { padding: 10px; } input, select { min-width: 0; max-width: 100%; } }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>MattSkillsDeck</h1>
+    <label class="language-control">语言 / Language <select class="language-choice" aria-label="语言 / Language"><option value="zh">简体中文</option><option value="en">English</option></select></label>
+    <section class="state" aria-live="polite">
+      <strong>未绑定项目</strong>
+      <p>连接项目后可查看看板与地图。</p>
+    </section>
+    <section class="public">
+      <h2>公共内容</h2>
+      <p>插件提供任务技能和项目看板。项目选择只用于显示目标，不会授予会话权限。</p>
+      <label>项目标识 <input class="project-choice" placeholder="owner/repo" autocomplete="off"></label>
+      <button class="choose-project" type="button">选择显示项目</button>
+      <p class="chosen-project" aria-live="polite">尚未选择。</p>
+    </section>
+    <nav aria-label="项目视图" hidden></nav>
+    <section class="filters" hidden>
+      <label>状态 <select class="state-filter"><option value="all">全部</option><option value="open">开放</option><option value="closed">关闭</option></select></label>
+      <label>标签 <input class="label-filter" maxlength="64"></label>
+      <button class="apply-filter" type="button">筛选</button>
+    </section>
+    <section class="prompt-editor" aria-labelledby="prompt-heading" hidden>
+      <h2 id="prompt-heading">发送提示词</h2>
+      <p class="prompt-source"></p>
+      <label>提示词 <textarea rows="6"></textarea></label>
+      <label>发送目标 <select><option value="current">当前会话</option><option value="new">同一项目的新会话</option></select></label>
+      <div class="prompt-actions">
+        <button class="prompt-preview" type="button">检查目标和文本</button>
+        <button class="prompt-copy" type="button">复制提示词</button>
+        <button class="prompt-acknowledge" type="button" hidden>已核对会话</button>
+      </div>
+      <p class="prompt-status" role="status" tabindex="-1"></p>
+      <dialog aria-labelledby="prompt-confirm-heading">
+        <h3 id="prompt-confirm-heading">确认发送消息</h3>
+        <p class="prompt-destination"></p>
+        <p>确认后会在目标会话发送一条用户消息。</p>
+        <pre tabindex="0"></pre>
+        <div class="prompt-actions">
+          <button class="prompt-cancel" type="button">取消</button>
+          <button class="prompt-confirm" type="button">确认并发送</button>
+        </div>
+      </dialog>
+    </section>
+    <section class="content" aria-live="polite"></section>
+    <section class="write-panel" aria-labelledby="write-heading" hidden>
+      <h2 id="write-heading">写入操作</h2>
+      <p class="write-prerequisites" hidden></p>
+      <select aria-label="操作"></select>
+      <div class="write-fields"></div>
+      <button type="button" class="write-preview">预览写入</button>
+      <p class="write-status" role="status" tabindex="-1"></p>
+      <p class="write-evidence"></p>
+      <div class="write-recovery" hidden>
+        <p class="write-recovery-message">结果待核对。</p>
+        <label class="write-observed">已观察到的 Issue 或评论 URL（可省略） <input type="url" autocomplete="off"></label>
+        <div class="write-actions">
+          <button type="button" class="write-refresh">刷新视图</button>
+          <button type="button" class="write-reconcile">核对写入结果</button>
+          <button type="button" class="write-acknowledge">已核对实际结果</button>
+        </div>
+      </div>
+      <dialog aria-labelledby="write-confirm-heading">
+        <h3 id="write-confirm-heading">确认写入</h3>
+        <p class="write-target"></p>
+        <p class="write-destructive" hidden>此操作可能覆盖现有内容或影响远端。请先核对目标与变化。</p>
+        <pre tabindex="0" aria-label="写入预览"></pre>
+        <div class="write-actions">
+          <button type="button" class="write-cancel">取消</button>
+          <button type="button" class="write-confirm">确认并执行</button>
+        </div>
+      </dialog>
+    </section>
+  </main>
+  <!-- APP_SCRIPT -->
+</body>
+</html>

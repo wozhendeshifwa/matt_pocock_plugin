@@ -25,7 +25,8 @@ test('real private IPC authenticates, scopes projects, and refuses a second sche
     assert.equal((await callService(directory, 'list', {}, file)).tasks.length, 1);
   } finally {
     await app.close();
-    assert.ok(path.relative(os.tmpdir(), fs.realpathSync(directory)).startsWith('sandbox-ipc-'));
+    const relative = path.relative(fs.realpathSync(os.tmpdir()), fs.realpathSync(directory));
+    assert.ok(path.dirname(relative) === '.' && relative.startsWith('sandbox-ipc-'));
     fs.rmSync(directory, { recursive: true });
   }
 });

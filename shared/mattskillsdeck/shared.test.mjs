@@ -6,6 +6,8 @@ import { fileURLToPath } from 'node:url'
 import {
   CONTEXT_REQUEST_IDS,
   CONTEXT_REQUEST_VERSION,
+  boardFrontier,
+  classifyBoardIssue,
   contextRequest,
   deriveDeck,
   groupTickets,
@@ -16,7 +18,28 @@ import {
   parseMapBody,
   parseProgress,
   parseStatus,
+  replaceProgressSection,
 } from './index.mjs'
+
+test('board projection fails closed for unknown dependencies and claim state', () => {
+  const issue = { number: 7, state: 'open', labels: ['ready-for-agent'], assignees: [] }
+  const known = { known: true, blockedBy: [] }
+  assert.deepEqual(boardFrontier([
+    classifyBoardIssue(issue, known),
+    classifyBoardIssue({ ...issue, number: 8 }, { known: false, blockedBy: null }),
+    classifyBoardIssue({ ...issue, number: 9, assignees: undefined }, known),
+    classifyBoardIssue({ ...issue, number: 10 }, { known: true, blockedBy: [{ state: 'open' }] }),
+  ]), [7])
+  assert.equal(classifyBoardIssue({ ...issue, labels: ['needs-info', 'ready-for-agent'] }, known).recommendation, '等待补充信息')
+})
+
+test('shared progress replacement preserves following fields and removes duplicate sections', () => {
+  const updated = replaceProgressSection('Intro\n\n## Progress: 40%\n\nold\n\n## 进度\n\nolder\n\nStatus: open', '80% done')
+  assert.equal((updated.match(/## 进度/g) ?? []).length, 1)
+  assert.match(updated, /## 进度\n\n80% done/)
+  assert.match(updated, /Status: open/)
+  assert.doesNotMatch(updated, /older/)
+})
 
 test('normalizes a GitHub issue without inventing missing capability fields', () => {
   const issue = normalizeIssue({

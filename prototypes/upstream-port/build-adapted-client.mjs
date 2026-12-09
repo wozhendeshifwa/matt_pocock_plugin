@@ -12,13 +12,74 @@ import { adaptSkillSourceDisplay } from './skill-source-client.mjs'
 import { adaptSpecList } from './spec-list-client.mjs'
 import { adaptVersionControlPaths } from './version-control-style-client.mjs'
 import { adaptBottomActionBar } from './bottom-action-bar-client.mjs'
+import { adaptPrGitContent } from './pr-git-content-client.mjs'
 import { MANAGED_SKILL_NAMES } from './managed-skill-catalog.mjs'
+import { adaptProjectHierarchyRelations } from './project-hierarchy-client.mjs'
+import { adaptListContent } from './list-content-client.mjs'
 
 export const UPSTREAM_CLIENT_URL = new URL('../../vendor/mattskills-1.8.0-rc.7/lib/client.js', import.meta.url)
 
 export async function buildAdaptedClient() {
   const original = await readFile(UPSTREAM_CLIENT_URL, 'utf8')
   let adapted = adaptCommentPagination(original.replace(/\r\n/g, '\n'))
+
+  const projectBodySource = (await readFile(new URL('../../shared/mattskillsdeck/project-body.mjs', import.meta.url), 'utf8'))
+    .replace(/\r\n/g, '\n').replace(/^export /gm, '')
+  const projectIdentitySource = (await readFile(new URL('../../shared/mattskillsdeck/project-identity.mjs', import.meta.url), 'utf8'))
+    .replace(/\r\n/g, '\n').replace(/^export /gm, '')
+  const projectRowSource = (await readFile(new URL('../../shared/mattskillsdeck/project-row.mjs', import.meta.url), 'utf8'))
+    .replace(/\r\n/g, '\n').replace(/^export /gm, '')
+  const mapDetailAnchor = 'const MapDetail = ({ st, g, drill }) => {'
+  if (adapted.split(mapDetailAnchor).length !== 2) throw new Error('Map detail component boundary changed')
+  adapted = adapted.replace(mapDetailAnchor,
+    `${projectBodySource}\n${projectIdentitySource}\n${projectRowSource}\nconst SharedProjectBody = createProjectBody(React)\nconst SharedProjectIdentity = createProjectIdentity(React)\nconst { ProjectRow: SharedProjectRow, ProjectRowHeader: SharedProjectRowHeader, ProjectRowFooter: SharedProjectRowFooter } = createProjectRow(React)\n${mapDetailAnchor}`)
+  const listRowSlots = [
+    ["return h(Tip, { content: (isMap && mapObj) ? tr('list.mapTitle') : tr('list.issueDetailTitle') }, h('div', {",
+      "return h(Tip, { content: (isMap && mapObj) ? tr('list.mapTitle') : tr('list.issueDetailTitle') }, h(SharedProjectRow, {", 'List row container'],
+    ["h('div', { style: { display: 'flex', alignItems: 'flex-start', gap: 8, width: '100%' } }, [",
+      "h(SharedProjectRowHeader, null, [", 'List row header'],
+    ["h('div', { style: { marginTop: 2, display: 'flex', alignItems: 'center', gap: 6, width: '100%' } }, [",
+      "h(SharedProjectRowFooter, null, [", 'List row footer'],
+  ]
+  for (const [originalSlot, sharedSlot, label] of listRowSlots) {
+    if (adapted.split(originalSlot).length !== 2) throw new Error(`${label} boundary changed`)
+    adapted = adapted.replace(originalSlot, sharedSlot)
+  }
+  const identitySlots = [
+    ["h('div', { className: 'tt' }, t.title)", "h(SharedProjectIdentity, { as: 'div', className: 'tt', title: t.title })", 'Map ticket title'],
+    ["h('span', { className: 'dsws-tt-wrap', style: { flex: 1, minWidth: 0, fontWeight: isMap ? 600 : undefined, color: isOpen ? undefined : 'var(--dsw-alias-label-secondary,#a1a1aa)' } }, x.title)",
+      "h(SharedProjectIdentity, { className: 'dsws-tt-wrap', style: { flex: 1, minWidth: 0, fontWeight: isMap ? 600 : undefined, color: isOpen ? undefined : 'var(--dsw-alias-label-secondary,#a1a1aa)' }, title: x.title })", 'List ticket title'],
+    ["h('span', { className: 'dsws-tt-wrap', style: { flex: 1, fontSize: 14, fontWeight: 600 } }, title)",
+      "h(SharedProjectIdentity, { className: 'dsws-tt-wrap', style: { flex: 1, fontSize: 14, fontWeight: 600 }, title: title })", 'Issue detail title'],
+  ]
+  for (const [originalSlot, sharedSlot, label] of identitySlots) {
+    if (adapted.split(originalSlot).length !== 2) throw new Error(`${label} boundary changed`)
+    adapted = adapted.replace(originalSlot, sharedSlot)
+  }
+  const originalDestination = "h('div', { style: { flex: 1, minWidth: 0 } }, m.destination ? mdToHtml(m.destination, { st: st }) : tr('list.noDest'))"
+  if (adapted.split(originalDestination).length !== 2) throw new Error('Map destination body boundary changed')
+  adapted = adapted.replace(originalDestination,
+    "h(SharedProjectBody, { as: 'div', body: String(m.destination || ''), emptyText: tr('list.noDest'), emptyWhenBlank: false, renderBody: function (body) { return mdToHtml(body, { st: st }) }, style: { flex: 1, minWidth: 0 } })")
+  const originalNotes = "m.notes ? h('div', { style: { fontSize: 11, color: 'var(--dsw-alias-label-secondary,#a1a1aa)', marginTop: 4, paddingLeft: 8, borderLeft: '2px solid var(--dsw-alias-border-l1,#2a2d35)' } }, mdToHtml(m.notes, { st: st })) : h('div', { style: { fontSize: 11, color: 'var(--dsw-alias-label-caption,#8b8b95)', marginTop: 4, paddingLeft: 8 } }, tr('list.noNotes'))"
+  if (adapted.split(originalNotes).length !== 2) throw new Error('Map notes body boundary changed')
+  adapted = adapted.replace(originalNotes,
+    "h(SharedProjectBody, { as: 'div', body: String(m.notes || ''), emptyText: tr('list.noNotes'), emptyWhenBlank: false, renderBody: function (body) { return mdToHtml(body, { st: st }) }, style: m.notes ? { fontSize: 11, color: 'var(--dsw-alias-label-secondary,#a1a1aa)', marginTop: 4, paddingLeft: 8, borderLeft: '2px solid var(--dsw-alias-border-l1,#2a2d35)' } : { fontSize: 11, color: 'var(--dsw-alias-label-caption,#8b8b95)', marginTop: 4, paddingLeft: 8 } })")
+  const originalBody = `      const bodySlot = detail
+        ? ((detail.body && String(detail.body).trim())
+            ? h('div', { style: { fontSize: 12, lineHeight: 1.6, color: 'var(--dsw-alias-label-primary,#e6edf3)' } }, (typeof mdToHtml === 'function' ? mdToHtml(detail.body, { st: st }) : String(detail.body)))
+            : h('div', { style: { fontSize: 12, color: 'var(--dsw-alias-label-caption,#8b8b95)' } }, tr('detail.noBody')))
+        :`
+  if (adapted.split(originalBody).length !== 2) throw new Error('Issue detail body boundary changed')
+  adapted = adapted.replace(originalBody, `      const bodySlot = detail
+        ? h(SharedProjectBody, {
+            as: 'div', body: String(detail.body || ''), emptyText: tr('detail.noBody'),
+            renderBody: function (body) { return typeof mdToHtml === 'function' ? mdToHtml(body, { st: st }) : body },
+            style: (detail.body && String(detail.body).trim())
+              ? { fontSize: 12, lineHeight: 1.6, color: 'var(--dsw-alias-label-primary,#e6edf3)' }
+              : { fontSize: 12, color: 'var(--dsw-alias-label-caption,#8b8b95)' },
+          })
+        :`)
+
 
   const sandboxAnchor = '      const hasIssueDetail = topIssue !== null && topIssue !== undefined'
   if (adapted.split(sandboxAnchor).length !== 2) throw new Error('Issue selection boundary changed')
@@ -64,6 +125,7 @@ export async function buildAdaptedClient() {
   adapted = adaptSkillPreparation(adapted)
   adapted = adaptVersionControlPaths(adapted)
   adapted = adaptNativeVisualSurfaces(adapted)
+  adapted = await adaptPrGitContent(adapted)
 
   // A map ticket is present in the map payload, but that does not make it a
   // row in the Issue list. Keep it when a historical Issue page supplies it.
@@ -132,6 +194,9 @@ export async function buildAdaptedClient() {
   const subscriptionAnchor = 'React.useEffect(() => sub(st, (n) => set(n)), [st])'
   if (adapted.split(subscriptionAnchor).length !== 2) throw new Error('Upstream store subscription boundary changed')
   adapted = adapted.replace(subscriptionAnchor, 'React.useEffect(() => { const off = sub(st, (n) => set(n)); set(st.tick); return off }, [st])')
+
+  adapted = await adaptProjectHierarchyRelations(adapted)
+  adapted = adaptListContent(adapted)
 
   return { original, adapted }
 }
