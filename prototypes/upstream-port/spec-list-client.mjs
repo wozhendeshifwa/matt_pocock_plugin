@@ -16,9 +16,22 @@ function buildSpecIndex(st, extras) {
   const specs = new Map();
   const mapChildren = new Set();
   const childrenOf = new Map();
-  for (const row of byId.values()) if (row.type !== 'map' && !((Array.isArray(row.labels) ? row.labels : row.labels?.nodes || []).some(label => label.name === 'wayfinder:map')) && (specTagged(row) || (row.children || []).length || row.childrenRead?.total > 0)) {
+  const parentIds = new Set();
+  for (const row of byId.values()) {
+    if (row.parentKey != null) parentIds.add(specIdentity({ key: row.parentKey, effortId: row.effortId }));
+  }
+  for (const row of byId.values()) if (row.type !== 'map' && !((Array.isArray(row.labels) ? row.labels : row.labels?.nodes || []).some(label => label.name === 'wayfinder:map')) && (specTagged(row) || (row.children || []).length || row.childrenRead?.total > 0 || parentIds.has(specIdentity(row)))) {
     specs.set(specIdentity(row), row);
     childrenOf.set(specIdentity(row), new Set((row.children || []).map(specIdentity)));
+  }
+  // A child's native parentKey is enough to fold it even before the parent's
+  // reverse child collection finishes hydrating in the same snapshot.
+  for (const row of byId.values()) {
+    if (row.parentKey == null) continue;
+    const parentId = specIdentity({ key: row.parentKey, effortId: row.effortId });
+    const parent = specs.get(parentId);
+    if (parent?.childrenRead?.state === 'complete') continue;
+    childrenOf.get(parentId)?.add(specIdentity(row));
   }
   for (const map of snapshot.maps || []) for (const child of map.tickets || []) mapChildren.add(specIdentity(child));
   return { snapshot: st.snapshot, byId, specs, mapChildren, childrenOf, pool: [...byId.values()] };

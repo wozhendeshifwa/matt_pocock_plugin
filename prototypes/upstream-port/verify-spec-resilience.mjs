@@ -41,7 +41,7 @@ for (const state of ['partial', 'unknown']) {
   const ui = await mount([spec, openChild, doneChild]);
   try {
     assert.ok(ui.find(80) && !ui.find(80).closest('details'), 'uncertain closed spec stays visible');
-    assert.ok(ui.find(83), 'unverified child stays visible');
+    assert.ok(!ui.find(83), 'native child stays folded while the parent collection is uncertain');
     assert.match(ui.find(80).textContent, /不完整.*未知/);
   } finally { ui.close(); }
 }
@@ -216,9 +216,13 @@ console.log('PASS dependency failure/recovery gates and indexed refresh stay tru
   const spec = { ...closedSpec, state: 'OPEN', children: [], childrenRead: { state: 'failed', total: null } };
   const ui = await mount([spec, openChild]);
   try {
-    assert.ok(ui.find(83), 'failed native relation read preserves the child entry');
+    assert.ok(!ui.find(83), 'failed reverse read still folds the native child');
     assert.match(ui.find(80).textContent, /子票.*未知/);
     assert.doesNotMatch(ui.find(80).textContent, /0\/0|\/null/);
+    const search = ui.w.document.querySelector('[data-spec-search]');
+    search.value = 'Still open';
+    search.dispatchEvent(new ui.w.Event('input', { bubbles: true }));
+    await ui.until(() => ui.find(83));
     ui.find(83).click();
     await ui.until(() => ui.w.document.querySelector('[data-bottom-action-bar]'));
     assert.ok(ui.w.document.querySelector('[data-parent-spec]'), 'child keeps its own action and parent navigation during read failure');
