@@ -37,7 +37,7 @@ const VENDOR_OVERRIDES = new Map([
 const VENDOR_SUPPLEMENTAL = [
   {
     path: 'lib/tracker/backends/github/spec-children.js',
-    sha256: '233510c342b0af654bc904bba3aee072cebc0c1d82bf518c29b13c8fe9fbbf1e',
+    sha256: '4f6f655dd52dab634672cf5ac073e2844b2a7027438c8675ad771dc0f1dcbfcb',
   },
 ]
 

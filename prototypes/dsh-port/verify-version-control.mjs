@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, realpath, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
@@ -148,7 +148,7 @@ try {
   const status = await call('wf.gitStatus', { cwd: repo }, 'vc-status')
   assert.equal(status.result.ok, true, status.result.error?.message)
   assert.equal(status.result.value.ok, true, status.result.value.error?.message)
-  assert.equal(path.resolve(status.result.value.screen.identity.worktreePath), path.resolve(repo))
+  assert.equal(await realpath(status.result.value.screen.identity.worktreePath), await realpath(repo))
   assert.ok(status.result.value.screen.staged.length === 0)
   assert.ok(status.result.value.screen.unstaged.some(row => row.path === 'tracked.txt'))
 

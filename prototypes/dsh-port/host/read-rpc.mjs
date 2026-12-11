@@ -22,6 +22,14 @@ async function sharedModule(name) {
   }
 }
 
+async function githubModule(name) {
+  try {
+    return await import(new URL(`../vendor/mattskills-1.8.0-rc.7/lib/tracker/backends/github/${name}`, import.meta.url))
+  } catch {
+    return import(new URL(`../../../vendor/mattskills-1.8.0-rc.7/lib/tracker/backends/github/${name}`, import.meta.url))
+  }
+}
+
 function parseGithubRemote(raw) {
   const value = String(raw || '').trim()
   const match = /^(?:https?:\/\/github\.com\/|git@github\.com:)([^/]+)\/([^/]+?)(?:\.git)?$/u.exec(value)
@@ -160,6 +168,17 @@ export function createReadRpc({ ctx, run, logger, service } = {}) {
     return run(command, argv, { cwd })
   }
 
+  function githubContext(cwd) {
+    return {
+      cwd,
+      platform: { resolveExecutable: async command => command },
+      exec: async (command, argv, options) => {
+        const result = await run(command, argv, { cwd: options?.cwd || cwd, signal: options?.signal })
+        return { code: result?.exitCode, stdout: result?.stdout, stderr: result?.stderr }
+      },
+    }
+  }
+
   async function target(cwd, { github = true } = {}) {
     const requested = String(cwd || '')
     if (!requested) throw new Error('cwd is required')
@@ -211,6 +230,9 @@ export function createReadRpc({ ctx, run, logger, service } = {}) {
           : 'Choose GitHub to load the project board')
     }
     const { repo, cwd } = await target(payload?.cwd)
+    const countsPromise = githubModule('counts.js').then(module =>
+      module.countIssues(repositoryRef(repo), {}, githubContext(cwd)))
+      .catch(error => ({ ok: false, error: { kind: 'internal', message: String(error?.message || error) } }))
     const issueJson = output(await read('gh', [
       'issue', 'list', '--repo', repo, '--state', 'all', '--limit', '200',
       '--json', 'number,title,state,body,url,labels,assignees,author,createdAt,updatedAt,closedAt,parent,blockedBy',
@@ -254,6 +276,7 @@ export function createReadRpc({ ctx, run, logger, service } = {}) {
     }))
     const pullRequests = normalizedPulls.map(viewIssue)
     const maps = []
+    const domainMaps = []
     const mapTicketKeys = new Set()
     const mapIssues = normalizedIssues.filter(candidate => candidate.type === 'map')
     const mapPayloads = await mapLimit(mapIssues, 3, issue => read('gh', [
@@ -279,23 +302,35 @@ export function createReadRpc({ ctx, run, logger, service } = {}) {
         mapTicketKeys.add(ticket.key)
       }
       const parsed = map.parseMapBody(issue.body)
+      domainMaps.push({ ...issue, tickets })
       const viewTickets = tickets.map(ticket => ({
         number: Number(ticket.key),
         state: String(ticket.state).toUpperCase(),
         claimedBy: ticket.assignees?.[0]?.login || '',
         blockedBy: (ticket.blockedBy || []).map(blocker => Number(blocker.key)).filter(Number.isSafeInteger),
       }))
+      const grouping = map.groupTickets(viewTickets)
       maps.push({
         ...viewIssue(issue),
         ...parsed,
         number: Number(issue.number || issue.key),
-        tickets,
-        grouping: map.groupTickets(viewTickets),
+        tickets: tickets.map((ticket, index) => ({
+          ...viewIssue(ticket),
+          claimedBy: viewTickets[index].claimedBy,
+          blockedBy: viewTickets[index].blockedBy,
+          level: grouping.levelOf[viewTickets[index].number],
+        })),
+        grouping,
+        stats: grouping,
       })
     }
     const standaloneIssues = normalizedIssues.filter(issue => issue.type !== 'map' && !mapTicketKeys.has(issue.key))
-    const deck = tracker.deriveDeck({ maps, issues: standaloneIssues })
-    const issues = standaloneIssues.map(viewIssue).concat(pullRequests)
+    const deck = tracker.deriveDeck({ maps: domainMaps, issues: standaloneIssues })
+    const counts = await countsPromise
+    deck.partial = counts.ok !== true || counts.data.total !== normalizedIssues.length
+    if (counts.ok === true) deck.counts = counts.data
+    else logger?.warn?.('github-counts-unavailable', { kind: counts.error?.kind || 'unknown' })
+    const issues = normalizedIssues.map(viewIssue).concat(pullRequests)
     const repository = repositoryRef(repo)
     const thinTickets = normalizedIssues.concat(normalizedPulls).map(issue => ({
       key: String(issue.key),
@@ -526,24 +561,9 @@ export function createReadRpc({ ctx, run, logger, service } = {}) {
   }
 
   async function issuesPage(payload) {
-    const snapshotValue = await snapshot(payload)
-    const state = payload?.state ? String(payload.state).toLowerCase() : ''
-    const labels = Array.isArray(payload?.labels) ? payload.labels.map(String) : []
-    const offset = Math.max(0, Number.parseInt(String(payload?.cursor || '0'), 10) || 0)
-    const limit = Math.min(Math.max(Number(payload?.limit) || 50, 1), 100)
-    const rows = (snapshotValue.issues || []).filter(issue => {
-      if (issue?.isPullRequest === true) return false
-      if (state && String(issue.state || '').toLowerCase() !== state) return false
-      const names = (issue.labels || []).map(label => typeof label === 'string' ? label : label?.name).filter(Boolean)
-      return labels.every(label => names.includes(label))
-    })
-    const items = rows.slice(offset, offset + limit)
-    return {
-      ok: true,
-      items,
-      total: rows.length,
-      nextCursor: offset + limit < rows.length ? String(offset + limit) : null,
-    }
+    const { repo, cwd } = await target(payload?.cwd)
+    const page = await sharedModule('issue-page.mjs')
+    return page.listIssuePage({ repo, cwd, state: payload?.state, labels: payload?.labels, limit: payload?.limit, cursor: payload?.cursor, run: read })
   }
 
   async function mapTickets(payload) {
