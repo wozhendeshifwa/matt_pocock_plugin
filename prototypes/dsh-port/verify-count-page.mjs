@@ -77,7 +77,11 @@ try {
   assert.equal(snapshot.ok, true)
   assert.deepEqual(snapshot.value.deck.counts, { open: 2, closed: 3, total: 5 })
   assert.equal(snapshot.value.deck.partial, false)
-  assert.deepEqual(snapshot.value.issues.filter(issue => !issue.isPullRequest).map(issue => issue.number), [2, 1])
+  assert.deepEqual(
+    snapshot.value.issues.filter(issue => !issue.isPullRequest).map(issue => issue.number),
+    [5, 4, 3, 2, 1],
+    'the shared Issue pool must include maps and map children',
+  )
   // #143: closed history is paged across ordinary Issues, maps and children.
   const first = await rpc('wf.issuesPage', { state: 'closed', limit: 1 })
   assert.equal(first.ok, true)

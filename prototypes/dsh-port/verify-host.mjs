@@ -292,6 +292,7 @@ try {
   let readRpcDisposed = 0
   let issueViewCount = 0
   let prViewCount = 0
+  let omitStandaloneIssue = false
   const ctx = {
     get(name) {
       if (name === 'profileContext') return { home: stateRoot, dir: path.join(stateRoot, 'profile') }
@@ -307,7 +308,7 @@ try {
             if (argv[0] === 'git' && argv[1] === 'log') stdout = 'abc1234 2026-11-30 commit\n'
             if (argv[0] === 'git' && argv[1] === 'branch') stdout = 'feature origin/feature\n'
             if (argv[0] === 'gh' && argv[1] === 'issue' && argv[2] === 'list') {
-              stdout = JSON.stringify([
+              const issueRows = [
                 {
                   number: 1, title: 'Map', state: 'OPEN', body: '## Destination\nShip',
                   url: 'https://github.com/owner/repo/issues/1',
@@ -326,12 +327,20 @@ try {
                   labels: [],
                   assignees: [],
                 },
-              ])
+              ]
+              stdout = JSON.stringify(issueRows.filter(row => !omitStandaloneIssue || row.number !== 3))
             }
             if (argv[0] === 'gh' && argv[1] === 'api' && argv[2] === 'graphql') {
               const query = argv.find(value => value.startsWith('query=')) || ''
               if (query.includes('openIssues:')) {
-                stdout = JSON.stringify({ data: { repository: { openIssues: { totalCount: 2 }, closedIssues: { totalCount: 1 } } } })
+                stdout = JSON.stringify({
+                  data: {
+                    repository: {
+                      openIssues: { totalCount: 2 },
+                      closedIssues: { totalCount: omitStandaloneIssue ? 0 : 1 },
+                    },
+                  },
+                })
               } else {
                 const closed = argv.includes('states[]=CLOSED') && !argv.includes('states[]=OPEN')
                 const nodes = [
@@ -339,6 +348,7 @@ try {
                   { number: 2, title: 'Ticket', state: 'OPEN', url: 'https://github.com/owner/repo/issues/2', labels: { nodes: [] }, parent: { number: 1 } },
                   { number: 3, title: 'Closed issue', state: 'CLOSED', url: 'https://github.com/owner/repo/issues/3', labels: { nodes: [] } },
                 ].filter(row => !closed || row.state === 'CLOSED')
+                  .filter(row => !omitStandaloneIssue || row.number !== 3)
                 stdout = JSON.stringify({ data: { repository: { issues: { totalCount: nodes.length, nodes: argv.includes('after=1') ? [] : nodes, pageInfo: { hasNextPage: false, endCursor: null } } } } })
               }
             }
@@ -482,10 +492,16 @@ try {
   }
   const snapshotResponse = await rpc('snapshot', { cwd: stateRoot }, 'snapshot-1')
   assert.equal(snapshotResponse.result.ok, true)
-  assert.equal(snapshotResponse.result.value.issues.length, 2)
+  assert.deepEqual(
+    snapshotResponse.result.value.issues.map(issue => issue.number),
+    [1, 2, 3, 7],
+    'the shared Issue pool must include maps and map children',
+  )
   assert.equal(snapshotResponse.result.value.maps.length, 1)
   assert.equal(snapshotResponse.result.value.pullRequests.length, 1)
   assert.equal(snapshotResponse.result.value.maps[0].tickets.length, 1)
+  assert.equal(snapshotResponse.result.value.maps[0].tickets[0].state, 'OPEN')
+  assert.equal(snapshotResponse.result.value.maps[0].stats.total, 1)
   assert.equal(snapshotResponse.result.value.deck.stats.frontier, 1)
   assert.equal(snapshotResponse.result.value.deck.stats.closed, 1)
   assert.deepEqual(snapshotResponse.result.value.deck.counts, { open: 2, closed: 1, total: 3 })
@@ -498,8 +514,8 @@ try {
   const ticketRows = snapshotResponse.result.value.issues.filter(issue => issue.isPullRequest !== true)
   assert.deepEqual(
     ticketRows.filter(issue => issue.state !== 'CLOSED').map(issue => issue.number),
-    [],
-    'closed issues must stay out of the always-visible open list',
+    [1, 2],
+    'the always-visible list must include open maps and map children',
   )
   assert.deepEqual(ticketRows.filter(issue => issue.state === 'CLOSED').map(issue => issue.number), [3])
   assert.equal(snapshotResponse.result.value.selection.backendId, 'github')
@@ -509,6 +525,19 @@ try {
   const refreshResponse = await rpc('wf.refresh', { cwd: stateRoot }, 'refresh-1')
   assert.equal(refreshResponse.result.ok, true)
   assert.equal(refreshResponse.result.value.maps.length, 1)
+  omitStandaloneIssue = true
+  const mapOnlySnapshot = await rpc('snapshot', { cwd: stateRoot }, 'snapshot-map-only')
+  const mapOnlyPage = await rpc('wf.issuesPage', { cwd: stateRoot }, 'issues-page-map-only')
+  omitStandaloneIssue = false
+  assert.deepEqual(
+    mapOnlySnapshot.result.value.issues
+      .filter(issue => issue.isPullRequest !== true)
+      .map(issue => issue.number),
+    [1, 2],
+    'a repository containing only a map and its child must not produce an empty shared Issue pool',
+  )
+  assert.deepEqual(mapOnlyPage.result.value.items.map(issue => issue.number), [1, 2])
+  assert.equal(mapOnlyPage.result.value.total, 2)
   const detectResponse = await rpc('wf.detect', { cwd: stateRoot, force: true }, 'detect-1')
   assert.equal(detectResponse.result.value.ok, true)
   assert.equal(detectResponse.result.value.selection.backendId, 'github')

@@ -30,7 +30,7 @@
 
 ### 交付物
 
-交付一个独立的本地 DSH bundle 源目录和可复现构建，包名使用 `mattskillsdeck-dsh`，当前候选版本 `0.1.0-local.21`。它：
+交付一个独立的本地 DSH bundle 源目录和可复现构建，包名使用 `mattskillsdeck-dsh`，当前候选版本 `0.1.0-local.23`。它：
 
 1. 声明 `dsh.bundle.patch`，Host 与客户端半分离；
 2. 复用冻结的 `vendor/mattskills-1.8.0-rc.7` 领域与渲染代码；
@@ -47,7 +47,7 @@
 | `prototypes/upstream-port/` | 现有 Codex MCP Apps 适配 | 保留并继续作为 Codex 回归基线；共享模块迁移时不改变现有对外行为 |
 | `vendor/mattskills-1.8.0-rc.7/` | 冻结的上游兼容源 | 只读；构建时读取，不整体改写、不用新包覆盖 |
 | `.scratch/dsh-port/package/` | 构建出的待安装包目录 | 生成物，不提交 |
-| `.scratch/dsh-port/mattskillsdeck-dsh-0.1.0-local.21.tgz` | 本地验收 tarball | 生成物，记录 SHA-256，不发布 |
+| `.scratch/dsh-port/mattskillsdeck-dsh-0.1.0-local.23.tgz` | 本地验收 tarball | 生成物，记录 SHA-256，不发布 |
 
 `prototypes/dsh-port/build.mjs` 负责校验 vendor 摘要、复制 DSH 包声明和共享模块、生成两个入口并打包。构建失败不得留下可被误安装的半成品。
 
