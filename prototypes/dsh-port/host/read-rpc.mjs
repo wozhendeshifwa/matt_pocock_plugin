@@ -262,6 +262,7 @@ export function createReadRpc({ ctx, run, logger, service } = {}) {
     }))
     const pullRequests = normalizedPulls.map(viewIssue)
     const maps = []
+    const domainMaps = []
     const mapTicketKeys = new Set()
     const mapIssues = normalizedIssues.filter(candidate => candidate.type === 'map')
     const mapPayloads = await mapLimit(mapIssues, 3, issue => read('gh', [
@@ -287,27 +288,35 @@ export function createReadRpc({ ctx, run, logger, service } = {}) {
         mapTicketKeys.add(ticket.key)
       }
       const parsed = map.parseMapBody(issue.body)
+      domainMaps.push({ ...issue, tickets })
       const viewTickets = tickets.map(ticket => ({
         number: Number(ticket.key),
         state: String(ticket.state).toUpperCase(),
         claimedBy: ticket.assignees?.[0]?.login || '',
         blockedBy: (ticket.blockedBy || []).map(blocker => Number(blocker.key)).filter(Number.isSafeInteger),
       }))
+      const grouping = map.groupTickets(viewTickets)
       maps.push({
         ...viewIssue(issue),
         ...parsed,
         number: Number(issue.number || issue.key),
-        tickets,
-        grouping: map.groupTickets(viewTickets),
+        tickets: tickets.map((ticket, index) => ({
+          ...viewIssue(ticket),
+          claimedBy: viewTickets[index].claimedBy,
+          blockedBy: viewTickets[index].blockedBy,
+          level: grouping.levelOf[viewTickets[index].number],
+        })),
+        grouping,
+        stats: grouping,
       })
     }
     const standaloneIssues = normalizedIssues.filter(issue => issue.type !== 'map' && !mapTicketKeys.has(issue.key))
-    const deck = tracker.deriveDeck({ maps, issues: standaloneIssues })
+    const deck = tracker.deriveDeck({ maps: domainMaps, issues: standaloneIssues })
     const counts = await countsPromise
     deck.partial = counts.ok !== true || counts.data.total !== normalizedIssues.length
     if (counts.ok === true) deck.counts = counts.data
     else logger?.warn?.('github-counts-unavailable', { kind: counts.error?.kind || 'unknown' })
-    const issues = standaloneIssues.map(viewIssue).concat(pullRequests)
+    const issues = normalizedIssues.map(viewIssue).concat(pullRequests)
     const repository = repositoryRef(repo)
     const thinTickets = normalizedIssues.concat(normalizedPulls).map(issue => ({
       key: String(issue.key),
