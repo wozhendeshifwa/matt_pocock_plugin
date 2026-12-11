@@ -59,8 +59,8 @@ expected: [1, 2, 3, 7]
 - `node prototypes/dsh-port/verify-host.mjs` 通过。
 - 真实仓库最小只读回路从 `0/0/0` 变为 `snapshot=9 / page=9`。
 - `node prototypes/dsh-port/verify-count-page.mjs` 通过，覆盖地图、子票、PR 隔离、关闭筛选、游标、刷新与失败。
-
-完整检查与原生验收结果将在后续验证完成后补入。
+- 完整 `npm run check` 通过。
+- PR 的两轮 Windows 与 Ubuntu CI 全部通过。
 
 ## 候选与安装
 
@@ -70,4 +70,8 @@ expected: [1, 2, 3, 7]
 - SHA-256：`ab3db95d43921c66c2b7475bb29e42a9b6484d4f124006ca48fcecdaff18da59`
 - 安装前 profile 备份：`.scratch/issue157/backup-before-local23-20261211-202541`
 
-profile 已通过 `pnpm add` 原地更新到 `.23`；已安装 `host/read-rpc.mjs` 与构建目录 SHA-256 一致。原生进程仍待安全重载后复核。
+profile 已通过 `pnpm add` 原地更新到 `.23`；已安装 `host/read-rpc.mjs` 与构建目录 SHA-256 一致，DSH 已重启。
+
+## 原生验收
+
+用户已在真实 DSH Desktop 中完成人工验证并明确确认通过。实现、自动检查、安装和人工验收均完成。
