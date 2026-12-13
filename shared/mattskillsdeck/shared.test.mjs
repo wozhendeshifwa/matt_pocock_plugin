@@ -138,7 +138,9 @@ test('architecture request pauses at candidate selection and interface confirmat
     assert.match(text, /HTML/)
     assert.match(text, language === 'zh' ? /新上下文子代理/ : /fresh-context sub-agent/)
     assert.match(text, language === 'zh' ? /选定候选前，不提出 interface 方案/ : /Do not propose an interface before I select a candidate/)
-    assert.match(text, language === 'zh' ? /我确认设计后才重构/ : /only this candidate after I confirm the design/)
+    assert.match(text, /\$to-spec[\s\S]*\$to-tickets[\s\S]*\$implement-spec/)
+    assert.match(text, language === 'zh' ? /取得我对拆分的确认/ : /obtain my approval/)
+    assert.match(text, language === 'zh' ? /已有有效产物只补缺项/ : /Reuse valid existing artifacts/)
   }
 })
 

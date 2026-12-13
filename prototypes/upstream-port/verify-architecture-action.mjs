@@ -17,7 +17,7 @@ try {
   assert.match(f.writes[0].text, /关注模块／痛点（可选）：/);
   assert.match(f.writes[0].text, /可视化 HTML 报告/);
   assert.match(f.writes[0].text, /选定候选前，不提出 interface 方案/);
-  assert.match(f.writes[0].text, /我确认设计后才重构/);
+  assert.match(f.writes[0].text, /\$to-spec[\s\S]*\$to-tickets[\s\S]*\$implement-spec/);
   await f.until(() => f.w.document.body.textContent.includes('已请求打开新草稿'));
 
   await f.open({ project: '/other-project' });
