@@ -1,0 +1,31 @@
+import assert from 'node:assert/strict';
+import { fixture } from './test-fixtures/sidebar-fixture.mjs';
+
+const f = fixture();
+try {
+  const view = await f.open();
+  const actions = [...view.group.querySelectorAll('button')];
+  const requirement = actions.findIndex(button => /\+\s*需求/.test(button.textContent));
+  const architecture = actions.findIndex(button => button.hasAttribute('data-architecture-action'));
+  const bug = actions.findIndex(button => /\+\s*bug/i.test(button.textContent));
+  assert(requirement >= 0 && architecture > requirement && bug > architecture, 'architecture is beside requirement and bug');
+  actions[architecture].click();
+  await f.until(() => f.writes.length === 1);
+  assert.equal(f.writes[0].target, 'new');
+  assert.match(f.writes[0].text, /^\$codebase-design\n/);
+  assert.match(f.writes[0].text, /\/legacy-a/);
+  assert.match(f.writes[0].text, /关注模块／痛点（可选）：/);
+  assert.match(f.writes[0].text, /我确认设计后才实施/);
+  await f.until(() => f.w.document.body.textContent.includes('已请求打开新草稿'));
+
+  await f.open({ project: '/other-project' });
+  const next = f.w.document.querySelector('[data-architecture-action]');
+  assert(next);
+  next.click();
+  await f.until(() => f.writes.length === 2);
+  assert.match(f.writes[1].text, /\/other-project/);
+  assert.doesNotMatch(f.writes[1].text, /\/legacy-a/);
+} finally {
+  f.close();
+}
+console.log('PASS architecture action: placement, project-scoped new draft, confirmation gate');

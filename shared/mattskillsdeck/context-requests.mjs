@@ -13,6 +13,23 @@ export function contextRequest(id, values = {}, language = 'zh') {
     return String(value || fallback)
   }
   const project = v('project', v('repo', en ? 'Locate the intended project first' : '先定位目标项目'))
+  if (id === 'newArchitectureReview') return [
+    '$codebase-design',
+    (en ? 'Project: ' : '项目：') + project,
+    en ? 'Focus module / pain point (optional): ' : '关注模块／痛点（可选）：',
+    en
+      ? 'Use the codebase-design vocabulary: module, interface, depth, seam, adapter, leverage, and locality. Read the project glossary, relevant ADRs, and current code first. Prefer the supplied focus; otherwise use recent changes to choose a useful scan area. Skip frozen vendor, generated output, and third-party code by default.'
+      : '使用 codebase-design 的 module、interface、depth、seam、adapter、leverage、locality 词汇。先读项目术语、相关 ADR 和现有代码；优先检查填写的关注范围，留空时从近期改动选择值得检查的范围。默认跳过冻结 vendor、构建产物和第三方代码。',
+    en
+      ? 'Find shallow modules and modules that are hard to test through their interface. For each suspected shallow module, apply the deletion test: would deleting it remove complexity or scatter that complexity among callers? Recommend deletion for dispensable pass-through modules, or merging and deepening when that improves leverage and locality. Present a small, evidence-backed set of candidates with files, testing friction, expected benefit, risk, and recommended order. Explain candidates in chat; use diagrams or an HTML report only when they help comparison.'
+      : '找出浅 module 和难以通过其 interface 测试的 module。对疑似浅 module 做删除测试：删除后复杂性会消失，还是散落到调用方？可有据地建议删除无用透传 module，或通过合并、加深改善 leverage 与 locality。在聊天中列出少量有文件和代码证据的候选，说明测试困难、预期收益、风险及推荐顺序；图示或 HTML 仅在有助于比较时使用。',
+    en
+      ? 'Wait for me to select one candidate. Before refactoring, discuss the seam location and the full interface with me, including invariants, ordering constraints, error modes, and observable tests. Introduce a seam only when at least two justified adapters exist. Implement only after I confirm the design, then run relevant verification. Do not automatically continue to other candidates.'
+      : '等我选择一个候选。重构前先与我讨论 seam 位置及完整 interface，包括不变量、调用顺序、错误情况和可观察的测试结果。仅在至少两种 adapter 确有必要时引入 seam。我确认设计后才实施这一个候选并运行相关验证；不自动继续其他候选。',
+    en
+      ? 'Preserve existing external behavior unless I explicitly approve a change, and preserve unrelated edits. Report the actual changes, verification gaps, and remaining risks. Record domain terms and important decisions only as needed. When updating ADRs, first review redundancy and currency, simplify, and delete or deprecate obsolete or superseded records. When updating GLOSSARY.md (any filename case), merge redundant domain terms and move non-domain material to suitable docs.'
+      : '除非我明确同意改变，否则保留既有外部行为，并保留无关改动。报告实际修改、验证缺口和剩余风险。按需记录领域术语与重要决策；更新 ADR 时先审视冗余与时效性，优先精简，删除或标记弃用失效及被取代的记录；更新 GLOSSARY.md 时（文件名大小写均适用），合并重复冗余领域词条，将非领域内容移至合适文档。',
+  ].join('\n\n')
   const issue = ['tpl.diagnose', 'tpl.fix', 'tpl.discuss', 'tpl.research', 'tpl.prototype', 'tpl.execute', 'tpl.takeover', 'tpl.supplement'].includes(id)
   const map = ['mapExecute', 'mapInspect', 'complete'].includes(id)
   const actions = {
@@ -113,4 +130,4 @@ export function contextRequest(id, values = {}, language = 'zh') {
 
 // Every original catalog entry must be handled explicitly; never fall back to
 // its legacy text. New entries fail closed until their purpose is reviewed.
-export const CONTEXT_REQUEST_IDS = ['mapExecute', 'complete', 'fixate', 'tpl.diagnose', 'tpl.fix', 'tpl.discuss', 'tpl.research', 'tpl.prototype', 'tpl.execute', 'tpl.takeover', 'tpl.supplement', 'tpl.handoff1', 'tpl.handoff2', 'installSkillsFix', 'installSkills', 'setupRun', 'switchAlign', 'newWayfinder', 'newRequirementDiscussion', 'newBugWayfinder', 'ghAuthLogin', 'mapInspect', 'healthCheck', 'switchLayout', 'cliInstall', 'noGhPrompt', 'ensureLabels', 'pr', 'retro', 'code-review', 'skill']
+export const CONTEXT_REQUEST_IDS = ['mapExecute', 'complete', 'fixate', 'tpl.diagnose', 'tpl.fix', 'tpl.discuss', 'tpl.research', 'tpl.prototype', 'tpl.execute', 'tpl.takeover', 'tpl.supplement', 'tpl.handoff1', 'tpl.handoff2', 'installSkillsFix', 'installSkills', 'setupRun', 'switchAlign', 'newWayfinder', 'newRequirementDiscussion', 'newBugWayfinder', 'newArchitectureReview', 'ghAuthLogin', 'mapInspect', 'healthCheck', 'switchLayout', 'cliInstall', 'noGhPrompt', 'ensureLabels', 'pr', 'retro', 'code-review', 'skill']

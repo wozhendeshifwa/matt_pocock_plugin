@@ -502,6 +502,10 @@ html:root body .mattskills-shell textarea:is(.dsws-ta,.dsws-cfg-ta) {
 .mattskills-shell, .mattskills-tabpanel, .dsws-body, .sandbox-tasks { min-width: 0; max-width: 100%; box-sizing: border-box; }
 .mattskills-tabs { flex-wrap: wrap; }
 html:root body .mattskills-shell .dsws-tabs { flex-wrap: wrap; overflow: visible; white-space: normal; row-gap: 6px; }
+@media (max-width: 360px) {
+  html:root body .mattskills-shell [data-architecture-action] > span:last-child { display: none; }
+  html:root body .mattskills-shell .dsws-tabs .dsws-ver { display: none; }
+}
 html:root body .mattskills-shell .dsws-layer { grid-template-columns: repeat(auto-fit,minmax(min(190px,100%),1fr)); }
 html:root body .mattskills-shell :is(.dsws-node .row1,.dsws-node .meta,.dsws-layerTag,.dsws-layers .row1,.dsws-layers .row2) { flex-wrap: wrap; }
 html:root body .mattskills-shell .sandbox-tasks { font-size: 14px; overflow-wrap: anywhere; }

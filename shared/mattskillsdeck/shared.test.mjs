@@ -119,11 +119,24 @@ test('preserves map execution modes', () => {
 
 test('exposes the complete versioned request catalog', () => {
   assert.equal(CONTEXT_REQUEST_VERSION, 2)
-  assert.equal(CONTEXT_REQUEST_IDS.length, 31)
+  assert.equal(CONTEXT_REQUEST_IDS.length, 32)
   for (const id of CONTEXT_REQUEST_IDS) {
     const text = contextRequest(id, { project: 'owner/repo', url: 'https://example.test/issues/1' })
     assert.equal(typeof text, 'string', id)
     assert(text.length > 0, id)
+  }
+})
+
+test('architecture request pauses at candidate selection and interface confirmation', () => {
+  for (const language of ['zh', 'en']) {
+    const text = contextRequest('newArchitectureReview', { project: '/target/project', related: 'UNRELATED-ISSUE' }, language)
+    assert.match(text, /^\$codebase-design\n/)
+    assert.match(text, /\/target\/project/)
+    assert.doesNotMatch(text, /UNRELATED-ISSUE/)
+    assert.match(text, /interface/)
+    assert.match(text, /seam/)
+    assert.match(text, language === 'zh' ? /等我选择一个候选/ : /Wait for me to select one candidate/)
+    assert.match(text, language === 'zh' ? /我确认设计后才实施/ : /only after I confirm the design/)
   }
 })
 

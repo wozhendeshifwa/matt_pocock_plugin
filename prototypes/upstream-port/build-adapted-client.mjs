@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises'
+import { adaptArchitectureAction } from './architecture-action-client.mjs'
 import { adaptCommentPagination } from './comment-pagination-client.mjs'
 import { adaptContextRequests } from './context-request-client.mjs'
 import { adaptDirectIssueActions } from './direct-issue-actions-client.mjs'
@@ -41,6 +42,7 @@ export async function buildAdaptedClient() {
   adapted = adaptBottomActionBar(adapted)
   adapted = adaptDirectIssueActions(adapted)
   adapted = adaptRequirementChoice(adapted)
+  adapted = adaptArchitectureAction(adapted)
 
   for (const [anchor, target] of [
     ['const inject = (st, text) => {', 'active'],

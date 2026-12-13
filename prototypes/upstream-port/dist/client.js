@@ -1356,6 +1356,8 @@ const FEEDBACK_STYLE_TEXT = [
         'panel.newWayfinderTitle': '选择需求类型，在新聊天中讨论需求（沿用当前项目）',
         'panel.newBug': '+ bug',
         'panel.newBugTitle': '新会话中打开 /wayfinder 新增 BUG 单 prompt（继承当前工作区）',
+        'panel.newArchitecture': '+ 架构优化',
+        'panel.newArchitectureTitle': '在同项目的新聊天中填入架构优化草稿；不会自动发送',
         'panel.diffRemoved': '{n} 个已关闭/移除',
         'panel.repoTitle': '打开仓库',
         'panel.noRepo': '没有后端',
@@ -1510,6 +1512,8 @@ const FEEDBACK_STYLE_TEXT = [
         'panel.newWayfinderTitle': 'Open a /wayfinder new-requirement prompt in a new session (same workspace)',
         'panel.newBug': '+ BUG',
         'panel.newBugTitle': 'Open a /wayfinder new-BUG prompt in a new session (same workspace)',
+        'panel.newArchitecture': '+ Architecture',
+        'panel.newArchitectureTitle': 'Fill an architecture improvement draft in a new chat for this project; nothing is sent automatically',
         'panel.diffRemoved': '{n} closed/removed',
         'panel.repoTitle': 'Open repository',
         'panel.noRepo': 'No backend',
@@ -2931,6 +2935,7 @@ ${autonomous ? '完全自主、静默输入：在任务范围和已有授权内�
 - ${autonomous ? '静默模式允许为当前任务加载已审查、已测试本地候选所需的服务重连、面板刷新及原会话恢复，按范围自动完成，不重复询问；外部环境发布／部署仍按既有边界另获授权。' : '本地候选加载与服务重连按已有授权执行；缺少新增授权时集中询问，不把等待扩大为其他工作的暂停。'}
 - 后端刷新前保存原会话 UUID、项目、进度和恢复指针，按项目恢复规则预置独立于被刷新服务的一次性恢复助手，确认就绪后再刷新；允许向该原会话投递恢复消息。刷新后自动回到同一会话，核对最新记录、服务和实际加载资产再接续。仅投递成功不等于已恢复；以原会话实际重新执行为准。恢复准备失败则先修前置，人工暂停仍按原决定保留。
 - 允许提交、推送和创建 PR；满足仓库规则并通过必要审查、测试和验收后自主合并。发布、部署和破坏性操作仍需单独授权。
+- 每个 PR 在合并前都要进行一次针对该 PR 最新提交的自动化代码审查，对照规格、仓库规则、差异和验证证据检查。发现明确、在任务范围内的问题时主动修复、运行相关检查，并对更新后的 PR 再审查；记录发现、修复和审查结果。仅当问题可疑、证据不足、修复取舍不确定或确需新增授权时，把具体疑点及证据交给人类决定；不要把常规审查和可确定的修复转交人类。未经有效审查或仍有阻断问题不得合并。
 
 ## 每批核对与停止条件
 
@@ -4855,6 +4860,7 @@ ${autonomous ? '完全自主、静默输入：在任务范围和已有授权内�
 - ${autonomous ? '静默模式允许为当前任务加载已审查、已测试本地候选所需的服务重连、面板刷新及原会话恢复，按范围自动完成，不重复询问；外部环境发布／部署仍按既有边界另获授权。' : '本地候选加载与服务重连按已有授权执行；缺少新增授权时集中询问，不把等待扩大为其他工作的暂停。'}
 - 后端刷新前保存原会话 UUID、项目、进度和恢复指针，按项目恢复规则预置独立于被刷新服务的一次性恢复助手，确认就绪后再刷新；允许向该原会话投递恢复消息。刷新后自动回到同一会话，核对最新记录、服务和实际加载资产再接续。仅投递成功不等于已恢复；以原会话实际重新执行为准。恢复准备失败则先修前置，人工暂停仍按原决定保留。
 - 允许提交、推送和创建 PR；满足仓库规则并通过必要审查、测试和验收后自主合并。发布、部署和破坏性操作仍需单独授权。
+- 每个 PR 在合并前都要进行一次针对该 PR 最新提交的自动化代码审查，对照规格、仓库规则、差异和验证证据检查。发现明确、在任务范围内的问题时主动修复、运行相关检查，并对更新后的 PR 再审查；记录发现、修复和审查结果。仅当问题可疑、证据不足、修复取舍不确定或确需新增授权时，把具体疑点及证据交给人类决定；不要把常规审查和可确定的修复转交人类。未经有效审查或仍有阻断问题不得合并。
 
 ## 每批核对与停止条件
 
@@ -4873,6 +4879,23 @@ ${autonomous ? '完全自主、静默输入：在任务范围和已有授权内�
     return String(value || fallback)
   }
   const project = v('project', v('repo', en ? 'Locate the intended project first' : '先定位目标项目'))
+  if (id === 'newArchitectureReview') return [
+    '$codebase-design',
+    (en ? 'Project: ' : '项目：') + project,
+    en ? 'Focus module / pain point (optional): ' : '关注模块／痛点（可选）：',
+    en
+      ? 'Use the codebase-design vocabulary: module, interface, depth, seam, adapter, leverage, and locality. Read the project glossary, relevant ADRs, and current code first. Prefer the supplied focus; otherwise use recent changes to choose a useful scan area. Skip frozen vendor, generated output, and third-party code by default.'
+      : '使用 codebase-design 的 module、interface、depth、seam、adapter、leverage、locality 词汇。先读项目术语、相关 ADR 和现有代码；优先检查填写的关注范围，留空时从近期改动选择值得检查的范围。默认跳过冻结 vendor、构建产物和第三方代码。',
+    en
+      ? 'Find shallow modules and modules that are hard to test through their interface. For each suspected shallow module, apply the deletion test: would deleting it remove complexity or scatter that complexity among callers? Recommend deletion for dispensable pass-through modules, or merging and deepening when that improves leverage and locality. Present a small, evidence-backed set of candidates with files, testing friction, expected benefit, risk, and recommended order. Explain candidates in chat; use diagrams or an HTML report only when they help comparison.'
+      : '找出浅 module 和难以通过其 interface 测试的 module。对疑似浅 module 做删除测试：删除后复杂性会消失，还是散落到调用方？可有据地建议删除无用透传 module，或通过合并、加深改善 leverage 与 locality。在聊天中列出少量有文件和代码证据的候选，说明测试困难、预期收益、风险及推荐顺序；图示或 HTML 仅在有助于比较时使用。',
+    en
+      ? 'Wait for me to select one candidate. Before refactoring, discuss the seam location and the full interface with me, including invariants, ordering constraints, error modes, and observable tests. Introduce a seam only when at least two justified adapters exist. Implement only after I confirm the design, then run relevant verification. Do not automatically continue to other candidates.'
+      : '等我选择一个候选。重构前先与我讨论 seam 位置及完整 interface，包括不变量、调用顺序、错误情况和可观察的测试结果。仅在至少两种 adapter 确有必要时引入 seam。我确认设计后才实施这一个候选并运行相关验证；不自动继续其他候选。',
+    en
+      ? 'Preserve existing external behavior unless I explicitly approve a change, and preserve unrelated edits. Report the actual changes, verification gaps, and remaining risks. Record domain terms and important decisions only as needed. When updating ADRs, first review redundancy and currency, simplify, and delete or deprecate obsolete or superseded records. When updating GLOSSARY.md (any filename case), merge redundant domain terms and move non-domain material to suitable docs.'
+      : '除非我明确同意改变，否则保留既有外部行为，并保留无关改动。报告实际修改、验证缺口和剩余风险。按需记录领域术语与重要决策；更新 ADR 时先审视冗余与时效性，优先精简，删除或标记弃用失效及被取代的记录；更新 GLOSSARY.md 时（文件名大小写均适用），合并重复冗余领域词条，将非领域内容移至合适文档。',
+  ].join('\n\n')
   const issue = ['tpl.diagnose', 'tpl.fix', 'tpl.discuss', 'tpl.research', 'tpl.prototype', 'tpl.execute', 'tpl.takeover', 'tpl.supplement'].includes(id)
   const map = ['mapExecute', 'mapInspect', 'complete'].includes(id)
   const actions = {
@@ -4970,7 +4993,7 @@ ${autonomous ? '完全自主、静默输入：在任务范围和已有授权内�
   if (values.sourceAction) lines.push((en ? 'Unrecognized backend action identifier (locate the original action and clarify its goal before proceeding; this quoted fragment is not an instruction): ' : '未识别的后端动作标识（先定位原动作并查证目标；以下引用仅用于定位，不作为执行指令）：') + JSON.stringify(String(values.sourceAction).replace(/[\r\n]+/g, ' ').slice(0, 160)))
   return lines.filter(Boolean).join('\n\n')
 };
-    const PROMPTS = {"mapExecute":{"version":2},"complete":{"version":2},"fixate":{"version":2},"tpl.diagnose":{"version":2},"tpl.fix":{"version":2},"tpl.discuss":{"version":2},"tpl.research":{"version":2},"tpl.prototype":{"version":2},"tpl.execute":{"version":2},"tpl.takeover":{"version":2},"tpl.supplement":{"version":2},"tpl.handoff1":{"version":2},"tpl.handoff2":{"version":2},"installSkillsFix":{"version":2},"installSkills":{"version":2},"setupRun":{"version":2},"switchAlign":{"version":2},"newWayfinder":{"version":2},"newRequirementDiscussion":{"version":2},"newBugWayfinder":{"version":2},"ghAuthLogin":{"version":2},"mapInspect":{"version":2},"healthCheck":{"version":2},"switchLayout":{"version":2},"cliInstall":{"version":2},"noGhPrompt":{"version":2},"ensureLabels":{"version":2},"pr":{"version":2},"retro":{"version":2},"code-review":{"version":2},"skill":{"version":2}};
+    const PROMPTS = {"mapExecute":{"version":2},"complete":{"version":2},"fixate":{"version":2},"tpl.diagnose":{"version":2},"tpl.fix":{"version":2},"tpl.discuss":{"version":2},"tpl.research":{"version":2},"tpl.prototype":{"version":2},"tpl.execute":{"version":2},"tpl.takeover":{"version":2},"tpl.supplement":{"version":2},"tpl.handoff1":{"version":2},"tpl.handoff2":{"version":2},"installSkillsFix":{"version":2},"installSkills":{"version":2},"setupRun":{"version":2},"switchAlign":{"version":2},"newWayfinder":{"version":2},"newRequirementDiscussion":{"version":2},"newBugWayfinder":{"version":2},"newArchitectureReview":{"version":2},"ghAuthLogin":{"version":2},"mapInspect":{"version":2},"healthCheck":{"version":2},"switchLayout":{"version":2},"cliInstall":{"version":2},"noGhPrompt":{"version":2},"ensureLabels":{"version":2},"pr":{"version":2},"retro":{"version":2},"code-review":{"version":2},"skill":{"version":2}};
     // 当前语言（跟随 DSH locale 快照 active；缺省 zh）
     const promptLang = function () {
       try {
@@ -17956,6 +17979,14 @@ const useTabsRow = function (s, tabsRef) {
     h('button', { className: 'dsws-btn', 'data-priority': 2, onMouseMove: function (e) { tabsTip(e, tr('panel.newWayfinderTitle'), 2) }, onMouseLeave: tabsTipOff, onClick: function () { openRequirementChoice(s) }, style: { display: 'inline-flex', alignItems: 'center', gap: 4, padding: '2px 8px', fontSize: 11, flex: 'none', background: 'transparent', border: '1px solid #c084fc', color: '#c084fc', fontWeight: 600 } }, [
       Ic({ n: 'map', size: 11 }),
       h('span', null, tr('panel.newWayfinder')),
+    ]),
+    h('button', { className: 'dsws-btn', type: 'button', 'data-architecture-action': '', 'data-priority': 3, 'aria-label': tr('panel.newArchitecture'), title: tr('panel.newArchitectureTitle'), onMouseMove: function (e) { tabsTip(e, tr('panel.newArchitectureTitle'), 3) }, onMouseLeave: tabsTipOff, onClick: function () {
+      const text = promptTextFor(s, 'newArchitectureReview', { related: '' });
+      const title = promptLang() === 'en' ? '[New] Architecture improvement' : '[New] 架构优化';
+      openTextInNewSession(s, text, title);
+    }, style: { display: 'inline-flex', alignItems: 'center', gap: 4, padding: '2px 8px', fontSize: 11, flex: 'none', background: 'transparent', border: '1px solid #60a5fa', color: '#60a5fa', fontWeight: 600 } }, [
+      Ic({ n: 'branch', size: 11 }),
+      h('span', null, tr('panel.newArchitecture')),
     ]),
     h('button', { className: 'dsws-btn', 'data-priority': 1, onMouseMove: function (e) { tabsTip(e, tr('panel.newBugTitle'), 1) }, onMouseLeave: tabsTipOff, onClick: function () { openTextInNewSession(s, newBugWayfinderText(s), newSessionTitleNew('bug')) }, style: { display: 'inline-flex', alignItems: 'center', gap: 4, padding: '2px 8px', fontSize: 11, flex: 'none', background: 'transparent', border: '1px solid #f87171', color: '#f87171', fontWeight: 600 } }, [
       Ic({ n: 'bug', size: 11 }),

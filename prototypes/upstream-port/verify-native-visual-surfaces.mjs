@@ -60,9 +60,9 @@ async function scenario() {
   const report=[];
   const reachable=control=>{
     const r=control.getBoundingClientRect();
-    check(r.width>0&&r.height>0&&r.left>=-1&&r.top>=-1&&r.right<=innerWidth+1&&r.bottom<=innerHeight+1,'close/cancel entirely inside viewport (1px layout rounding): '+control.textContent+' '+JSON.stringify(r.toJSON()));
+    check(r.width>0&&r.height>0&&r.left>=-1&&r.top>=-1&&r.right<=innerWidth+1&&r.bottom<=innerHeight+1,'control entirely inside viewport (1px layout rounding): '+control.textContent+' '+JSON.stringify(r.toJSON()));
     const target=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);
-    check(control===target||control.contains(target),'close/cancel receives a hit at its center');
+    check(control===target||control.contains(target),'control receives a hit at its center: '+control.textContent+' '+JSON.stringify(r.toJSON())+' hit '+(target?.outerHTML||'none').slice(0,240));
   };
   const viewport=(width,height)=>new Promise(resolve=>{window.__viewportDone=resolve;window.__viewportRequest={width,height};});
   const pointerTo=control=>new Promise(resolve=>{const r=control.getBoundingClientRect();window.__hoverDone=resolve;window.__hoverRequest={x:r.left+r.width/2,y:r.top+r.height/2};});
@@ -83,6 +83,9 @@ async function scenario() {
     document.documentElement.style.setProperty('--color-background-primary',mode==='light'?'rgb(242, 237, 226)':'rgb(31, 27, 35)');
     document.documentElement.style.setProperty('--color-ring-primary','rgb(174, 57, 103)');
     await viewport(width,height);
+    const architectureAction=document.querySelector('[data-architecture-action]');
+    check(!!architectureAction,'architecture action is present in the board');
+    check(architectureAction.getAttribute('aria-label')==='+ 架构优化','compact architecture action keeps its accessible name');
     button('技能').click();
     if(!document.querySelector('.pixel-modal')){await wait(()=>document.querySelector('.pixel-skillrow'));[...document.querySelector('.pixel-skillrow').querySelectorAll('button')].find(b=>b.textContent.trim()==='详情').click();}
     await wait(()=>document.querySelector('.pixel-doc h2'));
@@ -107,6 +110,7 @@ async function scenario() {
     }
     skillClose.scrollIntoView({block:'nearest'});reachable(skillClose);
     document.querySelector('.pixel-top button:last-child').click();
+    reachable(architectureAction);
     button('列表').click();await wait(()=>document.querySelector('[aria-label^="#110 "]'));
     await layout('list');
     document.querySelector('[aria-label^="#110 "]').click();await wait(()=>document.querySelector('[data-bottom-action-bar]'));

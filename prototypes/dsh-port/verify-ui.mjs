@@ -31,6 +31,8 @@ export async function captureClientPlugin(file = fileURLToPath(new URL('./client
   assert.doesNotMatch(source, /__MATTSKILLSDECK_PACKAGE_ID__/, 'package identity must be materialized by the build')
   assert.doesNotMatch(source, /__ADAPTED_UPSTREAM_CLIENT__|__SHARED_PANEL_SHELL__|__SHARED_THEME_CSS__/, 'build markers must be materialized')
   assert.match(source, /className:\s*'mattskills-shell'/, 'the DSH sidebar must use the shared Codex panel shell')
+  assert.match(source, /data-architecture-action/, 'the DSH sidebar must include the architecture action')
+  assert.match(source, /newArchitectureReview/, 'the DSH sidebar must include the shared architecture request')
   assert.match(source, /DECK_NATIVE_TYPE_ID = 'dsh-mattpocock-skills-deck\/deck:map'/, 'the native tab type must match the adapted upstream client')
   assert.doesNotMatch(source, /\.submit\s*\(/, 'draft actions must not submit')
 
