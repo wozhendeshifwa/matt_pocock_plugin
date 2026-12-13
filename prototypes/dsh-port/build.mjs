@@ -17,12 +17,15 @@ import {
   DSH_PACKAGE_VERSION,
 } from './package-identity.mjs'
 import { buildAdaptedClient } from '../upstream-port/build-adapted-client.mjs'
+import { VENDOR_SKILL_NAMES, SUPPLEMENTAL_SKILL_NAMES } from './host/skill-catalog.mjs'
+import { dshSkillText } from './host/skill-invocation.mjs'
 
 export const VENDOR_VERSION = '1.8.0-rc.7'
 const PACKAGE_ID_TOKEN = '__MATTSKILLSDECK_PACKAGE_ID__'
 const UPSTREAM_CLIENT_TOKEN = '/*__ADAPTED_UPSTREAM_CLIENT__*/'
 const PANEL_SHELL_TOKEN = '/*__SHARED_PANEL_SHELL__*/'
 const THEME_CSS_TOKEN = '/*__SHARED_THEME_CSS__*/'
+const DSH_SKILL_TOKEN = '/*__DSH_SKILL_INVOCATION__*/'
 
 const sourceDirectory = path.dirname(fileURLToPath(import.meta.url))
 const defaultRoot = path.resolve(sourceDirectory, '..', '..')
@@ -180,6 +183,9 @@ async function materializeClient(staging, root) {
   if (source.split(THEME_CSS_TOKEN).length !== 2) {
     throw new Error('DSH client must contain exactly one shared-theme token')
   }
+  if (source.split(DSH_SKILL_TOKEN).length !== 2) {
+    throw new Error('DSH client must contain exactly one skill invocation token')
+  }
   const { adapted } = await buildAdaptedClient()
   const panelSource = (await readFile(
     path.join(root, 'shared', 'mattskillsdeck', 'panel-shell.mjs'),
@@ -196,6 +202,7 @@ async function materializeClient(staging, root) {
     .replace(UPSTREAM_CLIENT_TOKEN, () => adapted)
     .replace(PANEL_SHELL_TOKEN, () => panelSource)
     .replace(THEME_CSS_TOKEN, () => pluginThemeCss)
+    .replace(DSH_SKILL_TOKEN, () => `const DSH_SKILL_NAMES = ${JSON.stringify([...new Set([...VENDOR_SKILL_NAMES, ...SUPPLEMENTAL_SKILL_NAMES])])};\n${dshSkillText.toString()}`)
     .replaceAll(PACKAGE_ID_TOKEN, JSON.stringify(DSH_PACKAGE_NAME))
   await writeFile(file, source)
 }

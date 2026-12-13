@@ -14,6 +14,8 @@ window.__ModuleLoader__ = __mattskillsHostModuleLoader
 
 /*__SHARED_THEME_CSS__*/
 
+/*__DSH_SKILL_INVOCATION__*/
+
 window.__ModuleLoader__.load({
   id: __MATTSKILLSDECK_PACKAGE_ID__,
   factory(require) {
@@ -129,7 +131,7 @@ function createDshPlugin(React, upstreamPlugin, PACKAGE_ID) {
         throw new Error('DSH 草稿服务不可用')
       }
       return conversation.input.requestDraftInitialization(binding, {
-        prompt: String(text || ''),
+        prompt: dshSkillText(text, DSH_SKILL_NAMES),
         whenDraftExists: modeOf(mode),
       })
     }

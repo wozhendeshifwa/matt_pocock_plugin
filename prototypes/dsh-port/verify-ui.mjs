@@ -30,6 +30,8 @@ export async function captureClientPlugin(file = fileURLToPath(new URL('./client
   assert.doesNotMatch(source, /^\s*export\s/m, 'DSH client bundles are classic scripts, not ES modules')
   assert.doesNotMatch(source, /__MATTSKILLSDECK_PACKAGE_ID__/, 'package identity must be materialized by the build')
   assert.doesNotMatch(source, /__ADAPTED_UPSTREAM_CLIENT__|__SHARED_PANEL_SHELL__|__SHARED_THEME_CSS__/, 'build markers must be materialized')
+  assert.doesNotMatch(source, /__DSH_SKILL_INVOCATION__/, 'DSH skill invocation must be materialized')
+  assert.match(source, /prompt: dshSkillText\(text, DSH_SKILL_NAMES\)/, 'DSH drafts must use slash skill invocations')
   assert.match(source, /className:\s*'mattskills-shell'/, 'the DSH sidebar must use the shared Codex panel shell')
   assert.match(source, /data-architecture-action/, 'the DSH sidebar must include the architecture action')
   assert.match(source, /newArchitectureReview/, 'the DSH sidebar must include the shared architecture request')

@@ -1,6 +1,8 @@
 import { realpath } from 'node:fs/promises'
 import path from 'node:path'
 import { createVersionControlAdapter } from './version-control.mjs'
+import { VENDOR_SKILL_NAMES, SUPPLEMENTAL_SKILL_NAMES } from './skill-catalog.mjs'
+import { dshSkillText } from './skill-invocation.mjs'
 
 export const READ_RPC_ROUTE = '/api/dsws'
 const RPC_ID = /^[A-Za-z0-9_-]{1,128}$/
@@ -603,7 +605,7 @@ export function createReadRpc({ ctx, run, logger, service } = {}) {
     const requests = await sharedModule('context-requests.mjs')
     const id = String(payload?.id || '')
     if (!requests.CONTEXT_REQUEST_IDS.includes(id)) throw new Error('unknown context request')
-    return requests.contextRequest(id, payload?.values || {}, payload?.language === 'en' ? 'en' : 'zh')
+    return dshSkillText(requests.contextRequest(id, payload?.values || {}, payload?.language === 'en' ? 'en' : 'zh'), [...VENDOR_SKILL_NAMES, ...SUPPLEMENTAL_SKILL_NAMES])
   }
 
   async function issueAction(payload) {
