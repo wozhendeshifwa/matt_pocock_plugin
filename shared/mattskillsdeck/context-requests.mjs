@@ -14,21 +14,21 @@ export function contextRequest(id, values = {}, language = 'zh') {
   }
   const project = v('project', v('repo', en ? 'Locate the intended project first' : '先定位目标项目'))
   if (id === 'newArchitectureReview') return [
-    '$codebase-design',
+    '$improve-codebase-architecture',
     (en ? 'Project: ' : '项目：') + project,
     en ? 'Focus module / pain point (optional): ' : '关注模块／痛点（可选）：',
     en
-      ? 'Use the codebase-design vocabulary: module, interface, depth, seam, adapter, leverage, and locality. Read the project glossary, relevant ADRs, and current code first. Prefer the supplied focus; otherwise use recent changes to choose a useful scan area. Skip frozen vendor, generated output, and third-party code by default.'
-      : '使用 codebase-design 的 module、interface、depth、seam、adapter、leverage、locality 词汇。先读项目术语、相关 ADR 和现有代码；优先检查填写的关注范围，留空时从近期改动选择值得检查的范围。默认跳过冻结 vendor、构建产物和第三方代码。',
+      ? 'Follow improve-codebase-architecture as the primary process. Use codebase-design only for its shared architecture vocabulary and design principles, and use grilling and domain-modeling after I select a candidate. Inspect my stated focus first; if blank, use a substantial stretch of commit history to find hot spots before scanning. Read the domain glossary and relevant ADRs. Skip frozen vendor, generated output, and third-party code unless the focus requires them.'
+      : '以 improve-codebase-architecture 为主流程；codebase-design 提供架构词汇和设计原则，我选定候选后再使用 grilling 与 domain-modeling。优先检查填写的关注范围；留空时先回看一段足够长的提交历史，找出热点再扫描。先读领域术语表和相关 ADR；除非关注范围需要，跳过冻结 vendor、构建产物和第三方代码。',
     en
-      ? 'Find shallow modules and modules that are hard to test through their interface. For each suspected shallow module, apply the deletion test: would deleting it remove complexity or scatter that complexity among callers? Recommend deletion for dispensable pass-through modules, or merging and deepening when that improves leverage and locality. Present a small, evidence-backed set of candidates with files, testing friction, expected benefit, risk, and recommended order. Explain candidates in chat; use diagrams or an HTML report only when they help comparison.'
-      : '找出浅 module 和难以通过其 interface 测试的 module。对疑似浅 module 做删除测试：删除后复杂性会消失，还是散落到调用方？可有据地建议删除无用透传 module，或通过合并、加深改善 leverage 与 locality。在聊天中列出少量有文件和代码证据的候选，说明测试困难、预期收益、风险及推荐顺序；图示或 HTML 仅在有助于比较时使用。',
+      ? 'Use the skill’s fresh-context sub-agent to find evidence-backed deepening opportunities, including shallow modules and modules hard to test through their interface. Apply the deletion test. Produce and open the skill’s visual HTML report outside the repository, with a before/after view for each candidate and a top recommendation. Give me its absolute path. Do not propose an interface before I select a candidate.'
+      : '按技能要求派新上下文子代理，基于代码证据寻找加深机会，包括浅 module 和难以通过 interface 测试的 module，并做删除测试。在仓库外生成、打开技能规定的可视化 HTML 报告，逐个展示候选的前后结构与首选建议，告诉我绝对路径。我选定候选前，不提出 interface 方案。',
     en
-      ? 'Wait for me to select one candidate. Before refactoring, discuss the seam location and the full interface with me, including invariants, ordering constraints, error modes, and observable tests. Introduce a seam only when at least two justified adapters exist. Implement only after I confirm the design, then run relevant verification. Do not automatically continue to other candidates.'
-      : '等我选择一个候选。重构前先与我讨论 seam 位置及完整 interface，包括不变量、调用顺序、错误情况和可观察的测试结果。仅在至少两种 adapter 确有必要时引入 seam。我确认设计后才实施这一个候选并运行相关验证；不自动继续其他候选。',
+      ? 'Ask which candidate I want to explore. After I choose, follow the skill’s grilling loop and discuss seam placement and the full interface with me, including invariants, ordering constraints, error modes, adapters, and observable tests. Add a seam only when real variation justifies it. Refactor only this candidate after I confirm the design; preserve existing external behavior unless I explicitly approve a change, run relevant verification, and do not automatically continue to other candidates.'
+      : '问我想深入哪个候选。选定后按技能的 grilling 循环讨论 seam 位置及完整 interface，包括不变量、调用顺序、错误情况、adapter 和可观察的测试结果；只有确有变化需求时才加入 seam。我确认设计后才重构这一个候选；除非我明确同意改变，否则保留既有外部行为，运行相关验证，不自动继续其他候选。',
     en
-      ? 'Preserve existing external behavior unless I explicitly approve a change, and preserve unrelated edits. Report the actual changes, verification gaps, and remaining risks. Record domain terms and important decisions only as needed. When updating ADRs, first review redundancy and currency, simplify, and delete or deprecate obsolete or superseded records. When updating GLOSSARY.md (any filename case), merge redundant domain terms and move non-domain material to suitable docs.'
-      : '除非我明确同意改变，否则保留既有外部行为，并保留无关改动。报告实际修改、验证缺口和剩余风险。按需记录领域术语与重要决策；更新 ADR 时先审视冗余与时效性，优先精简，删除或标记弃用失效及被取代的记录；更新 GLOSSARY.md 时（文件名大小写均适用），合并重复冗余领域词条，将非领域内容移至合适文档。',
+      ? 'Preserve unrelated edits and report the actual changes, verification gaps, and remaining risks. Record domain terms and durable decisions only when useful. When updating ADRs, first review redundancy and currency, simplify, and delete or deprecate obsolete or superseded records. When updating GLOSSARY.md (any filename case), keep only domain terms, merge redundant entries, and move non-domain material to suitable docs.'
+      : '保留无关改动，报告实际修改、验证缺口和剩余风险；仅在有用时记录领域术语和长期有效的决策。更新 ADR 时先审视冗余与时效性，优先精简，删除或标记弃用失效及被取代的记录；更新 GLOSSARY.md 时（文件名大小写均适用），只保留领域词条，合并重复内容，将非领域内容移至合适文档。',
   ].join('\n\n')
   const issue = ['tpl.diagnose', 'tpl.fix', 'tpl.discuss', 'tpl.research', 'tpl.prototype', 'tpl.execute', 'tpl.takeover', 'tpl.supplement'].includes(id)
   const map = ['mapExecute', 'mapInspect', 'complete'].includes(id)

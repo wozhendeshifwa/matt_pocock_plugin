@@ -12,10 +12,12 @@ try {
   actions[architecture].click();
   await f.until(() => f.writes.length === 1);
   assert.equal(f.writes[0].target, 'new');
-  assert.match(f.writes[0].text, /^\$codebase-design\n/);
+  assert.match(f.writes[0].text, /^\$improve-codebase-architecture\n/);
   assert.match(f.writes[0].text, /\/legacy-a/);
   assert.match(f.writes[0].text, /关注模块／痛点（可选）：/);
-  assert.match(f.writes[0].text, /我确认设计后才实施/);
+  assert.match(f.writes[0].text, /可视化 HTML 报告/);
+  assert.match(f.writes[0].text, /选定候选前，不提出 interface 方案/);
+  assert.match(f.writes[0].text, /我确认设计后才重构/);
   await f.until(() => f.w.document.body.textContent.includes('已请求打开新草稿'));
 
   await f.open({ project: '/other-project' });

@@ -130,13 +130,15 @@ test('exposes the complete versioned request catalog', () => {
 test('architecture request pauses at candidate selection and interface confirmation', () => {
   for (const language of ['zh', 'en']) {
     const text = contextRequest('newArchitectureReview', { project: '/target/project', related: 'UNRELATED-ISSUE' }, language)
-    assert.match(text, /^\$codebase-design\n/)
+    assert.match(text, /^\$improve-codebase-architecture\n/)
     assert.match(text, /\/target\/project/)
     assert.doesNotMatch(text, /UNRELATED-ISSUE/)
     assert.match(text, /interface/)
     assert.match(text, /seam/)
-    assert.match(text, language === 'zh' ? /等我选择一个候选/ : /Wait for me to select one candidate/)
-    assert.match(text, language === 'zh' ? /我确认设计后才实施/ : /only after I confirm the design/)
+    assert.match(text, /HTML/)
+    assert.match(text, language === 'zh' ? /新上下文子代理/ : /fresh-context sub-agent/)
+    assert.match(text, language === 'zh' ? /选定候选前，不提出 interface 方案/ : /Do not propose an interface before I select a candidate/)
+    assert.match(text, language === 'zh' ? /我确认设计后才重构/ : /only this candidate after I confirm the design/)
   }
 })
 
