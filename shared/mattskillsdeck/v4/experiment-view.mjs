@@ -76,16 +76,23 @@ export function createExperimentView(React) {
     value: ['缺有效数值', 'Invalid measurement'],
   }
 
+  function verdict(t, report, stale) {
+    if (stale) return t('待刷新核实', 'Refresh to verify')
+    if (report.stale) return t('版本或目标已变更，仅供回看。', 'Out of date. History only.')
+    if (!report.complete) {
+      if (report.rows.some(row => row.reasons.includes('missing'))) return t('未完成比较', 'Comparison incomplete')
+      return t('无法比较。请核对下列原因，新建试验后复测。', 'Cannot compare. Check the reasons below and start a new experiment.')
+    }
+    if (!report.winners.length) return t('无可用方案', 'No eligible candidates')
+    return (report.winners.length === 1 ? t('推荐 · ', 'Recommended · ') : t('并列 · ', 'Tie · ')) +
+      report.winners.join(' / ')
+  }
+
   function Report({ t, report, stale }) {
-    const { plan, rows, complete, winners, unmatched } = report
+    const { plan, rows, unmatched } = report
     const { baseline, conditions, criterion, goal, metric, unit, direction, repeats } = plan.entry
-    const status = stale ? t('待刷新核实', 'Refresh to verify') :
-      report.stale ? t('版本或目标已变更，仅供回看。', 'Out of date. History only.') :
-      !complete ? t('未完成比较', 'Comparison incomplete') :
-      !winners.length ? t('无可用方案', 'No eligible candidates') :
-      (winners.length === 1 ? t('推荐 · ', 'Recommended · ') : t('并列 · ', 'Tie · ')) + winners.join(' / ')
     return h('div', { className: 'v4-stack' },
-      h('strong', null, status),
+      h('strong', null, verdict(t, report, stale)),
       note(criterion, ' · ', goal),
       note(t('各轮正确性与回归都通过后，再按中位数比较。', 'Compare medians only after every check passes. '),
         metric, ' (', unit, ') · ', direction === 'min' ? t('越小越好', 'Lower is better') : t('越大越好', 'Higher is better')),
@@ -129,12 +136,15 @@ export function createExperimentView(React) {
         proof: '', tradeoffs: '', baseline, conditions, metric, unit, direction, checked: false,
       }
     }
-    const [form, set] = useState(() => initial(available[0]))
+    const [form, set] = useState(() => available.length ? initial(available[0]) : null)
+    if (!form) return null
+    const current = rows.find(row => row.name === form.candidate)
+    const recorded = current.trials.some(record => record.entry.attempt === Number(form.attempt))
     const update = (key, value) => set({ ...form, [key]: value })
     const actual = (key, value) => set({ ...form, [key]: value, checked: false })
     const afterSave = ({ entry }) => {
       const row = available.find(item => next(item, entry) <= repeats)
-      if (row) set(initial(row, entry))
+      set(row ? initial(row, entry) : null)
     }
     function submit() {
       const { checked, actor, ...fields } = form
@@ -143,8 +153,7 @@ export function createExperimentView(React) {
         ...fields, type: 'trial', planId: plan.requestId, attempt: Number(fields.attempt),
         value: fields.value.trim() ? Number(fields.value) : null,
       }
-      const row = rows.find(item => item.name === entry.candidate)
-      const problems = trialIssues(plan.entry, [...row.trials, { actor, entry }])
+      const problems = trialIssues(plan.entry, [...current.trials, { actor, entry }])
         .filter(issue => !['failed', 'missing', 'baseline', 'conditions', 'metric', 'unit', 'direction'].includes(issue))
       if (problems.length) throw new Error(problems.map(key => t(...reasons[key])).join(' · '))
       return { actor, entry }
@@ -152,9 +161,11 @@ export function createExperimentView(React) {
     return h('div', { className: 'v4-card' },
       h('strong', null, t('登记实测', 'Record a trial')),
       select(t('实测候选', 'Measured candidate'), form.candidate,
-        name => set(initial(available.find(item => item.name === name))),
-        available.map(row => [row.name, row.name + ' · ' + row.isolation]), disabled),
+        name => set(initial(rows.find(item => item.name === name))),
+        rows.filter(row => available.includes(row) || row === current)
+          .map(row => [row.name, row.name + ' · ' + row.isolation]), disabled),
       input(t('轮次', 'Attempt'), form.attempt, v => actual('attempt', v), { type: 'number', min: 1, max: repeats }),
+      recorded && note(t('此轮已登记，请核对上方记录。', 'Trial already recorded. Check the report above.')),
       input(t('执行者', 'Actor'), form.actor, v => update('actor', v), { maxLength: 120 }),
       input(t('候选版本', 'Candidate version'), form.source, v => update('source', v), { maxLength: 256 }),
       select(t('正确性与回归', 'Correctness and regression'), form.result, v => update('result', v),
@@ -171,18 +182,19 @@ export function createExperimentView(React) {
       note(t('请如实记录偏差。条件不一致的结果只留档，不参与推荐。', 'Report deviations. Mismatches prevent a recommendation.')),
       h('label', null, h('input', { type: 'checkbox', 'aria-label': t('已核对本轮实际条件', 'Conditions checked'),
         checked: form.checked, onChange: e => update('checked', e.target.checked) }), t('已核对本轮实际条件', 'Conditions checked')),
-      button(t('保存本轮实测', 'Save trial'), () => save(submit, afterSave), disabled, true))
+      button(t('保存本轮实测', 'Save trial'), () => save(submit, afterSave), disabled || recorded, true))
   }
 
   function Experiments(props) {
     const { language, run, snapshot, active, stale, write } = props
     const t = (zh, en) => language === 'en' ? en : zh
-    const [chosen, choose] = useState(null)
+    const reports = React.useMemo(() => compareExperiments(run, snapshot.head).reverse(), [run, snapshot.head])
+    // Keep an in-progress form on its original plan when another host appends a record.
+    const [chosen, choose] = useState(() => reports[0]?.plan.requestId ?? '')
     const [pending, setPending] = useState(false)
     const [error, setError] = useState('')
     const disabled = pending || !active || stale || run.paused || run.status === 'accepted'
-    const reports = compareExperiments(run, snapshot.head).reverse()
-    const report = chosen == null ? reports[0] : reports.find(item => item.plan.requestId === chosen)
+    const report = reports.find(item => item.plan.requestId === chosen)
     const needsTrials = report && !report.stale && report.rows.some(row => row.reasons.includes('missing'))
     let preview, unavailable
     if (needsTrials && !run.paused && run.status !== 'accepted' && !stale) {
@@ -200,9 +212,13 @@ export function createExperimentView(React) {
     function save(submit, onSaved) {
       return perform(async () => {
         const action = submit()
-        await write({ op: 'record', section: 'experiment', ...action })
+        const next = await write({ op: 'record', section: 'experiment', ...action })
         onSaved?.(action)
-        if (action.entry.type === 'plan') choose(null)
+        if (action.entry.type === 'plan') {
+          const saved = next.runs.find(item => item.map === run.map)?.records
+            .find(item => item.revision === snapshot.revision + 1)
+          if (saved) choose(saved.requestId)
+        }
       })
     }
     return h('div', { className: 'v4-stack', style: { overflowWrap: 'anywhere', minWidth: 0 } },
@@ -223,7 +239,7 @@ export function createExperimentView(React) {
           'Draft transport unavailable. Copy from the preview.')),
         button(t('填入并行试验草稿', 'Draft parallel experiment'), () => perform(() => props.prefill(preview)),
           disabled || !preview || props.canPrefill === false),
-        needsTrials && h(TrialForm, { key: report.plan.requestId, t, report, save, disabled }))
+        !report.stale && h(TrialForm, { key: report.plan.requestId, t, report, save, disabled }))
         : h(PlanForm, { ...props, t, save, disabled }),
       error && h('div', { role: 'alert' }, error))
   }

@@ -4,11 +4,12 @@ function median(trials) {
   return values.length % 2 ? values[middle] : values[middle - 1] / 2 + values[middle] / 2
 }
 
+const normalized = value => value.normalize('NFKC').replace(/\p{Cf}/gu, '').trim().toLowerCase()
 const text = (value, limit = 2048) => typeof value === 'string' && value.length <= limit &&
-  !!value.replace(/\p{Cf}/gu, '').trim() && !value.includes('\0')
+  !!normalized(value) && !value.includes('\0')
 
 const hasText = (value, limit) => text(value, limit) && /[\p{L}\p{N}]/u.test(value) &&
-  !/^(?:pass(?:ed)?|fail(?:ed)?|ok|通过|失败|待验证|n\/a|todo)$/i.test(value.trim())
+  !/^(?:pass(?:ed)?|fail(?:ed)?|ok|通过|失败|待验证|无证据|无|n\/a|todo|none|unknown|no evidence)$/.test(normalized(value))
 
 const controls = ['baseline', 'conditions', 'metric', 'unit', 'direction']
 
@@ -23,7 +24,7 @@ export function validPlan(entry) {
     const seen = new Set()
     for (const item of candidates) {
       if (!text(item?.[field], 120)) return false
-      const key = item[field].normalize('NFKC').replace(/\p{Cf}/gu, '').trim().toLowerCase()
+      const key = normalized(item[field])
       if (seen.has(key)) return false
       seen.add(key)
     }
@@ -36,7 +37,7 @@ export function trialIssues(plan, trials) {
   const attempts = new Set()
   for (const { entry, actor } of trials) {
     for (const field of controls) if (plan[field] !== entry[field]) problems.add(field)
-    if (!hasText(actor, 120)) problems.add('actor')
+    if (!text(actor, 120)) problems.add('actor')
     if (!hasText(entry.proof)) problems.add('proof')
     if (!hasText(entry.tradeoffs)) problems.add('tradeoffs')
     if (!hasText(entry.source, 256) || entry.source !== trials[0].entry.source) problems.add('source')

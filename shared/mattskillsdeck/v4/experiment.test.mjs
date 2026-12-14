@@ -57,7 +57,8 @@ test('requires comparable conditions, measured results, evidence and distinct re
   assert.ok(waiting.rows[0].reasons.includes('missing'))
   for (const [field, value] of [
     ['baseline', 'v0'], ['metric', 'peak memory'], ['conditions', 'warm cache'], ['direction', 'max'],
-    ['unit', 's'], ['proof', '   '], ['proof', 'PASS'], ['source', 'fold-v1'], ['source', ''],
+    ['unit', 's'], ['proof', '   '], ['proof', 'PASS'], ['proof', 'Ｐ\u200bＡＳＳ'], ['proof', '无证据'],
+    ['source', 'fold-v1'], ['source', ''],
     ['attempt', 2], ['attempt', 3], ['result', 'unknown'], ['value', '0'], ['value', null], ['tradeoffs', ''],
   ]) {
     const comparison = replay([...entries, trial('fold', 1, 0, { [field]: value })])

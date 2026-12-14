@@ -178,3 +178,56 @@ test('an unavailable host still has a read-only preview until paused', async t =
   assert.equal(ui.field('并行试验草稿'), null)
   assert.deepEqual(ui.drafts, [])
 })
+
+test('refresh cannot move an unsaved trial to a concurrent plan or another candidate', async t => {
+  const ui = await mount(t)
+  enterPlan(ui)
+  await ui.click('保存试验计划')
+  ui.change('证据与观察', 'evidence from fold')
+  const original = ui.log[1].command
+  const another = { ...original, requestId: 'other', revision: 2 }
+  await ui.port.write(another)
+  await ui.click('刷新')
+  assert.equal(ui.field('试验计划').value, original.requestId)
+  assert.equal(ui.field('证据与观察').value, 'evidence from fold')
+  for (const attempt of [1, 2]) {
+    const entry = { ...original.entry, type: 'trial', planId: original.requestId, candidate: 'fold', attempt,
+      source: 'measured-v1', value: 1, result: 'pass', proof: 'trace.log#' + attempt, tradeoffs: 'memory unmeasured' }
+    await ui.port.write({ ...original, entry, requestId: 'external' + attempt, actor: 'tester', revision: ui.log.length })
+  }
+  await ui.click('刷新')
+  assert.equal(ui.field('实测候选').value, 'fold')
+  assert.equal(ui.field('证据与观察').value, 'evidence from fold')
+  assert.equal(ui.button('保存本轮实测').disabled, true)
+  ui.change('实测候选', 'check')
+  assert.equal(ui.field('证据与观察').value, '')
+  assert.equal(ui.button('保存本轮实测').disabled, false)
+})
+
+test('actual condition changes require confirmation and a fully measured mismatch calls for a new plan', async t => {
+  const ui = await mount(t)
+  enterPlan(ui)
+  await ui.click('保存试验计划')
+  const original = ui.log[1].command
+  act(() => ui.field('已核对本轮实际条件').click())
+  ui.change('单位', 's')
+  assert.equal(ui.field('已核对本轮实际条件').checked, false)
+  ui.change('执行者', 'tester')
+  ui.change('候选版本', 'fold-v1')
+  ui.change('正确性与回归', 'pass')
+  ui.change('实测值', '0.1')
+  ui.change('证据与观察', 'fold.log#1')
+  ui.change('取舍', 'memory unmeasured')
+  act(() => ui.field('已核对本轮实际条件').click())
+  await ui.click('保存本轮实测')
+  for (const [candidate, attempt] of [['fold', 2], ['check', 1], ['check', 2]]) {
+    const entry = { ...original.entry, type: 'trial', planId: original.requestId, candidate, attempt,
+      source: candidate + '-v1', value: 100, result: 'pass', proof: candidate + '.log#' + attempt, tradeoffs: 'memory unmeasured' }
+    await ui.port.write({ ...original, entry, requestId: 'external' + ui.log.length, actor: 'tester', revision: ui.log.length })
+  }
+  await ui.click('刷新')
+  assert.match(document.body.textContent, /单位不同/)
+  assert.match(document.body.textContent, /无法比较.*新建试验/)
+  assert.doesNotMatch(document.body.textContent, /推荐 · /)
+  assert.equal(ui.button('填入并行试验草稿').disabled, true)
+})
