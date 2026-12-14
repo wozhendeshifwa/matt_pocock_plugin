@@ -53,8 +53,10 @@ window.MattSkillsCodex = {
     if (!plugin) throw new Error("Original MattSkills client has not loaded");
     const slots = new Map();
     const disposers = [];
+    const factory = hostServices.factory && MattSkillsFactoryV4.createFactoryPanel(React);
     const services = {
       ...hostServices,
+      factoryNavigation: factory?.navigation,
       actionDrafts,
       draftOperations: sidebarDraftOperations.get(element) || (() => { const operations = createSidebarDraftOperations(); sidebarDraftOperations.set(element, operations); return operations; })(),
       slots: {
@@ -118,6 +120,7 @@ window.MattSkillsCodex = {
     const root = createRoot(element);
     root.render(React.createElement(PanelShell, {
       Panel,
+      factory: factory?.bind('codex', panelProps.session.cwd, hostServices.factory, services.codexActions, services.draftOperations),
       Settings,
       Status,
       Run,

@@ -17,6 +17,7 @@ import {
   DSH_PACKAGE_VERSION,
 } from './package-identity.mjs'
 import { buildAdaptedClient } from '../upstream-port/build-adapted-client.mjs'
+import { buildFactoryPanel } from '../upstream-port/build-factory.mjs'
 import { VENDOR_SKILL_NAMES, SUPPLEMENTAL_SKILL_NAMES } from './host/skill-catalog.mjs'
 import { dshSkillText } from './host/skill-invocation.mjs'
 
@@ -154,7 +155,7 @@ async function copyPackageSource(root, staging) {
   await cp(path.join(packageSource, 'client'), path.join(staging, 'client'), { recursive: true })
   await cp(sharedSource, path.join(staging, 'shared', 'mattskillsdeck'), {
     recursive: true,
-    filter: (source) => !source.endsWith('.test.mjs') && !source.endsWith('.spec.mjs'),
+    filter: (source) => !source.endsWith('.test.mjs') && !source.endsWith('.spec.mjs') && !path.basename(source).startsWith('verify-'),
   })
   await cp(vendorSource, path.join(staging, 'vendor', `mattskills-${VENDOR_VERSION}`), { recursive: true })
 }
@@ -204,7 +205,7 @@ export async function renderDshClient(root = defaultRoot) {
     .replace(THEME_CSS_TOKEN, () => pluginThemeCss)
     .replace(DSH_SKILL_TOKEN, () => `const DSH_SKILL_NAMES = ${JSON.stringify([...new Set([...VENDOR_SKILL_NAMES, ...SUPPLEMENTAL_SKILL_NAMES])])};\n${dshSkillText.toString()}`)
     .replaceAll(PACKAGE_ID_TOKEN, JSON.stringify(DSH_PACKAGE_NAME))
-  return source
+  return await buildFactoryPanel() + '\n;\n' + source
 }
 
 async function packageFiles(staging) {
