@@ -1,3 +1,4 @@
+import { useViewAction } from './view-actions.mjs'
 import { useDraftVersion } from './draft-version.mjs'
 import { compareExperiments, experimentDraft, trialIssues, validPlan } from './experiment.mjs'
 
@@ -197,9 +198,8 @@ export function createExperimentView(React) {
     const reports = React.useMemo(() => compareExperiments(run, snapshot.head).reverse(), [run, snapshot.head])
     // Keep an in-progress form on its original plan when another host appends a record.
     const [chosen, choose] = useState(() => reports[0]?.plan.requestId ?? '')
-    const [pending, setPending] = useState(false)
-    const [error, setError] = useState('')
-    const disabled = pending || !active || stale || run.paused || run.status === 'accepted'
+    const { disabled, pending, error, clearError, perform } = useViewAction(React,
+      !active || stale || run.paused || run.status === 'accepted')
     const report = reports.find(item => item.plan.requestId === chosen)
     const needsTrials = report && !report.stale && report.rows.some(row => row.reasons.includes('missing'))
     const planning = run.scope !== 'workflow'
@@ -212,14 +212,6 @@ export function createExperimentView(React) {
     if (needsTrials && !run.paused && run.status !== 'accepted' && !stale) {
       try { preview = experimentDraft(snapshot, run, report.plan, t) }
       catch (err) { unavailable = err.message }
-    }
-    async function perform(task) {
-      if (disabled) return
-      setError('')
-      setPending(true)
-      try { await task() }
-      catch (err) { setError(err.message || String(err)) }
-      finally { setPending(false) }
     }
     function save(submit, onSaved) {
       return perform(async () => {
@@ -234,10 +226,11 @@ export function createExperimentView(React) {
       })
     }
     return h('div', { className: 'v4-stack', style: { overflowWrap: 'anywhere', minWidth: 0 } },
-      note(t('只记录本地实测。推荐不代替验收，不自动合并或发布。',
+      planning ? note(t('单阶段只保存试验计划。转入全流程并核对授权后才能实测。',
+        'Planning only. Check authorization and confirm the full workflow before running trials.')) : note(t('只记录本地实测。推荐不代替验收，不自动合并或发布。',
         'Local observations only. Recommendations do not certify, merge or publish.')),
       reports.length > 0 && select(t('试验计划', 'Experiment'), report?.plan.requestId ?? '',
-        id => { choose(id); setError('') }, [
+        id => { choose(id); clearError() }, [
           ...reports.map(({ plan }) => [plan.requestId, 'r' + plan.revision + ' · ' + plan.entry.goal]),
           ['', t('＋ 新建试验', '+ New experiment')],
         ], pending),
@@ -251,7 +244,7 @@ export function createExperimentView(React) {
           'Draft transport unavailable. Copy from the preview.')),
         button(actionLabel, () => perform(() => props.prefill(preview)),
           disabled || !preview || props.canPrefill === false),
-        !report.stale && h(TrialForm, { key: report.plan.requestId, t, report, save, disabled }))
+        !planning && !report.stale && h(TrialForm, { key: report.plan.requestId, t, report, save, disabled }))
         : h(PlanForm, { ...props, t, save, disabled }),
       error && h('div', { role: 'alert' }, error))
   }

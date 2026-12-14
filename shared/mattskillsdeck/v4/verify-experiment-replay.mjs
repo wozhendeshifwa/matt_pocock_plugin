@@ -59,7 +59,7 @@ async function replay(fixture, root) {
   const criterion = { id: 'list', text: 'Fold known children while keeping independent work searchable and visible.',
     needs: ['test'], dependsOn: [] }
   const actions = [
-    { op: 'create', title: 'Visibility replay', strategy: 'parallel', scope: 'stage', mode: 'interactive', criteria: [criterion] },
+    { op: 'create', title: 'Visibility replay', strategy: 'parallel', scope: 'workflow', mode: 'interactive', criteria: [criterion] },
     ...comparisonRecords(fixture, criterion, 'fixture-1'),
   ]
   let state = await readFactory(root)

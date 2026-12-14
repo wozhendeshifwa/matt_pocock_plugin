@@ -9,7 +9,7 @@ const require = createRequire(new URL('../../../prototypes/upstream-port/package
 const { JSDOM } = require('jsdom')
 const React = require('react')
 const { act } = React
-const create = { op: 'create', title: '项目看板', strategy: 'standard', scope: 'stage', mode: 'interactive',
+const create = { op: 'create', title: '项目看板', strategy: 'standard', scope: 'workflow', mode: 'interactive',
   criteria: [{ id: 'list', text: '待办可见', needs: ['test', 'codex'], dependsOn: [] }] }
 
 async function mount(t, host = 'codex', canPrefill = true) {
@@ -103,6 +103,7 @@ const failure = { op: 'evidence', criterion: 'list', kind: 'test', actor: 'teste
 
 test('a later report requires its own explanation, cannot silently replace an edited review, and expires with the version', async t => {
   const ui = await mount(t, 'dsh', false)
+  await ui.add({ op: 'counter', criterion: 'list', caseId: 'flash', action: 'define', input: 'Slow load', expected: 'No flash' })
   await ui.add(failure)
   await ui.click('刷新')
   await ui.click('采纳')
@@ -117,12 +118,12 @@ test('a later report requires its own explanation, cannot silently replace an ed
   await ui.click('刷新')
   assert.equal(ui.field('改进应用说明').value, '')
   await ui.click('记录后续验证')
-  assert.equal(ui.log.length, 5)
+  assert.equal(ui.log.length, 6)
   ui.change('改进应用说明', '已在改进后的套件中重复原输入，见 regression.js:49')
   await ui.click('记录后续验证')
   const { entry } = ui.log.at(-1).command
-  assert.equal(entry.evidenceId, 'e4')
-  assert.equal(entry.decisionId, ui.log[2].command.requestId)
+  assert.equal(entry.evidenceId, 'e5')
+  assert.equal(entry.decisionId, ui.log[3].command.requestId)
   assert.match(document.body.textContent, /采纳后实测通过/)
   assert.match(document.body.textContent, /不证明流程改善/)
   ui.port.head = 'v2'
@@ -184,6 +185,7 @@ test('counterexample review cites the diagnosed method, failed retest and actual
 
 test('a failed follow-up write preserves its note, and revising the same ID cannot silently retarget a correction', async t => {
   const ui = await mount(t)
+  await ui.add({ op: 'counter', criterion: 'list', caseId: 'flash', action: 'define', input: 'Slow load', expected: 'No flash' })
   await ui.add(failure)
   await ui.click('刷新')
   await ui.click('采纳')

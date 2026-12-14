@@ -83,6 +83,7 @@ export function createCounterView(React) {
           h('strong', null, ['r' + revision, title, actor, t('自动返工轮次 ', 'Repair round ') + round].filter(Boolean).join(' · ')),
           note(at + ' · ' + head),
           failureRevision && note(t('对应失败记录 r', 'Failure r') + failureRevision),
+          action === 'define' && h('div', null, t('原始输入与预期 · ', 'Original input and expectation · '), entry.input, ' → ', entry.expected),
           actual && h('div', null, t('实际 · ', 'Actual · '), actual),
           proof && h('div', null, t('证据 · ', 'Evidence · '), proof),
           diagnosis && h('div', null, t('诊断 · ', 'Diagnosis · '), diagnosis),
@@ -170,7 +171,9 @@ export function createCounterView(React) {
         'aria-label': label, disabled: busy, value: item.id, onChange: e => select(e.target.value),
       }, run.criteria.map(c => h('option', { key: c.id, value: c.id }, c.id + ' · ' + c.text)))),
       h(Register, { key: item.id, item, snapshot: props.snapshot, run, t, disabled, save: action => perform(() => write(action)) }),
-      note(t('由执行者通过本地 CLI 回报实测、诊断和复测。草稿不发送。', 'Executors report observations, repairs and retests through the local CLI. Drafts are not sent.')),
+      run.scope === 'stage'
+        ? note(t('单阶段仅规划反例和复测步骤，不回报实测。', 'Plan counterexamples and rechecks only. No trial reports.'))
+        : note(t('由执行者通过本地 CLI 回报实测、诊断和复测。草稿不发送。', 'Executors report observations, repairs and retests through the local CLI. Drafts are not sent.')),
       item.counters.map(counter => h(Check, {
         ...props, item, counter, key: counter.caseId, t, disabled, perform,
       })))

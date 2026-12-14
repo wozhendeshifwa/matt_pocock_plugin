@@ -2,7 +2,7 @@
 
 已采纳。2026-12-14 明确软件工厂 V4 的记录与执行边界。
 
-Codex 沿用上游草稿语义。「执行」和「新会话」通过 `ui/message` 与 `send: false` 请求填入宿主草稿。DSH 独立使用 `requestDraftInitialization`，工厂使用追加模式。两端都需保留已有草稿，预览内容与实际请求一致，用户自行发送。
+Codex 在当前聊天通过 `ui/message` 与 `send: false` 请求追加草稿。「新会话」通过 `ui/open-link` 打开 `codex://new`，带上已核对的项目、工作目录与预填原文。DSH 独立使用 `requestDraftInitialization`，工厂使用追加模式。两端都需保留已有草稿，预览内容与实际请求一致，用户自行发送。
 
 ## 软件工厂
 

@@ -1,3 +1,4 @@
+import { draftReceipt } from './view-actions.mjs'
 import { useDraftVersion } from './draft-version.mjs'
 import { sampleChanges } from './media-frames.mjs'
 import { draft, interval, isMediaRecord, material, readSegment, sampleReport, seconds, subtitleReport } from './media-record.mjs'
@@ -225,10 +226,7 @@ export function createMediaView(React) {
       finally { setPending(false) }
     }
     async function prefill(text) {
-      const result = await props.prefill(text)
-      if (result?.status === 'filled') return t('已填入草稿，未发送。', 'Draft filled. Not sent.')
-      if (result?.status === 'requested') return t('已请求填入，未发送。请核对聊天输入框。', 'Draft requested. Not sent. Check the composer.')
-      throw new Error(t('无法确认是否填入，请检查输入框。', 'Draft result unknown. Check the composer.'))
+      return draftReceipt(await props.prefill(text), t)
     }
     function compare(id) {
       setFeedback(null)

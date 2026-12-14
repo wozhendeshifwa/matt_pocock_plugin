@@ -252,6 +252,8 @@ test('an unsaved plan stays bound to its original target until reviewed, with pl
   await ui.click('保存试验计划')
   assert.equal(ui.log.at(-1).command.entry.goal, 'Updated goal')
   assert.match(ui.field('试验规划草稿').value, /只规划试验/)
+  assert.ok(!ui.field('实测候选'))
+  assert.ok(!ui.button('保存本轮实测'))
   await ui.render('en')
   await ui.click('Draft experiment plan')
   assert.match(ui.drafts[0], /Plan the experiment only/)

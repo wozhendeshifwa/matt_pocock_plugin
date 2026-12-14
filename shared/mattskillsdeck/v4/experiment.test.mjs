@@ -19,7 +19,7 @@ function trial(candidate, attempt, value, changes) {
 
 function replay(entries, { head = 'current', extra = [], trialVersion = 'current' } = {}) {
   const commands = [
-    { op: 'create', title: 'List', mode: 'autonomous', scope: 'stage', strategy: 'parallel', criteria },
+    { op: 'create', title: 'List', mode: 'autonomous', scope: 'workflow', strategy: 'parallel', criteria },
     ...entries.map(entry => ({ op: 'record', section: 'experiment', actor: 'tester', entry })),
     ...extra,
   ]
@@ -29,6 +29,27 @@ function replay(entries, { head = 'current', extra = [], trialVersion = 'current
   })), head)
   return compareExperiments(run, head)[0]
 }
+
+test('historic trials during a pause or planning stage cannot produce a recommendation after resume', () => {
+  for (const scope of ['stage', 'workflow']) {
+    const commands = [
+      { op: 'create', title: 'List', mode: 'autonomous', scope, strategy: 'parallel', criteria },
+      { op: 'record', section: 'experiment', entry: plan },
+      ...(scope === 'workflow' ? [{ op: 'pause' }] : []),
+      ...['fold', 'check'].flatMap(name => [1, 2].map(n => ({
+        op: 'record', section: 'experiment', actor: 'tester', entry: trial(name, n, name === 'fold' ? 1 : 5),
+      }))),
+      ...(scope === 'workflow' ? [{ op: 'resume' }] : []),
+    ]
+    const [run] = runsFrom(commands.map((action, revision) => ({
+      command: { ...action, requestId: 'r' + revision, revision, map: '11' }, version: 'current', format: 2,
+    })), 'current')
+    assert.equal(run.records.length, 5)
+    const [result] = compareExperiments(run, 'current')
+    assert.equal(result.complete, false)
+    assert.deepEqual(result.winners, [])
+  }
+})
 
 test('even one incorrect result rules out a faster candidate across the entire experiment', () => {
   const result = replay([plan, trial('fold', 1, 4), trial('fold', 2, 2, { result: 'fail' }),
@@ -59,6 +80,7 @@ test('requires comparable conditions, measured results, evidence and distinct re
     ['baseline', 'v0'], ['metric', 'peak memory'], ['conditions', 'warm cache'], ['direction', 'max'],
     ['unit', 's'], ['proof', '   '], ['proof', 'PASS'], ['proof', 'Ｐ\u200bＡＳＳ'], ['proof', '无证据'],
     ['proof', '没有证据。'], ['proof', ' Ｎｏ　ｅｖｉｄｅｎｃｅ！'], ['proof', '待 验证'], ['proof', '未实测'],
+    ['proof', '未测'], ['proof', '尚未实测'], ['proof', 'Not measured.'], ['proof', 'not yet tested'],
     ['source', 'fold-v1'], ['source', ''],
     ['attempt', 2], ['attempt', 3], ['result', 'unknown'], ['value', '0'], ['value', null], ['tradeoffs', ''],
   ]) {

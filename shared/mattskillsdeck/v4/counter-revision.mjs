@@ -17,11 +17,16 @@ export function createRevisionEditor(React) {
     const label = t('重验清单', 'Recheck list')
     return h('section', { className: 'v4-stack', 'aria-label': label },
       h('strong', null, label, ' · ', changes.length),
-      changes.map(({ id, direct, before, after, counters }) => h('div', { key: id, className: 'v4-stack v4-report' },
+      changes.map(({ id, direct, before, after, counters, edits }) => h('div', { key: id, className: 'v4-stack v4-report' },
         h('strong', null, !after ? t('移除', 'Removed') : !before ? t('新增', 'Added') :
           direct ? t('直接变更', 'Direct change') : t('连带重验', 'Dependent'), ' · ', id),
         direct && before && h('div', { className: 'v4-meta' }, t('原条件 · ', 'Before · '), summary(before)),
         after && h('div', null, t('重验 · ', 'Recheck · '), summary(after)),
+        edits.map(edit => h('div', { key: edit.caseId, className: 'v4-report' },
+          h('strong', null, t('修订反例 · ', 'Revised check · '), edit.caseId),
+          h('div', null, t('原输入与预期 · ', 'Previous input and expectation · '), edit.before.input, ' → ', edit.before.expected),
+          h('div', null, t('新输入与预期 · ', 'New input and expectation · '), edit.after.input, ' → ', edit.after.expected),
+          h('div', null, t('保留失败状态与已用自动返工次数 · ', 'Failures and repair count retained · '), edit.round))),
         after && counters.length > 0 && h('div', null, t('复测反例 · ', 'Retest · '), counters.join(', ')))),
       h('div', { className: 'v4-meta' }, t('旧证据保留在历史中。确认后仅重置所列条目的验收，不自动执行或解除暂停。',
         'Older reports stay in history. Only listed approvals reset. No work starts or resumes.')))
@@ -30,12 +35,14 @@ export function createRevisionEditor(React) {
   return function RevisionEditor({ snapshot, run, current, t, disabled, save }) {
     const [base, setBase] = useState(null)
     const [criteria, setCriteria] = useState([])
+    const [counterChanges, setCounterChanges] = useState([])
     const [selected, select] = useState(null)
     const [preview, show] = useState(null)
     const [error, setError] = useState('')
     function edit() {
       setBase({ projectId: snapshot.projectId, revision: snapshot.revision, head: snapshot.head, map: run.map })
       setCriteria(run.criteria.map(definition))
+      setCounterChanges([])
       select(current)
       show(null)
       setError('')
@@ -50,6 +57,27 @@ export function createRevisionEditor(React) {
       show(null)
       setError('')
     }
+    function counterFields(original) {
+      const { caseId, input, expected } = original
+      const matches = edit => edit.criterion === item.id && edit.caseId === caseId
+      const current = counterChanges.find(matches) ?? { criterion: item.id, caseId, input, expected }
+      function change(key, value) {
+        const next = { ...current, [key]: value }
+        const remaining = counterChanges.filter(edit => !matches(edit))
+        if (next.input !== input || next.expected !== expected) remaining.push(next)
+        setCounterChanges(remaining)
+        show(null)
+        setError('')
+      }
+      const field = (key, label) => h('label', null, label, h('textarea', {
+        'aria-label': label + caseId, rows: 2, maxLength: 2000, value: current[key], disabled: locked,
+        onChange: event => change(key, event.target.value),
+      }))
+      return h('details', { key: caseId },
+        h('summary', null, t('核对反例 · ', 'Check expectation · '), caseId),
+        field('input', t('修订反例输入 ', 'Revised check input ')),
+        field('expected', t('修订反例预期 ', 'Revised expectation ')))
+    }
     function toggle(field, id, label) {
       const values = item[field]
       const checked = values.includes(id)
@@ -60,13 +88,15 @@ export function createRevisionEditor(React) {
     }
     function inspect() {
       try {
-        const changes = revisionImpact(run.criteria, criteria)
+        const changes = revisionImpact(run.criteria, criteria, counterChanges)
         if (!changes.length) throw new Error(t('验收条件未变化。', 'Criteria unchanged.'))
-        show({ changes, criteria })
+        show({ changes, criteria, counterChanges })
       } catch (err) { setError(err.message) }
     }
     async function confirm() {
-      if (!locked && preview && await save({ op: 'revise', confirmed: true, criteria: preview.criteria })) setBase(null)
+      if (locked || !preview) return
+      if (await save({ op: 'revise', confirmed: true, criteria: preview.criteria,
+        ...(preview.counterChanges.length && { counterChanges: preview.counterChanges }) })) setBase(null)
     }
     const label = t('修订验收条件', 'Revised criterion')
     return h('section', { className: 'v4-card' },
@@ -83,6 +113,7 @@ export function createRevisionEditor(React) {
       h('div', { className: 'v4-row' }, toggle('needs', 'codex', 'Codex'), toggle('needs', 'dsh', 'DSH')),
       h('div', { className: 'v4-row' }, criteria.filter(c => c.id !== item.id).map(c =>
         toggle('dependsOn', c.id, t('依赖 ', 'After ') + c.id))),
+      run.criteria.find(c => c.id === item.id)?.counters.map(counterFields),
       error && h('div', { role: 'alert' }, error),
       h('div', { className: 'v4-row' },
         button(t('预览影响', 'Preview changes'), inspect, locked),

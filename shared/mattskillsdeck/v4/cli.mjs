@@ -20,13 +20,15 @@ const help = [
   '  strategy (standard|parallel|persistent)、criteria 数组，例如',
   '  [{"id":"ui","text":"展开时无闪烁","needs":["test","codex","dsh"],"dependsOn":[]}]。',
   '  每项必需 test，自动加 spec、quality。仅按要求指定 codex、dsh。创建只表示已准备。',
+  '  stage 仅规划，可登记反例定义和试验计划，不得实测、返工或提交验收。仅用户可在面板核对并确认转入 workflow。',
   'progress 另带 criterion、actor、state (running|waiting|blocked|ready) 和 note，写清下一步及解除条件。',
   '  已开始的工作先核实，局部等待时按 available 和 next 接续独立项。解除等待先报 ready。',
-  'pause / resume 显式暂停、接续。暂停期间不得推进或回报验收。接续前核对未决操作。',
+  '  已开工任务遇到依赖失效仍可报 waiting 或 blocked，依赖重新验收前不能继续。',
+  'pause / resume 显式暂停、接续。暂停时仅允许显式恢复或已预览确认的 revise。接续前核对未决操作。',
   'evidence 另带 criterion、actor、kind、result (pass|fail)、proof（可核查位置与实际结果）、',
   '  head（验证所用的当前工作区指纹）。先报 test，按要求补齐 codex、dsh 原生实测。同一人可实测两端。',
   '  spec、quality 必须由两位不同的独立审查者分别核对，均不得是该项实施者或实测者。用稳定身份回报。',
-  '  失败要重新诊断、测试和审查。通过、未知、待验证等占位文字不能充当证据。',
+  '  回报 pass 前须为该目标登记反例。失败要重新诊断、测试和审查。未测、尚未实测、not measured 等占位文字不能充当证据。',
   '  重开、重新报 test 或新版本会清除相关验收；不要用新 head 追认旧结果。',
   'counter 每次都带 criterion、caseId（条目内唯一的短标识）、head 和 action。先看 criteria[].counters 和 records。',
   '  define 带 input、expected。实施前针对可能的错误修复登记反例，审查时主动尝试推翻结论。',
@@ -36,6 +38,7 @@ const help = [
   '  例如 {"op":"counter","action":"verify","head":"…","criterion":"ui","caseId":"flash","actor":"tester",',
   '    "actual":"第 3 帧出现子票","proof":"回放 #19 120 ms","result":"fail"}，另补齐上述公共字段。',
   'revise 带 head 和完整 criteria。先把含公共字段的命令传给 preview，只读查看影响和重验清单。',
+  '  可带 counterChanges 数组，每项用 criterion、caseId 指向原反例，另填新 input、expected。保留原失败与预算。',
   '  明确确认后仅在原命令中补 confirmed:true 和返回的 previewId，再传给 apply。改动后重新预览。保留暂停。',
   'record 带 section (counter|media|experiment|retro|correction)、entry（最多 64 KiB 的 JSON 对象）。',
   '  只作本地资料，不计作验收。勿在记录中存入凭据或原始媒体。',
@@ -56,8 +59,8 @@ async function command() {
   }
 }
 
-function previewId({ projectId, map, revision, head, criteria }) {
-  return createHash('sha256').update(JSON.stringify([projectId, map, revision, head, criteria])).digest('hex')
+function previewId({ projectId, map, revision, head, criteria, counterChanges }) {
+  return createHash('sha256').update(JSON.stringify([projectId, map, revision, head, criteria, counterChanges])).digest('hex')
 }
 
 async function waitForReport(root, args) {
@@ -97,10 +100,11 @@ async function execute(root, action, args) {
         snapshot.revision !== request.revision || snapshot.head !== request.head) {
       throw new Error('Expected revise at current project, map, revision and head')
     }
-    const changes = revisionImpact(run.criteria, request.criteria)
+    const changes = revisionImpact(run.criteria, request.criteria, request.counterChanges)
     if (!changes.length) throw new Error('Criteria unchanged')
     return { affected: changes.map(c => c.id), changes, paused: run.paused, previewId: previewId(request) }
   }
+  if (request?.op === 'promote') throw new Error('Review and confirm workflow scope in the factory panel')
   if (request?.op === 'revise') {
     if (request.previewId !== previewId(request)) throw new Error('Preview the exact revision before confirming')
     delete request.previewId

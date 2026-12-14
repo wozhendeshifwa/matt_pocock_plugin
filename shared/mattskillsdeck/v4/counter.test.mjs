@@ -18,7 +18,7 @@ async function project(t, criteria = [ui]) {
     const snapshot = await writeFactory(root, { projectId, revision, head, requestId: randomUUID(), map: '23', ...action })
     return snapshot.runs[0]
   }
-  await apply({ op: 'create', title: '项目看板', strategy: 'standard', scope: 'stage', mode: 'interactive', criteria })
+  await apply({ op: 'create', title: '项目看板', strategy: 'standard', scope: 'workflow', mode: 'interactive', criteria })
   return { apply, read, root }
 }
 
@@ -27,7 +27,7 @@ test('changing required hosts lists exactly the new checks even while paused', a
   await apply({ op: 'pause' })
   const revised = await apply({ op: 'revise', confirmed: true, criteria: [{ ...ui, needs: ['test', 'dsh'] }] })
   assert.equal(revised.status, 'paused')
-  assert.deepEqual(revised.criteria[0].missing, ['test', 'dsh', 'spec', 'quality'])
+  assert.deepEqual(revised.criteria[0].missing, ['test', 'dsh', 'spec', 'quality', 'counter'])
 })
 
 const counter = { op: 'counter', criterion: 'ui', caseId: 'flash' }
@@ -64,6 +64,10 @@ const ship = { ...ui, id: 'ship', dependsOn: ['ui'] }
 const other = { ...ui, id: 'other' }
 
 async function accept(apply, id = 'ui') {
+  if (id !== 'ui') {
+    await apply({ ...define, criterion: id })
+    await apply({ ...verify, criterion: id })
+  }
   await apply(report('test', id))
   await apply(report('spec', id))
   return apply(report('quality', id))
@@ -235,6 +239,54 @@ test('revision previews are read-only and edits need explicit confirmation for t
   assert.equal(accepted.status, 0, accepted.stderr)
   assert.deepEqual(JSON.parse(accepted.stdout).runs[0].events.at(-1).affected, affected)
   assert.notEqual(cli('preview', proposed).status, 0)
+})
+
+test('revising a counterexample previews both definitions, binds confirmation and keeps failures and repair budgets', async t => {
+  const { root, read, apply } = await project(t, [ui, ship, other])
+  await apply(define)
+  await apply({ ...define, caseId: 'visible', input: '打开待办 A', expected: '显示 A' })
+  await apply(failure)
+  await apply(repair)
+  await apply(failure)
+  const verifyVisible = { ...verify, caseId: 'visible', actual: '显示 A' }
+  await apply(verifyVisible)
+  const before = await apply({ op: 'pause' })
+  const { cliPath, projectId, revision, head } = await read()
+  const cli = (verb, data) => spawnSync(process.execPath, [cliPath, verb], {
+    cwd: root, windowsHide: true, encoding: 'utf8', input: JSON.stringify(data),
+  })
+  const proposed = { op: 'revise', criteria: [{ ...ui, text: '打开时隐藏 A' }, ship, other],
+    counterChanges: [
+      { criterion: 'ui', caseId: 'visible', input: '打开待办 A', expected: '隐藏 A' },
+      { criterion: 'ui', caseId: 'flash', input: '延迟加载待办', expected: 'A 全程不闪现' },
+    ], map: '23', projectId, revision, head, requestId: randomUUID() }
+  const output = cli('preview', proposed)
+  assert.equal(output.status, 0, output.stderr)
+  const { changes, previewId } = JSON.parse(output.stdout)
+  assert.deepEqual(changes.map(c => c.id), ['ui', 'ship'])
+  assert.equal(changes[0].edits[0].before.expected, '显示 A')
+  assert.equal(changes[0].edits[0].after.expected, '隐藏 A')
+  assert.equal(changes[0].edits[1].round, 1)
+  const confirmed = { ...proposed, previewId, confirmed: true }
+  assert.notEqual(cli('apply', { ...confirmed, counterChanges: [] }).status, 0)
+  for (const patch of [{ caseId: 'none' }, { criterion: 'other' }, { expected: '' }, { round: 0 }, { status: 'passed' }]) {
+    await assert.rejects(apply({ ...proposed, confirmed: true, counterChanges: [{ ...proposed.counterChanges[0], ...patch }] }))
+  }
+  assert.deepEqual((await read()).runs[0], before)
+  const saved = cli('apply', confirmed)
+  assert.equal(saved.status, 0, saved.stderr)
+  const [run] = (await read()).runs
+  assert.equal(run.paused, true)
+  const [flash, visible] = run.criteria[0].counters
+  assert.deepEqual([flash.status, flash.round, flash.proof], ['failed', 1, failure.proof])
+  assert.deepEqual([visible.status, visible.expected], ['pending', '隐藏 A'])
+  assert.equal(run.records[1].entry.expected, '显示 A')
+  await apply({ op: 'resume' })
+  await assert.rejects(apply(verify), /repair/i)
+  await apply(repair)
+  await apply(verify)
+  await apply({ ...verifyVisible, actual: 'A 不再显示' })
+  assert.equal((await accept(apply)).criteria[0].status, 'accepted')
 })
 
 test('counter results count as progress and reopening requires fresh checks even before ordinary evidence', async t => {

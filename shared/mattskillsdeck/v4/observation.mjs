@@ -11,8 +11,10 @@ const placeholders = new Set([
   '未测试', '待测试', '未执行', '未核实', '待核实', '未确认', '待确认',
 ])
 
-export function hasObservation(value, limit = 2048) {
+const noMeasurement = /^(?:(?:目前|暂时|暂|尚|还|仍|至今)?(?:未|待|没有)(?:进行|完成|做过)?(?:测|实测|测量|复测|测试|验证|执行|运行|核实|确认|检验)(?:过)?|(?:not(?:yet)?|never|un)(?:measured|tested|verified|run|checked|executed|retested)(?:yet)?)$/u
+
+export function hasObservation(value, limit = 2048, format = 3) {
   if (typeof value !== 'string' || value.length > limit || value.includes('\0')) return false
   const key = normalizedText(value).replace(/[\s\p{P}\p{S}]/gu, '')
-  return /[\p{L}\p{N}]/u.test(key) && !placeholders.has(key)
+  return /[\p{L}\p{N}]/u.test(key) && !placeholders.has(key) && (format < 3 || !noMeasurement.test(key))
 }

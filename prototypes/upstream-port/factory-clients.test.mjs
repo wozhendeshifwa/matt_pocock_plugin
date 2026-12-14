@@ -61,7 +61,11 @@ async function client(t, host, draftsAvailable = true) {
   const messages = [], changes = [], reads = []
   function snapshot(payload, write) {
     if (host === 'codex') assert.equal(payload.expectedThreadId, route.threadId)
-    else assert.equal(payload.workspaceId, 'workspace-a')
+    else {
+      assert.equal(payload.sessionId, 'session-a')
+      assert.equal(payload.workspaceId, 'workspace-a')
+      assert.equal(payload.expectedWorkspace, 'c:/project/repo')
+    }
     if (write) {
       changes.push(payload.command)
       state.revision++

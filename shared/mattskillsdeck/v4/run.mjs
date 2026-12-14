@@ -1,6 +1,7 @@
 import { hasObservation, normalizedText } from './observation.mjs'
 
 const kinds = ['test', 'codex', 'dsh', 'spec', 'quality']
+export const currentFormat = 3
 export const automaticRepairLimit = 2
 const exhausted = counter => counter.status === 'failed' && counter.round >= automaticRepairLimit
 
@@ -66,6 +67,7 @@ function prepare(action, head) {
 }
 
 function blockedBy(run, item) {
+  if (run.scope === 'stage') return []
   return item.dependsOn.filter(id => run.criteria.find(c => c.id === id).status !== 'accepted')
 }
 
@@ -73,7 +75,11 @@ function activeItem(run, command) {
   check(!run.paused, 'Map is paused')
   const item = run.criteria.find(c => c.id === command.criterion)
   check(item, 'Unknown criterion')
-  check(!blockedBy(run, item).length, 'Resolve dependencies first')
+  // A workspace edit may expire upstream approvals while a job is running.
+  // Keep its stop condition without starting work or clearing the dependency.
+  const checkpoint = command.op === 'progress' && ['waiting', 'blocked'].includes(command.state) &&
+    ['running', 'waiting', 'blocked'].includes(item.status)
+  check(checkpoint || !blockedBy(run, item).length, 'Resolve dependencies first')
   text(command.actor, 'actor', 120)
   check(identity(command.actor), 'Invalid actor')
   return item
@@ -99,20 +105,27 @@ function progress(run, command) {
   Object.assign(item, { actor, note, status: state })
 }
 
-// Keep the original sequence replayable, including dependencies that were
-// satisfied under format 1. Never admit new reports under those rules.
+// Apply each historical gate only when its format starts. An earlier
+// rejection could make a previously valid downstream event impossible to read.
+function markUnverified(event, format) {
+  event.unverified = true
+  event.rejectedAtFormat = Math.min(event.rejectedAtFormat ?? format, format)
+}
+
 function validateReport(item, event, legacy, fields) {
-  function requireEvidence(valid, reason) {
+  function requireEvidence(valid, reason, format) {
     if (valid) return
     check(legacy, reason)
-    event.unverified = true
+    markUnverified(event, format)
   }
   for (const field of fields) {
     text(event[field], field, 4096)
-    requireEvidence(hasObservation(event[field], 4096), 'Include an observation or evidence reference in ' + field)
+    const reason = 'Include an observation or evidence reference in ' + field
+    if (legacy) requireEvidence(hasObservation(event[field], 4096, 2), reason, 2)
+    requireEvidence(hasObservation(event[field], 4096), reason, 3)
   }
   if (event.op === 'evidence' || event.result === 'pass') {
-    requireEvidence(independent(item, event), 'Review must be independent of other reviews, implementation and testing')
+    requireEvidence(independent(item, event), 'Review must be independent of other reviews, implementation and testing', 2)
   }
 }
 
@@ -123,11 +136,12 @@ function evidence(run, event, legacy) {
   check(['pass', 'fail'].includes(result), 'Invalid evidence result')
   check(result !== 'pass' || !item.counters.some(c => c.status === 'failed'), 'Repair failed counterexamples first')
   check(!['waiting', 'blocked'].includes(item.status), 'Report progress to clear a wait or block first')
-  if (review(kind)) {
+  if (review(kind) && result === 'pass') {
     check(!item.missing.includes('test'), 'Report a passing test before review')
-    check(result !== 'pass' || item.counters.every(c => c.status === 'passed'), 'Verify counterexamples before approval')
+    check(item.counters.every(c => c.status === 'passed'), 'Verify counterexamples before approval')
   }
   validateReport(item, event, legacy, ['proof'])
+  check(legacy || result === 'fail' || item.counters.length, 'Define a counterexample for this criterion before reporting a pass')
   if (!review(kind) && !item.contributors.includes(actor)) item.contributors.push(actor)
   if (result === 'fail' || (kind === 'test' && item.evidence.some(e => e.kind === kind))) {
     invalidateBranch(run, item)
@@ -144,16 +158,20 @@ function refreshMissing(item) {
   ]
 }
 
+function validateCounter(input, expected) {
+  text(input, 'input', 2000)
+  text(expected, 'expected', 2000)
+  check(identity(input), 'Invalid input')
+  check(identity(expected), 'Invalid expected')
+}
+
 function defineCounter(run, event) {
   const { caseId, input, expected, criterion } = event
   check(!run.paused, 'Map is paused')
   const item = run.criteria.find(c => c.id === criterion)
   check(item, 'Unknown criterion')
   check(!item.counters.some(c => c.caseId === caseId), 'Duplicate counterexample')
-  text(input, 'input', 2000)
-  text(expected, 'expected', 2000)
-  check(identity(input), 'Invalid input')
-  check(identity(expected), 'Invalid expected')
+  validateCounter(input, expected)
   if (item.evidence.length) invalidateBranch(run, item)
   item.counters.push({ caseId, input, expected, status: 'pending', round: 0 })
   refreshMissing(item)
@@ -180,7 +198,7 @@ function reportCounter(run, event, legacy) {
       counter.round++
     }
     invalidateBranch(run, item)
-    if (event.unverified) counter.missingRepair = { ...previous, proof: counter.proof }
+    if (event.unverified) counter.missingRepair = { ...previous, proof: counter.proof, format: event.rejectedAtFormat }
     counter.status = 'retest'
     item.status = 'rework'
     return { diagnosis, fix, round: counter.round, ...previous, ...(manual && { manualProof: event.manualProof }) }
@@ -188,8 +206,8 @@ function reportCounter(run, event, legacy) {
   check(counter.status !== 'failed', 'Repair the failed counterexample before retesting')
   check(['pass', 'fail'].includes(result), 'Invalid counterexample result')
   validateReport(item, event, legacy, ['actual', 'proof'])
-  if (legacy && counter.missingRepair && result === 'pass') event.unverified = true
-  if (legacy) counter.unverified = event.unverified
+  if (legacy && counter.missingRepair && result === 'pass') markUnverified(event, counter.missingRepair.format)
+  if (legacy) counter.rejectedAtFormat = event.rejectedAtFormat
   if (result === 'fail') {
     invalidateBranch(run, item)
     delete counter.missingRepair
@@ -229,17 +247,32 @@ function invalidateBranch(run, item) {
 const schema = ({ id, text, needs, dependsOn }) => ({ id, text, needs, dependsOn })
 
 // Shared by the preview and commit paths. Include removals in the preview.
-export function affectedCriteria(previous, next) {
-  return revisionImpact(previous, next.map(schema)).map(change => change.id)
+export function affectedCriteria(previous, next, counterChanges) {
+  return revisionImpact(previous, next.map(schema), counterChanges).map(change => change.id)
 }
 
-export function revisionImpact(previous, next) {
+export function revisionImpact(previous, next, counterChanges = []) {
   const before = definitions(previous.map(schema))
   const after = definitions(next)
+  check(Array.isArray(counterChanges), 'Expected a list of counterexample changes')
+  const byCriterion = new Map()
+  for (const edit of counterChanges) {
+    fields(edit, ['criterion', 'caseId', 'input', 'expected'])
+    const { criterion, caseId, input, expected } = edit
+    const old = previous.find(item => item.id === criterion)?.counters?.find(c => c.caseId === caseId)
+    check(old && after.some(item => item.id === criterion), 'Unknown or removed counterexample')
+    validateCounter(input, expected)
+    check(old.input !== input || old.expected !== expected, 'Counterexample unchanged')
+    const edits = byCriterion.get(criterion) ?? []
+    check(!edits.some(item => item.caseId === caseId), 'Duplicate counterexample change')
+    edits.push({ caseId, round: old.round, status: old.status,
+      before: { input: old.input, expected: old.expected }, after: { input, expected } })
+    byCriterion.set(criterion, edits)
+  }
   const changed = []
   for (const item of before) {
     const match = after.find(c => c.id === item.id)
-    if (!match || match.text !== item.text || match.needs.join() !== item.needs.join() ||
+    if (byCriterion.has(item.id) || !match || match.text !== item.text || match.needs.join() !== item.needs.join() ||
         match.dependsOn.slice().sort().join() !== item.dependsOn.slice().sort().join()) changed.push(item.id)
   }
   for (const item of after) if (!before.some(c => c.id === item.id)) changed.push(item.id)
@@ -249,18 +282,27 @@ export function revisionImpact(previous, next) {
     return {
       id, direct: changed.includes(id), before: old && schema(old), after: current && schema(current),
       counters: previous.find(c => c.id === id)?.counters?.map(c => c.caseId) ?? [],
+      edits: byCriterion.get(id) ?? [],
     }
   })
 }
 
 function revise(run, event) {
   const next = definitions(event.criteria)
-  event.affected = affectedCriteria(run.criteria, next)
+  if (event.counterChanges) check(event.confirmed === true, 'Confirm the counterexample changes')
+  event.affected = affectedCriteria(run.criteria, next, event.counterChanges)
   check(event.affected.length, 'Criteria unchanged')
   run.criteria = next.map(item => {
     const previous = run.criteria.find(c => c.id === item.id)
     if (!previous) return item
     Object.assign(previous, schema(item))
+    // A changed expectation is not a repair. Preserve failure, budget and
+    // original records. Invalidate all previous passes for this target.
+    for (const edit of event.counterChanges ?? []) {
+      if (edit.criterion !== item.id) continue
+      const counter = previous.counters.find(c => c.caseId === edit.caseId)
+      Object.assign(counter, { input: edit.input, expected: edit.expected })
+    }
     if (event.affected.includes(item.id)) invalidate(previous)
     return previous
   })
@@ -284,11 +326,14 @@ function describe(run, currentHead) {
       run.nextEn.push(item.id + ' · ' + en)
     }
     item.blockedBy = blockedBy(run, item)
+    if (run.scope === 'workflow' && !item.counters.length) item.missing.push('counter')
     const failed = item.counters.filter(c => c.status === 'failed')
     const retests = item.counters.filter(c => c.status === 'retest')
     if ((failed.length || retests.length) && !['waiting', 'blocked', 'running'].includes(item.status)) item.status = 'rework'
     if (item.blockedBy.length) {
-      item.status = 'blocked'
+      if (['waiting', 'blocked'].includes(item.status)) {
+        next('保留解除条件 · ' + item.note, 'Keep the condition for resuming · ' + item.note)
+      } else item.status = 'blocked'
       const dependencies = item.blockedBy.join(', ')
       next('先验收 ' + dependencies, 'Accept ' + dependencies + ' first')
     } else if (failed.some(exhausted)) {
@@ -309,6 +354,11 @@ function describe(run, currentHead) {
       for (const c of retests) next('按原输入复测反例 ' + c.caseId, 'Retest counterexample ' + c.caseId + ' with its original input')
       const last = item.evidence.at(-1)
       if (last?.result === 'fail') next('诊断失败并重新测试 · ' + last.proof, 'Diagnose the failure and retest · ' + last.proof)
+      if (run.scope === 'stage') {
+        next('仅规划目标、反例与重验步骤 · ' + item.text, 'Plan the goal, counterexamples and rechecks only · ' + item.text)
+        continue
+      }
+      if (!item.counters.length) next('实施前先登记反例，审查前实测通过', 'Define a counterexample before implementation and verify it before approval')
       next(item.text + ' · 待验证 ' + item.missing.join(', '), item.text + ' · Missing checks · ' + item.missing.join(', '))
     }
   }
@@ -334,9 +384,10 @@ const operations = {
   create: ['title', 'mode', 'scope', 'strategy', 'criteria'],
   pause: [],
   resume: [],
+  promote: ['confirmed'],
   progress: ['criterion', 'state', 'note'],
   evidence: ['criterion', 'kind', 'proof', 'result'],
-  revise: ['criteria', 'confirmed'],
+  revise: ['criteria', 'counterChanges', 'confirmed'],
   record: ['section', 'entry'],
   counter: ['action', 'criterion', 'caseId'],
 }
@@ -357,33 +408,43 @@ function record(run, event) {
 
 // Invalidate only live claims and their dependents. Preserve the audit log,
 // unrelated approvals, explicit pauses and already-consumed repair budgets.
-function reassessLegacy(runs) {
+function reassessLegacy(runs, format = currentFormat) {
   for (const run of runs.values()) {
     for (const item of run.criteria) {
       for (const event of item.evidence) {
-        if (!independent(item, event)) event.unverified = true
+        if (!independent(item, event)) markUnverified(event, 2)
       }
-      let invalid = item.evidence.some(e => e.unverified)
+      let invalid = item.evidence.some(e => e.rejectedAtFormat <= format)
+      if (format >= 3 && item.status === 'accepted' && !item.counters.length) invalid = true
       for (const counter of item.counters) {
-        if (counter.missingRepair) Object.assign(counter, counter.missingRepair, { status: 'failed' })
-        if (counter.missingRepair || counter.unverified) invalid = true
-        delete counter.missingRepair
-        delete counter.unverified
+        if (counter.missingRepair?.format <= format) {
+          const { failureRevision, proof } = counter.missingRepair
+          Object.assign(counter, { failureRevision, proof, status: 'failed' })
+          delete counter.missingRepair
+          invalid = true
+        }
+        if (counter.rejectedAtFormat <= format) invalid = true
+        if (!counter.rejectedAtFormat || counter.rejectedAtFormat <= format) delete counter.rejectedAtFormat
       }
       if (invalid) invalidateBranch(run, item)
     }
   }
 }
 
+function executionReport({ op, action, section, entry }) {
+  return op === 'evidence' || (op === 'counter' && action !== 'define') ||
+    (op === 'record' && ((section === 'experiment' && entry?.type !== 'plan') ||
+      (section === 'retro' && entry?.type === 'verify')))
+}
+
 export function runsFrom(log, currentHead) {
   const runs = new Map()
-  let legacy = true
-  for (const { command, version, at, format = 2 } of log) {
-    check(format === 2 || (legacy && format === 1), 'Invalid factory history format or downgrade')
-    if (legacy && format === 2) {
-      reassessLegacy(runs)
-      legacy = false
-    }
+  let previous = 1
+  for (const { command, version, at, format = currentFormat } of log) {
+    check(Number.isInteger(format) && format >= previous && format <= currentFormat, 'Invalid factory history format or downgrade')
+    if (format > previous) reassessLegacy(runs, format)
+    previous = format
+    const legacy = format < currentFormat
     const { op, map, projectId, ...rest } = command
     check(typeof op === 'string' && Object.hasOwn(operations, op), 'Unsupported operation')
     if (op === 'counter') check(typeof command.action === 'string' && Object.hasOwn(counterActions, command.action), 'Invalid counter action')
@@ -404,6 +465,22 @@ export function runsFrom(log, currentHead) {
       run.paused = !run.paused
     }
     const event = { ...rest, op, head: version, at, revision: command.revision + 1 }
+    if (run.paused && op !== 'pause' && op !== 'revise') {
+      check(legacy && op === 'record', 'Map is paused')
+      markUnverified(event, 3)
+    }
+    if (op === 'promote') {
+      check(run.scope === 'stage' && !legacy, 'Expected a planning stage')
+      check(command.head === version && command.confirmed === true, 'Confirm the workflow scope at the current head')
+      run.scope = 'workflow'
+      for (const item of run.criteria) {
+        if (item.status === 'running') item.status = 'ready'
+      }
+    }
+    if (run.scope === 'stage' && executionReport(event)) {
+      check(legacy, 'This stage is for planning only')
+      markUnverified(event, 3)
+    }
     if (['progress', 'evidence', 'counter'].includes(op) && run.head !== version) {
       run.criteria.forEach(invalidate)
       run.head = version
@@ -418,6 +495,6 @@ export function runsFrom(log, currentHead) {
       run.events.push(reference)
     } else run.events.push(event)
   }
-  if (legacy) reassessLegacy(runs)
+  if (previous < currentFormat) reassessLegacy(runs)
   return [...runs.values()].map(run => describe(run, currentHead))
 }

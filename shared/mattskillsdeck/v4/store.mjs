@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, open, readFile, readdir, realpath, rename, rmdir, unlink, writeFile } from 'node:fs/promises'
 import { fingerprint, inspect, storage } from './workspace.mjs'
-import { runsFrom } from './run.mjs'
+import { currentFormat, runsFrom } from './run.mjs'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
@@ -117,7 +117,7 @@ async function load(root) {
     checkCapacity(log.length + 1, size)
     const { checksum, ...entry } = JSON.parse(raw)
     if (entry.command?.projectId !== projectId) throw new Error('Factory history projectId mismatch')
-    if (Object.keys(entry).length !== 5 || ![1, 2].includes(entry.format) ||
+    if (Object.keys(entry).length !== 5 || ![1, 2, currentFormat].includes(entry.format) ||
         entry.command.revision !== log.length || requests.has(entry.command.requestId) ||
         entry.previous !== previous || typeof entry.version !== 'string' || !/^[a-f0-9]{64}$/.test(entry.version) ||
         typeof entry.at !== 'string' || new Date(entry.at).toISOString() !== entry.at ||
@@ -184,7 +184,7 @@ export async function writeFactory(root, command) {
     if (command.head !== state.head) throw new Error('Missing or stale head; preview again')
     if (command.confirmed !== true) throw new Error('Preview and explicitly confirm changes first (confirmed: true)')
   }
-  const entry = { format: 2, previous: state.previous, command, version: state.head, at: new Date().toISOString() }
+  const entry = { format: currentFormat, previous: state.previous, command, version: state.head, at: new Date().toISOString() }
   checkCapacity(state.log.length + 1, state.size + Buffer.byteLength(JSON.stringify(entry)) + 100)
   state.log.push(entry)
   const result = snapshot(state)
@@ -195,7 +195,7 @@ export async function writeFactory(root, command) {
         (await load(root)).log.length <= command.revision) throw error
     return writeFactory(root, command)
   }
-  if (['evidence', 'counter', 'revise'].includes(command.op)) {
+  if (['evidence', 'counter', 'revise', 'promote'].includes(command.op)) {
     const now = await fingerprint(state.root)
     if (now !== state.head) return snapshot({ ...state, head: now })
   }

@@ -224,20 +224,27 @@ export function createReadRpc({ ctx, run, logger, service } = {}) {
   const versionControl = createVersionControlAdapter({ ctx, logger, target })
 
   async function factory(payload, write) {
-    const allowed = ['workspaceId', 'expectedWorkspace', write ? 'command' : 'revisionOnly']
+    const allowed = ['sessionId', 'workspaceId', 'expectedWorkspace', write ? 'command' : 'revisionOnly']
     if (Object.keys(payload).some(key => !allowed.includes(key))) {
       throw new Error('Unexpected factory argument')
     }
-    const { workspaceId, expectedWorkspace, command } = payload
-    const registered = ctx.get('workspaceRegistry')?.list?.()
-    // expectedWorkspace is only an identity assertion. Filesystem operations
-    // always use the path owned by the registry, never the caller's string.
-    const matches = Array.isArray(registered) ? registered.filter(item =>
-      item.path && String(item.workspaceId || item.id || '') === workspaceId) : []
-    if (!workspaceId || typeof expectedWorkspace !== 'string' || matches.length !== 1 ||
-      !samePath(matches[0].path, expectedWorkspace)) throw new Error('Workspace unavailable or changed')
+    const { sessionId, workspaceId, expectedWorkspace, command } = payload
     const { factoryOperation } = await sharedModule('v4/host.mjs')
-    return factoryOperation(await realpath(matches[0].path), write, command, payload.revisionOnly)
+    const registered = ctx.get('workspaceRegistry')?.list?.()
+    // The client checks the active tab. The registry independently supplies
+    // Session membership and the only path eligible for project storage.
+    if (!Array.isArray(registered) || typeof sessionId !== 'string' || !sessionId.trim() ||
+        typeof workspaceId !== 'string' || !workspaceId.trim() ||
+        typeof expectedWorkspace !== 'string' || !path.isAbsolute(expectedWorkspace)) {
+      throw new Error('Missing Session or Workspace identity')
+    }
+    const matches = registered.filter(item => String(item?.workspaceId || item?.id || '') === workspaceId)
+    const paths = registered.filter(item => typeof item?.path === 'string' && path.isAbsolute(item.path) &&
+      samePath(item.path, expectedWorkspace))
+    const owners = registered.filter(item => Array.isArray(item?.sessionIds) && item.sessionIds.includes(sessionId))
+    if (matches.length !== 1 || paths.length !== 1 || owners.length !== 1 ||
+        matches[0] !== paths[0] || matches[0] !== owners[0]) throw new Error('Session or Workspace unavailable or changed')
+    return factoryOperation(matches[0].path, write, command, payload.revisionOnly)
   }
 
   async function snapshot(payload) {

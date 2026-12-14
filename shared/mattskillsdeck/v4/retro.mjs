@@ -42,8 +42,16 @@ function timelines(run) {
         current.delete(id)
         if (!criteria.has(id)) definitions.delete(id)
       }
+      for (const { criterion, caseId, input, expected } of event.counterChanges ?? []) {
+        const { revision, requestId, head, at } = event
+        definitions.get(criterion).set('counter:' + caseId, {
+          op: 'revise', criterion, revision, requestId, head, at,
+          entry: { action: 'revise', caseId, input, expected },
+        })
+      }
       continue
     }
+    if (event.op === 'record' && event.unverified) continue
     let { criterion } = event
     let record = records.get(event.revision)
     let method
@@ -182,7 +190,7 @@ export function reviewImprovements(snapshot, language = 'zh') {
   for (const run of snapshot.runs) {
     const log = new Map()
     for (const record of run.records) {
-      if (record.op !== 'record' || record.section !== 'retro') continue
+      if (record.unverified || record.op !== 'record' || record.section !== 'retro') continue
       const id = record.entry.suggestion
       if (!log.has(id)) log.set(id, [])
       log.get(id).push(record)

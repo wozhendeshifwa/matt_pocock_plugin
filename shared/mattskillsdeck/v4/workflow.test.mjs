@@ -34,6 +34,10 @@ test('resume a paused rehearsal, repair a counterexample and verify a correction
     criteria: [criterion('ci'), criterion('preview'), criterion('integration', ['ci', 'preview'])],
   }))
   const actor = 'build-worker'
+  for (const criterion of ['ci', 'integration']) {
+    apply({ op: 'counter', action: 'define', criterion, caseId: 'wrong-head',
+      input: 'Successful CI on the previous commit', expected: 'Ignore the stale CI result' })
+  }
   const waiting = apply({ op: 'progress', actor, criterion: 'ci', state: 'waiting', note: 'Read CI job #7 after it exits' })
   assert.deepEqual(waiting.runs[0].available, ['preview'])
   const timeout = await wait(waiting.revision, 1)
@@ -89,6 +93,8 @@ test('resume a paused rehearsal, repair a counterexample and verify a correction
   assert.equal(reviewImprovements(followed).find(item => item.id === card.id).effect, 'observedPass')
   assert.notEqual(followed.runs[0].status, 'accepted')
   const verifyCriterion = criterion => {
+    if (criterion !== 'preview') apply({ op: 'counter', action: 'verify', criterion, actor,
+      caseId: 'wrong-head', actual: 'Stale CI rejected', proof: 'fixture/' + criterion + '/ci.log:2', result: 'pass' })
     let state
     for (const kind of ['test', 'spec', 'quality']) {
       state = apply({ op: 'evidence', criterion, kind, actor: kind + '-reviewer', result: 'pass',

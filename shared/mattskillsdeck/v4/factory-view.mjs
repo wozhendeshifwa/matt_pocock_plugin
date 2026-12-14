@@ -1,3 +1,4 @@
+import { draftReceipt } from './view-actions.mjs'
 import { factoryPrompt } from './factory-prompt.mjs'
 
 const terms = {
@@ -11,7 +12,7 @@ const terms = {
   stale: ['已过期', 'Out of date'], rework: ['需返工', 'Needs rework'], accepted: ['已验收', 'Accepted'],
   pass: ['通过', 'Pass'], fail: ['失败', 'Fail'], progress: ['进展', 'Progress'], evidence: ['证据', 'Evidence'],
   create: ['创建', 'Create'], pause: ['暂停', 'Pause'], resume: ['解除暂停', 'Resume'],
-  revise: ['修订', 'Revision'], record: ['记录', 'Record'],
+  promote: ['转入全流程', 'Switch to full workflow'], revise: ['修订', 'Revision'], record: ['记录', 'Record'],
   acceptance: ['验收', 'Acceptance'], counter: ['反例与修订', 'Counterexamples'],
   media: ['录屏', 'Recording'], experiment: ['试验', 'Experiments'], retro: ['复盘', 'Review'],
 }
@@ -83,7 +84,7 @@ function createPreparation(React) {
         parallel: t('独立工作并行，冲突和集成串行。', 'Run independent work in parallel. Integrate in order.'),
         persistent: t('宿主会话内持续复查等待项，保存检查点。', 'Recheck waits and save checkpoints while the host session is active.'),
       }[strategy]),
-      h('div', { className: 'v4-meta' }, t('每项需测试和独立的规格、质量审查。另勾选要求原生验证的宿主。', 'Each criterion needs tests and independent specification and quality reviews. Select required native checks.')),
+      h('div', { className: 'v4-meta' }, t('每项验收都需反例实测、测试和独立的规格、质量审查。另勾选要求原生验证的宿主。', 'Acceptance requires a verified counterexample, tests and independent specification and quality reviews per goal. Select required native checks.')),
       criteria.map((item, i) => h('div', { key: item.id, className: 'v4-stack' },
         input(t('验收条件 ', 'Criterion ') + (i + 1), item.text, text => update(i, { text }), { maxLength: 2000 }),
         h('div', { className: 'v4-row' }, toggle(i, 'needs', 'codex', 'Codex'), toggle(i, 'needs', 'dsh', 'DSH')),
@@ -119,6 +120,21 @@ export function createFactoryView(React, extensions = {}) {
         h(Component, { ...props, active: props.active && section === id && !props.stale &&
           (!props.run.paused || id === 'counter') }))))
   }
+  function ConfirmWorkflow({ t, run, snapshot, save, disabled }) {
+    const [reviewing, review] = React.useState(false)
+    if (!reviewing) return h('button', { type: 'button', disabled, onClick: () => review(true) },
+      t('核对全流程范围', 'Review workflow scope'))
+    return h('section', { className: 'v4-card' },
+      h('strong', null, '#' + run.map + ' · ' + run.title + ' · r' + snapshot.revision),
+      h('div', null, t('单阶段 → 全流程。仅更新本地图执行范围，不授予新权限，不派发任务。请先核对授权、依赖和验收目标。',
+        'Current stage → Full workflow. This changes only the saved scope. It grants no permissions and starts no work. Check authorization, dependencies and goals.')),
+      run.criteria.map(item => h('div', { key: item.id }, item.id + ' · ' + item.text,
+        item.dependsOn.length > 0 && t(' · 依赖 ', ' · Depends on ') + item.dependsOn.join(', '))),
+      h('div', { className: 'v4-row' },
+        h('button', { type: 'button', disabled, onClick: () => save({ op: 'promote', confirmed: true }) },
+          t('确认转入全流程', 'Confirm full workflow')),
+        h('button', { type: 'button', onClick: () => review(false) }, t('取消', 'Cancel'))))
+  }
   function Progress({ t, run, language }) {
     const steps = language === 'en' ? run.nextEn ?? run.next : run.next
     const count = status => run.criteria.filter(item => item.status === status).length
@@ -126,7 +142,7 @@ export function createFactoryView(React, extensions = {}) {
     return h('div', { className: 'v4-progress' },
       h('div', { className: 'v4-row' },
         h('strong', null, t('运行进度', 'Progress')),
-        h('span', null, t('已验收 ', 'Accepted '), count('accepted'), ' / ', run.criteria.length),
+        run.scope === 'stage' ? h('span', null, t('仅规划', 'Planning only')) : h('span', null, t('已验收 ', 'Accepted '), count('accepted'), ' / ', run.criteria.length),
         !run.paused && ['running', 'waiting', 'blocked', 'rework'].map(status => count(status) > 0 &&
           h('span', { className: 'v4-meta', key: status }, t.term(status), ' ', count(status)))),
       steps.length > 0 && h('details', { 'aria-label': label },
@@ -155,7 +171,7 @@ export function createFactoryView(React, extensions = {}) {
         h('strong', null, item.id + ' · ' + item.text),
         h('div', null, [stale ? t('待核对', 'Unverified') : t.term(item.status), item.actor, item.note].filter(Boolean).join(' · ')),
         item.dependsOn?.length > 0 && h('div', null, t('依赖 ', 'Depends on '), item.dependsOn.join(', ')),
-        item.missing.length > 0 && h('div', null, t('缺少 ', 'Missing ') + item.missing.map(t.term).join(' · ')),
+        run.scope !== 'stage' && item.missing.length > 0 && h('div', null, t('缺少 ', 'Missing ') + item.missing.map(key => key === 'counter' ? t('登记并实测反例', 'Define and verify a counterexample') : t.term(key)).join(' · ')),
         item.evidence?.map((entry, i) => report(t, entry, i)))),
       h('details', null,
         h('summary', null, t('运行历史', 'Run history') + ' (' + run.events.length + ')'),
@@ -299,12 +315,7 @@ export function createFactoryView(React, extensions = {}) {
         }
         const result = await port.prefill(text, identity)
         verify()
-        if (!['filled', 'requested'].includes(result?.status)) {
-          throw new Error(t('无法确认是否填入，请检查输入框。', 'Draft result unknown. Check the composer.'))
-        }
-        setNotice(result.status === 'filled'
-          ? t('已填入草稿，未发送。', 'Draft filled. Not sent.')
-          : t('已请求填入，未发送。请核对聊天输入框。', 'Draft requested. Not sent. Check the composer.'))
+        setNotice(draftReceipt(result, t))
         return result
       })
     }
@@ -327,6 +338,9 @@ export function createFactoryView(React, extensions = {}) {
       run && h('section', { className: 'v4-stack' },
         h('strong', null, '#' + run.map + ' · ' + run.title),
         h('div', null, [stale ? t('待核对', 'Unverified') : t.term(run.status), ...[run.strategy, run.mode, run.scope].map(t.term)].join(' · ')),
+        run.scope === 'stage' && !paused && !stale && h(ConfirmWorkflow, {
+          key: [run.map, snapshot.revision, snapshot.head].join('/'), t, run, snapshot, save, disabled,
+        }),
         !stale && h(Progress, { t, run, language }),
         unavailable && h('div', { role: 'alert' }, unavailable),
         mayDraft && !canPrefill &&

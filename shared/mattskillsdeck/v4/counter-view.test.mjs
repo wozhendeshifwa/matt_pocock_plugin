@@ -170,6 +170,33 @@ test('paused edits show direct changes, transitive rechecks and exact native nee
   assert.equal(f.drafts.length, 0)
 })
 
+test('a revised target can reverse one expectation without removing the other checks or hiding the old definition', async t => {
+  const ui = await mount(t)
+  for (const template of ['flash', 'hidden']) {
+    await ui.change('反例模板', template)
+    await ui.click('登记反例')
+  }
+  const original = (await ui.read()).runs[0].criteria[0].counters[1]
+  await ui.click('调整验收条件')
+  await ui.change('修订验收条件', '默认隐藏指定待办 A')
+  await ui.change('修订反例输入 hidden', '打开带有待办 A 和 B 的看板')
+  await ui.change('修订反例预期 hidden', '只隐藏 A')
+  await ui.click('预览影响')
+  assert.match(ui.get('重验清单').textContent, /复测反例 · flash, hidden/)
+  assert.ok(ui.get('重验清单').textContent.includes(original.expected))
+  assert.match(ui.get('重验清单').textContent, /只隐藏 A/)
+  await ui.change('修订反例预期 hidden', '隐藏 A，保留 B')
+  assert.equal(ui.button('确认修订'), null)
+  await ui.click('预览影响')
+  await ui.click('确认修订')
+  const saved = (await ui.read()).runs[0]
+  assert.deepEqual(saved.events.at(-1).affected, ['ui', 'build', 'ship'])
+  assert.equal(saved.criteria[0].counters[1].expected, '隐藏 A，保留 B')
+  assert.ok(ui.doc.body.textContent.includes(original.expected))
+  assert.ok(ui.doc.body.textContent.includes('隐藏 A，保留 B'))
+  assert.deepEqual(ui.drafts, [])
+})
+
 test('refresh cannot confirm a superseded preview and a dependency cycle offers no submit action', async t => {
   const f = await mount(t)
   await f.click('调整验收条件')
@@ -230,8 +257,8 @@ test('a planning-only counterexample draft never directs repair or test executio
   const ui = await mount(t, 'dsh', true, 'stage')
   await ui.change('反例模板', 'flash')
   await ui.click('登记反例')
-  await ui.apply({ op: 'counter', criterion: 'ui', caseId: 'flash', actor: 'tester',
-    action: 'verify', actual: '待办任务消失', proof: 'demo.webm 0.1s', result: 'fail' })
+  await assert.rejects(ui.apply({ op: 'counter', criterion: 'ui', caseId: 'flash', actor: 'tester',
+    action: 'verify', actual: '待办任务消失', proof: 'demo.webm 0.1s', result: 'fail' }), /planning/i)
   await ui.click('刷新')
   const zh = ui.get('反例草稿 flash').value
   assert.doesNotMatch(zh, /完成局部修复后|action="repair"|action="verify"|失败，需诊断返工/)
@@ -242,5 +269,30 @@ test('a planning-only counterexample draft never directs repair or test executio
   assert.match(en, /Plan counterexamples only/)
   await ui.click('Fill check plan flash')
   assert.deepEqual(ui.drafts, [en])
-  assert.equal((await ui.read()).revision, 3)
+  assert.equal((await ui.read()).revision, 2)
+})
+
+test('only an explicit local scope confirmation prepares the same map for the full workflow', async t => {
+  const ui = await mount(t, 'codex', true, 'stage')
+  await ui.change('反例模板', 'flash')
+  await ui.click('登记反例')
+  await ui.click('核对全流程范围')
+  assert.match(ui.doc.body.textContent, /单阶段 → 全流程.*不授予.*不派发/)
+  assert.equal((await ui.read()).runs[0].scope, 'stage')
+  await ui.click('暂停')
+  assert.equal(ui.button('确认转入全流程'), null)
+  await assert.rejects(ui.apply({ op: 'promote', confirmed: true }), /paused/i)
+  await ui.click('解除暂停')
+  await assert.rejects(ui.apply({ op: 'promote' }), /confirm/i)
+  await assert.rejects(ui.apply({ op: 'promote', confirmed: true, head: 'old' }), /head/i)
+  await ui.click('核对全流程范围')
+  await ui.click('确认转入全流程')
+  const { runs: [run] } = await ui.read()
+  assert.deepEqual([run.map, run.scope, run.status, run.mode, run.strategy], ['23', 'workflow', 'prepared', 'interactive', 'parallel'])
+  assert.deepEqual(run.criteria[0].counters.map(c => c.caseId), ['flash'])
+  assert.equal(run.events.at(-1).op, 'promote')
+  assert.equal(run.events.at(-1).confirmed, true)
+  assert.equal(ui.button('核对全流程范围'), null)
+  assert.match(ui.get('接续草稿').value, /scope=workflow/)
+  assert.deepEqual(ui.drafts, [])
 })

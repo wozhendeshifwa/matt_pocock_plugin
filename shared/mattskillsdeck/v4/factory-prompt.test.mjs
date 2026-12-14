@@ -43,6 +43,9 @@ test('continuation anchors actual version, counterexample repair, local waits an
     const stage = factoryPrompt(snapshot, { ...run, scope: 'stage' }, { host, language })
     assert.doesNotMatch(stage, /action="repair"|action="verify"|op="evidence"|开始实施|implement-spec/)
     assert.match(stage, language === 'zh' ? /仅记录规划进展/ : /Report planning progress only/)
+    assert.match(stage, language === 'zh' ? /面板.*确认.*范围/ : /panel.*confirm.*scope/i)
+    assert.match(text, language === 'zh' ? /每项.*反例.*通过/ : /counterexample per target.*pass/i)
+    assert.match(text, /counterChanges/)
   }
 })
 

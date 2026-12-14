@@ -52,7 +52,7 @@ export function trialIssues(plan, trials) {
 }
 
 export function compareExperiments(run, head) {
-  const records = run.records.filter(record => record.section === 'experiment')
+  const records = run.records.filter(record => !record.unverified && record.section === 'experiment')
   return records.filter(record => validPlan(record.entry)).map(plan => {
     const { criterion, goal } = plan.entry
     const stale = plan.head !== head || !head ||

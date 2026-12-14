@@ -5,18 +5,18 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { factoryOperation } from './host.mjs'
 import { readFactory, writeFactory } from './store.mjs'
-import { runsFrom } from './run.mjs'
+import { currentFormat, runsFrom } from './run.mjs'
 import { reviewImprovements } from './retro.mjs'
 
 const criterion = { id: 'list', text: '待办可见', needs: ['test', 'codex', 'dsh'], dependsOn: [] }
-const create = { op: 'create', title: '项目看板', strategy: 'standard', scope: 'stage', mode: 'interactive', criteria: [criterion] }
+const create = { op: 'create', title: '项目看板', strategy: 'standard', scope: 'workflow', mode: 'interactive', criteria: [criterion] }
 const counter = { op: 'counter', criterion: 'list', caseId: 'flash', actor: 'tester' }
 const define = { ...counter, action: 'define', input: '慢加载子票', expected: '首帧至末帧都不闪现' }
 const failure = { ...counter, action: 'verify', actual: '首帧闪现', result: 'fail', proof: 'before.webm 100ms' }
 const repair = { ...counter, action: 'repair', diagnosis: '任务数据迟到', fix: '等待返回后决定折叠' }
 const pass = { ...counter, action: 'verify', actual: '无闪现', result: 'pass', proof: 'after.webm 0-800ms' }
 
-function project(format = 2) {
+function project(format = currentFormat) {
   const log = []
   const read = (head = 'v1') => ({ projectId: 'project', revision: log.length, head, runs: runsFrom(log, head) })
   function add(action, head = 'v1') {
@@ -57,6 +57,7 @@ const report = (kind, result, proof, map = '11') => ({ op: 'evidence', kind, res
 
 test('groups repeated failures by actual method and map, keeping outdated results separate from missing evidence', () => {
   const { add, read } = project()
+  add(define)
   const original = report('test', 'fail', 'suite.log:101')
   add(original)
   const [duplicate] = add(original)
@@ -89,6 +90,7 @@ const correction = { op: 'record', section: 'correction', actor: 'reviewer', ent
 
 test('a human correction must cite a real criterion, method and observation before becoming a suggestion', () => {
   const { add } = project()
+  add(define)
   for (const bad of [{ change: {} }, { proof: '待验证' }, { proof: '没有证据。' }, { proof: ' no   evidence！' }, { criterion: 'missing' }, { method: 'counter:none' }]) {
     assert.deepEqual(add({ ...correction, entry: { ...correction.entry, ...bad } }), [])
   }
@@ -113,7 +115,7 @@ function verify(card, decisionId, evidenceId, application = '回放记录 #91 �
 }
 
 test('only a new same-method observation after adoption and a recorded application can substantiate a follow-up', () => {
-  const { add, read } = project()
+  const { add, read } = project(2)
   const [card] = add(correction)
   const before = report('codex', 'pass', 'baseline.webm 100ms')
   add(before)
@@ -153,7 +155,7 @@ test('only a new same-method observation after adoption and a recorded applicati
 })
 
 test('repeating the correction reopens follow-up, and reusing a case after revision retires the prior decision', () => {
-  const { add } = project()
+  const { add } = project(2)
   const [card] = add(correction)
   add(decision(card, 'adopt'))
   add(report('codex', 'pass', 'trace.webm 120ms'))
@@ -204,6 +206,7 @@ test('durable follow-up survives host reads without changing acceptance or cross
       return action.op === 'evidence' ? writeFactory(root, command) : factoryOperation(root, true, command)
     }
     await add(create)
+    await add(define)
     await add(correction)
     const read = async () => reviewImprovements(await factoryOperation(root, false))[0]
     return { root, read, add }
@@ -216,7 +219,7 @@ test('durable follow-up survives host reads without changing acceptance or cross
   await b.add(adopt)
   assert.equal((await b.read()).effect, 'unadopted')
   await a.add(report('codex', 'pass', 'first-frame.webm 80ms'))
-  await a.add(verify(card, 'r3', 'r4'))
+  await a.add(verify(card, 'r4', 'r5'))
   assert.equal((await a.read()).effect, 'observedPass')
   assert.notEqual((await readFactory(a.root)).runs[0].status, 'accepted')
   await writeFile(join(a.root, 'app.js'), 'updated version')
@@ -237,6 +240,21 @@ test('an explicit absence of evidence cannot become a recovery or authorize a po
   const [fresh] = add(verify(failed, 'r3', 'r6', 'no evidence'))
   assert.equal(fresh.effect, 'pending')
   assert.equal(add(verify(failed, 'r3', 'r6'))[0].effect, 'observedPass')
+})
+
+test('review after a confirmed expectation change uses the new input without rewriting prior failure history', () => {
+  const { add } = project()
+  add(define)
+  add(failure)
+  add({ op: 'revise', confirmed: true, criteria: [criterion], counterChanges: [
+    { criterion: 'list', caseId: 'flash', input: '快速加载页面', expected: '标题可见' },
+  ] })
+  add(repair)
+  const [old, fresh] = add({ ...failure, actual: '标题消失', proof: 'new.webm 0.1s' })
+  assert.ok(old.retired)
+  assert.match(old.action, /慢加载子票/)
+  assert.match(fresh.action, /快速加载页面.*标题可见/)
+  assert.equal(fresh.history[0].revision, 4)
 })
 
 test('a legacy placeholder for mandatory human intervention cannot make a later counterexample look recovered', () => {

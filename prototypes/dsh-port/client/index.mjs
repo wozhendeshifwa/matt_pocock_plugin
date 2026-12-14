@@ -368,7 +368,8 @@ function createDshPlugin(React, upstreamPlugin, PACKAGE_ID) {
             }
             verify()
             const result = await ctx.get('connection').rpc.call('/api', 'dsws', {
-              method, payload: { workspaceId: identity.workspaceId, expectedWorkspace: identity.workspacePath, ...args },
+              method, payload: { ...args, sessionId: identity.sessionId, workspaceId: identity.workspaceId,
+                expectedWorkspace: identity.workspacePath },
             })
             verify()
             if (result?.ok !== true) throw new Error(result?.error?.message || 'DSH 工厂记录不可用。')

@@ -1,4 +1,5 @@
 import { draftData } from './draft-data.mjs'
+import { useViewAction } from './view-actions.mjs'
 import { useDraftVersion } from './draft-version.mjs'
 import { hasObservation } from './observation.mjs'
 import { reviewImprovements } from './retro.mjs'
@@ -145,21 +146,13 @@ export function createRetroView(React) {
     t.label = id => labels[id] ? t(...labels[id]) : id
     const cards = React.useMemo(() => reviewImprovements(snapshot, language), [snapshot, language])
     const [chosen, choose] = useState('')
-    const [pending, setPending] = useState(false)
-    const [error, setError] = useState('')
+    const { disabled, pending, error, clearError, perform } = useViewAction(React,
+      !active || stale || run.paused)
     const card = cards.find(c => c.id === chosen) || cards.find(c => c.map === run.map) || cards[0]
-    const disabled = pending || !active || stale || run.paused
     const local = card && card.map === run.map && !card.retired
     const adopted = card?.decision?.entry.type === 'adopt'
-    const preview = local && adopted && !stale && !run.paused && draft(snapshot, card, t)
-    async function perform(task) {
-      if (disabled) return
-      setError('')
-      setPending(true)
-      try { await task() }
-      catch (err) { setError(err.message || String(err)) }
-      finally { setPending(false) }
-    }
+    const workflow = run.scope === 'workflow'
+    const preview = workflow && local && adopted && !stale && !run.paused && draft(snapshot, card, t)
     function selectSaved(next) {
       const match = reviewImprovements(next).find(c => c.map === run.map &&
         c.history.some(event => event.revision === snapshot.revision + 1))
@@ -174,7 +167,7 @@ export function createRetroView(React) {
       h(Correction, { t, run, snapshot, perform, disabled, write, selectSaved }),
       !card ? note(t('暂无改进建议。请先记录失败或人工纠正。', 'No suggestions yet. Record a failure or a human correction.')) :
         h('article', { className: 'v4-card' },
-          select(t('改进建议', 'Improvement'), card.id, id => { choose(id); setError('') }, cards.map(c =>
+          select(t('改进建议', 'Improvement'), card.id, id => { choose(id); clearError() }, cards.map(c =>
             [c.id, '#' + c.map + ' · ' + c.criterion + ' · ' + t.label(c.method) + ' · ' + c.action]), pending),
           h('strong', null, '#' + card.map + ' · ' + card.title + ' · ' + card.goal),
           !stale && note(t.label(card.method), ' · ', t.label(card.state), card.stale && t(' · 证据已过期', ' · Expired evidence')),
@@ -190,11 +183,11 @@ export function createRetroView(React) {
             h('div', { className: 'v4-row' },
               button(t('采纳', 'Adopt'), () => decide('adopt'), disabled || adopted, true),
               button(t('拒绝', 'Reject'), () => decide('reject'), disabled || card.effect === 'rejected')),
-          local && adopted && card.candidate && h(FollowUp, {
+          workflow && local && adopted && card.candidate && h(FollowUp, {
             key: JSON.stringify([card.id, card.decision.requestId, card.candidate.requestId]),
             t, card, perform, disabled, write, stale,
           }),
-          local && adopted && !stale && !card.candidate && ['pending', 'stale'].includes(card.effect) &&
+          workflow && local && adopted && !stale && !card.candidate && ['pending', 'stale'].includes(card.effect) &&
             note(t('请按同一目标和方法提交采纳后的新实测，保留独立证据，再回来刷新核实。',
               'Report fresh evidence for this criterion and method after adoption, then refresh to review.')),
           preview && h('details', null,

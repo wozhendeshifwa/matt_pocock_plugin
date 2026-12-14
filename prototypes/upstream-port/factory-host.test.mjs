@@ -31,18 +31,20 @@ test('both host endpoints share a registered project and reject stale identities
     assert.equal(tool?.annotations.readOnlyHint, op === 'read')
     assert.deepEqual(tool._meta.ui.visibility, ['app'])
   }
-  const workspace = { workspaceId: 'workspace-A', path: projectRoot }
+  const workspace = { workspaceId: 'workspace-A', path: projectRoot, sessionIds: ['session-a'] }
+  const second = { workspaceId: 'workspace-B', path: other, sessionIds: ['session-b'] }
+  const registered = [workspace, second]
   const services = {
     subprocess: { spawn: assert.fail, resolveExecutable: assert.fail }, timer: { timeout: assert.fail },
     connection: { fetch: { register() {} } },
-    workspaceRegistry: { list: () => [workspace, { workspaceId: 'workspace-B', path: other }] },
+    workspaceRegistry: { list: () => registered },
   }
   const rpc = createReadRpc({ ctx: { get: key => services[key] }, service: {}, run: () => assert.fail('Unexpected shell request') })
   t.after(() => rpc.dispose())
   const dsh = async (method, args = {}) => {
     const response = await rpc.routeFetch(new Request('https://local.invalid/api/dsws', { method: 'POST',
       body: JSON.stringify({ type: 'client-request', rpcId: 'check', payload: {
-        method, payload: { workspaceId: 'workspace-A', expectedWorkspace: projectRoot, ...args },
+        method, payload: { sessionId: 'session-a', workspaceId: 'workspace-A', expectedWorkspace: projectRoot, ...args },
       } }),
     }))
     const { result } = await response.json()
@@ -62,6 +64,22 @@ test('both host endpoints share a registered project and reject stale identities
   await assert.rejects(dsh('factoryRead', { command: create }))
   await assert.rejects(dsh('factoryWrite', { command: create, cwd: other }))
   await assert.rejects(dsh('factoryWrite', { command: create, workspaceId: 'workspace-B' }))
+  for (const invalid of [{ sessionId: undefined }, { sessionId: '' }, { sessionId: 'session-b' },
+    { sessionId: 'unknown' }, { workspaceId: 'workspace-B', expectedWorkspace: other }]) {
+    await assert.rejects(dsh('factoryRead', invalid), /Session|Workspace/)
+    await assert.rejects(dsh('factoryRead', { ...invalid, revisionOnly: true }), /Session|Workspace/)
+    await assert.rejects(dsh('factoryWrite', { ...invalid, command: create }), /Session|Workspace/)
+  }
+  for (const conflict of [{ ...second, sessionIds: ['session-a'] }, { ...second, workspaceId: 'workspace-A' },
+    { ...second, path: projectRoot }]) {
+    registered.push(conflict)
+    await assert.rejects(dsh('factoryRead'), /Session|Workspace/)
+    registered.pop()
+  }
+  workspace.sessionIds = undefined
+  await assert.rejects(dsh('factoryRead'), /Session|Workspace/)
+  workspace.sessionIds = ['session-a']
+  assert.deepEqual(await codex('read'), snapshot)
   const prepared = await dsh('factoryWrite', { command: create })
   assert.equal(prepared.runs[0].status, 'prepared')
   assert.deepEqual(await codex('read'), prepared)
