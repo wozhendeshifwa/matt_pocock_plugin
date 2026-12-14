@@ -1,0 +1,99 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { compareExperiments } from './experiment.mjs'
+import { runsFrom } from './run.mjs'
+
+const criteria = [{ id: 'list', text: 'Keep independent rows visible', needs: ['test'], dependsOn: [] }]
+const benchmark = { baseline: 'v1', conditions: 'five initial loads in jsdom', metric: 'load time', unit: 'ms', direction: 'min' }
+const plan = {
+  type: 'plan', criterion: 'list', goal: criteria[0].text, ...benchmark, repeats: 2,
+  candidates: [{ name: 'fold', isolation: 'workspace A' }, { name: 'check', isolation: 'workspace B' }],
+}
+
+function trial(candidate, attempt, value, changes) {
+  return {
+    type: 'trial', planId: 'r1', candidate, attempt, value, ...benchmark, result: 'pass',
+    proof: 'trace.json#' + candidate + '-' + attempt, tradeoffs: 'memory unmeasured', source: candidate + '-v2', ...changes,
+  }
+}
+
+function replay(entries, { head = 'current', extra = [], trialVersion = 'current' } = {}) {
+  const commands = [
+    { op: 'create', title: 'List', mode: 'autonomous', scope: 'stage', strategy: 'parallel', criteria },
+    ...entries.map(entry => ({ op: 'record', section: 'experiment', actor: 'tester', entry })),
+    ...extra,
+  ]
+  const [run] = runsFrom(commands.map((action, revision) => ({
+    command: { ...action, requestId: 'r' + revision, revision, map: '11' },
+    version: action.entry?.type === 'trial' ? trialVersion : 'current',
+  })), head)
+  return compareExperiments(run, head)[0]
+}
+
+test('even one incorrect result rules out a faster candidate across the entire experiment', () => {
+  const result = replay([plan, trial('fold', 1, 4), trial('fold', 2, 2, { result: 'fail' }),
+    trial('check', 2, 18), trial('check', 1, 10)])
+  assert.deepEqual(result.winners, ['check'])
+  assert.deepEqual(result.rows[0].reasons, ['failed'])
+  assert.equal(result.rows[1].median, 14)
+  assert.equal(result.rows[0].trials[1].entry.proof, 'trace.json#fold-2')
+})
+
+test('ranks the median using the planned direction and reports ties without a tiebreaker', () => {
+  function compare(direction, last) {
+    const runs = [trial('check', 2, 8), trial('fold', 2, last), trial('check', 1, 6), trial('fold', 1, 2)]
+    return replay([{ ...plan, direction }, ...runs.map(run => ({ ...run, direction }))]).winners
+  }
+  assert.deepEqual(compare('min', 16), ['check'])
+  assert.deepEqual(compare('max', 16), ['fold'])
+  assert.deepEqual(compare('max', 12), ['fold', 'check'])
+})
+
+test('requires comparable conditions, measured results, evidence and distinct repetitions from one source', () => {
+  const entries = [plan, trial('fold', 2, 1), trial('check', 1, 100), trial('check', 2, 120)]
+  const waiting = replay(entries)
+  assert.deepEqual(waiting.winners, [])
+  assert.equal(waiting.complete, false)
+  assert.ok(waiting.rows[0].reasons.includes('missing'))
+  for (const [field, value] of [
+    ['baseline', 'v0'], ['metric', 'peak memory'], ['conditions', 'warm cache'], ['direction', 'max'],
+    ['unit', 's'], ['proof', '   '], ['proof', 'PASS'], ['source', 'fold-v1'], ['source', ''],
+    ['attempt', 2], ['attempt', 3], ['result', 'unknown'], ['value', '0'], ['value', null], ['tradeoffs', ''],
+  ]) {
+    const comparison = replay([...entries, trial('fold', 1, 0, { [field]: value })])
+    assert.deepEqual(comparison.winners, [], field)
+    assert.equal(comparison.complete, false, field)
+    assert.ok(comparison.rows[0].reasons.includes(field), field)
+    assert.equal(comparison.rows[0].median, null)
+  }
+  const bothFailed = replay([plan, ...['fold', 'check'].flatMap(name =>
+    [1, 2].map(n => trial(name, n, null, { result: 'fail' })))])
+  assert.equal(bothFailed.complete, true)
+  assert.deepEqual(bothFailed.winners, [])
+})
+
+test('a different checkout or a revised criterion leaves only historical observations, even after reverting the goal', () => {
+  const valid = [plan, ...['fold', 'check'].flatMap(name => [1, 2].map(n => trial(name, n, 8)))]
+  const revise = { op: 'revise', criteria: [{ ...criteria[0], text: 'Change list behavior' }] }
+  for (const options of [{ head: 'next' }, { trialVersion: 'next' }, { extra: [revise] },
+    { extra: [revise, { op: 'revise', criteria }] }]) {
+    const result = replay(valid, options)
+    assert.deepEqual(result.winners, [])
+    assert.equal(result.complete, false)
+    assert.equal(result.rows[0].trials.length, 2)
+    assert.ok(result.stale || result.rows[0].reasons.includes('version'))
+  }
+})
+
+test('requires a fixed metric, at least two isolated candidates and a bounded repeat count in a saved plan', () => {
+  const [a, b] = plan.candidates
+  for (const change of [
+    { candidates: {} }, { candidates: [a] }, { candidates: [a, null] },
+    { candidates: [a, { ...b, isolation: 'Workspace A ' }] }, { candidates: [a, { ...b, name: 'FOLD' }] },
+    { direction: 'auto' }, { repeats: 1 }, { repeats: 30000 }, { unit: '' }, { conditions: ' ' }, { baseline: '' },
+  ]) assert.equal(replay([{ ...plan, ...change }]), undefined)
+  const invalid = trial('other', 2, 0)
+  const comparison = replay([plan, invalid, ...['fold', 'check'].flatMap(name => [1, 2].map(n => trial(name, n, 8)))])
+  assert.deepEqual(comparison.winners, [])
+  assert.equal(comparison.unmatched.length, 1)
+})
