@@ -1,4 +1,5 @@
 import * as nodeFs from 'node:fs/promises'
+import { commandDeadline, commandSignal } from './subprocess-runner.mjs'
 
 const VENDOR_URLS = [
   new URL('../vendor/mattskills-1.8.0-rc.7/lib/versionControl.js', import.meta.url),
@@ -25,6 +26,7 @@ export function createVersionControlAdapter({
   ctx,
   logger,
   target,
+  lifetime,
   load = loadVendorVersionControl,
 } = {}) {
   if (typeof target !== 'function') throw new Error('workspace target resolver is required')
@@ -35,33 +37,41 @@ export function createVersionControlAdapter({
   }
   if (!timer?.timeout) throw new Error('timer service is required for version control')
 
-  let instancePromise
-  async function instance() {
-    if (!instancePromise) {
-      instancePromise = load().then(module => {
-        if (typeof module?.createVersionControl !== 'function') {
-          throw new Error('vendor version-control module is unavailable')
-        }
-        return module.createVersionControl({
-          subprocess,
-          timer,
-          fs: nodeFs,
-          getPlatform: async () => subprocess,
-          DEFAULT_CWD: '',
-          TIMEOUT_MS: 20_000,
-          gate: null,
-          logCtx: typeof logger?.info === 'function'
-            ? {
-                fire(level, event, fields) {
-                  const write = logger[level] || logger.info
-                  write.call(logger, event, fields)
-                },
-              }
-            : null,
-        })
-      })
+  let modulePromise
+  async function instance(deadlines) {
+    const module = await (modulePromise ??= load())
+    if (typeof module?.createVersionControl !== 'function') {
+      throw new Error('vendor version-control module is unavailable')
     }
-    return instancePromise
+    return module.createVersionControl({
+      subprocess: {
+        spawn(options) {
+          const signal = commandSignal(options.signal, lifetime)
+          signal?.throwIfAborted()
+          return subprocess.spawn({ ...options, signal })
+        },
+      },
+      timer: {
+        timeout(ms) {
+          const deadline = commandDeadline(timer, ms, lifetime)
+          deadlines.push(deadline)
+          return deadline.promise
+        },
+      },
+      fs: nodeFs,
+      getPlatform: async () => subprocess,
+      DEFAULT_CWD: '',
+      TIMEOUT_MS: 20_000,
+      gate: null,
+      logCtx: typeof logger?.info === 'function'
+        ? {
+            fire(level, event, fields) {
+              const write = logger[level] || logger.info
+              write.call(logger, event, fields)
+            },
+          }
+        : null,
+    })
   }
 
   async function withWorkspace(payload, handler) {
@@ -76,8 +86,15 @@ export function createVersionControlAdapter({
 
   async function invoke(method, payload) {
     return withWorkspace(payload, async args => {
-      const versionControl = await instance()
-      return versionControl[method](args)
+      // Each vendor read races multiple commands. Never release another read's timers.
+      const deadlines = []
+      try {
+        lifetime?.throwIfAborted()
+        const versionControl = await instance(deadlines)
+        return await versionControl[method](args)
+      } finally {
+        await Promise.all(deadlines.map(deadline => deadline.dispose()))
+      }
     })
   }
 

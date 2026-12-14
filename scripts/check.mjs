@@ -39,7 +39,7 @@ run('shared MattSkillsDeck logic', root, ['--test', 'shared/mattskillsdeck/share
 const tests = fs.readdirSync(sandbox).filter(name => name.endsWith('.test.mjs')).sort();
 if (!tests.length) throw new Error('沙箱测试清单为空。');
 run('sandbox regressions', sandbox, ['--test', ...tests]);
-run('DSH factory', root, ['--test','prototypes/dsh-port/factory.test.mjs']);
+run('DSH factory and subprocess lifecycle', root, ['--test', 'prototypes/dsh-port/factory.test.mjs', 'prototypes/dsh-port/subprocess-runner.test.mjs']);
 run('sidebar build', sidebar, ['build.mjs']);
 const v4 = path.join(shared, 'mattskillsdeck', 'v4');
 const factoryTests = fs.readdirSync(v4).filter(name => name.endsWith('.test.mjs')).sort();

@@ -179,7 +179,7 @@ async function mapLimit(items, limit, operation) {
   return results
 }
 
-export function createReadRpc({ ctx, run, logger, service } = {}) {
+export function createReadRpc({ ctx, run, logger, service, lifetime } = {}) {
   if (!ctx?.get) throw new Error('ctx is required')
   if (typeof run !== 'function') throw new Error('read runner is required')
   if (!service) throw new Error('host service is required')
@@ -221,7 +221,7 @@ export function createReadRpc({ ctx, run, logger, service } = {}) {
     return { repo: remote, cwd: directory }
   }
 
-  const versionControl = createVersionControlAdapter({ ctx, logger, target })
+  const versionControl = createVersionControlAdapter({ ctx, logger, target, lifetime })
 
   async function factory(payload, write) {
     const allowed = ['sessionId', 'workspaceId', 'expectedWorkspace', write ? 'command' : 'revisionOnly']
