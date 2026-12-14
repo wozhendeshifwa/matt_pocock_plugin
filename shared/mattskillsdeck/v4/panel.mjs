@@ -14,11 +14,13 @@ export function createFactoryPanel(React) {
     },
   }
   function bind(host, project, transport, actions, operations) {
+    const canPrefill = Boolean(actions?.capabilities?.active && typeof actions.prefill === 'function')
     const port = {
       ...transport,
+      canPrefill,
       captureTarget: () => actions?.captureTarget?.(),
       async prefill(text, expectedIdentity) {
-        if (!expectedIdentity || !actions?.capabilities?.active || typeof actions.prefill !== 'function') {
+        if (!expectedIdentity || !canPrefill) {
           throw new Error(actions?.capabilities?.reason || '宿主未提供当前聊天的草稿接口。')
         }
         const operationToken = operations.begin()

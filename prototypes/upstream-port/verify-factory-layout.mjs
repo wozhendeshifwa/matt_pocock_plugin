@@ -69,6 +69,10 @@ async function scenario(host) {
   await check('prepare')
   state.runs.push(current)
   factory().querySelector('button').click()
+  await wait(() => factory().querySelector('select[aria-label="选择运行"]'))
+  const chooser = factory().querySelector('select[aria-label="选择运行"]')
+  chooser.value = current.map
+  chooser.dispatchEvent(new Event('change', { bubbles: true }))
   await wait(() => factory().querySelector('article'))
   factory().querySelectorAll('details').forEach(item => { item.open = true })
   document.documentElement.dataset.theme = 'dark'
