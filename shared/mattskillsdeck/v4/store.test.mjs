@@ -716,8 +716,55 @@ test('a missing report from format 2 is rechecked only after replaying dependent
   assert.equal(fixed.runs[0].criteria[1].status, 'waiting')
 })
 
+test('a previously missed trial conflict revokes only its branch after replaying format 3', async t => {
+  const approvals = criterion => [
+    { op: 'counter', criterion, caseId: 'boundary', action: 'define', input: 'load', expected: 'no flash' },
+    { op: 'counter', criterion, caseId: 'boundary', action: 'verify', result: 'pass', actor: 'tester',
+      actual: 'No flash', proof: 'clip:1' },
+    ...['test', 'spec', 'quality'].map(kind => ({ op: 'evidence', criterion, kind, actor: kind,
+      result: 'pass', proof: kind + '.log:2' })),
+  ]
+  const controls = { baseline: 'v1', conditions: 'five loads', metric: 'load time', unit: 'ms', direction: 'min' }
+  const record = { op: 'record', section: 'experiment' }
+  const trial = { ...controls, type: 'trial', planId: 'plan-a', candidate: 'fold', source: 'sha-a', value: 7,
+    result: 'pass', proof: 'trace.json:2', tradeoffs: 'uses more memory' }
+  const measured = { ...record, actor: 'Ｓ p ec', entry: { ...trial, attempt: 2 } }
+  for (const format of [2, 3]) {
+    const actions = [
+      ...[
+        { ...create([criterion('a'), criterion('b', ['a']), criterion('c')]), scope: format === 3 ? 'stage' : 'workflow' },
+        ...(format === 3 ? [{ op: 'promote', confirmed: true }] : []),
+        { ...record, requestId: 'plan-a', entry: { ...controls, type: 'plan', criterion: 'a', goal: '验收 a', repeats: 2,
+          candidates: [{ name: 'fold', isolation: 'A' }, { name: 'check', isolation: 'B' }] } },
+        { ...record, actor: 'prior', entry: { ...trial, attempt: 1, proof: 'no data' } },
+        ...(format === 3 ? [...approvals('a'), measured] : [measured, ...approvals('a')]),
+      ].map(action => ({ ...action, format })),
+      ...[...approvals('b'), ...approvals('c'), { op: 'pause' }].map(action => ({ ...action, format: 3 })),
+    ]
+    const root = await historicalProject(t, actions)
+    const { runs: [run] } = await readFactory(root)
+    assert.equal(run.events.length, actions.length)
+    assert.equal(run.status, 'paused')
+    assert.equal(run.scope, 'workflow')
+    assert.deepEqual(run.criteria.map(c => c.status), ['stale', 'blocked', 'accepted'])
+    assert.deepEqual(run.events.filter(e => e.unverified).map(e => [e.criterion, e.kind]), [['a', 'spec']])
+    assert.deepEqual(run.criteria[1].evidence, [])
+    await apply(root, { op: 'resume' })
+    await verifyBoundary(root, 'a')
+    await report(root, 'a', 'test', 'tester')
+    await assert.rejects(report(root, 'a', 'spec', 'spec'), /independent/)
+    await report(root, 'a', 'spec', 'external')
+    const corrected = await report(root, 'a', 'quality', 'quality')
+    assert.deepEqual(corrected.runs[0].criteria.map(c => c.status), ['accepted', 'stale', 'accepted'])
+    assert.deepEqual(await readFactory(root), corrected)
+  }
+})
+
 test('cannot return to relaxed legacy validation after a new-format command', async t => {
-  const valid = { ...create(), format: 2 }
-  assert.equal((await readFactory(await historicalProject(t, [valid]))).revision, 1)
-  await assert.rejects(readFactory(await historicalProject(t, [valid, { op: 'pause' }])), /format/i)
+  for (const format of [2, 3, 4]) {
+    const valid = { ...create(), format }
+    assert.equal((await readFactory(await historicalProject(t, [valid]))).revision, 1)
+    const downgrade = await historicalProject(t, [valid, { op: 'pause', format: format - 1 }])
+    await assert.rejects(readFactory(downgrade), /format/i)
+  }
 })

@@ -31,21 +31,29 @@ export function validPlan(entry) {
   return true
 }
 
+function measurementIssues(plan, { entry, actor }) {
+  const issues = controls.filter(field => plan[field] !== entry[field])
+  if (!text(actor, 120)) issues.push('actor')
+  if (!hasObservation(entry.proof)) issues.push('proof')
+  if (!hasObservation(entry.tradeoffs)) issues.push('tradeoffs')
+  if (!hasObservation(entry.source, 256)) issues.push('source')
+  if (!['pass', 'fail'].includes(entry.result)) issues.push('result')
+  if (!(entry.result === 'fail' && entry.value == null) && !Number.isFinite(entry.value)) issues.push('value')
+  if (!Number.isInteger(entry.attempt) || entry.attempt < 1 || entry.attempt > plan.repeats) issues.push('attempt')
+  return issues
+}
+
 export function trialIssues(plan, trials) {
   const problems = new Set()
   const attempts = new Set()
-  for (const { entry, actor } of trials) {
-    for (const field of controls) if (plan[field] !== entry[field]) problems.add(field)
-    if (!text(actor, 120)) problems.add('actor')
-    if (!hasObservation(entry.proof)) problems.add('proof')
-    if (!hasObservation(entry.tradeoffs)) problems.add('tradeoffs')
-    if (!hasObservation(entry.source, 256) || entry.source !== trials[0].entry.source) problems.add('source')
+  for (const trial of trials) {
+    const { entry } = trial
+    const issues = measurementIssues(plan, trial)
+    for (const issue of issues) problems.add(issue)
+    if (entry.source !== trials[0].entry.source) problems.add('source')
     if (entry.result === 'fail') problems.add('failed')
-    else if (entry.result !== 'pass') problems.add('result')
-    if (!(entry.result === 'fail' && entry.value == null) && !Number.isFinite(entry.value)) problems.add('value')
-    const n = entry.attempt
-    if (!Number.isInteger(n) || n < 1 || n > plan.repeats || attempts.has(n)) problems.add('attempt')
-    else attempts.add(n)
+    if (attempts.has(entry.attempt)) problems.add('attempt')
+    else if (!issues.includes('attempt')) attempts.add(entry.attempt)
   }
   if (attempts.size !== plan.repeats) problems.add('missing')
   return [...problems]
@@ -66,10 +74,18 @@ export function measuredCriterion(run, trial) {
   const plan = run.records.find(r => r.requestId === entry.planId && r.section === 'experiment' && !r.unverified)
   if (!plan || plan.revision >= revision || !validPlan(plan.entry) ||
       !plan.entry.candidates.some(c => c.name === entry.candidate)) return
-  const prior = run.records.filter(r => !r.unverified && r.section === 'experiment' && r.entry.type === 'trial' &&
-    r.entry.planId === entry.planId && r.entry.candidate === entry.candidate)
-  if (trialIssues(plan.entry, [...prior, trial]).some(issue => issue !== 'missing' && issue !== 'failed')) return
+  if (measurementIssues(plan.entry, trial).length) return
   return currentTarget(run, plan, head)
+}
+
+// Replay only. Format 3 missed a valid actor when earlier entries made
+// the series incomparable. Its dependent history must play before rechecking.
+export function recognizedInFormat3(run, trial) {
+  const { planId, candidate } = trial.entry
+  const plan = run.records.find(r => r.requestId === planId)
+  const prior = run.records.filter(r => !r.unverified && r.section === 'experiment' && r.entry.type === 'trial' &&
+    r.entry.planId === planId && r.entry.candidate === candidate)
+  return trialIssues(plan.entry, [...prior, trial]).every(issue => issue === 'missing' || issue === 'failed')
 }
 
 export function compareExperiments(run, head) {

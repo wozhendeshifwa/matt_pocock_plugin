@@ -117,7 +117,7 @@ async function load(root) {
     checkCapacity(log.length + 1, size)
     const { checksum, ...entry } = JSON.parse(raw)
     if (entry.command?.projectId !== projectId) throw new Error('Factory history projectId mismatch')
-    if (Object.keys(entry).length !== 5 || ![1, 2, currentFormat].includes(entry.format) ||
+    if (Object.keys(entry).length !== 5 || ![1, 2, 3, currentFormat].includes(entry.format) ||
         entry.command.revision !== log.length || requests.has(entry.command.requestId) ||
         entry.previous !== previous || typeof entry.version !== 'string' || !/^[a-f0-9]{64}$/.test(entry.version) ||
         typeof entry.at !== 'string' || new Date(entry.at).toISOString() !== entry.at ||

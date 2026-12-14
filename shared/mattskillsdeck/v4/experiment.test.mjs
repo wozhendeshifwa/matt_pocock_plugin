@@ -30,7 +30,7 @@ function replay(entries, { head = 'current', extra = [], trialVersion = 'current
   return compareExperiments(run, head)[0]
 }
 
-test('a measured trial excludes its actor from signing the same criterion in either order', () => {
+function reviewScenario() {
   const start = { op: 'create', title: 'List', mode: 'autonomous', scope: 'workflow', strategy: 'parallel',
     criteria: [...criteria, { ...criteria[0], id: 'other', text: 'Other item' }] }
   const register = { op: 'record', section: 'experiment', entry: plan }
@@ -45,9 +45,14 @@ test('a measured trial excludes its actor from signing the same criterion in eit
   const reports = ['fold', 'check'].flatMap(name => [1, 2].map(n => ({
     ...register, actor: 'measurer', entry: trial(name, n, name === 'fold' ? 1 : 5),
   })))
-  const read = actions => runsFrom([start, register, ...actions].map(({ format, ...action }, revision) => ({
-    command: { ...action, revision, requestId: 'r' + revision, map: '11' }, version: 'current', format,
+  const read = actions => runsFrom([start, register, ...actions].map(({ format, version = 'current', ...action }, revision) => ({
+    command: { ...action, revision, requestId: 'r' + revision, map: '11' }, version, format,
   })), 'current')[0]
+  return { required, review, reports, read }
+}
+
+test('a measured trial excludes its actor from signing the same criterion in either order', () => {
+  const { required, review, reports, read } = reviewScenario()
   const experiment = read(reports)
   assert.equal(experiment.status, 'prepared')
   assert.deepEqual(experiment.criteria[0].evidence, [])
@@ -66,6 +71,38 @@ test('a measured trial excludes its actor from signing the same criterion in eit
   ].map(patch => ({ ...reports[0].entry, ...patch }))]) {
     const unrelated = read([{ ...reports[0], entry }, ...required('list'), review])
     assert.deepEqual(unrelated.criteria[0].missing, ['quality'])
+  }
+})
+
+test('a witnessed failure counts as participation, an obsolete or unsupported measurement does not', () => {
+  const { required, review, reports: [first], read } = reviewScenario()
+  const failed = { ...first, entry: { ...first.entry, result: 'fail', value: null } }
+  const sign = [...required('list'), review]
+  assert.throws(() => read([failed, ...sign]), /independent/)
+  const revise = { op: 'revise', criteria: [{ ...criteria[0], text: 'Different goal' }] }
+  for (const actions of [
+    [{ ...failed, version: 'other' }],
+    [revise, { ...revise, criteria }, first],
+    [{ ...failed, entry: { ...failed.entry, proof: 'no data' } }],
+  ]) {
+    const run = read([...actions, ...sign])
+    assert.deepEqual(run.criteria[0].missing, ['quality'])
+    assert.deepEqual(compareExperiments(run, 'current')[0].winners, [])
+  }
+})
+
+test('a valid measurement still excludes its reviewer when the series cannot be compared', () => {
+  const { required, review, reports: [first, second, ...others], read } = reviewScenario()
+  for (const change of [{ conditions: 'warm cache' }, { proof: 'no data' }, { attempt: 7 }, { source: 'v3' },
+    { attempt: 2 }]) {
+    const earlier = { ...first, actor: 'earlier', entry: { ...first.entry, ...change } }
+    const setup = [...required('list'), earlier]
+    const quality = { ...review, kind: 'quality', actor: 'auditor' }
+    const control = read([...setup, second, ...others, { ...review, actor: 'external' }, quality])
+    assert.equal(control.criteria[0].status, 'accepted')
+    assert.deepEqual(compareExperiments(control, 'current')[0].winners, [])
+    assert.throws(() => read([...setup, second, review]), /independent/)
+    assert.throws(() => read([...setup, review, second]), /independent/)
   }
 })
 

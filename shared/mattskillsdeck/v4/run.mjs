@@ -1,8 +1,8 @@
 import { hasObservation, normalizedText } from './observation.mjs'
-import { measuredCriterion } from './experiment.mjs'
+import { measuredCriterion, recognizedInFormat3 } from './experiment.mjs'
 
 const kinds = ['test', 'codex', 'dsh', 'spec', 'quality']
-export const currentFormat = 3
+export const currentFormat = 4
 export const automaticRepairLimit = 2
 const exhausted = counter => counter.status === 'failed' && counter.round >= automaticRepairLimit
 
@@ -411,16 +411,17 @@ const counterActions = {
   repair: ['diagnosis', 'fix', 'manualProof'],
 }
 
-function record(run, event, legacy) {
+function record(run, event, format) {
   check(['counter', 'media', 'experiment', 'retro', 'correction'].includes(event.section), 'Invalid record section')
   const entry = event.entry
   check(entry && typeof entry === 'object' && !Array.isArray(entry), 'Expected a record object')
   check(new TextEncoder().encode(JSON.stringify(entry)).length <= 65536, 'Record exceeds 64 KiB')
   const item = measuredCriterion(run, event)
   if (item) {
-    check(legacy || !signedReview(item, event.actor), 'Trial actor must be independent of signed reviews')
+    const deferred = format < 4 && !recognizedInFormat3(run, event)
+    check(format < 3 || deferred || !signedReview(item, event.actor), 'Trial actor must be independent of signed reviews')
     // Trial records constrain reviewer identity but do not report progress.
-    const actors = item.trialActors ??= []
+    const actors = deferred ? (item.deferredTrialActors ??= []) : (item.trialActors ??= [])
     if (!actors.includes(event.actor)) actors.push(event.actor)
   }
   run.records.push(event)
@@ -457,6 +458,10 @@ function reassessLegacy(runs, format = currentFormat) {
   for (const run of runs.values()) {
     if (format >= 3 && run.scope === 'stage' && run.events.some(e => e.op !== 'record' && executionReport(e))) restorePlan(run)
     for (const item of run.criteria) {
+      if (format >= 4 && item.deferredTrialActors) {
+        item.trialActors = [...new Set([...(item.trialActors ?? []), ...item.deferredTrialActors])]
+        delete item.deferredTrialActors
+      }
       for (const event of item.evidence) {
         if (!independent(item, event, format)) markUnverified(event, format)
       }
@@ -490,7 +495,8 @@ export function runsFrom(log, currentHead) {
     check(Number.isInteger(format) && format >= previous && format <= currentFormat, 'Invalid factory history format or downgrade')
     if (format > previous) reassessLegacy(runs, format)
     previous = format
-    const legacy = format < currentFormat
+    // Format 3 introduced promotion and enforced planning, pause and proof rules.
+    const legacy = format < 3
     const { op, map, projectId, ...rest } = command
     check(typeof op === 'string' && Object.hasOwn(operations, op), 'Unsupported operation')
     if (op === 'counter') check(typeof command.action === 'string' && Object.hasOwn(counterActions, command.action), 'Invalid counter action')
@@ -529,7 +535,7 @@ export function runsFrom(log, currentHead) {
     }
     applyCriterionEvent(run, event, legacy)
     if (op === 'record') {
-      record(run, event, legacy)
+      record(run, event, format)
       const { entry, ...reference } = event
       run.events.push(reference)
     } else run.events.push(event)

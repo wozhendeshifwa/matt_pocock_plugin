@@ -920,21 +920,28 @@ ${hostRules}
     }
     return true;
   }
+  function measurementIssues(plan, { entry, actor }) {
+    const issues = controls.filter((field) => plan[field] !== entry[field]);
+    if (!text(actor, 120)) issues.push("actor");
+    if (!hasObservation(entry.proof)) issues.push("proof");
+    if (!hasObservation(entry.tradeoffs)) issues.push("tradeoffs");
+    if (!hasObservation(entry.source, 256)) issues.push("source");
+    if (!["pass", "fail"].includes(entry.result)) issues.push("result");
+    if (!(entry.result === "fail" && entry.value == null) && !Number.isFinite(entry.value)) issues.push("value");
+    if (!Number.isInteger(entry.attempt) || entry.attempt < 1 || entry.attempt > plan.repeats) issues.push("attempt");
+    return issues;
+  }
   function trialIssues(plan, trials) {
     const problems = /* @__PURE__ */ new Set();
     const attempts = /* @__PURE__ */ new Set();
-    for (const { entry, actor } of trials) {
-      for (const field of controls) if (plan[field] !== entry[field]) problems.add(field);
-      if (!text(actor, 120)) problems.add("actor");
-      if (!hasObservation(entry.proof)) problems.add("proof");
-      if (!hasObservation(entry.tradeoffs)) problems.add("tradeoffs");
-      if (!hasObservation(entry.source, 256) || entry.source !== trials[0].entry.source) problems.add("source");
+    for (const trial of trials) {
+      const { entry } = trial;
+      const issues = measurementIssues(plan, trial);
+      for (const issue of issues) problems.add(issue);
+      if (entry.source !== trials[0].entry.source) problems.add("source");
       if (entry.result === "fail") problems.add("failed");
-      else if (entry.result !== "pass") problems.add("result");
-      if (!(entry.result === "fail" && entry.value == null) && !Number.isFinite(entry.value)) problems.add("value");
-      const n = entry.attempt;
-      if (!Number.isInteger(n) || n < 1 || n > plan.repeats || attempts.has(n)) problems.add("attempt");
-      else attempts.add(n);
+      if (attempts.has(entry.attempt)) problems.add("attempt");
+      else if (!issues.includes("attempt")) attempts.add(entry.attempt);
     }
     if (attempts.size !== plan.repeats) problems.add("missing");
     return [...problems];
@@ -3190,7 +3197,7 @@ ${hostRules}
           }
         }
       };
-      return { component, host, project, port, navigation, buildId: "159f12b1cf06" };
+      return { component, host, project, port, navigation, buildId: "d0450b7cd476" };
     }
     return { bind, navigation };
   }
