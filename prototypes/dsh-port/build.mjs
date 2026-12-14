@@ -205,7 +205,8 @@ export async function renderDshClient(root = defaultRoot) {
     .replace(THEME_CSS_TOKEN, () => pluginThemeCss)
     .replace(DSH_SKILL_TOKEN, () => `const DSH_SKILL_NAMES = ${JSON.stringify([...new Set([...VENDOR_SKILL_NAMES, ...SUPPLEMENTAL_SKILL_NAMES])])};\n${dshSkillText.toString()}`)
     .replaceAll(PACKAGE_ID_TOKEN, JSON.stringify(DSH_PACKAGE_NAME))
-  return await buildFactoryPanel() + '\n;\n' + source.replace(/\r\n/g, '\n')
+  // DSH loads successive versions as classic scripts in the same page.
+  return ';(() => {\n' + await buildFactoryPanel() + '\n;\n' + source.replace(/\r\n/g, '\n') + '\n})();\n'
 }
 
 async function packageFiles(staging) {

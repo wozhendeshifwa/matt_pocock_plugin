@@ -33,11 +33,17 @@ function createDshPlugin(React, upstreamPlugin, PACKAGE_ID) {
   let runtime = null
 
   function installSharedThemeStyle(documentObject) {
-    if (!documentObject?.head || documentObject.getElementById?.('mattskills-shared-theme-style')) return
-    const style = documentObject.createElement('style')
-    style.id = 'mattskills-shared-theme-style'
-    style.textContent = SHARED_THEME_CSS
-    documentObject.head.appendChild(style)
+    if (!documentObject?.head) return
+    const id = 'mattskills-shared-theme-style'
+    const previous = documentObject.getElementById?.(id)
+    const owner = previous?.dataset?.plugin
+    if (previous && (previous.tagName !== 'STYLE' || (owner && owner !== PACKAGE_ID))) return
+    const style = previous || documentObject.createElement('style')
+    if (!previous) style.id = id
+    // DSH collects styles by package during registration. This one is added later, in apply.
+    if (style.dataset && !owner) style.dataset.plugin = PACKAGE_ID
+    if (style.textContent !== SHARED_THEME_CSS) style.textContent = SHARED_THEME_CSS
+    if (!previous) documentObject.head.appendChild(style)
   }
 
   function normalizePath(value) {
@@ -431,6 +437,7 @@ function createDshPlugin(React, upstreamPlugin, PACKAGE_ID) {
       installSharedThemeStyle(document)
     },
     __test: {
+      createDshPlugin,
       createDraftOperations,
       createDraftPort,
       normalizePath,

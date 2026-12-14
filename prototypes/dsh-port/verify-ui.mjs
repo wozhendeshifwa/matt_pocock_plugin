@@ -60,7 +60,7 @@ export async function captureClientPlugin(file) {
       removeEventListener() {},
     },
     document: {
-      getElementById: () => null,
+      getElementById: id => styles.find(node => node.id === id) ?? null,
       head: { append: style => styles.push(style), appendChild: style => styles.push(style) },
       createElement: tag => ({
         tagName: String(tag).toUpperCase(),
@@ -87,7 +87,7 @@ export async function captureClientPlugin(file) {
     if (specifier === 'react') return fakeReact()
     throw new Error(`unexpected client module: ${specifier}`)
   })
-  return { plugin, registration, source, styles, createDshPlugin: context.createDshPlugin }
+  return { plugin, registration, source, styles }
 }
 
 export function fixtureContext() {
@@ -227,7 +227,7 @@ export function fixtureContext() {
 }
 
 export async function verifyUi(sourcePath) {
-  const { plugin, styles, createDshPlugin } = await captureClientPlugin(sourcePath)
+  const { plugin, styles } = await captureClientPlugin(sourcePath)
   assert(styles.length === 0, 'styles are installed during apply, not factory creation')
   for (const required of ['connection', 'slots', 'locale', 'workspaces', 'sessions', 'uiWorkspace', 'conversation']) {
     assert(plugin.inject.includes(required), `plugin must inject ${required}`)
@@ -318,7 +318,7 @@ export async function verifyUi(sourcePath) {
     },
   }
   panel.services.uiWorkspace.connectWorkspace = async () => 'new-session'
-  createDshPlugin(fakeReact(), {
+  test.createDshPlugin(fakeReact(), {
     apply(ctx) {
       actions = ctx.get('codexActions')
       ctx.get('slots').register({ name: 'sidebar.right.pane.tab' }, () => null)

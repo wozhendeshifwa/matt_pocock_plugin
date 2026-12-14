@@ -1,6 +1,54 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import vm from 'node:vm'
+import { renderDshClient } from './build.mjs'
 import { createReadRpc } from './host/read-rpc.mjs'
+import { captureClientPlugin, fixtureContext } from './verify-ui.mjs'
+
+test('DSH can load the built client twice as a classic script on the same page', async () => {
+  const registrations = []
+  const loader = { load: registration => registrations.push(registration) }
+  const page = vm.createContext({ window: { __ModuleLoader__: loader } })
+  const bundle = new vm.Script(await renderDshClient())
+  bundle.runInContext(page)
+  bundle.runInContext(page)
+  assert.equal(page.window.__ModuleLoader__, loader)
+  assert.deepEqual(registrations.map(item => item.id), ['mattskillsdeck-dsh', 'mattskillsdeck-dsh'])
+  assert.notEqual(registrations[0].factory, registrations[1].factory)
+})
+
+test('DSH updates the legacy theme in place and leaves an up-to-date theme untouched', async () => {
+  const { plugin, styles } = await captureClientPlugin()
+  const legacy = { tagName: 'STYLE', id: 'mattskills-shared-theme-style', dataset: {}, textContent: '/* old theme */' }
+  styles.push(legacy)
+  plugin.apply(fixtureContext().ctx)
+  assert.match(legacy.textContent, /\.msd-v4\s*\{/)
+  assert.equal(legacy.dataset.plugin, 'mattskillsdeck-dsh')
+  const current = legacy.textContent
+  Object.defineProperty(legacy, 'textContent', {
+    get: () => current,
+    set: () => assert.fail('unchanged CSS should not be rewritten'),
+  })
+  plugin.apply(fixtureContext().ctx)
+  assert.deepEqual(styles.filter(node => node.id === legacy.id), [legacy])
+})
+
+test('DSH installs its theme once and leaves conflicting page elements alone', async () => {
+  const { plugin, styles } = await captureClientPlugin()
+  const id = 'mattskills-shared-theme-style'
+  for (const node of [{ tagName: 'DIV' }, { tagName: 'STYLE', dataset: { plugin: 'another-plugin' } }]) {
+    styles.unshift({ ...node, id, textContent: 'keep this' })
+    plugin.apply(fixtureContext().ctx)
+    assert.equal(styles.shift().textContent, 'keep this', node.tagName)
+    assert.equal(styles.some(style => style.id === id), false)
+  }
+  plugin.apply(fixtureContext().ctx)
+  plugin.apply(fixtureContext().ctx)
+  const themes = styles.filter(style => style.id === id)
+  assert.equal(themes.length, 1)
+  assert.equal(themes[0].dataset.plugin, 'mattskillsdeck-dsh')
+  assert.match(themes[0].textContent, /\.msd-v4\s*\{/)
+})
 
 const cwd = process.cwd()
 const url = 'https://example.test/issues/1'
