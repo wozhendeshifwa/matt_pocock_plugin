@@ -149,6 +149,7 @@ test('records each real trial, shows failures and tradeoffs, and withdraws recom
   await record('check', 2, 18)
   assert.match(document.body.textContent, /未完成比较/)
   assert.match(document.body.textContent, /正确性或回归失败/)
+  assert.match(document.body.textContent, /fold · 已测 2\/2 · 通过 1/)
   await record('check', 1, 10)
   assert.equal(ui.log.length, 6)
   assert.equal(ui.log.at(-1).command.entry.planId, ui.log[1].command.requestId)
@@ -158,6 +159,7 @@ test('records each real trial, shows failures and tradeoffs, and withdraws recom
   assert.match(document.body.textContent, /需要维护索引/)
   await ui.render('en')
   assert.match(document.body.textContent, /Recommended · check/)
+  assert.match(document.body.textContent, /check · Measured 2\/2 · Passed 2/)
   ui.port.head = 'v2'
   await ui.click('Refresh')
   assert.doesNotMatch(document.body.textContent, /Recommended/)

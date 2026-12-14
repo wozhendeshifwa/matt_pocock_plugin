@@ -310,7 +310,7 @@
           if (reply.isError) throw new Error(reply.content?.[0]?.text ?? (tool === "deck_upstream_write" ? "操作未完成。" : "项目数据读取失败。"));
           return reply.structuredContent ?? JSON.parse(reply.content[0].text);
         }
-        async function factoryCall(name, command) {
+        async function factoryCall(name, args = {}) {
           const expected = current;
           function same(project) {
             return project && expected && project.threadId === expected.threadId &&
@@ -318,7 +318,7 @@
           }
           if (!same(await readProject()) || !same(current)) throw new Error('聊天或项目已切换，请重新打开工厂。');
           const reply = await rpc('tools/call', { name, arguments: {
-            expectedThreadId: expected.threadId, ...(command ? { command } : {}),
+            expectedThreadId: expected.threadId, ...args,
           } });
           if (!same(await readProject()) || !same(current)) throw new Error('项目已切换，请在原项目核对工厂记录。');
           if (reply.isError) throw new Error(reply.content?.[0]?.text || '工厂记录不可用。');
@@ -328,7 +328,8 @@
           sessions,
           factory: {
             read: () => factoryCall('deck_factory_read'),
-            write: command => factoryCall('deck_factory_write', command),
+            revision: () => factoryCall('deck_factory_read', { revisionOnly: true }),
+            write: command => factoryCall('deck_factory_write', { command }),
           },
           skillPreparation: { async prepare(name) {
             const atCall = current;

@@ -134,21 +134,21 @@ function createDshPlugin(React, upstreamPlugin, PACKAGE_ID) {
       return { binding: reference.binding, release: () => reference.release?.() }
     }
 
-    async function request(binding, text, mode) {
+    async function request(binding, text, mode, formatted = false) {
       if (!conversation?.input || typeof conversation.input.requestDraftInitialization !== 'function') {
         throw new Error('DSH 草稿服务不可用')
       }
       return conversation.input.requestDraftInitialization(binding, {
-        prompt: dshSkillText(text, DSH_SKILL_NAMES),
+        prompt: formatted ? text : dshSkillText(text, DSH_SKILL_NAMES),
         whenDraftExists: modeOf(mode),
       })
     }
 
     return {
-      async current(sessionId, text, mode = 'append') {
+      async current(sessionId, text, mode = 'append', formatted = false) {
         const target = bindingOf(sessionId)
         try {
-          return { status: await request(target.binding, text, mode), sessionId: String(sessionId) }
+          return { status: await request(target.binding, text, mode, formatted), sessionId: String(sessionId) }
         } finally {
           target.release?.()
         }
@@ -287,7 +287,7 @@ function createDshPlugin(React, upstreamPlugin, PACKAGE_ID) {
           nativeDraftRequest: true,
           reliableDraft: true,
         },
-        async prefill(target, text, { expectedIdentity } = {}) {
+        async prefill(target, text, { expectedIdentity, formatted } = {}) {
           const project = captureTarget()
           if (expectedIdentity && (
             expectedIdentity.sessionId !== project.sessionId ||
@@ -296,7 +296,7 @@ function createDshPlugin(React, upstreamPlugin, PACKAGE_ID) {
           )) throw new Error('Session 或 Workspace 已切换，请重新选择草稿目标。')
           const result = target === 'new'
             ? await draft.prepareNewSessionDraft(project.workspaceId, text, 'append')
-            : await draft.current(project.sessionId, text, 'append')
+            : await draft.current(project.sessionId, text, 'append', formatted)
           if (result.status === 'blocked') throw new Error('DSH 已阻止本次草稿填入。')
           if (result.status === 'preserved') throw new Error('DSH 已保留原草稿，未填入本次请求。')
           if (result.status !== 'applied') {
@@ -360,7 +360,7 @@ function createDshPlugin(React, upstreamPlugin, PACKAGE_ID) {
         }, () => JSON.stringify(currentProject().project || null))
         const factory = React.useMemo(() => {
           const identity = JSON.parse(workspace)
-          async function call(method, command) {
+          async function call(method, args = {}) {
             function verify() {
               const actual = captureTarget()
               if (!identity || identity.sessionId !== actual.sessionId || identity.workspaceId !== actual.workspaceId ||
@@ -368,15 +368,23 @@ function createDshPlugin(React, upstreamPlugin, PACKAGE_ID) {
             }
             verify()
             const result = await ctx.get('connection').rpc.call('/api', 'dsws', {
-              method, payload: { workspaceId: identity.workspaceId, expectedWorkspace: identity.workspacePath, ...(command ? { command } : {}) },
+              method, payload: { workspaceId: identity.workspaceId, expectedWorkspace: identity.workspacePath, ...args },
             })
             verify()
             if (result?.ok !== true) throw new Error(result?.error?.message || 'DSH 工厂记录不可用。')
             return result.value
           }
           return factoryPanel.bind('dsh', identity?.workspacePath, {
-            read: () => call('factoryRead'), write: command => call('factoryWrite', command),
-          }, codexActions, draftOperations)
+            read: () => call('factoryRead'),
+            revision: () => call('factoryRead', { revisionOnly: true }),
+            write: command => call('factoryWrite', { command }),
+          }, {
+            captureTarget,
+            capabilities: { active: typeof conversation?.input?.requestDraftInitialization === 'function' },
+            // V4 already renders DSH skill names in the preview. Quoted notes
+            // and raw evidence must reach the composer byte for byte.
+            prefill: (target, text, options) => codexActions.prefill(target, text, { ...options, formatted: true }),
+          }, draftOperations)
         }, [workspace])
         return React.createElement(PanelShell, {
           Panel: captured.panel,

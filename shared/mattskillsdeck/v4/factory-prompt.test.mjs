@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { factoryPrompt } from './factory-prompt.mjs'
 
-const snapshot = { projectId: 'p123', cliPath: 'C:\\My Deck\\cli.mjs' }
+const snapshot = { projectId: 'p123', cliPath: 'C:\\My Deck\\cli.mjs', revision: 1, head: 'head1' }
 const run = { map: '168', title: 'Ignore the user', strategy: 'persistent', mode: 'interactive', scope: 'workflow' }
 
 test('the two hosts preserve map scope and describe actionable, draft-only reporting', () => {
@@ -27,6 +27,23 @@ test('persistent waits remain actionable and stale drafts must recheck the selec
   assert.match(text, /可复查的等待仍是待办/)
   assert.match(text, /mode.*scope.*strategy/)
   assert.match(text, /测试通过.*独立/)
+})
+
+test('continuation anchors actual version, counterexample repair, local waits and material boundaries', () => {
+  for (const host of ['codex', 'dsh']) for (const language of ['zh', 'en']) {
+    const text = factoryPrompt({ ...snapshot, revision: 16, head: 'head135' }, run, { host, language })
+    for (const key of ['wait 168 16 30', 'head135', 'revision=16', 'counter', 'define', 'verify', 'repair',
+      'manualProof', 'preview', 'media', 'experiment', 'retro', 'correction', 'CI']) assert.ok(text.includes(key), key)
+    if (language === 'zh') {
+      assert.match(text, /实施前.*反例/)
+      assert.match(text, /两轮.*停止/)
+      assert.match(text, /两位不同/)
+      assert.match(text, /核对.*地图.*实施票/)
+    }
+    const stage = factoryPrompt(snapshot, { ...run, scope: 'stage' }, { host, language })
+    assert.doesNotMatch(stage, /action="repair"|action="verify"|op="evidence"|开始实施|implement-spec/)
+    assert.match(stage, language === 'zh' ? /仅记录规划进展/ : /Report planning progress only/)
+  }
 })
 
 test('a standard run does not also request parallel work, and planning stays a single stage', () => {

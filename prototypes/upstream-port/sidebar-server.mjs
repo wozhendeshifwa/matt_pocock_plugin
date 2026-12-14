@@ -19,7 +19,7 @@ const factoryTools = [false, true].map(write => ({
   inputSchema: {
     type: 'object', additionalProperties: false,
     required: write ? ['expectedThreadId', 'command'] : ['expectedThreadId'],
-    properties: { expectedThreadId: { type: 'string' }, ...(write ? { command: { type: 'object' } } : {}) },
+    properties: { expectedThreadId: { type: 'string' }, ...(write ? { command: { type: 'object' } } : { revisionOnly: { type: 'boolean' } }) },
   },
   annotations: { readOnlyHint: !write, destructiveHint: false, openWorldHint: false },
   _meta: { ui: { visibility: ['app'] } },
@@ -93,7 +93,7 @@ async function handle(request) {
     }));
   }
   switch (request.method) {
-    case "initialize": return { protocolVersion: request.params.protocolVersion, capabilities: { tools: {}, resources: {} }, serverInfo: { name: "deck-sidebar-probe", version: "1.8.0-rc.7-codex.3" } };
+    case "initialize": return { protocolVersion: request.params.protocolVersion, capabilities: { tools: {}, resources: {} }, serverInfo: { name: "deck-sidebar-probe", version: "1.8.0-rc.7-codex.4" } };
     case "ping": return {};
     case "tools/list": return { tools: [
       ...sandboxTools,
@@ -129,7 +129,7 @@ async function handle(request) {
           if (Object.keys(args).some(key => !Object.hasOwn(factoryTool.inputSchema.properties, key))) {
             throw new Error('Unexpected factory argument');
           }
-          const value = await factoryOperation(projectKey(project), factoryTool.name === 'deck_factory_write', args.command);
+          const value = await factoryOperation(projectKey(project), factoryTool.name === 'deck_factory_write', args.command, args.revisionOnly);
           return { content: [{ type: 'text', text: 'Factory revision ' + value.revision }], structuredContent: value };
         } catch (error) { return { isError: true, content: [{ type: 'text', text: error.message }] }; }
       }

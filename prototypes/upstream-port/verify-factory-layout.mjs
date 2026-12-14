@@ -32,7 +32,8 @@ async function scenario(host) {
   const current = {
     map: '999999999', title: 'Review ' + 'A'.repeat(120), status: 'waiting', mode: 'interactive',
     scope: 'workflow', strategy: 'persistent', next: ['Verify on both hosts'], baseline: 'b'.repeat(64),
-    criteria: [{ id: 'c1', text: 'Goal', status: 'waiting', missing: ['test', 'codex', 'dsh', 'quality', 'spec'],
+    criteria: [{ id: 'c1', text: 'Goal', status: 'waiting', needs: ['test', 'codex', 'dsh', 'quality', 'spec'],
+      dependsOn: [], counters: [], missing: ['test', 'codex', 'dsh', 'quality', 'spec'],
       evidence: [{ kind: 'test', actor: 'someone', proof: 'C:\\' + 'results'.repeat(50), result: 'fail' }] }],
     records: [], events: [{ revision: 1, op: 'progress', actor: 'someone', note: 'waiting' }],
   }
@@ -59,7 +60,7 @@ async function scenario(host) {
     for (const el of [document.documentElement, factory().parentElement, factory()]) {
       if (el.scrollWidth > el.clientWidth + 1) throw new Error(label + ' horizontal overflow ' + el.scrollWidth + '/' + el.clientWidth)
     }
-    for (const el of factory().querySelectorAll('button, input, select, summary')) {
+    for (const el of factory().querySelectorAll('button, input, select, summary, textarea')) {
       const r = el.getBoundingClientRect()
       if (r.width && (r.left < 0 || r.right > innerWidth + 1 || r.height < 12)) throw new Error('Unreachable ' + el.outerHTML)
     }
@@ -74,6 +75,18 @@ async function scenario(host) {
   chooser.value = current.map
   chooser.dispatchEvent(new Event('change', { bubbles: true }))
   await wait(() => factory().querySelector('article'))
+  await check('acceptance')
+  const sections = [...factory().querySelectorAll('nav button')]
+  if (sections.length !== 5) throw new Error('All factory sections must be reachable')
+  for (const [index, name] of ['acceptance', 'counter', 'media', 'experiment', 'retro'].entries()) {
+    if (!index) continue
+    sections[index].click()
+    await wait(() => sections[index].getAttribute('aria-pressed') === 'true')
+    document.documentElement.dataset.theme = index % 2 ? 'dark' : 'light'
+    await check(name)
+  }
+  sections[0].click()
+  await wait(() => sections[0].getAttribute('aria-pressed') === 'true')
   factory().querySelectorAll('details').forEach(item => { item.open = true })
   document.documentElement.dataset.theme = 'dark'
   await check('evidence')
@@ -114,4 +127,4 @@ for (const host of ['codex', 'dsh']) {
   } finally { await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }) }
 }
 assert.equal(builds[0], builds[1])
-console.log('PASS Codex + DSH 320px preparation and evidence, shared build ' + builds[0])
+console.log('PASS Codex + DSH 320px preparation, all sections and evidence, shared build ' + builds[0])

@@ -551,6 +551,9 @@ html:root body .mattskills-shell textarea:is(.dsws-ta,.dsws-cfg-ta) {
   background: var(--dsw-alias-bg-base);
 }
 .msd-v4 button:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); }
+.msd-v4 .v4-sections button { flex: 1 0 auto; padding-inline: 5px; }
+.msd-v4 .v4-progress { font-size: 13px; }
+.msd-v4 .v4-progress summary { color: var(--dsw-alias-label-secondary); }
 .msd-v4 button[aria-pressed=true] { border-color: currentColor; background: var(--dsw-alias-interactive-bg-active); }
 .msd-v4 button.v4-primary {
   border-color: transparent;

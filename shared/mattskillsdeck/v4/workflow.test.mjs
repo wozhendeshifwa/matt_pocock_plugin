@@ -1,0 +1,108 @@
+import assert from 'node:assert/strict'
+import { execFile, execFileSync } from 'node:child_process'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+import { promisify } from 'node:util'
+import { test } from 'node:test'
+import { factoryOperation } from './host.mjs'
+import { reviewImprovements } from './retro.mjs'
+
+// Use the path returned by the host. A fresh process for every report
+// exercises restarts and the installed command-line contract.
+test('resume a paused rehearsal, repair a counterexample and verify a correction across restarts', async t => {
+  const cwd = await mkdtemp(join(tmpdir(), 'factory-flow-'))
+  t.after(() => rm(cwd, { force: true, recursive: true }))
+  const initial = await factoryOperation(cwd, false)
+  const map = '42'
+  const cli = (verb, data) => JSON.parse(execFileSync(process.execPath, [initial.cliPath, verb], {
+    cwd, encoding: 'utf8', windowsHide: true, input: data && JSON.stringify(data), stdio: 'pipe',
+  }))
+  const command = action => {
+    const { projectId, revision, head } = cli('status')
+    return { projectId, revision, head, map, requestId: 'flow-' + revision, ...action }
+  }
+  const apply = action => cli('apply', command(action))
+  const wait = async (revision, seconds, number = map) => JSON.parse((await promisify(execFile)(process.execPath,
+    [initial.cliPath, 'wait', number, String(revision), String(seconds)], {
+      cwd, windowsHide: true, timeout: 8000, encoding: 'utf8',
+    })).stdout)
+  const criterion = (id, dependsOn = []) => ({ id, text: id + ' is verified', needs: ['test'], dependsOn })
+  await factoryOperation(cwd, true, command({
+    op: 'create', strategy: 'persistent', mode: 'interactive', scope: 'workflow', title: 'Release rehearsal',
+    criteria: [criterion('ci'), criterion('preview'), criterion('integration', ['ci', 'preview'])],
+  }))
+  const actor = 'build-worker'
+  const waiting = apply({ op: 'progress', actor, criterion: 'ci', state: 'waiting', note: 'Read CI job #7 after it exits' })
+  assert.deepEqual(waiting.runs[0].available, ['preview'])
+  const timeout = await wait(waiting.revision, 1)
+  assert.equal(timeout.wake, 'timeout')
+  assert.equal(timeout.runs[0].criteria[0].status, 'waiting')
+  assert.equal(timeout.revision, waiting.revision)
+  await assert.rejects(wait(waiting.revision, 0), /wait/)
+  await assert.rejects(wait(waiting.revision, 121), /wait/)
+  await assert.rejects(wait(waiting.revision, 1, '77'), /map/i)
+  const waiter = wait(waiting.revision, 5)
+  await delay(350)
+  await factoryOperation(cwd, true, command({ op: 'pause' }))
+  const paused = await waiter
+  assert.equal(paused.wake, 'paused')
+  assert.equal(paused.runs[0].paused, true)
+  assert.equal(cli('status').revision, paused.revision)
+  const progress = { op: 'progress', actor, criterion: 'ci', state: 'ready', note: 'Job #7 finished. Check log lines 1–12' }
+  assert.throws(() => apply(progress), /paused/i)
+  await factoryOperation(cwd, true, command({ op: 'resume' }))
+  const resumed = await wait(paused.revision, 2)
+  assert.equal(resumed.wake, 'changed')
+  assert.equal(resumed.runs[0].criteria[0].status, 'waiting')
+  assert.equal(apply(progress).runs[0].criteria[0].status, 'ready')
+
+  const check = { op: 'counter', criterion: 'preview', caseId: 'without-parent' }
+  const record = (section, entry) => factoryOperation(cwd, true, command({ op: 'record', section, entry }))
+  const panel = await factoryOperation(cwd, true, command({
+    ...check, action: 'define', input: 'Child with absent parent', expected: 'Child remains visible',
+  }))
+  assert.equal(panel.runs[0].criteria[1].counters.length, 1)
+  const verify = { ...check, action: 'verify', actor: 'ui-tester' }
+  await assert.rejects(factoryOperation(cwd, true, command({ ...verify, result: 'pass' })), /Unsupported/)
+  const failed = apply({ ...verify, result: 'fail', actual: 'Child was hidden', proof: 'fixture-before.json#case-1' })
+  assert.equal(failed.runs[0].status, 'rework')
+  const correction = await record('correction', {
+    criterion: 'preview', method: 'counter:without-parent', change: 'Retain independent rows', proof: 'fixture feedback #14',
+  })
+  const card = reviewImprovements(correction).find(item => item.action.includes('Retain independent rows'))
+  assert.equal(card.effect, 'unadopted')
+  const adopted = await record('retro', { type: 'adopt', suggestion: card.id })
+  const decisionId = adopted.runs[0].records.at(-1).requestId
+  await writeFile(join(cwd, 'change.txt'), 'Check the parent before hiding a child.\n')
+  const updated = cli('status')
+  assert.notEqual(updated.head, failed.head)
+  const repaired = apply({ ...check, action: 'repair', actor, diagnosis: 'Every child was hidden',
+    fix: 'Check the parent first, as described in change.txt' })
+  assert.equal(repaired.runs[0].criteria[1].counters[0].status, 'retest')
+  const result = apply({ ...verify, result: 'pass', actual: 'Independent child remains visible', proof: 'fixture-after.json#case-1' })
+  const followed = await record('retro', {
+    type: 'verify', suggestion: card.id, decisionId, evidenceId: result.runs[0].records.at(-1).requestId,
+    application: 'Replayed the missing-parent case after change.txt',
+  })
+  assert.equal(reviewImprovements(followed).find(item => item.id === card.id).effect, 'observedPass')
+  assert.notEqual(followed.runs[0].status, 'accepted')
+  const verifyCriterion = criterion => {
+    let state
+    for (const kind of ['test', 'spec', 'quality']) {
+      state = apply({ op: 'evidence', criterion, kind, actor: kind + '-reviewer', result: 'pass',
+        proof: 'fixture/' + criterion + '/' + kind + '.log:12' })
+    }
+    return state.runs[0]
+  }
+  assert.equal(verifyCriterion('ci').available.includes('integration'), false)
+  assert.deepEqual(verifyCriterion('preview').available, ['integration'])
+  assert.equal(verifyCriterion('integration').status, 'accepted')
+  assert.deepEqual(await factoryOperation(cwd, false), cli('status'))
+  await writeFile(join(cwd, 'change.txt'), 'Unreviewed change.\n')
+  const changed = cli('status').runs[0]
+  assert.equal(changed.status, 'stale')
+  assert.ok(changed.criteria.every(c => c.missing.includes('test')))
+  assert.ok(changed.events.some(event => event.proof === 'fixture-before.json#case-1'))
+})

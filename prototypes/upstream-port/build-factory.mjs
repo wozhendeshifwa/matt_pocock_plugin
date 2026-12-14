@@ -10,11 +10,16 @@ export async function buildFactoryPanel() {
   const files = (await readdir(root)).filter(name =>
     name.endsWith('.mjs') && !name.endsWith('.test.mjs') && !name.startsWith('verify-'))
   const digest = createHash('sha256')
-  for (const file of [...files, '../factory.mjs', '../map-execution-prompt.mjs'].sort()) {
+  for (const file of [
+    ...files, '../factory.mjs', '../map-execution-prompt.mjs', '../panel-shell.mjs',
+    '../../../prototypes/upstream-port/theme.css',
+  ].sort()) {
     const source = await readFile(new URL(file, root), 'utf8')
     digest.update(file + '\0' + source.replace(/\r\n/g, '\n') + '\0')
   }
   const result = await build({
+    // esbuild uses this directory to label modules in the generated bundle.
+    absWorkingDir: fileURLToPath(root),
     entryPoints: [fileURLToPath(new URL('panel.mjs', root))],
     bundle: true, write: false, format: 'iife', platform: 'browser',
     globalName: 'MattSkillsFactoryV4', define: { MSD_FACTORY_BUILD_ID: JSON.stringify(digest.digest('hex').slice(0, 12)) },

@@ -15,7 +15,7 @@ const run = {
 }
 
 async function mount(t, initial = base, extra = {}, extensions) {
-  const dom = new JSDOM('<main></main>', { url: 'https://local.invalid' })
+  const dom = new JSDOM('<main></main>', { url: 'https://local.invalid', pretendToBeVisual: true })
   const w = dom.window
   const doc = w.document
   Object.assign(globalThis, { window: w, document: doc, IS_REACT_ACT_ENVIRONMENT: true })
@@ -203,6 +203,76 @@ test('a late read while switching views cannot post or replay an old draft', asy
   assert.equal(f.drafts.length, 0)
 })
 
+test('only a visible panel checks revision hints, disables stale controls and preserves edits until a full refresh', async t => {
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  let checks = 0, reads = 0
+  const f = await mount(t, { ...base, runs: [run] }, {
+    async read() { reads++; return this.snapshot },
+    async revision() { checks++; return { projectId: base.projectId, revision: this.snapshot.revision } },
+  })
+  const tick = () => act(async () => t.mock.timers.tick(15000))
+  await tick()
+  assert.equal(checks, 1)
+  assert.equal(reads, 1)
+  await f.change('选择运行', '')
+  await f.change('地图编号', '70')
+  await f.change('交付目标', 'Preserve this')
+  f.api.snapshot = { ...base, revision: 4, runs: [{ ...run, paused: true, status: 'paused' }] }
+  await tick()
+  assert.equal(reads, 1)
+  assert.match(f.doc.body.textContent, /新记录.*刷新/)
+  assert.equal(f.button('保存运行').disabled, true)
+  await f.click('刷新')
+  assert.equal(reads, 2)
+  assert.equal(f.get('交付目标').value, 'Preserve this')
+  await f.change('选择运行', '42')
+  assert.equal(f.button('填入当前聊天').disabled, true)
+  await f.render({ active: false })
+  await tick()
+  assert.equal(checks, 2)
+  assert.equal(f.writes.length, 0)
+})
+
+test('progress summarizes actual state and keeps all steps and evidence gaps reachable in English', async t => {
+  const first = run.criteria[0]
+  const current = {
+    ...run, status: 'waiting', available: [], next: ['c1 · 核查解除条件 CI #45', 'c2 · 先验收 c1'],
+    nextEn: ['c1 · Check CI #45', 'c2 · Accept c1 first'],
+    criteria: [
+      { ...first, status: 'waiting', actor: 'tester', note: 'CI #45' },
+      { ...first, id: 'c2', text: 'Baseline', status: 'blocked', dependsOn: ['c1'], blockedBy: ['c1'] },
+    ],
+  }
+  const f = await mount(t, { ...base, runs: [current] }, { canPrefill: false })
+  assert.match(f.doc.body.textContent, /运行进度.*0\s*\/\s*2/)
+  assert.equal(f.doc.querySelector('[role=alert]'), null)
+  assert.equal(f.get('下一步').open, false)
+  assert.match(f.get('下一步').textContent, /CI #45.*先验收 c1/)
+  await f.render({ language: 'en' })
+  assert.match(f.get('Next steps').textContent, /c1.*CI #45.*c2.*c1/)
+  assert.doesNotMatch(f.doc.body.textContent, /[\u4e00-\u9fff]/u)
+})
+
+test('a same-map creation conflict keeps the local goal and criteria available while inspecting the saved run', async t => {
+  const f = await mount(t, base, { async write() { throw new Error('revision conflict') } })
+  await f.render({ selection: { map: '42', title: 'Linked goal' } })
+  await f.change('交付目标', 'My private goal')
+  await f.change('验收条件 1', 'Keep these notes')
+  await f.click('保存运行')
+  f.api.snapshot = { ...base, revision: 4, runs: [run] }
+  await f.click('刷新')
+  assert.equal(f.get('交付目标').value, 'My private goal')
+  assert.equal(f.get('验收条件 1').value, 'Keep these notes')
+  assert.equal(f.button('保存运行').disabled, true)
+  await f.change('选择运行', '42')
+  assert.match(f.doc.body.textContent, /Keep tasks visible/)
+  assert.ok(f.button('暂停'))
+  await f.change('选择运行', '')
+  assert.equal(f.get('验收条件 1').value, 'Keep these notes')
+  await f.change('地图编号', '43')
+  assert.equal(f.button('保存运行').disabled, false)
+})
+
 test('a missing reporter or a failed refresh cannot show an unqualified acceptance or actionable draft', async t => {
   const f = await mount(t, { ...base, cliPath: '', runs: [run] })
   assert.equal(f.button('填入当前聊天').disabled, true)
@@ -214,6 +284,18 @@ test('a missing reporter or a failed refresh cannot show an unqualified acceptan
   await f.click('刷新')
   assert.doesNotMatch(f.doc.body.textContent, /已验收/)
   assert.match(f.doc.body.textContent, /待核对/)
+})
+
+test('revoked legacy reports keep the original record but lose the pass label', async t => {
+  const history = { op: 'evidence', kind: 'test', actor: 'tester', result: 'pass', unverified: true,
+    proof: 'Old observation', revision: 1, criterion: 'c1' }
+  const f = await mount(t, { ...base, runs: [{ ...run, events: [history] }] })
+  const report = () => f.doc.querySelector('.v4-report .v4-meta')?.textContent
+  assert.match(report(), /旧回报未通过复核/)
+  assert.doesNotMatch(report(), / · 通过 · /)
+  await f.render({ language: 'en' })
+  assert.match(report(), /Legacy report unverified/)
+  assert.match(f.doc.querySelector('pre').textContent, /"result": "pass"/)
 })
 
 test('pause is scoped to the run revision even when work is changing the source head', async t => {

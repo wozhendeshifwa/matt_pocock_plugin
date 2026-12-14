@@ -65,15 +65,26 @@ test('both host endpoints share a registered project and reject stale identities
   const prepared = await dsh('factoryWrite', { command: create })
   assert.equal(prepared.runs[0].status, 'prepared')
   assert.deepEqual(await codex('read'), prepared)
+  const hint = { projectId: prepared.projectId, revision: 1 }
+  assert.deepEqual(await codex('read', { revisionOnly: true }), hint)
+  assert.deepEqual(await dsh('factoryRead', { revisionOnly: true }), hint)
+  for (const bad of [{ revisionOnly: 'true' }, { revisionOnly: true, command: create }]) {
+    await assert.rejects(codex('read', bad))
+    await assert.rejects(dsh('factoryRead', bad))
+  }
+  await assert.rejects(codex('write', { command: create, revisionOnly: true }))
+  await assert.rejects(dsh('factoryWrite', { command: create, revisionOnly: true }))
   const update = { projectId: snapshot.projectId, revision: 1, requestId: 'update-2', head: snapshot.head, map: '42' }
   const report = { ...update, op: 'progress', criterion: 'c1', state: 'running', actor: 'someone', note: 'unverified' }
   await assert.rejects(codex('write', { command: report }))
   await assert.rejects(dsh('factoryWrite', { command: report }))
   await codex('write', { command: { ...update, op: 'pause' } })
+  assert.deepEqual(await dsh('factoryRead', { revisionOnly: true }), { ...hint, revision: 2 })
   assert.equal((await dsh('factoryRead')).runs[0].status, 'paused')
   project.projectRoot = other
   await assert.rejects(codex('write', { command: create }), /project/i)
   assert.equal((await codex('read')).runs.length, 0)
   workspace.path = other
   await assert.rejects(dsh('factoryRead'), /Workspace/)
+  await assert.rejects(dsh('factoryRead', { revisionOnly: true }), /Workspace/)
 })

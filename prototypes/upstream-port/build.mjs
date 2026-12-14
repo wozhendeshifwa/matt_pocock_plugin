@@ -7,6 +7,7 @@ import { buildAdaptedClient } from "./build-adapted-client.mjs";
 import { buildFactoryPanel } from './build-factory.mjs';
 
 const runtime = await build({
+  absWorkingDir: fileURLToPath(new URL(".", import.meta.url)),
   entryPoints: [fileURLToPath(new URL("browser-runtime.mjs", import.meta.url))],
   bundle: true, write: false, format: "iife", platform: "browser",
   define: { "process.env.NODE_ENV": '"production"' },
@@ -24,6 +25,6 @@ await writeFile(new URL("manifest.json", output), JSON.stringify({
   upstreamVersion: "1.8.0-rc.7",
   upstreamClientSha256: createHash("sha256").update(original).digest("hex"),
   output: "client.js",
-  adaptedBoundaries: ["inject", "openTextInNewSession", "diskGetSnapshot", "useStore.subscription", "DetailsDock.headerActions", "comments.pagination", "skills.dollarPrefix", "issueActions.scenarioDraft", "context.requests.v3", "skills.sourceDisplay", "skills.beforeUse", "issueActions.bottomBar", "versionControl.fullPaths", "issueActions.directCurrent", "nativeVisual.mapSurfaces"],
+  adaptedBoundaries: ["inject", "openTextInNewSession", "diskGetSnapshot", "useStore.subscription", "DetailsDock.headerActions", "comments.pagination", "skills.dollarPrefix", "issueActions.scenarioDraft", "context.requests.v3", "skills.sourceDisplay", "skills.beforeUse", "issueActions.bottomBar", "versionControl.fullPaths", "issueActions.directCurrent", "nativeVisual.mapSurfaces", "factory.v4"],
 }, null, 2) + "\n");
 console.log("Built original MattSkills client with Codex mounting adapter");

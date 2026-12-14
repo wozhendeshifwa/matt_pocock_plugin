@@ -153,6 +153,7 @@ export function DirectIssueActions({ st, issue, colorHex, narrow, toolbar = fals
   return h('span', { 'data-issue-direct-actions': true, style: { display: 'inline-flex', alignItems: 'center', flexWrap: 'wrap', gap: 4, minWidth: 0, maxWidth: '100%' } }, [
     factoryNavigation && !request.roleConflict ? h('button', {
       key: 'factory', type: 'button', className: 'dsws-btn', 'data-open-factory': '', disabled: pending,
+      title: en ? 'Run progress, acceptance, recordings, experiments and review' : '运行进度、验收中心、录屏、试验与复盘',
       onClick: event => {
         event.stopPropagation();
         if (scope !== actionDraftKey(st, '', '')) return;

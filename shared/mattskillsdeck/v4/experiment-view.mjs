@@ -102,7 +102,8 @@ export function createExperimentView(React) {
       unmatched.length > 0 && note(t('轮次早于计划或候选无法关联，请核查 ', 'Earlier or unmatched reports. Check '),
         unmatched.map(item => item.requestId).join(', ')),
       rows.map(row => h('article', { className: 'v4-card', key: row.name },
-        h('strong', null, row.name, ' · ', row.trials.length, '/', repeats),
+        h('strong', null, row.name, t(' · 已测 ', ' · Measured '), row.trials.length, '/', repeats,
+          t(' · 通过 ', ' · Passed '), row.trials.filter(trial => trial.entry.result === 'pass').length),
         note(row.isolation),
         row.reasons.length ? h('div', null, row.reasons.map(reason => t(...reasons[reason])).join(' · ')) :
           h('div', null, t('全轮通过 · 中位数 ', 'All passed · Median '), row.median, ' ', unit),

@@ -80,11 +80,7 @@ function checkCapacity(count, size) {
   if (count > maxRevisions || size > maxHistory) throw new Error('Factory history limit reached (5000 commands / 32 MiB)')
 }
 
-async function load(root) {
-  const state = await project(root)
-  const { dir, projectId } = state
-  const log = []
-  const requests = new Set()
+async function revisionsIn(dir) {
   const names = await exists(dir) ? await readdir(dir) : []
   const revisions = []
   for (const name of names) {
@@ -94,11 +90,26 @@ async function load(root) {
     } else if (/^\d{10}\.rev$/.test(name)) revisions.push(name)
     else if (!/^[\da-f-]{36}\.tmp$/.test(name)) throw new Error('Unexpected factory history file')
   }
+  checkCapacity(revisions.length, 0)
+  revisions.sort()
+  if (revisions.some((name, i) => name !== revisionName(i + 1))) throw new Error('Factory revision gap')
+  return revisions
+}
+
+// A change hint only. It cannot certify a workspace, a report or acceptance.
+export async function readFactoryRevision(root) {
+  const { dir, projectId } = await project(root)
+  return { projectId, revision: (await revisionsIn(dir)).length }
+}
+
+async function load(root) {
+  const state = await project(root)
+  const { dir, projectId } = state
+  const log = []
+  const requests = new Set()
   let size = 0
   let previous = projectId
-  checkCapacity(revisions.length, size)
-  for (const name of revisions.sort()) {
-    if (name !== revisionName(log.length + 1)) throw new Error('Factory revision gap')
+  for (const name of await revisionsIn(dir)) {
     const dirPath = join(dir, name)
     if (!await directory(dirPath)) throw new Error('Missing revision directory')
     const raw = await readLocal(join(dirPath, 'command.json'), maxCommandBytes + 1024)

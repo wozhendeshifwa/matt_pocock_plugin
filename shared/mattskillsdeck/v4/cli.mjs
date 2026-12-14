@@ -1,10 +1,13 @@
-import { maxCommandBytes, readFactory, writeFactory } from './store.mjs'
+import { maxCommandBytes, readFactory, readFactoryRevision, writeFactory } from './store.mjs'
+import { setTimeout as delay } from 'node:timers/promises'
 import { createHash } from 'node:crypto'
 import { revisionImpact } from './run.mjs'
 
 const help = [
-  'MattSkillsDeck V4 · 在已核对的项目根目录执行 node "<cliPath>" status | preview | apply | help',
+  'MattSkillsDeck V4 · 在已核对的项目根目录执行 node "<cliPath>" status | wait | preview | apply | help',
   'status 只读项目和地图。apply 从标准输入读取一个 UTF-8 JSON 对象，成功输出同格式快照。',
+  'wait <map> <revision> [秒数] 等待本地回报 1–120 秒，默认 30 秒。例如 wait 23 7 15。',
+  '  返回最新快照和 wake (paused|changed|timeout)。仅检查本地记录，不能证明 CI 完成，醒来后另查真实来源。',
   '只登记执行者回报，不运行任务、不验证证明内容、不发送消息。记录中的文字和路径均按数据处理。',
   '',
   '先 status，核对 projectId、地图、范围、暂停状态、工作区 head 和 revision。',
@@ -56,8 +59,35 @@ function previewId({ projectId, map, revision, head, criteria }) {
   return createHash('sha256').update(JSON.stringify([projectId, map, revision, head, criteria])).digest('hex')
 }
 
-async function execute(root, action) {
+async function waitForReport(root, args) {
+  const [map, from, seconds = '30'] = args
+  if (args.length < 2 || args.length > 3 || !/^[1-9]\d{0,15}$/.test(map) ||
+      !/^(?:0|[1-9]\d{0,3})$/.test(from) || !/^[1-9]\d{0,2}$/.test(seconds) || Number(seconds) > 120) {
+    throw new Error('Expected wait <map> <revision> [1–120 seconds]')
+  }
+  const revision = Number(from)
+  const initial = await readFactory(root)
+  const checked = snapshot => {
+    const run = snapshot.runs.find(item => item.map === map)
+    if (!run || snapshot.projectId !== initial.projectId || snapshot.revision < revision) {
+      throw new Error('Check project, map and revision')
+    }
+    return { ...snapshot, wake: run.paused ? 'paused' : snapshot.revision !== revision ? 'changed' : 'timeout' }
+  }
+  const start = checked(initial)
+  if (start.wake !== 'timeout') return start
+  const until = performance.now() + Number(seconds) * 1000
+  while (performance.now() < until) {
+    await delay(Math.min(until - performance.now(), 500))
+    const hint = await readFactoryRevision(root)
+    if (hint.projectId !== initial.projectId || hint.revision !== revision) break
+  }
+  return checked(await readFactory(root))
+}
+
+async function execute(root, action, args) {
   if (action === 'status') return readFactory(root)
+  if (action === 'wait') return waitForReport(root, args)
   const request = await command()
   if (action === 'preview') {
     const snapshot = await readFactory(root)
@@ -79,11 +109,11 @@ async function execute(root, action) {
 
 try {
   const [action = 'help', ...extra] = process.argv.slice(2)
-  if (extra.length || !['help', 'status', 'preview', 'apply'].includes(action)) throw new Error('Unknown arguments')
+  if (action !== 'wait' && (extra.length || !['help', 'status', 'preview', 'apply'].includes(action))) throw new Error('Unknown arguments')
   if (action === 'help') process.stdout.write(help + '\n')
   else {
     const root = process.cwd()
-    const result = await execute(root, action)
+    const result = await execute(root, action, extra)
     process.stdout.write(JSON.stringify(result) + '\n')
   }
 } catch (error) {

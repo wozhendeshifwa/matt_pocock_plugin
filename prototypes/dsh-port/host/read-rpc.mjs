@@ -224,7 +224,8 @@ export function createReadRpc({ ctx, run, logger, service } = {}) {
   const versionControl = createVersionControlAdapter({ ctx, logger, target })
 
   async function factory(payload, write) {
-    if (Object.keys(payload).some(key => !['workspaceId', 'expectedWorkspace', 'command'].includes(key))) {
+    const allowed = ['workspaceId', 'expectedWorkspace', write ? 'command' : 'revisionOnly']
+    if (Object.keys(payload).some(key => !allowed.includes(key))) {
       throw new Error('Unexpected factory argument')
     }
     const { workspaceId, expectedWorkspace, command } = payload
@@ -236,7 +237,7 @@ export function createReadRpc({ ctx, run, logger, service } = {}) {
     if (!workspaceId || typeof expectedWorkspace !== 'string' || matches.length !== 1 ||
       !samePath(matches[0].path, expectedWorkspace)) throw new Error('Workspace unavailable or changed')
     const { factoryOperation } = await sharedModule('v4/host.mjs')
-    return factoryOperation(await realpath(matches[0].path), write, command)
+    return factoryOperation(await realpath(matches[0].path), write, command, payload.revisionOnly)
   }
 
   async function snapshot(payload) {

@@ -29,11 +29,14 @@ function newRequestId() {
 
 function createPreparation(React) {
   const h = React.createElement
-  return function Preparation({ t, save, disabled, selection }) {
-    const [map, setMap] = React.useState(selection?.map || '')
-    const [title, setTitle] = React.useState(selection?.title || '')
+  return function Preparation({ t, save, disabled, selection, drafts, runs }) {
+    const key = selection?.map || ''
+    const existing = drafts.current.get(key)
+    const [map, setMap] = React.useState(existing?.map ?? key)
+    const [title, setTitle] = React.useState(existing?.title ?? selection?.title ?? '')
+    const conflict = runs.some(item => item.map === map)
     const empty = i => ({ id: 'c' + (i + 1), text: '', needs: ['test'], dependsOn: [] })
-    const [criteria, setCriteria] = React.useState([empty(0)])
+    const [criteria, setCriteria] = React.useState(existing?.criteria ?? [empty(0)])
     const update = (index, patch) => setCriteria(items => items.map((item, i) => i === index ? { ...item, ...patch } : item))
     function toggle(i, field, id, label) {
       const ids = criteria[i][field]
@@ -44,9 +47,12 @@ function createPreparation(React) {
           onChange: () => update(i, { [field]: checked ? ids.filter(key => key !== id) : [...ids, id] }),
         }), label)
     }
-    const [mode, setMode] = React.useState('autonomous')
-    const [scope, setScope] = React.useState('workflow')
-    const [strategy, setStrategy] = React.useState('standard')
+    const [mode, setMode] = React.useState(existing?.mode ?? 'autonomous')
+    const [scope, setScope] = React.useState(existing?.scope ?? 'workflow')
+    const [strategy, setStrategy] = React.useState(existing?.strategy ?? 'standard')
+    React.useLayoutEffect(() => {
+      drafts.current.set(key, { map, title, mode, scope, strategy, criteria })
+    }, [key, map, title, mode, scope, strategy, criteria])
     const input = (label, value, set, attrs) => h('label', null, label,
       h('input', { ...attrs, 'aria-label': label, value, onChange: e => set(e.target.value), required: true }))
     const select = (label, value, set, choices) => h('label', null, label,
@@ -55,7 +61,7 @@ function createPreparation(React) {
     return h('form', {
       className: 'v4-card', onSubmit: e => {
         e.preventDefault()
-        if (disabled) return
+        if (disabled || conflict) return
         save({
           op: 'create', map, title: title.trim(), mode, scope, strategy,
           criteria: criteria.map(item => ({ ...item, text: item.text.trim() })),
@@ -65,6 +71,9 @@ function createPreparation(React) {
       h('strong', null, t('准备地图运行', 'Prepare a map run')),
       h('div', { className: 'v4-meta' }, t('关联现有地图编号，仅保存到当前项目。', 'Link an existing map number. Saves only in this project.')),
       input(t('地图编号', 'Map number'), map, setMap, { inputMode: 'numeric', pattern: '[1-9][0-9]*', maxLength: 16 }),
+      conflict && h('div', { role: 'status' }, t(
+        '此地图已有运行。可在上方切换查看，选择「新建运行」返回此草稿。不会覆盖已有运行。',
+        'A run already exists. Inspect it above and select “New run” to return to this draft. No overwrites.')),
       input(t('交付目标', 'Goal'), title, setTitle, { maxLength: 300 }),
       select(t('执行模式', 'Decisions'), mode, setMode, ['interactive', 'autonomous']),
       select(t('执行范围', 'Scope'), scope, setScope, ['stage', 'workflow']),
@@ -85,7 +94,7 @@ function createPreparation(React) {
           t('添加验收条件', 'Add criterion')),
         criteria.length > 1 && h('button', { type: 'button', disabled, onClick: () => setCriteria(criteria.slice(0, -1)) },
           t('移除最后一项', 'Remove last'))),
-      h('button', { className: 'v4-primary', type: 'submit', disabled }, t('保存运行', 'Save run')))
+      h('button', { className: 'v4-primary', type: 'submit', disabled: disabled || conflict }, t('保存运行', 'Save run')))
   }
 }
 
@@ -97,7 +106,7 @@ export function createFactoryView(React, extensions = {}) {
     const [section, setSection] = React.useState('acceptance')
     const [visited, setVisited] = React.useState([])
     return h('div', { className: 'v4-stack' },
-      sections.length > 0 && h('div', { className: 'v4-row' },
+      sections.length > 0 && h('nav', { className: 'v4-row v4-sections', 'aria-label': t('运行工具', 'Run tools') },
         ['acceptance', ...Object.keys(extensions)].map(id => h('button', {
           type: 'button', key: id, 'aria-pressed': section === id,
           onClick() {
@@ -107,13 +116,28 @@ export function createFactoryView(React, extensions = {}) {
         }, t.term(id)))),
       section === 'acceptance' && h(Evidence, { t, ...props }),
       sections.map(([id, Component]) => visited.includes(id) && h('div', { key: id, hidden: section !== id },
-        h(Component, { ...props, active: props.active && section === id }))))
+        h(Component, { ...props, active: props.active && section === id && !props.stale &&
+          (!props.run.paused || id === 'counter') }))))
+  }
+  function Progress({ t, run, language }) {
+    const steps = language === 'en' ? run.nextEn ?? run.next : run.next
+    const count = status => run.criteria.filter(item => item.status === status).length
+    const label = t('下一步', 'Next steps')
+    return h('div', { className: 'v4-progress' },
+      h('div', { className: 'v4-row' },
+        h('strong', null, t('运行进度', 'Progress')),
+        h('span', null, t('已验收 ', 'Accepted '), count('accepted'), ' / ', run.criteria.length),
+        !run.paused && ['running', 'waiting', 'blocked', 'rework'].map(status => count(status) > 0 &&
+          h('span', { className: 'v4-meta', key: status }, t.term(status), ' ', count(status)))),
+      steps.length > 0 && h('details', { 'aria-label': label },
+        h('summary', null, label, ' (', steps.length, ')'),
+        steps.map((step, i) => h('div', { className: 'v4-report', key: i }, step))))
   }
   function report(t, entry, key) {
     return h('div', { className: 'v4-stack v4-report', key },
       h('span', { className: 'v4-meta' }, [
         entry.at, entry.criterion, t.term(entry.op), t.term(entry.kind), t.term(entry.state),
-        t.term(entry.result), entry.actor, entry.head,
+        entry.unverified ? t('旧回报未通过复核', 'Legacy report unverified') : t.term(entry.result), entry.actor, entry.head,
       ].filter(Boolean).join(' · ')),
       entry.note || entry.proof,
       entry.op && h('details', null,
@@ -122,8 +146,7 @@ export function createFactoryView(React, extensions = {}) {
   }
   function Evidence({ t, run, snapshot, stale }) {
     return h('div', { className: 'v4-stack' },
-      h('strong', null, t('验收与证据', 'Acceptance and evidence'), !stale && ' · ' +
-        run.criteria.filter(item => item.status === 'accepted').length + ' / ' + run.criteria.length),
+      h('strong', null, t('验收中心', 'Acceptance center')),
       h('details', { className: 'v4-meta' },
         h('summary', null, t('基线与版本', 'Baseline and version'), ' · r', snapshot.revision),
         t('基线 ', 'Baseline '), run.baseline, h('br'),
@@ -147,9 +170,11 @@ export function createFactoryView(React, extensions = {}) {
     const [notice, setNotice] = React.useState('')
     const [stale, setStale] = React.useState(false)
     const pending = React.useRef(null)
+    const drafts = React.useRef(new Map())
     const current = React.useRef(null)
     const disabled = !active || busy || stale
     const run = snapshot?.runs.find(item => item.map === map)
+    const draft = selection && (selection.map === map || (!map && drafts.current.has(selection.map))) ? selection : null
     const paused = run?.paused || run?.status === 'paused'
     let prompt, unavailable
     if (run) {
@@ -157,6 +182,7 @@ export function createFactoryView(React, extensions = {}) {
       catch (err) { unavailable = err.message }
     }
     const mayDraft = Boolean(prompt && !paused && !stale && run.status !== 'accepted')
+    const canPrefill = port.canPrefill !== false && typeof port.prefill === 'function' && !paused && !stale
     React.useLayoutEffect(() => {
       current.current = { active, snapshot, map }
       return () => { current.current = null }
@@ -203,7 +229,9 @@ export function createFactoryView(React, extensions = {}) {
         setSnapshot(next)
         // A refresh while editing an unlinked map must not switch to a run
         // that was just created by a different client.
-        setMap(previous => previous ?? next.runs[0]?.map ?? '')
+        if (snapshot && !run && map && drafts.current.has(map) && next.runs.some(item => item.map === map)) {
+          setMap('')
+        } else setMap(previous => previous ?? next.runs[0]?.map ?? '')
         setStale(false)
       }, true))
     }
@@ -211,6 +239,38 @@ export function createFactoryView(React, extensions = {}) {
       if (active) refresh()
       return () => { pending.current = null }
     }, [active, port, selection])
+    React.useEffect(() => {
+      if (!active || !snapshot || stale || !port.revision) return
+      let disposed = false, checking = false
+      const currentRead = () => !disposed && !pending.current && current.current?.active && current.current.snapshot === snapshot
+      async function check() {
+        if (document.hidden || checking || !currentRead()) return
+        checking = true
+        try {
+          const hint = await port.revision()
+          if (!currentRead()) return
+          if (hint?.projectId !== snapshot.projectId || !Number.isSafeInteger(hint.revision)) {
+            throw new Error(t('无法核对项目或版本。', 'Could not verify the project or revision.'))
+          }
+          if (hint.revision !== snapshot.revision) {
+            setStale(true)
+            setNotice(t('发现新记录，请刷新核对。已保留未保存的输入。', 'Reports changed. Refresh to check them. Edits are preserved.'))
+          }
+        } catch (error) {
+          if (currentRead()) {
+            setStale(true)
+            setError(String(error.message || error) + t(' 请刷新核对。', ' Refresh to verify.'))
+          }
+        } finally { checking = false }
+      }
+      const timer = setInterval(check, 15000)
+      document.addEventListener('visibilitychange', check)
+      return () => {
+        disposed = true
+        clearInterval(timer)
+        document.removeEventListener('visibilitychange', check)
+      }
+    }, [active, port, snapshot, stale, language])
     function write(action) {
       return perform(async verify => {
         const { projectId, revision } = snapshot
@@ -221,6 +281,7 @@ export function createFactoryView(React, extensions = {}) {
         if (command.op === 'pause') delete command.head
         const next = checkSnapshot(await port.write(command))
         verify()
+        if (command.op === 'create') drafts.current.delete(draft?.map || '')
         setSnapshot(next)
         setMap(target)
         return next
@@ -261,24 +322,24 @@ export function createFactoryView(React, extensions = {}) {
       }, snapshot.runs.map(item => h('option', { key: item.map, value: item.map }, '#' + item.map + ' · ' + item.title)),
       h('option', { value: '' }, t('＋ 新建运行', '+ New run'))),
       snapshot && !run && h(Preparation, {
-        t, save, disabled, key: map, selection: selection?.map === map ? selection : undefined,
+        t, save, disabled, key: draft?.map || '', selection: draft, drafts, runs: snapshot.runs,
       }),
       run && h('section', { className: 'v4-stack' },
         h('strong', null, '#' + run.map + ' · ' + run.title),
         h('div', null, [stale ? t('待核对', 'Unverified') : t.term(run.status), ...[run.strategy, run.mode, run.scope].map(t.term)].join(' · ')),
-        !stale && run.next.map((step, i) => h('div', { key: i }, step)),
+        !stale && h(Progress, { t, run, language }),
         unavailable && h('div', { role: 'alert' }, unavailable),
-        mayDraft && port.canPrefill === false &&
-          h('div', { role: 'alert' }, t('草稿接口不可用，可在下方查看并手动复制。', 'Draft transport unavailable. Preview and copy the text below.')),
+        mayDraft && !canPrefill &&
+          h('div', { className: 'v4-meta' }, t('草稿接口不可用，可在下方查看并手动复制。', 'Draft transport unavailable. Preview and copy the text below.')),
         mayDraft && h('details', null,
           h('summary', null, t('预览接续草稿', 'Preview continuation draft')),
           h('textarea', { 'aria-label': t('接续草稿', 'Continuation draft'), value: prompt, readOnly: true, rows: 8 })),
         h('div', { className: 'v4-row' },
-          h('button', { type: 'button', className: 'v4-primary', disabled: disabled || !mayDraft || port.canPrefill === false,
+          h('button', { type: 'button', className: 'v4-primary', disabled: disabled || !mayDraft || !canPrefill,
             onClick: () => handled(prefill(prompt)) }, t('填入当前聊天', 'Fill current chat')),
           h('button', { type: 'button', disabled: disabled || run.status === 'accepted',
             onClick: () => save({ op: paused ? 'resume' : 'pause', map: run.map }) }, t.term(paused ? 'resume' : 'pause'))),
         h('div', { className: 'v4-meta' }, t('只追加草稿，不发送。暂停会记录在项目中，执行者下次检查时生效。', 'Appends a draft without sending. Pause takes effect when the executor checks status.')),
-        h(RunSections, { key: run.map, t, run, snapshot, host, language, active, stale, write, prefill })))
+        h(RunSections, { key: run.map, t, run, snapshot, host, language, active, stale, write, prefill, canPrefill })))
   }
 }

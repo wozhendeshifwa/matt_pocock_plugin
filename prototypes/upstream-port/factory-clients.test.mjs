@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -9,6 +10,26 @@ import { buildSync } from 'esbuild'
 import { JSDOM } from 'jsdom'
 import { renderDshClient } from '../dsh-port/build.mjs'
 import { fixtureContext } from '../dsh-port/verify-ui.mjs'
+import { runsFrom } from '../../shared/mattskillsdeck/v4/run.mjs'
+
+test('both packaged clients have the same bytes from the repository root and adapter working directories', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'msd-factory-build-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const digest = data => createHash('sha256').update(data).digest('hex')
+  const root = new URL('../../', import.meta.url)
+  const output = async cwd => {
+    execFileSync(process.execPath, [fileURLToPath(new URL('./build.mjs', import.meta.url)), '--outdir', dir], { cwd, windowsHide: true })
+    const codex = await readFile(join(dir, 'client.js'), 'utf8')
+    const script = 'import {renderDshClient} from ' + JSON.stringify(new URL('../dsh-port/build.mjs', import.meta.url)) +
+      ';process.stdout.write(await renderDshClient())'
+    const dsh = execFileSync(process.execPath, ['--input-type=module', '-e', script], {
+      cwd, windowsHide: true, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024,
+    })
+    for (const source of [codex, dsh]) assert.ok(!source.includes(fileURLToPath(root).replaceAll('\\', '/')))
+    return { codex: digest(codex), dsh: digest(dsh) }
+  }
+  assert.deepEqual(await output(root), await output(new URL('.', import.meta.url)))
+})
 
 async function client(t, host) {
   const dom = new JSDOM('<main id="root"></main>', { url: 'https://local.invalid', runScripts: 'outside-only', pretendToBeVisual: true })
@@ -30,8 +51,7 @@ async function client(t, host) {
     if (write) {
       changes.push(payload.command)
       state.revision++
-      state.runs = [{ ...payload.command, status: 'prepared', records: [], next: [], events: [],
-        criteria: payload.command.criteria.map(item => ({ ...item, status: 'ready', missing: ['test'] })) }]
+      state.runs = runsFrom(changes.map(command => ({ command, version: state.head, at: '2026-12-14T10:00:00.000Z' })), state.head)
     } else reads.push(payload)
     return structuredClone(state)
   }
@@ -94,7 +114,7 @@ async function client(t, host) {
       if (check()) return
       await new Promise(resolve => setTimeout(resolve, 15))
     }
-    assert.fail('Timed out: ' + (doc.querySelector('.msd-v4')?.outerHTML || doc.body.textContent).slice(0, 800))
+    assert.fail('Timed out: ' + (doc.querySelector('.msd-v4')?.outerHTML || doc.body.textContent).slice(-2000))
   }
   return { doc, w, messages, reads, changes, switchProject, until }
 }
@@ -107,20 +127,33 @@ for (const host of ['codex', 'dsh']) test(host + ' assembled client opens a map,
   assert.equal(reads.length, 0, 'factory does not inspect the workspace in a hidden tab')
   doc.querySelector('[aria-label="#42 First linked map"]').click()
   await until(() => doc.querySelector('[data-bottom-action-bar] [data-open-factory]'))
+  assert.match(doc.querySelector('[data-open-factory]').title, /运行进度.*验收中心.*试验/)
   doc.querySelector('[data-bottom-action-bar] [data-open-factory]').click()
   await until(() => field('地图编号'))
   assert.equal(field('地图编号').value, '42')
   assert.equal(field('交付目标').value, 'First linked map')
   assert.equal(doc.querySelector('[data-mattskills-tab="factory"]').getAttribute('aria-selected'), 'true')
   assert.match(doc.querySelector('.msd-v4').textContent, /V4 [0-9a-f]{12}/)
-  const control = field('验收条件 1')
-  Object.getOwnPropertyDescriptor(Object.getPrototypeOf(control), 'value').set.call(control, 'Observe')
-  control.dispatchEvent(new w.Event('input', { bubbles: true }))
+  const enter = (label, value) => {
+    const control = field(label)
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(control), 'value').set.call(control, value)
+    control.dispatchEvent(new w.Event(control.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }))
+  }
+  enter('验收条件 1', 'Observe')
   button('保存运行').click()
   await until(() => button('填入当前聊天'))
   assert.equal(changes.length, 1)
   assert.equal(changes[0].map, '42')
   assert.equal(messages.length, 0)
+  for (const [view, name] of [['反例与修订', '输入与操作'], ['录屏', '素材位置'], ['试验', '试验条件'], ['复盘', '纠正内容']]) {
+    assert.ok(button(view), view)
+    button(view).click()
+    await until(() => field(name))
+    assert.equal(field(name).closest('[hidden]')?.className, undefined, name)
+    assert.equal(field(name).disabled, false)
+  }
+  button('验收').click()
+  await until(() => doc.querySelector('.msd-v4 article'))
   const preview = field('接续草稿').value
   button('填入当前聊天').click()
   await until(() => messages.length === 1 && !button('填入当前聊天').disabled)
@@ -135,9 +168,58 @@ for (const host of ['codex', 'dsh']) test(host + ' assembled client opens a map,
     assert.match(messages[0].prompt, /^\/wayfinder/)
     assert.doesNotMatch(messages[0].prompt, /\$implement/)
   }
+  const data = '记录原话 $implement、$wayfinder 与 /research'
+  async function fill(name, label) {
+    await until(() => field(name) && !button(label)?.disabled)
+    const text = field(name).value
+    assert.ok(text.includes(data), label)
+    const count = messages.length
+    button(label).click()
+    await until(() => messages.length === count + 1 && !button(label).disabled)
+    const result = messages.at(-1)
+    assert.equal(host === 'codex' ? result.content[0].text : result.prompt, text)
+    if (host === 'codex') assert.equal(result._meta['openai/message'].send, false)
+    else assert.equal(result.whenDraftExists, 'append')
+  }
+  button('录屏').click()
+  await until(() => !field('素材位置').disabled)
+  enter('素材位置', 'clips/board.mp4')
+  enter('起点（秒）', '0')
+  enter('终点（秒）', '1')
+  enter('口述原话或备注', data)
+  button('预览录屏草稿').click()
+  await fill('录屏草稿', '填入草稿')
+  button('试验').click()
+  await until(() => !button('保存试验计划').disabled)
+  enter('试验条件', data)
+  enter('候选 1', 'Filter')
+  enter('候选 2', 'Collapse')
+  enter('隔离标识 1', 'filter-tree')
+  enter('隔离标识 2', 'collapse-tree')
+  button('保存试验计划').click()
+  await fill('并行试验草稿', '填入并行试验草稿')
+  button('复盘').click()
+  await until(() => !field('纠正内容').disabled)
+  enter('纠正内容', data)
+  enter('纠正出处', '模拟反馈记录 #14')
+  button('保存人工纠正').click()
+  await until(() => button('采纳') && !button('采纳').disabled)
+  button('采纳').click()
+  await fill('改进草稿', '填入改进草稿')
+  button('录屏').click()
+  await until(() => !field('素材位置').disabled)
+  assert.equal(field('口述原话或备注').value, data)
+  button('暂停').click()
+  await until(() => button('解除暂停'))
+  assert.equal(button('填入草稿').disabled, true)
+  assert.equal(button('保存片段记录').disabled, true)
+  button('解除暂停').click()
+  await until(() => button('暂停') && !button('填入草稿').disabled)
+  const writes = changes.length
   switchProject()
   button('暂停').click()
   await until(() => doc.querySelector('.msd-v4 [role=alert]'))
-  assert.equal(changes.length, 1)
-  assert.equal(messages.length, 1)
+  assert.equal(button('填入草稿').disabled, true)
+  assert.equal(changes.length, writes)
+  assert.equal(messages.length, 4)
 })
