@@ -1,6 +1,8 @@
 {
   "upstreamVersion": "1.8.0-rc.7",
   "upstreamClientSha256": "ec0c03ff99cc0c917a979c2bc081ad255c068594931e652827580da67d2ba5e8",
+  "factoryBuildId": "133f294c2485",
+  "clientSha256LF": "84ae1fbca778150fa63123b5af797293b4e653179a11f8abb87fbdaa3ede2270",
   "output": "client.js",
   "adaptedBoundaries": [
     "inject",
@@ -17,6 +19,7 @@
     "issueActions.bottomBar",
     "versionControl.fullPaths",
     "issueActions.directCurrent",
-    "nativeVisual.mapSurfaces"
+    "nativeVisual.mapSurfaces",
+    "factory.v4"
   ]
 }
