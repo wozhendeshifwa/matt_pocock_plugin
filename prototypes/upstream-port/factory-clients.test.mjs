@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -11,6 +11,7 @@ import { JSDOM } from 'jsdom'
 import { renderDshClient } from '../dsh-port/build.mjs'
 import { fixtureContext } from '../dsh-port/verify-ui.mjs'
 import { runsFrom } from '../../shared/mattskillsdeck/v4/run.mjs'
+import { inspectBuild } from './install.mjs'
 
 test('both packaged clients have the same bytes from the repository root and adapter working directories', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'msd-factory-build-'))
@@ -29,6 +30,15 @@ test('both packaged clients have the same bytes from the repository root and ada
     return { codex: digest(codex), dsh: digest(dsh) }
   }
   assert.deepEqual(await output(root), await output(new URL('.', import.meta.url)))
+  const manifestPath = join(dir, 'manifest.json')
+  const manifest = JSON.parse(await readFile(manifestPath))
+  assert.match(manifest.factoryBuildId, /^[0-9a-f]{12}$/)
+  assert.equal((await inspectBuild(dir)).built, true)
+  await writeFile(manifestPath, JSON.stringify({ ...manifest, factoryBuildId: 'stale' }))
+  assert.equal((await inspectBuild(dir)).built, false)
+  await writeFile(manifestPath, JSON.stringify(manifest))
+  await writeFile(join(dir, 'client.js'), 'old cached client')
+  assert.equal((await inspectBuild(dir)).built, false)
 })
 
 async function client(t, host) {

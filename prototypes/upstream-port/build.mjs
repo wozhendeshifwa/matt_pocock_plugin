@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import path from "node:path";
 import { buildAdaptedClient } from "./build-adapted-client.mjs";
-import { buildFactoryPanel } from './build-factory.mjs';
+import { buildFactoryPanel, factoryBuildId } from './build-factory.mjs';
 
 const runtime = await build({
   absWorkingDir: fileURLToPath(new URL(".", import.meta.url)),
@@ -20,10 +20,14 @@ const output = outIndex >= 0 ? pathToFileURL(path.resolve(process.argv[outIndex 
 await mkdir(output, { recursive: true });
 // Adapt host actions, cache hydration and comment pagination. Keep the remaining
 // renderer and its eventual fresh snapshot response intact.
-await writeFile(new URL("client.js", output), await buildFactoryPanel() + "\n;\n" + runtime.outputFiles[0].text + "\n;\n" + adapted);
+const factoryId = await factoryBuildId();
+const client = await buildFactoryPanel(factoryId) + "\n;\n" + runtime.outputFiles[0].text + "\n;\n" + adapted;
+await writeFile(new URL("client.js", output), client);
 await writeFile(new URL("manifest.json", output), JSON.stringify({
   upstreamVersion: "1.8.0-rc.7",
   upstreamClientSha256: createHash("sha256").update(original).digest("hex"),
+  factoryBuildId: factoryId,
+  clientSha256LF: createHash("sha256").update(client.replace(/\r\n/g, "\n")).digest("hex"),
   output: "client.js",
   adaptedBoundaries: ["inject", "openTextInNewSession", "diskGetSnapshot", "useStore.subscription", "DetailsDock.headerActions", "comments.pagination", "skills.dollarPrefix", "issueActions.scenarioDraft", "context.requests.v3", "skills.sourceDisplay", "skills.beforeUse", "issueActions.bottomBar", "versionControl.fullPaths", "issueActions.directCurrent", "nativeVisual.mapSurfaces", "factory.v4"],
 }, null, 2) + "\n");

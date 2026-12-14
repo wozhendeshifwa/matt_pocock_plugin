@@ -4,6 +4,8 @@
 
 ## 安装与健康检查
 
+Codex 适配器候选版本为 `1.8.0-rc.7-codex.4`。侧栏「工厂」与 DSH 共用项目记录。详见[软件工厂 V4 操作、回报与离线复查](../../docs/agents/factory-prompts.md)。
+
 本机 Matt Pocock 技能已启用 Codex/插件共用：`node ../../scripts/update-mattpocock-skills.mjs` 从官方库更新 `CODEX_HOME/skills` 的 31 项既定技能，技能栏完整显示全部 31 项并直接读取同一目录。旧版自动备份；未启用共用绑定的机器继续原有随包来源。详见 [共用来源与验证](../../docs/research/shared-skill-library-2026-11-28.md)。
 
 ```powershell
@@ -17,7 +19,7 @@ node verify-host-harness.mjs    # 用真实桌面的 ui/initialize 能力集回�
 `install.mjs` 会：
 
 - 检查依赖；缺失时执行 `npm ci`（有 lockfile）或 `npm install`。
-- 在 `dist` 缺失或与 vendor client 哈希不一致时运行 `node build.mjs`。
+- 在 `dist` 缺失、上游摘要、V4 构建标识或客户端内容不一致时运行 `node build.mjs`。
 - 写入 `[mcp_servers.deck-sidebar-probe]`：绝对 node 路径、只传 `sidebar-server.mjs`（不再带旧项目 argv）、`cwd`、`CODEX_HOME` 环境变量、`startup_timeout_sec`。
 - 确保 `[features] enable_mcp_apps = true`。
 - 写前备份 `~/.codex/config.toml`；不会强杀 Codex。安装后手动重启桌面，或先运行 `codex mcp get deck-sidebar-probe` 核对。

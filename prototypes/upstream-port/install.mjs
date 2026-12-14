@@ -6,14 +6,13 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveExecutable } from "./executables.mjs";
+import { factoryBuildId } from './build-factory.mjs';
 
 export const adapterRoot = path.resolve(fileURLToPath(new URL(".", import.meta.url)));
 export const repoRoot = path.resolve(adapterRoot, "../..");
 export const serverScript = path.join(adapterRoot, "sidebar-server.mjs");
 const buildScript = path.join(adapterRoot, "build.mjs");
 const vendorClient = path.join(repoRoot, "vendor/mattskills-1.8.0-rc.7/lib/client.js");
-const distClient = path.join(adapterRoot, "dist/client.js");
-const distManifest = path.join(adapterRoot, "dist/manifest.json");
 export const defaultServerName = "deck-sidebar-probe";
 
 export function resolveCodexHome(flag) {
@@ -182,18 +181,24 @@ async function exists(file) {
   try { await access(file, constants.F_OK); return true; } catch { return false; }
 }
 
-export async function inspectBuild() {
+export async function inspectBuild(directory = path.join(adapterRoot, "dist")) {
+  const distClient = path.join(directory, "client.js");
+  const distManifest = path.join(directory, "manifest.json");
   const vendor = await readFile(vendorClient, "utf8");
   const expected = createHash("sha256").update(vendor).digest("hex");
   let manifest = null;
   let actual = null;
   try { manifest = JSON.parse(await readFile(distManifest, "utf8")); } catch {}
   if (await exists(distClient)) actual = await readFile(distClient, "utf8");
-  const built = Boolean(manifest && actual && manifest.upstreamClientSha256 === expected);
+  const factoryId = await factoryBuildId();
+  const built = Boolean(manifest && actual && manifest.upstreamClientSha256 === expected &&
+    manifest.factoryBuildId === factoryId && actual.includes(factoryId) &&
+    manifest.clientSha256LF === createHash("sha256").update(actual.replace(/\r\n/g, "\n")).digest("hex"));
   return {
     built,
     expected,
     manifestHash: manifest?.upstreamClientSha256 ?? null,
+    factoryId,
     distExists: Boolean(actual),
     buildScript,
     distClient,
@@ -245,8 +250,8 @@ export async function inspectRuntime({ codexHome = resolveCodexHome() } = {}) {
   }
   const buildInfo = await inspectBuild();
   add("dist/client.js", buildInfo.distExists, buildInfo.distClient, "node build.mjs");
-  add("dist manifest matches vendor", buildInfo.built,
-    buildInfo.built ? "upstream client hash matches" : `expected ${buildInfo.expected.slice(0, 12)}…, got ${String(buildInfo.manifestHash).slice(0, 12)}…`,
+  add("dist manifest matches vendor, factory and client", buildInfo.built,
+    buildInfo.built ? "verified factory " + buildInfo.factoryId : "missing or stale build for factory " + buildInfo.factoryId,
     "node build.mjs");
   const gh = await resolveExecutable("gh");
   const git = await resolveExecutable("git");
