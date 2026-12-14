@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import vm from 'node:vm'
 import { fileURLToPath } from 'node:url'
+import { renderDshClient } from './build.mjs'
 
 function fakeReact() {
   const identity = value => value
@@ -24,8 +25,8 @@ function fakeReact() {
   }
 }
 
-export async function captureClientPlugin(file = fileURLToPath(new URL('./client/index.mjs', import.meta.url))) {
-  const source = await readFile(file, 'utf8')
+export async function captureClientPlugin(file) {
+  const source = file ? await readFile(file, 'utf8') : await renderDshClient()
   assert.match(source, /window\.__ModuleLoader__\.load\(/)
   assert.doesNotMatch(source, /^\s*export\s/m, 'DSH client bundles are classic scripts, not ES modules')
   assert.doesNotMatch(source, /__MATTSKILLSDECK_PACKAGE_ID__/, 'package identity must be materialized by the build')
@@ -35,6 +36,8 @@ export async function captureClientPlugin(file = fileURLToPath(new URL('./client
   assert.match(source, /className:\s*'mattskills-shell'/, 'the DSH sidebar must use the shared Codex panel shell')
   assert.match(source, /data-architecture-action/, 'the DSH sidebar must include the architecture action')
   assert.match(source, /newArchitectureReview/, 'the DSH sidebar must include the shared architecture request')
+  assert.match(source, /data-execution-choices/, 'scope and mode controls must reach the DSH sidebar')
+  assert.match(source, /data-ticket-execution/, 'the DSH sidebar must include per-ticket choices')
   assert.match(source, /DECK_NATIVE_TYPE_ID = 'dsh-mattpocock-skills-deck\/deck:map'/, 'the native tab type must match the adapted upstream client')
   assert.doesNotMatch(source, /\.submit\s*\(/, 'draft actions must not submit')
 
@@ -78,17 +81,17 @@ export async function captureClientPlugin(file = fileURLToPath(new URL('./client
     navigator: { userAgent: 'node' },
     matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
   }
-  vm.runInNewContext(source, context, { filename: file })
+  vm.runInNewContext(source, context, { filename: file || 'dsh-client.mjs' })
   assert(registration, 'client did not register through window.__ModuleLoader__.load')
   assert.equal(registration.id, 'mattskillsdeck-dsh')
   const plugin = registration.factory(specifier => {
     if (specifier === 'react') return fakeReact()
     throw new Error(`unexpected client module: ${specifier}`)
   })
-  return { plugin, registration, source, styles }
+  return { plugin, registration, source, styles, createDshPlugin: context.createDshPlugin }
 }
 
-function fixtureContext() {
+export function fixtureContext() {
   const registered = []
   const types = []
   const localeRegistrations = []
@@ -224,8 +227,8 @@ function fixtureContext() {
   }
 }
 
-export async function verifyUi(sourcePath = fileURLToPath(new URL('./client/index.mjs', import.meta.url))) {
-  const { plugin, styles } = await captureClientPlugin(sourcePath)
+export async function verifyUi(sourcePath) {
+  const { plugin, styles, createDshPlugin } = await captureClientPlugin(sourcePath)
   assert(styles.length === 0, 'styles are installed during apply, not factory creation')
   for (const required of ['connection', 'slots', 'locale', 'workspaces', 'sessions', 'uiWorkspace', 'conversation']) {
     assert(plugin.inject.includes(required), `plugin must inject ${required}`)
@@ -302,6 +305,42 @@ export async function verifyUi(sourcePath = fileURLToPath(new URL('./client/inde
   assert.equal(freshResult.sessionId, 'new-session')
   assert.equal(draftCalls.length, 2)
   assert.deepEqual(draftCalls[1], ['open', 'new-session'])
+
+  // Exercise the DSH service used by the shared scope/mode dialog, including
+  // a workspace change between opening the dialog and confirming a draft.
+  const panel = fixtureContext()
+  let actions
+  let outcome = 'applied'
+  const writes = []
+  panel.services.conversation.input = {
+    requestDraftInitialization(binding, options) {
+      writes.push({ binding, ...options })
+      return outcome
+    },
+  }
+  panel.services.uiWorkspace.connectWorkspace = async () => 'new-session'
+  createDshPlugin(fakeReact(), {
+    apply(ctx) {
+      actions = ctx.get('codexActions')
+      ctx.get('slots').register({ name: 'sidebar.right.pane.tab' }, () => null)
+    },
+  }, 'mattskillsdeck-dsh').apply(panel.ctx)
+  panel.registered[0].component({ sessionId: panel.session.id })
+  assert.equal(actions.host, 'dsh')
+  const expectedIdentity = actions.captureTarget()
+  for (const target of ['active', 'new']) {
+    const response = await actions.prefill(target, '$wayfinder\n$to-spec', { expectedIdentity })
+    assert.equal(response.status, 'filled')
+    assert.equal(writes.at(-1).prompt, '/wayfinder\n/to-spec')
+    assert.equal(writes.at(-1).whenDraftExists, 'append')
+  }
+  panel.workspace.workspaceId = 'workspace-b'
+  await assert.rejects(actions.prefill('new', '$wayfinder', { expectedIdentity }), /Workspace 已切换/)
+  assert.equal(writes.length, 2)
+  for (outcome of ['blocked', 'preserved', undefined]) {
+    await assert.rejects(actions.prefill('active', '$research'), /阻止|保留原草稿|无法确认/)
+  }
+  assert.equal(writes.length, 5, 'no retries on a non-applied draft')
 
   const operations = test.createDraftOperations()
   const first = operations.begin()

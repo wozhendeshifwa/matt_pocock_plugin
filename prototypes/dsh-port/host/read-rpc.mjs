@@ -5,6 +5,24 @@ import { VENDOR_SKILL_NAMES, SUPPLEMENTAL_SKILL_NAMES } from './skill-catalog.mj
 import { dshSkillText } from './skill-invocation.mjs'
 
 export const READ_RPC_ROUTE = '/api/dsws'
+const DSH_SKILLS = [...VENDOR_SKILL_NAMES, ...SUPPLEMENTAL_SKILL_NAMES]
+
+// Keep defaults and eligibility in the shared catalog. Older DSH clients used
+// review/full for map mode, before scope and interaction became separate.
+function promptOptions(payload) {
+  const values = payload?.values
+  const mode = payload?.mode ?? values?.mode
+  const executionScope = payload?.executionScope ?? values?.executionScope
+  if (mode != null && !['review', 'interactive', 'full', 'autonomous'].includes(mode)) throw new Error('unknown prompt mode')
+  if (executionScope != null && !['stage', 'workflow'].includes(executionScope)) throw new Error('unknown execution scope')
+  return {
+    host: 'dsh',
+    language: (payload?.language ?? values?.language) === 'en' ? 'en' : 'zh',
+    mode: mode === 'review' ? 'interactive' : mode === 'full' ? 'autonomous' : mode,
+    executionScope,
+  }
+}
+
 const RPC_ID = /^[A-Za-z0-9_-]{1,128}$/
 const ENDPOINT = /^(snapshot|refresh|detect|chain|selection|bindings|registry|cwd|probe|issuesPage|mapTickets|listLabels|setupLayout|openFolder|openPath|logExport|logClear|namingPlan|namingResult|handoffLatest|handoffResolve|focus|issueDetail|issueComments|issueAction|contextRequest|gitRead|gitStatus|gitDiff|gitLog|skillsList|skillsGet|status|settingsGet|settingsUpdate|writeRequest|writeConfirm|refreshSkills)$/
 
@@ -605,15 +623,15 @@ export function createReadRpc({ ctx, run, logger, service } = {}) {
     const requests = await sharedModule('context-requests.mjs')
     const id = String(payload?.id || '')
     if (!requests.CONTEXT_REQUEST_IDS.includes(id)) throw new Error('unknown context request')
-    return dshSkillText(requests.contextRequest(id, payload?.values || {}, payload?.language === 'en' ? 'en' : 'zh'), [...VENDOR_SKILL_NAMES, ...SUPPLEMENTAL_SKILL_NAMES])
+    const options = promptOptions(payload)
+    return dshSkillText(requests.contextRequest(id, { ...payload?.values, ...options }, options.language), DSH_SKILLS)
   }
 
   async function issueAction(payload) {
-    const { cwd } = await target(payload?.cwd, { github: false })
+    await target(payload?.cwd, { github: false })
     const actions = await sharedModule('issue-actions.mjs')
-    return actions.issueActionRequest(payload?.issue || {}, payload?.url || payload?.issue?.url || '', {
-      mode: payload?.mode || payload?.values?.mode || 'autonomous',
-    })
+    const request = actions.issueActionRequest(payload?.issue || {}, payload?.url || payload?.issue?.url || '', promptOptions(payload))
+    return { ...request, goal: dshSkillText(request.goal, DSH_SKILLS), text: dshSkillText(request.text, DSH_SKILLS) }
   }
 
   async function gitRead(payload) {

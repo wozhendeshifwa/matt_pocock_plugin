@@ -118,12 +118,29 @@ test('preserves map execution modes', () => {
 })
 
 test('exposes the complete versioned request catalog', () => {
-  assert.equal(CONTEXT_REQUEST_VERSION, 2)
+  assert.equal(CONTEXT_REQUEST_VERSION, 3)
   assert.equal(CONTEXT_REQUEST_IDS.length, 32)
   for (const id of CONTEXT_REQUEST_IDS) {
     const text = contextRequest(id, { project: 'owner/repo', url: 'https://example.test/issues/1' })
     assert.equal(typeof text, 'string', id)
     assert(text.length > 0, id)
+  }
+})
+
+test('stage boundaries hold for both languages, including read-only and single-ticket requests', () => {
+  for (const language of ['zh', 'en']) {
+    for (const id of CONTEXT_REQUEST_IDS) {
+      const text = contextRequest(id, { skill: 'implement', project: 'demo', url: '#2' }, language)
+      assert.match(text, language === 'zh' ? /单阶段执行|全流程执行/ : /Single stage|Full workflow/, id)
+      assert.ok(!text.includes('\\n\\n'), id)
+    }
+    const ticket = contextRequest('skill', { skill: 'implement' }, language)
+    assert.match(ticket, /^\$implement\b/)
+    assert.doesNotMatch(ticket, /\$implement-spec/)
+    for (const id of ['mapInspect', 'complete', 'code-review', 'pr', 'retro', 'healthCheck']) {
+      const text = contextRequest(id, { executionScope: 'workflow' }, language)
+      assert.doesNotMatch(text, /deck_issue_report|全流程执行|Full workflow/)
+    }
   }
 })
 

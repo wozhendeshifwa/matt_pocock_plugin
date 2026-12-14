@@ -168,8 +168,8 @@ async function normalizeStagedText(staging) {
   }
 }
 
-async function materializeClient(staging, root) {
-  const file = path.join(staging, 'client', 'index.mjs')
+export async function renderDshClient(root = defaultRoot) {
+  const file = path.join(root, 'prototypes', 'dsh-port', 'client', 'index.mjs')
   let source = await readFile(file, 'utf8')
   if (source.split(PACKAGE_ID_TOKEN).length !== 3) {
     throw new Error('DSH client must contain exactly two package identity tokens')
@@ -204,7 +204,7 @@ async function materializeClient(staging, root) {
     .replace(THEME_CSS_TOKEN, () => pluginThemeCss)
     .replace(DSH_SKILL_TOKEN, () => `const DSH_SKILL_NAMES = ${JSON.stringify([...new Set([...VENDOR_SKILL_NAMES, ...SUPPLEMENTAL_SKILL_NAMES])])};\n${dshSkillText.toString()}`)
     .replaceAll(PACKAGE_ID_TOKEN, JSON.stringify(DSH_PACKAGE_NAME))
-  await writeFile(file, source)
+  return source
 }
 
 async function packageFiles(staging) {
@@ -282,7 +282,7 @@ export async function buildDshPackage({ root = defaultRoot, clean = true } = {})
     const vendor = await verifyVendor(root)
     await mkdir(staging, { recursive: true })
     await copyPackageSource(root, staging)
-    await materializeClient(staging, root)
+    await writeFile(path.join(staging, 'client', 'index.mjs'), await renderDshClient(root))
     await normalizeStagedText(staging)
 
     const manifest = JSON.parse(await readFile(path.join(staging, 'package.json'), 'utf8'))

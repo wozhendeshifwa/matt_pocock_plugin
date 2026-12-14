@@ -12,9 +12,7 @@ export function adaptArchitectureAction(source) {
 
   const bugButton = "    h('button', { className: 'dsws-btn', 'data-priority': 1, onMouseMove: function (e) { tabsTip(e, tr('panel.newBugTitle'), 1) }";
   const architectureButton = `    h('button', { className: 'dsws-btn', type: 'button', 'data-architecture-action': '', 'data-priority': 3, 'aria-label': tr('panel.newArchitecture'), title: tr('panel.newArchitectureTitle'), onMouseMove: function (e) { tabsTip(e, tr('panel.newArchitectureTitle'), 3) }, onMouseLeave: tabsTipOff, onClick: function () {
-      const text = promptTextFor(s, 'newArchitectureReview', { related: '' });
-      const title = promptLang() === 'en' ? '[New] Architecture improvement' : '[New] 架构优化';
-      openTextInNewSession(s, text, title);
+      openRequirementChoice(s, 'newArchitectureReview');
     }, style: { display: 'inline-flex', alignItems: 'center', gap: 4, padding: '2px 8px', fontSize: 11, flex: 'none', background: 'transparent', border: '1px solid #60a5fa', color: '#60a5fa', fontWeight: 600 } }, [
       Ic({ n: 'branch', size: 11 }),
       h('span', null, tr('panel.newArchitecture')),

@@ -7,7 +7,7 @@ import { repoRoot, serverScript } from "./install.mjs";
 import { createTestCodexHome } from "./test-codex-home.mjs";
 
 const expected = [
-  "deck_context", "deck_issue_get", "deck_map_snapshot", "deck_issue_list",
+  "deck_context", "deck_issue_get", "deck_map_snapshot", "deck_issue_list", "deck_prompt_get",
   "deck_issue_create", "deck_map_plan_create", "deck_map_link", "deck_issue_patch", "deck_issue_report",
 ];
 const threadId = "55555555-5555-4555-8555-555555555555";
@@ -60,6 +60,10 @@ try {
     assert.equal(definition.inputSchema?.type, "object", `${name} inputSchema must be an object`);
   }
   const issueGet = listed.tools.find(tool => tool.name === "deck_issue_get");
+  const draft = await tool("deck_prompt_get", { skill: "implement", mode: "interactive" });
+  assert.equal(draft.structuredContent?.version, 3);
+  assert.match(draft.structuredContent.text, /^\$implement\b[\s\S]*仅处理本票/);
+  assert.doesNotMatch(draft.structuredContent.text, /\$implement-spec/);
   assert.ok(issueGet.inputSchema.properties?.key, "deck_issue_get must expose key");
   console.log(`PASS MCP tools/list exposes all ${expected.length} deck_* tools with JSON schemas`);
 

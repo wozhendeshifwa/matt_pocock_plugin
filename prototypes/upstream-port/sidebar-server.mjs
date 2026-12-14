@@ -9,12 +9,13 @@ import { rpcManifest, WRITE_ENDPOINTS } from "./rpc-endpoints.mjs";
 import { ENABLED_WRITE_ENDPOINTS } from "./write-policy.mjs";
 import { createDeckToolsForHost } from "../../vendor/mattskills-1.8.0-rc.7/lib/platform/deckToolsAssembly.js";
 
+import { promptTool, getPrompt } from './prompt-tool.mjs';
 import { sandboxTools, dispatchSandbox } from '../sandbox-tasks/adapter.mjs';
 
 // The service owns no project. Each sidebar instance resolves its project per
 // request from the host-provided thread identity, so the data root is keyed by
 // this adapter checkout rather than by a startup workspace path.
-export async function createSidebarServer({ resolveProject = resolveSessionProject, dataDirectory, changeDirectory = true } = {}) {
+export async function createSidebarServer({ resolveProject = resolveSessionProject, dataDirectory, changeDirectory = true, createHosts = createProjectHosts } = {}) {
 const adapterRoot = await realpath(fileURLToPath(new URL("../../", import.meta.url)));
 const key = createHash("sha256").update(adapterRoot.toLowerCase()).digest("hex").slice(0, 16);
 const dataRoot = dataDirectory ? dataDirectory.replace(/[\\/]*$/, "/") : fileURLToPath(new URL("../../.scratch/upstream-sidebar/" + key + "/", import.meta.url));
@@ -65,7 +66,7 @@ async function persistHostContextCapture(capture) {
   });
   return hostContextWrite;
 }
-const projectHosts = createProjectHosts(dataRoot + "projects");
+const projectHosts = createHosts(dataRoot + "projects");
 const deckToolDefinitions = createDeckToolsForHost({}).definitions;
 function projectKey(project) {
   if (!project.projectRoot) throw new Error("此聊天不属于 Codex 项目，侧栏不会读取或派发上一个项目的数据。");
@@ -83,6 +84,7 @@ async function handle(request) {
     case "ping": return {};
     case "tools/list": return { tools: [
       ...sandboxTools,
+      promptTool,
       { name: "deck_current_project", description: "Resolve this UI request's host-provided thread identity to its local project.", inputSchema: { type: "object", additionalProperties: false }, annotations: { readOnlyHint: true }, _meta: { ui: { visibility: ["app"] } } },
       { name: "open_deck_sidebar_probe", title: "MattSkillsDeck", description: "Open the original MattSkills sidebar. Each panel follows the active chat's project when the host supplies a trustworthy thread identity.", inputSchema: { type: "object", additionalProperties: false }, annotations: { readOnlyHint: true }, _meta: { ui: { resourceUri: uri }, "openai/ui": { entrypoints: [{ type: "thread" }] } } },
       { name: "deck_upstream_read", description: "Read original MattSkills plugin data through the Codex adapter.", inputSchema: { type: "object", required: ["method"], additionalProperties: false, properties: { method: { type: "string" }, payload: { type: "object" } } }, annotations: { readOnlyHint: true }, _meta: { ui: { visibility: ["app"] } } },
@@ -121,15 +123,18 @@ async function handle(request) {
       }
       if (request.params.name === "open_deck_sidebar_probe") return { content: [{ type: "text", text: "Original MattSkills sidebar" }] };
       const deckTool = deckToolDefinitions.find(tool => tool.name === request.params.name);
-      if (deckTool) {
+      if (deckTool || request.params.name === promptTool.name) {
         try {
           const project = await resolveProject(request.params._meta);
           const cwd = projectKey(project);
-          const result = await projectHosts.call(cwd, "__deck_tool_call__", {
-            name: deckTool.name,
-            arguments: request.params.arguments ?? {},
+          const callDeck = (name, args) => projectHosts.call(cwd, "__deck_tool_call__", {
+            name,
+            arguments: args,
             context: { cwd, sessionId: project.threadId },
           });
+          const result = deckTool
+            ? await callDeck(deckTool.name, request.params.arguments ?? {})
+            : await getPrompt(request.params.arguments, cwd, args => callDeck("deck_issue_get", args));
           return { content: [{ type: "text", text: JSON.stringify(result) }], structuredContent: result };
         } catch (error) {
           return { isError: true, content: [{ type: "text", text: error.message }] };

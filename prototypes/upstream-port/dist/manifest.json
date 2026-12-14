@@ -11,7 +11,7 @@
     "comments.pagination",
     "skills.dollarPrefix",
     "issueActions.scenarioDraft",
-    "context.requests.v2",
+    "context.requests.v3",
     "skills.sourceDisplay",
     "skills.beforeUse",
     "issueActions.bottomBar",

@@ -36,12 +36,23 @@ try {
     entry.click(); await f.until(dialog);
     dialog().querySelector('input[value="' + choice + '"]').click();
     await f.until(() => !fill().disabled);
+    assert.ok(dialog().querySelector('input[value="interactive"]').checked);
+    assert.ok(dialog().querySelector('input[value="stage"]').checked);
+    const workflow = choice === 'newWayfinder';
+    if (workflow) {
+      dialog().querySelector('input[value="autonomous"]').click();
+      dialog().querySelector('input[value="workflow"]').click();
+      await f.until(() => dialog().querySelector('input[value="workflow"]').checked);
+    }
+    assert.equal(f.writes.length, before);
     fill().click();
     await f.until(() => f.writes.length === before + 1);
     await f.until(() => !dialog());
     const write = f.writes.at(-1);
     assert.equal(write.target, 'new');
     assert.ok(write.text.startsWith(choice === 'newWayfinder' ? '$wayfinder\n' : '$grill-with-docs\n'));
+    assert.ok(write.text.includes(workflow ? '完全自主、静默输入：' : '按需交互：'));
+    assert.ok(write.text.includes(workflow ? '全流程执行：' : '单阶段执行：'));
     assert.match(write.text, /需求描述：$/);
     assert.ok(!write.text.includes('/issues/10'));
     assert.ok(write.text.includes('/legacy-a'));

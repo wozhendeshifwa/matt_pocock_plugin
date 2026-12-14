@@ -39,6 +39,7 @@ run('shared MattSkillsDeck logic', root, ['--test', 'shared/mattskillsdeck/share
 const tests = fs.readdirSync(sandbox).filter(name => name.endsWith('.test.mjs')).sort();
 if (!tests.length) throw new Error('沙箱测试清单为空。');
 run('sandbox regressions', sandbox, ['--test', ...tests]);
+run('DSH factory', root, ['--test','prototypes/dsh-port/factory.test.mjs']);
 run('sidebar build', sidebar, ['build.mjs']);
 run('DSH package build and deterministic artifact', root, ['prototypes/dsh-port/verify-package.mjs']);
 run('packed DSH Issue counts and history RPC', root, ['prototypes/dsh-port/verify-count-page.mjs']);
@@ -50,6 +51,7 @@ run('shared skill catalog', sidebar, ['verify-shared-skill-catalog.mjs']);
 run('skill transaction recovery', sidebar, ['--test', 'skill-recovery.test.mjs']);
 run('native visual foundation', sidebar, ['verify-native-visual-foundation.mjs']);
 run('native visual surfaces', sidebar, ['verify-native-visual-surfaces.mjs']);
+run('read-only prompt tool', sidebar, ['verify-prompt-tool.mjs']);
 run('map execution mode dialog', sidebar, ['verify-map-mode-dialog.mjs']);
 run('new requirement choice', sidebar, ['verify-requirement-choice.mjs']);
 run('architecture action draft', sidebar, ['verify-architecture-action.mjs']);

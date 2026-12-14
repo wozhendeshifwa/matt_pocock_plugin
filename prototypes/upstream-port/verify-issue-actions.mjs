@@ -12,7 +12,8 @@ async function scenario(labels, expected, detail = false) {
     await f.until(()=>!view.button('填入当前聊天').disabled);
     view.button('填入新聊天').click();await f.until(()=>f.writes.length===2);
     for (const pattern of expected) assert.match(f.writes[0].text,pattern);
-    assert.match(f.writes[0].text,/deck_issue_report/);
+    if (labels.includes("wontfix") || labels.includes("wayfinder:map") || labels.includes("wayfinder:task") && labels.includes("wayfinder:research")) assert.doesNotMatch(f.writes[0].text,/deck_issue_report/);
+    else assert.match(f.writes[0].text,/deck_issue_report/);
     assert.equal(f.writes[0].text,f.writes[1].text);
     assert.equal(f.copies.length,0);
     assert.equal(f.writes[0].target,'active');assert.equal(f.writes[1].target,'new');
@@ -33,7 +34,7 @@ await scenario(['ready-for-human', 'bug'], [/优先使用专用工具/, /必要�
 await scenario(['needs-triage', 'unrelated'], [/^\$triage/, /先用 \$triage 诊断/]);
 await scenario([], [/^\$triage/, /无标签/, /不默认实施/]);
 await scenario(['unrecognized'], [/^\$triage/, /不默认实施/]);
-await scenario(['ready-for-agent', 'bug'], [/^\$diagnosing-bugs/, /\$implement-spec/], true);
-await scenario(['ready-for-agent', 'bug', 'wayfinder:task'], [/缺规格先 \$to-spec/, /缺实施票先 \$to-tickets/, /只补缺项并复用有效产物/]);
+await scenario(['ready-for-agent', 'bug'], [/^\$diagnosing-bugs/, /回归场景/], true);
+await scenario(['ready-for-agent', 'bug', 'wayfinder:task'], [/回归场景/, /仅在获准全流程时进入修复/] );
 for (const detail of [false,true]) await scenario(['wayfinder:map','wayfinder:task'],[/先查证，再请用户确认/,/确认前不实施/],detail);
 console.log('PASS label policy through production list/detail direct outlets');

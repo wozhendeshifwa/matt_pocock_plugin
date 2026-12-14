@@ -108,6 +108,14 @@ function createDshPlugin(React, upstreamPlugin, PACKAGE_ID) {
     )
   }
 
+  function captureTarget() {
+    const current = currentProject()
+    if (current.status !== 'ready' || !current.project.workspaceId) {
+      throw new Error('当前 Session 没有可用的 Workspace')
+    }
+    return current.project
+  }
+
   function createDraftPort(services) {
     const sessions = services.sessions
     const uiWorkspace = services.uiWorkspace
@@ -270,21 +278,34 @@ function createDshPlugin(React, upstreamPlugin, PACKAGE_ID) {
       }
 
       const codexActions = {
+        host: 'dsh',
+        captureTarget,
         capabilities: {
           active: true,
           new: true,
           nativeDraftRequest: true,
           reliableDraft: true,
         },
-        async prefill(target, text) {
-          const project = currentProject()
-          if (project.status !== 'ready') throw new Error('当前 Session 没有可用的 Workspace')
+        async prefill(target, text, { expectedIdentity } = {}) {
+          const project = captureTarget()
+          if (expectedIdentity && (
+            expectedIdentity.sessionId !== project.sessionId ||
+            expectedIdentity.workspaceId !== project.workspaceId ||
+            normalizePath(expectedIdentity.cwd) !== normalizePath(project.cwd)
+          )) throw new Error('Session 或 Workspace 已切换，请重新选择草稿目标。')
           const result = target === 'new'
-            ? await draft.prepareNewSessionDraft(project.project.workspaceId, text, 'append')
-            : await draft.current(project.project.sessionId, text, 'append')
+            ? await draft.prepareNewSessionDraft(project.workspaceId, text, 'append')
+            : await draft.current(project.sessionId, text, 'append')
+          if (result.status === 'blocked') throw new Error('DSH 已阻止本次草稿填入。')
+          if (result.status === 'preserved') throw new Error('DSH 已保留原草稿，未填入本次请求。')
+          if (result.status !== 'applied') {
+            const error = new Error('无法确认 DSH 草稿状态，请检查原目标输入框。')
+            error.code = 'draft-result-unknown'
+            throw error
+          }
           return {
             ...result,
-            status: result.status === 'blocked' ? 'blocked' : 'filled',
+            status: 'filled',
             target,
           }
         },
