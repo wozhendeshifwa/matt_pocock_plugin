@@ -658,7 +658,7 @@ export function createReadRpc({ ctx, run, logger, service, lifetime } = {}) {
     return { ...request, goal: dshSkillText(request.goal, DSH_SKILLS), text: dshSkillText(request.text, DSH_SKILLS) }
   }
 
-  async function gitRead(payload) {
+  async function gitRead(payload, signal) {
     const { cwd } = await target(payload?.cwd, { github: false })
     const action = String(payload?.action || 'status')
     const outputs = {
@@ -669,7 +669,7 @@ export function createReadRpc({ ctx, run, logger, service, lifetime } = {}) {
     }
     const argv = outputs[action]
     if (!argv) throw new Error('unsupported git read action')
-    const result = await read('git', argv, cwd)
+    const result = await run('git', argv, { cwd, signal })
     return { action, text: output(result, `git ${action}`).slice(0, 500_000) }
   }
 
@@ -743,9 +743,9 @@ export function createReadRpc({ ctx, run, logger, service, lifetime } = {}) {
     ['factoryRead', payload => factory(payload, false)],
     ['factoryWrite', payload => factory(payload, true)],
     ['gitRead', gitRead],
-    ['gitStatus', payload => versionControl.gitStatus(payload)],
-    ['gitDiff', payload => versionControl.gitDiff(payload)],
-    ['gitLog', payload => versionControl.gitLog(payload)],
+    ['gitStatus', versionControl.gitStatus],
+    ['gitDiff', versionControl.gitDiff],
+    ['gitLog', versionControl.gitLog],
     ['skillsList', skillsList],
     ['skillsGet', skillsGet],
     ['status', () => service.status()],

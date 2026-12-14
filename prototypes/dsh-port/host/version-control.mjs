@@ -22,6 +22,47 @@ function failure(kind, message) {
   return { ok: false, error: { kind, message: String(message) } }
 }
 
+// Frozen runGit starts a command, then sets its watchdog and timeout before
+// awaiting the result. Each read gets its own services, including its own cursor.
+function gitCommands(subprocess, timer, signal) {
+  const pending = new Set()
+  let current
+  function finish(command) {
+    pending.delete(command)
+    return Promise.all([...command.timers].map(release => release()))
+  }
+  return {
+    subprocess: {
+      spawn(options) {
+        const command = { signal: commandSignal(options.signal, signal), timers: new Set() }
+        command.signal?.throwIfAborted()
+        const handle = subprocess.spawn({ ...options, signal: command.signal })
+        pending.add(command)
+        current = command
+        return {
+          done: handle.done.finally(() => finish(command)),
+          collected: handle.collected,
+          terminate() {
+            if (pending.has(command)) handle.terminate()
+          },
+        }
+      },
+    },
+    timer: {
+      timeout(ms) {
+        const command = current
+        const deadline = commandDeadline(timer, ms, command.signal)
+        function release() {
+          if (command.timers.delete(release)) return deadline.dispose()
+        }
+        command.timers.add(release)
+        return deadline.promise.finally(release)
+      },
+    },
+    dispose: () => Promise.all([...pending].map(finish)),
+  }
+}
+
 export function createVersionControlAdapter({
   ctx,
   logger,
@@ -38,28 +79,18 @@ export function createVersionControlAdapter({
   if (!timer?.timeout) throw new Error('timer service is required for version control')
 
   let modulePromise
-  async function instance(deadlines) {
+  async function instance(commands, signal) {
     const module = await (modulePromise ??= load())
     if (typeof module?.createVersionControl !== 'function') {
       throw new Error('vendor version-control module is unavailable')
     }
     return module.createVersionControl({
-      subprocess: {
-        spawn(options) {
-          const signal = commandSignal(options.signal, lifetime)
-          signal?.throwIfAborted()
-          return subprocess.spawn({ ...options, signal })
-        },
-      },
-      timer: {
-        timeout(ms) {
-          const deadline = commandDeadline(timer, ms, lifetime)
-          deadlines.push(deadline)
-          return deadline.promise
-        },
-      },
+      subprocess: commands.subprocess,
+      timer: commands.timer,
       fs: nodeFs,
-      getPlatform: async () => subprocess,
+      getPlatform: async () => ({
+        resolveExecutable: (command, env) => subprocess.resolveExecutable(command, env, signal),
+      }),
       DEFAULT_CWD: '',
       TIMEOUT_MS: 20_000,
       gate: null,
@@ -74,33 +105,40 @@ export function createVersionControlAdapter({
     })
   }
 
-  async function withWorkspace(payload, handler) {
+  async function withWorkspace(payload, signal, handler) {
     try {
+      signal?.throwIfAborted()
       const requested = String(payload?.cwd || '')
       const resolved = await target(requested, { github: false })
-      return await handler({ ...(payload || {}), cwd: resolved.cwd })
+      // Trust the host request, never a signal supplied in the JSON body.
+      const result = await handler({ ...payload, cwd: resolved.cwd, signal })
+      // The frozen Git lookup maps every rejection to a missing executable.
+      signal?.throwIfAborted()
+      return result
     } catch (error) {
+      if (signal?.aborted) return failure('cancelled', signal.reason?.message || signal.reason)
       return failure('env', error?.message || error)
     }
   }
 
-  async function invoke(method, payload) {
-    return withWorkspace(payload, async args => {
-      // Each vendor read races multiple commands. Never release another read's timers.
-      const deadlines = []
+  async function invoke(method, payload, requestSignal) {
+    const signal = commandSignal(requestSignal, lifetime)
+    return withWorkspace(payload, signal, async args => {
+      const commands = gitCommands(subprocess, timer, signal)
       try {
-        lifetime?.throwIfAborted()
-        const versionControl = await instance(deadlines)
+        signal?.throwIfAborted()
+        const versionControl = await instance(commands, signal)
+        signal?.throwIfAborted()
         return await versionControl[method](args)
       } finally {
-        await Promise.all(deadlines.map(deadline => deadline.dispose()))
+        await commands.dispose()
       }
     })
   }
 
   return Object.freeze({
-    gitStatus: payload => invoke('handleGitStatus', payload),
-    gitDiff: payload => invoke('handleGitDiff', payload),
-    gitLog: payload => invoke('handleGitLog', payload),
+    gitStatus: (payload, signal) => invoke('handleGitStatus', payload, signal),
+    gitDiff: (payload, signal) => invoke('handleGitDiff', payload, signal),
+    gitLog: (payload, signal) => invoke('handleGitLog', payload, signal),
   })
 }
