@@ -1,5 +1,6 @@
 import { sampleChanges } from './media-frames.mjs'
-import { draft, interval, isMediaRecord, material, readSegment, sampleReport, seconds } from './media-record.mjs'
+import { draft, interval, isMediaRecord, material, readSegment, sampleReport, seconds, subtitleReport } from './media-record.mjs'
+import { readSubtitles } from './media-subtitles.mjs'
 
 export function createMediaView(React) {
   const h = React.createElement
@@ -9,19 +10,40 @@ export function createMediaView(React) {
     key: label, type: 'button', disabled, onClick, className,
   }, label)
 
-  function Editor({ snapshot, run, write, prefill, active, baseline, cancel, t, perform, setFeedback }) {
+  function DraftActions({ build, label, fillLabel, t, disabled, canPrefill, prefill, perform }) {
+    const [expanded, setExpanded] = useState(false)
+    let text, problem
+    if (expanded) {
+      try { text = build() }
+      catch (e) { problem = e.message }
+    }
+    return h('div', { className: 'v4-stack' },
+      h('div', { className: 'v4-row' },
+        h('button', { type: 'button', 'aria-expanded': expanded, onClick: () => setExpanded(!expanded) },
+          (expanded ? t('收起', 'Hide ') : t('预览', 'Preview ')) + label),
+        button(fillLabel, () => perform(() => prefill(build())), disabled || !canPrefill)),
+      expanded && (problem ? note(problem) : h('textarea', {
+        'aria-label': label, readOnly: true, rows: 8, value: text, onFocus: e => e.target.select(),
+        style: { width: '100%', minWidth: 0, boxSizing: 'border-box' },
+      })))
+  }
+
+  function Editor({ snapshot, run, write, prefill, active, baseline, cancel, t, perform, setFeedback, canPrefill }) {
     const canRead = typeof globalThis.window?.URL?.createObjectURL === 'function'
     const [form, setForm] = useState({
       source: '', start: '', end: '', clue: '', observation: '', sameScene: false,
       steps: baseline?.entry.steps || '', goal: baseline?.entry.goal || '',
     })
 
+    const [subtitles, setSubtitles] = useState(null)
+    const [subtitleProblem, setSubtitleProblem] = useState('')
+    const [reading, setReading] = useState(false)
     const [file, setFile] = useState(null)
     const [clip, setClip] = useState(null)
     const [scan, setScan] = useState(null)
     const [scanning, setScanning] = useState(false)
     const [unavailable, setUnavailable] = useState(false)
-    const disabled = scanning || !active
+    const disabled = scanning || reading || !active
     const video = useRef(null)
     const task = useRef(null)
     useEffect(() => () => { if (file) window.URL.revokeObjectURL(file.url) }, [file])
@@ -30,11 +52,26 @@ export function createMediaView(React) {
       return () => task.current?.abort()
     }, [active, file])
 
+    function clearSubtitles() {
+      setFeedback(null)
+      setSubtitleProblem('')
+      setSubtitles(null)
+    }
+    async function importSubtitles(input) {
+      const file = input.files?.[0]
+      if (!file) return
+      input.value = ''
+      clearSubtitles()
+      setReading(true)
+      try { setSubtitles(await readSubtitles(file, t)) }
+      catch (e) { setSubtitleProblem(e.message) }
+      finally { setReading(false) }
+    }
     function select(input) {
       const selected = input.files?.[0]
       if (!selected) return
       input.value = ''
-      setFeedback(null)
+      clearSubtitles()
       setUnavailable(false)
       setScan(null)
       setClip(null)
@@ -72,10 +109,11 @@ export function createMediaView(React) {
       }
     }
 
-    function submit(save) {
+    const currentEntry = () => material(form, clip, scan, baseline, t, subtitles)
+    const excerpt = form.start && form.end && subtitleReport({ subtitles, start: +form.start, end: +form.end }, t)
+    function save() {
       return perform(async () => {
-        const entry = material(form, clip, scan, baseline, t)
-        if (!save) return prefill(draft(run.map, { entry, head: snapshot.head ?? '' }, baseline, t))
+        const entry = currentEntry()
         await write({ op: 'record', section: 'media', entry })
         return t('片段记录已保存。', 'Segment recorded.')
       })
@@ -129,6 +167,17 @@ export function createMediaView(React) {
             video.current.pause()
             video.current.currentTime = peak.time
           }, disabled)))),
+      h('label', null, t('本地字幕（可选）', 'Local subtitles (optional)'),
+        h('input', { type: 'file', accept: '.vtt,.srt', 'aria-label': t('选择本地字幕', 'Choose local subtitles'),
+          disabled, onChange: e => importSubtitles(e.target), style: { width: '100%', boxSizing: 'border-box' } })),
+      note(t('VTT / SRT · UTF-8 · 最多 1 MiB。仅引用重叠的前 8 条，每条最多 180 字符。',
+        'VTT / SRT · UTF-8 · Up to 1 MiB. Only the first 8 overlapping cues, up to 180 characters each.')),
+      reading && note(t('正在读取字幕…', 'Reading subtitles…')),
+      subtitleProblem && note(t('未使用字幕。', 'Subtitles skipped. ') + subtitleProblem),
+      subtitles && h('div', { className: 'v4-stack' },
+        h('div', { className: 'v4-meta', style: { whiteSpace: 'pre-wrap' } },
+          excerpt || t('当前时段内没有匹配的字幕。', 'No cues match this range.')),
+        button(t('移除字幕', 'Remove subtitles'), clearSubtitles, disabled)),
       field('clue', t('口述原话或备注', 'Spoken words or notes')),
       field('observation', t('人工核对的观察', 'Manually checked observation')),
       field('steps', t('复现步骤与条件', 'Steps and conditions')),
@@ -136,9 +185,11 @@ export function createMediaView(React) {
       baseline && h('label', null, h('input', {
         type: 'checkbox', checked: form.sameScene, disabled, onChange: e => update('sameScene', e.target.checked),
       }), t('已按修前条件复现同一场景', 'Reproduced the same scenario under the original conditions')),
-      h('div', { className: 'v4-row' },
-        button(t('保存片段记录', 'Save segment'), () => submit(true), disabled, 'v4-primary'),
-        button(t('填入草稿', 'Fill draft'), () => submit(false), disabled)))
+      button(t('保存片段记录', 'Save segment'), save, disabled, 'v4-primary'),
+      h(DraftActions, {
+        build: () => draft(run.map, { entry: currentEntry(), head: snapshot.head ?? '' }, baseline, t),
+        label: t('录屏草稿', 'Recording draft'), fillLabel: t('填入草稿', 'Fill draft'), disabled, canPrefill, perform, prefill, t,
+      }))
   }
 
   function Clips(props) {
@@ -150,11 +201,20 @@ export function createMediaView(React) {
     const records = (run.records ?? []).filter(isMediaRecord)
     const byId = new Map(records.map(record => [record.requestId, record]))
     const selected = byId.get(comparisonId)
+    const canPrefill = props.canPrefill !== false && typeof props.prefill === 'function'
+    const capability = useRef(0)
+    useEffect(() => {
+      capability.current++
+      setFeedback(null)
+    }, [canPrefill])
     async function perform(action) {
+      const current = capability.current
       setPending(true)
       setFeedback(null)
-      try { setFeedback({ notice: await action() }) }
-      catch (e) { setFeedback({ error: e?.message || String(e) }) }
+      try {
+        const notice = await action()
+        if (current === capability.current) setFeedback({ notice })
+      } catch (e) { setFeedback({ error: e?.message || String(e) }) }
       finally { setPending(false) }
     }
     async function prefill(text) {
@@ -168,8 +228,9 @@ export function createMediaView(React) {
       setComparisonId(id)
     }
     return h('div', { className: 'v4-stack', style: { overflowWrap: 'anywhere', minWidth: 0 } },
+      !canPrefill && note(t('草稿接口不可用。可预览草稿并手动复制。', 'Draft transport unavailable. Preview and copy the text manually.')),
       h(Editor, { ...props, active: active && !pending, key: selected?.requestId ?? null, t, baseline: selected,
-        cancel: () => compare(null), perform, prefill, setFeedback }),
+        cancel: () => compare(null), perform, prefill, setFeedback, canPrefill }),
       feedback?.error && h('div', { role: 'alert' }, feedback.error),
       feedback?.notice && h('div', { role: 'status' }, feedback.notice),
       records.slice().reverse().map(record => {
@@ -182,14 +243,19 @@ export function createMediaView(React) {
           entry.baselineId && note(t('修前关联 ', 'Before ') + entry.baselineId + (before ? ' · ' + before.entry.source + ' · ' + interval(before.entry) + ' s' : '')),
           !entry.clip && note(t('未读取视频，时段待核实。', 'Video not read. Verify this time range.')),
           note(sampleReport(entry.scan, t)),
+          entry.subtitles && note(subtitleReport(entry, t)),
           entry.clue && note(t('原话或备注 ', 'Clue ') + entry.clue),
           entry.observation && note(t('人工观察 ', 'Reported observation ') + entry.observation),
           entry.steps && note(t('复现 ', 'Steps ') + entry.steps),
           entry.goal && note(t('目标 ', 'Target ') + entry.goal),
           head !== props.snapshot.head && note(t('旧版本记录，需重验。', 'Earlier revision. Recheck the evidence.')),
           entry.baselineId && !before && note(t('缺少关联的修前记录。', 'Original segment missing.')),
-          (!entry.baselineId || before) && button(entry.baselineId ? t('填入对照草稿', 'Draft comparison') : t('填入复现草稿', 'Draft reproduction'),
-            () => perform(() => prefill(draft(run.map, record, before, t, head !== props.snapshot.head))), pending || !active),
+          (!entry.baselineId || before) && h(DraftActions, {
+            build: () => draft(run.map, record, before, t, head !== props.snapshot.head),
+            label: entry.baselineId ? t('对照草稿', 'Comparison draft') : t('复现草稿', 'Reproduction draft'),
+            fillLabel: entry.baselineId ? t('填入对照草稿', 'Draft comparison') : t('填入复现草稿', 'Draft reproduction'),
+            disabled: pending || !active, canPrefill, prefill, perform, t,
+          }),
           !entry.baselineId && !selected && button(t('开始修后对照', 'Compare after fix'), () => compare(requestId), pending || !active))
       }))
   }
