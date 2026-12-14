@@ -26,13 +26,17 @@ test('both packaged clients have the same bytes from the repository root and ada
     const dsh = execFileSync(process.execPath, ['--input-type=module', '-e', script], {
       cwd, windowsHide: true, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024,
     })
-    for (const source of [codex, dsh]) assert.ok(!source.includes(fileURLToPath(root).replaceAll('\\', '/')))
+    for (const source of [codex, dsh]) {
+      assert.ok(!source.includes(fileURLToPath(root).replaceAll('\\', '/')))
+      assert.ok(!source.includes('\r\n'), 'generated clients use LF even on Windows checkouts')
+    }
     return { codex: digest(codex), dsh: digest(dsh) }
   }
   assert.deepEqual(await output(root), await output(new URL('.', import.meta.url)))
   const manifestPath = join(dir, 'manifest.json')
   const manifest = JSON.parse(await readFile(manifestPath))
   assert.match(manifest.factoryBuildId, /^[0-9a-f]{12}$/)
+  assert.equal(manifest.clientSha256LF, digest(await readFile(join(dir, 'client.js'))))
   assert.equal((await inspectBuild(dir)).built, true)
   await writeFile(manifestPath, JSON.stringify({ ...manifest, factoryBuildId: 'stale' }))
   assert.equal((await inspectBuild(dir)).built, false)
@@ -41,7 +45,7 @@ test('both packaged clients have the same bytes from the repository root and ada
   assert.equal((await inspectBuild(dir)).built, false)
 })
 
-async function client(t, host) {
+async function client(t, host, draftsAvailable = true) {
   const dom = new JSDOM('<main id="root"></main>', { url: 'https://local.invalid', runScripts: 'outside-only', pretendToBeVisual: true })
   const w = dom.window
   w.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} }
@@ -80,7 +84,7 @@ async function client(t, host) {
       if (!request.id) return
       const { name, arguments: input } = request.params
       if (request.method === 'ui/message') messages.push(request.params)
-      const result = request.method === 'ui/initialize' ? { hostCapabilities: { experimental: { 'openai/message': { draft: {} } } } }
+      const result = request.method === 'ui/initialize' ? { hostCapabilities: draftsAvailable ? { experimental: { 'openai/message': { draft: {} } } } : {} }
         : name === 'deck_current_project' ? { structuredContent: { ...route } }
         : name === 'deck_factory_read' || name === 'deck_factory_write' ? { structuredContent: snapshot(input, name === 'deck_factory_write') }
         : name === 'deck_upstream_read' ? { structuredContent: upstream(input) } : {}
@@ -96,10 +100,10 @@ async function client(t, host) {
       store.getSnapshot = () => stable
     }
     f.services.sessions.get = () => f.session
-    f.services.conversation.input = { requestDraftInitialization(binding, options) {
+    f.services.conversation.input = draftsAvailable ? { requestDraftInitialization(binding, options) {
       messages.push({ sessionId: binding.sessionId, ...options })
       return 'applied'
-    } }
+    } } : undefined
     f.services.connection.rpc.call = async (channel, endpoint, request) =>
       ['factoryRead', 'factoryWrite'].includes(request.method)
         ? { ok: true, value: snapshot(request.payload, request.method === 'factoryWrite') }
@@ -126,8 +130,32 @@ async function client(t, host) {
     }
     assert.fail('Timed out: ' + (doc.querySelector('.msd-v4')?.outerHTML || doc.body.textContent).slice(-2000))
   }
-  return { doc, w, messages, reads, changes, switchProject, until }
+  return { doc, w, messages, reads, changes, switchProject, until, state }
 }
+
+for (const host of ['codex', 'dsh']) test(host + ' keeps previews and local editing available without a composer', async t => {
+  const { doc, state, until, messages, changes } = await client(t, host, false)
+  const button = text => [...doc.querySelectorAll('.msd-v4 button')].find(b => b.textContent === text)
+  state.revision = 1
+  state.runs = runsFrom([{ version: state.head, command: {
+    map: '42', requestId: 'earlier', revision: 0, op: 'create', title: 'Preview',
+    strategy: 'standard', mode: 'interactive', scope: 'workflow',
+    criteria: [{ id: 'list', text: 'Independent rows visible', needs: ['test'], dependsOn: [] }],
+  } }], state.head)
+  await until(() => doc.querySelector('[data-mattskills-tab="factory"]'))
+  doc.querySelector('[data-mattskills-tab="factory"]').click()
+  await until(() => button('填入当前聊天'))
+  assert.equal(button('填入当前聊天').disabled, true)
+  assert.match(doc.querySelector('[aria-label="接续草稿"]').value, /wayfinder/)
+  button('录屏').click()
+  await until(() => button('预览录屏草稿'))
+  assert.equal(button('填入草稿').disabled, true)
+  assert.equal(button('预览录屏草稿').disabled, false)
+  assert.equal(button('保存片段记录').disabled, false)
+  assert.equal(doc.querySelector('.msd-v4 [role=alert]'), null)
+  assert.equal(changes.length, 0)
+  assert.equal(messages.length, 0)
+})
 
 for (const host of ['codex', 'dsh']) test(host + ' assembled client opens a map, saves locally, appends a draft and refuses a stale target', async t => {
   const { doc, w, messages, reads, changes, switchProject, until } = await client(t, host)
@@ -150,10 +178,12 @@ for (const host of ['codex', 'dsh']) test(host + ' assembled client opens a map,
     control.dispatchEvent(new w.Event(control.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }))
   }
   enter('验收条件 1', 'Observe')
+  enter('执行策略', 'parallel')
   button('保存运行').click()
   await until(() => button('填入当前聊天'))
   assert.equal(changes.length, 1)
   assert.equal(changes[0].map, '42')
+  assert.equal(changes[0].strategy, 'parallel')
   assert.equal(messages.length, 0)
   for (const [view, name] of [['反例与修订', '输入与操作'], ['录屏', '素材位置'], ['试验', '试验条件'], ['复盘', '纠正内容']]) {
     assert.ok(button(view), view)
@@ -180,7 +210,7 @@ for (const host of ['codex', 'dsh']) test(host + ' assembled client opens a map,
   }
   const data = '记录原话 $implement、$wayfinder 与 /research'
   async function fill(name, label) {
-    await until(() => field(name) && !button(label)?.disabled)
+    await until(() => field(name) && button(label)?.disabled === false)
     const text = field(name).value
     assert.ok(text.includes(data), label)
     const count = messages.length

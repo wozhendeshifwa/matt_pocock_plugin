@@ -56,7 +56,9 @@ $run = $latest.runs | Where-Object map -EQ '40'
 $run | Select-Object map, status, paused, available, next
 ```
 
-每批操作前、中断后及回报前都检查 `projectId`、`map`、`mode`、`scope`、`strategy`、`revision` 和 `head`。切换项目、版本或授权发生变化时停止旧操作并重新核对。日志位于项目的 `.scratch/mattskillsdeck-v4/`，不应含密钥、原始媒体或无关材料。相同的本地目录才能在两端共读。日志仅记录报告，不能独立证明人员身份和陈述真实性。
+每批操作前、中断后及回报前都检查 `projectId`、`map`、`mode`、`scope`、`strategy`、`revision` 和 `head`。切换项目、版本或授权发生变化时停止旧操作并重新核对。面板保留的未保存输入也须按当前版本重新核对。
+
+日志位于项目的 `.scratch/mattskillsdeck-v4/`，不应含密钥、原始媒体或无关材料。相同的本地目录才能在两端共读。新记录使用格式 2。格式 1 的历史只读保留，回放时按当前证据和身份规则复核。若历史显示「旧回报未通过复核」，请按缺证提示重验该项和受影响的下游条件。日志不能独立证明人员身份和陈述真实性。
 
 真实发生状态变化时，通过标准输入向 `node $cli apply` 传一个 UTF-8 JSON 对象。下例展示在确实等待作业 #7 时的字段，执行者应替换为最新快照和真实情况。
 
@@ -66,7 +68,8 @@ $run | Select-Object map, status, paused, available, next
 
 - 回读返回的完整快照。遇到冲突或写入结果不明，先到 `events` 核对 `requestId`，不得重放未知操作。核对 `available` 与 `next`，有独立工作时先推进。
 - 无独立项时可用 `node $cli wait 40 $latest.revision 30` 等待本地新记录，范围 1–120 秒。返回快照和 `wake`，分别为 `paused`、`changed`、`timeout`。后两种也须另查真实 CI 或外部作业，不能推断成功。解除等待先报 `ready`，再提交真实证据。
-- 在全流程范围内用 `counter` 的 `define`、`verify`、`repair` 回报反例。预算耗尽后停止自动修复，只有真实人工处置后才补 `manualProof`。用 `evidence` 分别登记测试、规格审查、质量审查及指定原生实测。被撤销的旧记录仅供追溯。通用 `record` 不能用作验收。
+- 全流程实施前先形成可验证的反例，用 `counter` 的 `define`、`verify`、`repair` 回报定义、实测和修复。预算耗尽后停止自动修复，只有真实人工处置后才补 `manualProof`。
+- 使用 `evidence` 逐项回报。同一人可执行测试和两端原生实测。规格和质量审查由两位不同的独立审查者完成，均不得是该项的实施者或实测者。通用 `record` 不能用作验收。
 - 修订时向 `node $cli preview` 传完整 `revise` 请求。核对影响并明确确认后，给原请求补上返回的 `previewId` 和 `confirmed: true`，再交 `apply`。改动内容、日志或工作区版本后要重新预览。保留显式暂停和历史依据。
 
 ## 离线复查

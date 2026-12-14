@@ -198,14 +198,14 @@ export async function renderDshClient(root = defaultRoot) {
   )
   const pluginThemeStart = fullThemeCss.indexOf('/* First-load placeholder only:')
   if (pluginThemeStart < 0) throw new Error('Shared plugin theme marker is missing')
-  const pluginThemeCss = `const SHARED_THEME_CSS = ${JSON.stringify(fullThemeCss.slice(pluginThemeStart))};`
+  const pluginThemeCss = `const SHARED_THEME_CSS = ${JSON.stringify(fullThemeCss.slice(pluginThemeStart).replace(/\r\n/g, '\n'))};`
   source = source
     .replace(UPSTREAM_CLIENT_TOKEN, () => adapted)
     .replace(PANEL_SHELL_TOKEN, () => panelSource)
     .replace(THEME_CSS_TOKEN, () => pluginThemeCss)
     .replace(DSH_SKILL_TOKEN, () => `const DSH_SKILL_NAMES = ${JSON.stringify([...new Set([...VENDOR_SKILL_NAMES, ...SUPPLEMENTAL_SKILL_NAMES])])};\n${dshSkillText.toString()}`)
     .replaceAll(PACKAGE_ID_TOKEN, JSON.stringify(DSH_PACKAGE_NAME))
-  return await buildFactoryPanel() + '\n;\n' + source
+  return await buildFactoryPanel() + '\n;\n' + source.replace(/\r\n/g, '\n')
 }
 
 async function packageFiles(staging) {

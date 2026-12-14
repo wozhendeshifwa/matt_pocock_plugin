@@ -32,7 +32,6 @@ export async function captureClientPlugin(file) {
   assert.doesNotMatch(source, /__MATTSKILLSDECK_PACKAGE_ID__/, 'package identity must be materialized by the build')
   assert.doesNotMatch(source, /__ADAPTED_UPSTREAM_CLIENT__|__SHARED_PANEL_SHELL__|__SHARED_THEME_CSS__/, 'build markers must be materialized')
   assert.doesNotMatch(source, /__DSH_SKILL_INVOCATION__/, 'DSH skill invocation must be materialized')
-  assert.match(source, /prompt: dshSkillText\(text, DSH_SKILL_NAMES\)/, 'DSH drafts must use slash skill invocations')
   assert.match(source, /className:\s*'mattskills-shell'/, 'the DSH sidebar must use the shared Codex panel shell')
   assert.match(source, /data-architecture-action/, 'the DSH sidebar must include the architecture action')
   assert.match(source, /newArchitectureReview/, 'the DSH sidebar must include the shared architecture request')
@@ -334,13 +333,16 @@ export async function verifyUi(sourcePath) {
     assert.equal(writes.at(-1).prompt, '/wayfinder\n/to-spec')
     assert.equal(writes.at(-1).whenDraftExists, 'append')
   }
+  const preview = '/wayfinder\n原话 "$implement、$wayfinder"'
+  await actions.prefill('active', preview, { expectedIdentity, formatted: true })
+  assert.equal(writes.at(-1).prompt, preview, 'preformatted factory previews retain the original quoted text')
   panel.workspace.workspaceId = 'workspace-b'
   await assert.rejects(actions.prefill('new', '$wayfinder', { expectedIdentity }), /Workspace 已切换/)
-  assert.equal(writes.length, 2)
+  assert.equal(writes.length, 3)
   for (outcome of ['blocked', 'preserved', undefined]) {
     await assert.rejects(actions.prefill('active', '$research'), /阻止|保留原草稿|无法确认/)
   }
-  assert.equal(writes.length, 5, 'no retries on a non-applied draft')
+  assert.equal(writes.length, 6, 'no retries on a non-applied draft')
 
   const operations = test.createDraftOperations()
   const first = operations.begin()

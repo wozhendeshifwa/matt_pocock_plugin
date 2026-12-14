@@ -34,7 +34,7 @@ assert.match(sharedPanel, /mattskills-tabpanel/)
 const pluginThemeStart = themeCss.indexOf('/* First-load placeholder only:')
 assert(pluginThemeStart >= 0, 'plugin-only theme boundary must exist')
 assert(
-  builtClient.includes(JSON.stringify(themeCss.slice(pluginThemeStart))),
+  builtClient.includes(JSON.stringify(themeCss.slice(pluginThemeStart).replace(/\r\n/g, '\n'))),
   'DSH bundle must carry the exact Codex plugin theme overrides',
 )
 assert.match(builtClient, /className: 'mattskills-shell'/)
