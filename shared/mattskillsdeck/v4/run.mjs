@@ -1,4 +1,6 @@
 const kinds = ['test', 'codex', 'dsh', 'spec', 'quality']
+export const automaticRepairLimit = 2
+const exhausted = counter => counter.status === 'failed' && counter.round >= automaticRepairLimit
 
 function check(ok, reason) {
   if (!ok) throw new Error(reason)
@@ -33,7 +35,7 @@ function definitions(criteria) {
       'Invalid dependsOn')
     const required = kinds.filter(k => needs.includes(k) || k === 'spec' || k === 'quality')
     items.set(id, { id, text: goal, needs: required, dependsOn, missing: [...required],
-      evidence: [], contributors: [], status: 'prepared' })
+      evidence: [], counters: [], contributors: [], status: 'prepared' })
   }
   const visited = new Set()
   const visit = (id, path) => {
@@ -79,12 +81,21 @@ const identity = actor => actor.normalize('NFKC').replace(/\p{Cf}/gu, '').trim()
 
 function progress(run, command) {
   const item = activeItem(run, command)
+  check(!item.counters.some(exhausted), 'Repair budget exhausted; record manual resolution first')
   const { actor, state, note } = command
   text(note, 'note', 4096)
   check(['running', 'waiting', 'blocked', 'ready'].includes(state), 'Invalid progress state')
-  if (item.evidence.length) invalidateBranch(run, item)
+  if (item.evidence.length || item.counters.some(c => c.status === 'passed')) invalidateBranch(run, item)
   if (!item.contributors.includes(actor)) item.contributors.push(actor)
   Object.assign(item, { actor, note, status: state })
+}
+
+function observation(value, name) {
+  text(value, name, 4096)
+  const detail = identity(value)
+  const placeholder = /^(?:pass(?:ed)?|fail(?:ed)?|ok|通过|失败|待验证|未验证|未实测|暂无证据|无证据|n\/a|todo|none|pending)$/u
+  check(/[\p{L}\p{N}]/u.test(detail) && !placeholder.test(detail),
+    'Include an observation or evidence reference in ' + name)
 }
 
 function evidence(run, event) {
@@ -92,13 +103,12 @@ function evidence(run, event) {
   const { kind, actor, proof, result } = event
   check(item.needs.includes(kind), 'Unexpected evidence kind')
   check(['pass', 'fail'].includes(result), 'Invalid evidence result')
-  text(proof, 'proof', 4096)
-  const detail = identity(proof)
-  check(/[\p{L}\p{N}]/u.test(detail) && !/^(?:pass(?:ed)?|fail(?:ed)?|ok|通过|失败|待验证|n\/a|todo)$/u.test(detail),
-    'Include an observation or evidence reference in proof')
+  observation(proof, 'proof')
+  check(result !== 'pass' || !item.counters.some(c => c.status === 'failed'), 'Repair failed counterexamples first')
   check(!['waiting', 'blocked'].includes(item.status), 'Report progress to clear a wait or block first')
   if (kind === 'spec' || kind === 'quality') {
     check(!item.missing.includes('test'), 'Report a passing test before review')
+    check(result !== 'pass' || item.counters.every(c => c.status === 'passed'), 'Verify counterexamples before approval')
     check(!item.contributors.some(person => identity(person) === identity(actor)), 'Review must be independent')
   }
   if (kind === 'test' && !item.contributors.includes(actor)) item.contributors.push(actor)
@@ -106,8 +116,84 @@ function evidence(run, event) {
     invalidateBranch(run, item)
   }
   item.evidence = [...item.evidence.filter(e => e.kind !== kind), event]
-  item.missing = item.needs.filter(k => !item.evidence.some(e => e.kind === k && e.result === 'pass'))
+  refreshMissing(item)
   item.status = result === 'fail' ? 'rework' : item.missing.length ? 'ready' : 'accepted'
+}
+
+function refreshMissing(item) {
+  item.missing = [
+    ...item.needs.filter(k => !item.evidence.some(e => e.kind === k && e.result === 'pass')),
+    ...item.counters.filter(c => c.status !== 'passed').map(c => 'counter:' + c.caseId),
+  ]
+}
+
+function defineCounter(run, event) {
+  const { caseId, input, expected, criterion } = event
+  check(!run.paused, 'Map is paused')
+  const item = run.criteria.find(c => c.id === criterion)
+  check(item, 'Unknown criterion')
+  check(!item.counters.some(c => c.caseId === caseId), 'Duplicate counterexample')
+  text(input, 'input', 2000)
+  text(expected, 'expected', 2000)
+  check(identity(input), 'Invalid input')
+  check(identity(expected), 'Invalid expected')
+  if (item.evidence.length) invalidateBranch(run, item)
+  item.counters.push({ caseId, input, expected, status: 'pending', round: 0 })
+  refreshMissing(item)
+  return { input, expected, round: 0 }
+}
+
+function reportCounter(run, event) {
+  const { actor, caseId, result, actual, proof, revision, diagnosis, fix } = event
+  const item = activeItem(run, event)
+  const counter = item.counters.find(c => c.caseId === caseId)
+  check(counter, 'Unknown counterexample')
+  check(!['waiting', 'blocked'].includes(item.status), 'Report progress to clear a wait or block first')
+  if (!item.contributors.includes(actor)) item.contributors.push(actor)
+  const previous = counter.failureRevision ? { failureRevision: counter.failureRevision } : {}
+  if (event.action === 'repair') {
+    check(counter.status === 'failed', 'A repair requires a failed counterexample')
+    observation(diagnosis, 'diagnosis')
+    observation(fix, 'fix')
+    const manual = exhausted(counter)
+    if (manual) {
+      check(event.manualProof !== undefined, 'Repair budget exhausted; provide manualProof after human intervention')
+      observation(event.manualProof, 'manualProof')
+    } else {
+      check(event.manualProof === undefined, 'Unexpected manualProof before budget exhaustion')
+      counter.round++
+    }
+    invalidateBranch(run, item)
+    counter.status = 'retest'
+    item.status = 'rework'
+    return { diagnosis, fix, round: counter.round, ...previous, ...(manual && { manualProof: event.manualProof }) }
+  }
+  check(counter.status !== 'failed', 'Repair the failed counterexample before retesting')
+  check(['pass', 'fail'].includes(result), 'Invalid counterexample result')
+  observation(actual, 'actual')
+  observation(proof, 'proof')
+  if (result === 'fail') {
+    invalidateBranch(run, item)
+    Object.assign(counter, { status: 'failed', failureRevision: revision, proof })
+    item.status = 'rework'
+  } else {
+    check(!item.evidence.some(e => ['spec', 'quality'].includes(e.kind) && identity(e.actor) === identity(actor)),
+      'Review must be independent')
+    counter.status = 'passed'
+    delete counter.failureRevision
+    delete counter.proof
+    if (item.status !== 'accepted' && !item.evidence.some(e => e.result === 'fail')) item.status = 'ready'
+  }
+  refreshMissing(item)
+  return { actual, proof, result, round: counter.round, ...previous }
+}
+
+function counter(run, event) {
+  const { action, caseId, op, criterion, actor, revision, requestId, at, head } = event
+  slug(caseId, 'caseId')
+  const detail = action === 'define' ? defineCounter(run, event) : reportCounter(run, event)
+  run.records.push({ op, criterion, ...(actor && { actor }), revision, requestId, at, head,
+    section: 'counter', entry: { action, caseId, ...detail } })
 }
 
 function dependents(criteria, changed) {
@@ -127,8 +213,12 @@ const schema = ({ id, text, needs, dependsOn }) => ({ id, text, needs, dependsOn
 
 // Shared by the preview and commit paths. Include removals in the preview.
 export function affectedCriteria(previous, next) {
+  return revisionImpact(previous, next.map(schema)).map(change => change.id)
+}
+
+export function revisionImpact(previous, next) {
   const before = definitions(previous.map(schema))
-  const after = definitions(next.map(schema))
+  const after = definitions(next)
   const changed = []
   for (const item of before) {
     const match = after.find(c => c.id === item.id)
@@ -136,7 +226,14 @@ export function affectedCriteria(previous, next) {
         match.dependsOn.slice().sort().join() !== item.dependsOn.slice().sort().join()) changed.push(item.id)
   }
   for (const item of after) if (!before.some(c => c.id === item.id)) changed.push(item.id)
-  return [...dependents(after, changed)]
+  return [...dependents(after, changed)].map(id => {
+    const old = before.find(c => c.id === id)
+    const current = after.find(c => c.id === id)
+    return {
+      id, direct: changed.includes(id), before: old && schema(old), after: current && schema(current),
+      counters: previous.find(c => c.id === id)?.counters?.map(c => c.caseId) ?? [],
+    }
+  })
 }
 
 function revise(run, event) {
@@ -146,14 +243,16 @@ function revise(run, event) {
   run.criteria = next.map(item => {
     const previous = run.criteria.find(c => c.id === item.id)
     if (!previous) return item
+    Object.assign(previous, schema(item))
     if (event.affected.includes(item.id)) invalidate(previous)
-    return Object.assign(previous, schema(item))
+    return previous
   })
 }
 
 function invalidate(item) {
   item.evidence = []
-  item.missing = [...item.needs]
+  for (const counter of item.counters) if (counter.status === 'passed') counter.status = 'pending'
+  refreshMissing(item)
   if (!['waiting', 'blocked', 'running'].includes(item.status)) item.status = 'stale'
 }
 
@@ -163,16 +262,26 @@ function describe(run, currentHead) {
   run.next = []
   for (const item of run.criteria) {
     item.blockedBy = blockedBy(run, item)
+    const failed = item.counters.filter(c => c.status === 'failed')
+    const retests = item.counters.filter(c => c.status === 'retest')
+    if ((failed.length || retests.length) && !['waiting', 'blocked', 'running'].includes(item.status)) item.status = 'rework'
     if (item.blockedBy.length) {
       item.status = 'blocked'
       run.next.push(item.id + ' · 先验收 ' + item.blockedBy.join(', '))
+    } else if (failed.some(exhausted)) {
+      item.status = 'blocked'
+      for (const c of failed.filter(exhausted)) {
+        run.next.push(item.id + ' · 反例 ' + c.caseId + ' 自动返工预算已耗尽，等待人工处置和复测 · ' + c.proof)
+      }
     } else if (item.status === 'waiting' || item.status === 'blocked') {
       run.next.push(item.id + ' · 核查解除条件 ' + item.note)
     } else if (item.status === 'running') {
       run.next.push(item.id + ' · 先向 ' + item.actor + ' 核对进展，不重复执行 · ' + item.note)
     } else if (item.status !== 'accepted') {
       run.available.push(item.id)
-      if (item.status === 'rework') run.next.push(item.id + ' · 诊断失败并重新测试 · ' + item.evidence.at(-1).proof)
+      for (const c of failed) run.next.push(item.id + ' · 诊断反例 ' + c.caseId + ' 并返工 · ' + c.proof)
+      for (const c of retests) run.next.push(item.id + ' · 按原输入复测反例 ' + c.caseId)
+      if (item.evidence.at(-1)?.result === 'fail') run.next.push(item.id + ' · 诊断失败并重新测试 · ' + item.evidence.at(-1).proof)
       run.next.push(item.id + ' · ' + item.text + ' · 待验证 ' + item.missing.join(', '))
     }
   }
@@ -186,7 +295,7 @@ function describe(run, currentHead) {
     run.next.unshift('基线或验收条件已变更，按当前版本复核。')
   } else if (run.criteria.every(c => c.status === 'accepted')) run.status = 'accepted'
   else if (run.criteria.some(c => c.status === 'running')) run.status = 'running'
-  else if (run.available.length) run.status = run.criteria.every(c => !c.actor && !c.evidence.length) ? 'prepared' : 'ready'
+  else if (run.available.length) run.status = run.criteria.every(c => !c.contributors.length && !c.evidence.length) ? 'prepared' : 'ready'
   else if (run.criteria.some(c => c.status === 'waiting')) run.status = 'waiting'
   else run.status = 'blocked'
   return run
@@ -198,8 +307,15 @@ const operations = {
   resume: [],
   progress: ['criterion', 'state', 'note'],
   evidence: ['criterion', 'kind', 'proof', 'result'],
-  revise: ['criteria'],
+  revise: ['criteria', 'confirmed'],
   record: ['section', 'entry'],
+  counter: ['action', 'criterion', 'caseId'],
+}
+
+const counterActions = {
+  define: ['input', 'expected'],
+  verify: ['actual', 'proof', 'result'],
+  repair: ['diagnosis', 'fix', 'manualProof'],
 }
 
 function record(run, event) {
@@ -215,11 +331,13 @@ export function runsFrom(log, currentHead) {
   for (const { command, version, at } of log) {
     const { op, map, projectId, ...rest } = command
     check(typeof op === 'string' && Object.hasOwn(operations, op), 'Unsupported operation')
-    fields(command, ['op', 'projectId', 'revision', 'requestId', 'map', 'head', 'actor', ...operations[op]])
+    if (op === 'counter') check(typeof command.action === 'string' && Object.hasOwn(counterActions, command.action), 'Invalid counter action')
+    fields(command, ['op', 'projectId', 'revision', 'requestId', 'map', 'head', 'actor', ...operations[op],
+      ...op === 'counter' ? counterActions[command.action] : []])
     check(typeof map === 'string' && /^[1-9][0-9]{0,15}$/.test(map) && Number.isSafeInteger(Number(map)), 'Invalid map')
     slug(command.requestId, 'requestId', 128)
     if (command.actor !== undefined) text(command.actor, 'actor', 120)
-    if (command.head !== undefined || op === 'evidence') check(command.head === version, 'Missing or stale head; recheck the workspace')
+    if (command.head !== undefined || op === 'evidence' || op === 'counter') check(command.head === version, 'Missing or stale head; recheck the workspace')
     if (op === 'create') {
       check(!runs.has(map), 'Map already exists')
       runs.set(map, prepare(command, version))
@@ -231,12 +349,13 @@ export function runsFrom(log, currentHead) {
       run.paused = !run.paused
     }
     const event = { ...rest, op, head: version, at, revision: command.revision + 1 }
-    if (['progress', 'evidence'].includes(op) && run.head !== version) {
+    if (['progress', 'evidence', 'counter'].includes(op) && run.head !== version) {
       run.criteria.forEach(invalidate)
       run.head = version
     }
     if (op === 'progress') progress(run, command)
     if (op === 'evidence') evidence(run, event)
+    if (op === 'counter') counter(run, event)
     if (op === 'revise') revise(run, event)
     if (op === 'record') {
       record(run, event)
