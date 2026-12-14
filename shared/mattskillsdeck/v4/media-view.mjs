@@ -1,3 +1,4 @@
+import { useDraftVersion } from './draft-version.mjs'
 import { sampleChanges } from './media-frames.mjs'
 import { draft, interval, isMediaRecord, material, readSegment, sampleReport, seconds, subtitleReport } from './media-record.mjs'
 import { readSubtitles } from './media-subtitles.mjs'
@@ -28,7 +29,8 @@ export function createMediaView(React) {
       })))
   }
 
-  function Editor({ snapshot, run, write, prefill, active, baseline, cancel, t, perform, setFeedback, canPrefill }) {
+  function Editor({ snapshot, run, write, prefill, active, baseline, cancel, t, perform, setFeedback, canPrefill, stale }) {
+    const version = useDraftVersion(React, snapshot, run, null, !!baseline)
     const canRead = typeof globalThis.window?.URL?.createObjectURL === 'function'
     const [form, setForm] = useState({
       source: '', start: '', end: '', clue: '', observation: '', sameScene: false,
@@ -43,7 +45,7 @@ export function createMediaView(React) {
     const [scan, setScan] = useState(null)
     const [scanning, setScanning] = useState(false)
     const [unavailable, setUnavailable] = useState(false)
-    const disabled = scanning || reading || !active
+    const disabled = scanning || reading || !active || stale || run.paused
     const video = useRef(null)
     const task = useRef(null)
     useEffect(() => () => { if (file) window.URL.revokeObjectURL(file.url) }, [file])
@@ -60,6 +62,7 @@ export function createMediaView(React) {
     async function importSubtitles(input) {
       const file = input.files?.[0]
       if (!file) return
+      version.touch()
       input.value = ''
       clearSubtitles()
       setReading(true)
@@ -70,6 +73,7 @@ export function createMediaView(React) {
     function select(input) {
       const selected = input.files?.[0]
       if (!selected) return
+      version.touch()
       input.value = ''
       clearSubtitles()
       setUnavailable(false)
@@ -119,6 +123,7 @@ export function createMediaView(React) {
       })
     }
     function update(key, value) {
+      version.touch()
       if (key === 'start' || key === 'end') setScan(null)
       setFeedback(null)
       const sameScene = form.sameScene && !['source', 'start', 'end', 'steps', 'goal'].includes(key)
@@ -185,10 +190,12 @@ export function createMediaView(React) {
       baseline && h('label', null, h('input', {
         type: 'checkbox', checked: form.sameScene, disabled, onChange: e => update('sameScene', e.target.checked),
       }), t('已按修前条件复现同一场景', 'Reproduced the same scenario under the original conditions')),
-      button(t('保存片段记录', 'Save segment'), save, disabled, 'v4-primary'),
+      version.warning(t, t('已按当前版本重新核对录屏', 'Rechecked recording against current version'), disabled,
+        () => { setForm({ ...form, sameScene: false }); setFeedback(null) }),
+      button(t('保存片段记录', 'Save segment'), save, disabled || version.changed, 'v4-primary'),
       h(DraftActions, {
-        build: () => draft(run.map, { entry: currentEntry(), head: snapshot.head ?? '' }, baseline, t),
-        label: t('录屏草稿', 'Recording draft'), fillLabel: t('填入草稿', 'Fill draft'), disabled, canPrefill, perform, prefill, t,
+        build: () => draft(run.map, { entry: currentEntry(), head: version.head ?? '' }, baseline, t, version.changed),
+        label: t('录屏草稿', 'Recording draft'), fillLabel: t('填入草稿', 'Fill draft'), disabled: disabled || version.changed, canPrefill, perform, prefill, t,
       }))
   }
 
@@ -206,7 +213,7 @@ export function createMediaView(React) {
     useEffect(() => {
       capability.current++
       setFeedback(null)
-    }, [canPrefill])
+    }, [canPrefill, props.snapshot.head])
     async function perform(action) {
       const current = capability.current
       setPending(true)
@@ -254,7 +261,7 @@ export function createMediaView(React) {
             build: () => draft(run.map, record, before, t, head !== props.snapshot.head),
             label: entry.baselineId ? t('对照草稿', 'Comparison draft') : t('复现草稿', 'Reproduction draft'),
             fillLabel: entry.baselineId ? t('填入对照草稿', 'Draft comparison') : t('填入复现草稿', 'Draft reproduction'),
-            disabled: pending || !active, canPrefill, prefill, perform, t,
+            disabled: pending || !active || props.stale || run.paused, canPrefill, prefill, perform, t,
           }),
           !entry.baselineId && !selected && button(t('开始修后对照', 'Compare after fix'), () => compare(requestId), pending || !active))
       }))

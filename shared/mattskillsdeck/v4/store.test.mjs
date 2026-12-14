@@ -4,7 +4,7 @@ import { cp, mkdir, mkdtemp, readFile, readdir, rm, symlink, unlink, utimes, wri
 import { execFileSync, spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { readFactory, writeFactory } from './store.mjs'
 
 async function project(t) {
@@ -131,6 +131,9 @@ test('persistent runs preserve waits, blocked work and pauses without replaying 
   const { runs: [waiting] } = await apply(root, progress('ci', 'waiting', '等待 CI #22 完成后读取结果'))
   assert.deepEqual(waiting.available, ['ui'])
   assert.match(waiting.next.join(' '), /等待 CI #22/)
+  assert.match(waiting.nextEn.join(' '), /Check.*等待 CI #22/)
+  assert.match(waiting.nextEn.join(' '), /build.*accept ci first/i)
+  assert.match(waiting.nextEn.join(' '), /ui.*Missing.*test/)
   assert.match(waiting.next.join(' '), /ui/)
   const blocked = await apply(root, progress('ui', 'blocked', '缺少环境，核实权限'))
   assert.deepEqual(blocked.runs[0].available, [])
@@ -140,6 +143,7 @@ test('persistent runs preserve waits, blocked work and pauses without replaying 
   const { runs: [paused] } = await readFactory(root)
   assert.equal(paused.status, 'paused')
   assert.equal(paused.paused, true)
+  assert.match(paused.nextEn.join(' '), /Paused.*resume/)
   assert.deepEqual(paused.available, [])
   const { runs: [resumed] } = await apply(root, { op: 'resume' })
   assert.equal(resumed.criteria[0].status, 'waiting')
@@ -170,7 +174,10 @@ test('only reported current tests, both independent reviews and required native 
   await assert.rejects(report(root, 'ui', 'spec', ' Author '), /independent/)
   await assert.rejects(report(root, 'ui', 'quality', 'WORKER'), /independent/)
   await report(root, 'ui', 'spec', 'reviewer')
-  await report(root, 'ui', 'quality', 'reviewer')
+  await assert.rejects(report(root, 'ui', 'quality', 'Ｒｅｖｉｅｗ\u200ber '), /independent/)
+  await assert.rejects(report(root, 'ui', 'quality', 're view er'), /independent/)
+  await assert.rejects(report(root, 'ui', 'codex', 'REVIEWER'), /independent/)
+  await report(root, 'ui', 'quality', 'quality-reviewer')
   const partial = await report(root, 'ui', 'codex', 'witness')
   assert.deepEqual(partial.runs[0].criteria[0].missing, ['dsh'])
   assert.equal(partial.runs[0].criteria[1].status, 'blocked')
@@ -180,16 +187,36 @@ test('only reported current tests, both independent reviews and required native 
   assert.equal(verified.criteria[0].evidence.length, 5)
   await report(root, 'ship', 'test', 'worker')
   await report(root, 'ship', 'spec', 'reviewer')
-  const { runs: [done] } = await report(root, 'ship', 'quality', 'reviewer')
+  const { runs: [done] } = await report(root, 'ship', 'quality', 'quality-reviewer')
   assert.equal(done.status, 'accepted')
   assert.deepEqual(done.next, [])
+  assert.deepEqual(done.nextEn, [])
   assert.equal(done.events.at(-1).head, done.head)
+})
+
+test('native observations count as testing across both hosts and retests, in either review order', async t => {
+  const root = await project(t)
+  await apply(root, create([criterion('ui', [], ['test', 'codex', 'dsh'])]))
+  await report(root, 'ui', 'codex', 'Native Reviewer')
+  await report(root, 'ui', 'dsh', 'Native Reviewer')
+  await report(root, 'ui', 'test', 'tester')
+  await assert.rejects(report(root, 'ui', 'spec', 'native   reviewer'), /independent/)
+  await report(root, 'ui', 'quality', 'auditor')
+  await assert.rejects(report(root, 'ui', 'spec', 'AUDITOR'), /independent/)
+  await assert.rejects(report(root, 'ui', 'dsh', 'auditor'), /independent/)
+  await report(root, 'ui', 'test', 'tester')
+  await assert.rejects(report(root, 'ui', 'quality', 'native reviewer'), /independent/)
+  await report(root, 'ui', 'spec', 'first')
+  await report(root, 'ui', 'quality', 'second')
+  await report(root, 'ui', 'codex', 'tester')
+  const done = await report(root, 'ui', 'dsh', 'tester')
+  assert.equal(done.runs[0].status, 'accepted')
 })
 
 async function accept(root, criterion) {
   await report(root, criterion, 'test', 'worker')
   await report(root, criterion, 'spec', 'reviewer')
-  return report(root, criterion, 'quality', 'reviewer')
+  return report(root, criterion, 'quality', 'quality-reviewer')
 }
 
 test('workspace drift invalidates approvals while preserving evidence history and explicit pause', async t => {
@@ -223,13 +250,14 @@ test('a failure reopens only affected work and requires fresh tests and review',
   await accept(root, 'a')
   await accept(root, 'b')
   await accept(root, 'c')
-  const { runs: [failed] } = await report(root, 'a', 'quality', 'reviewer', 'fail', '展开时出现瞬时闪烁')
+  const { runs: [failed] } = await report(root, 'a', 'quality', 'quality-reviewer', 'fail', '展开时出现瞬时闪烁')
   assert.equal(failed.status, 'rework')
   assert.equal(failed.criteria[0].status, 'rework')
   assert.equal(failed.criteria[1].status, 'blocked')
   assert.equal(failed.criteria[2].status, 'accepted')
   assert.match(failed.next.join(' '), /瞬时闪烁/)
-  await assert.rejects(report(root, 'a', 'quality', 'reviewer'), /test/)
+  assert.match(failed.nextEn.join(' '), /Diagnose.*瞬时闪烁/)
+  await assert.rejects(report(root, 'a', 'quality', 'quality-reviewer'), /test/)
   const fresh = await accept(root, 'a')
   assert.equal(fresh.runs[0].criteria[1].status, 'stale')
   const done = await accept(root, 'b')
@@ -392,10 +420,64 @@ test('simultaneous initial retries recover one committed event even with an inte
 test('passing labels alone and invisible placeholders do not count as evidence', async t => {
   const root = await project(t)
   await apply(root, create())
-  for (const placeholder of ['pass', '  通过 ', 'OK', '待验证', '\u200B', 'N/A']) {
+  for (const placeholder of ['pass', '  通过 ', 'OK', '待验证', '\u200B', 'N/A', ' no \nevidence. ', '待 验证。', '没有证据', '未知', 'no  evidence.',
+    '未提\u200b供！', 'Ｎｏｔ　ｖｅｒｉｆｉｅｄ…', 'Evidence missing', '未测试', '暂 无', 'N / A', 'not tested']) {
     await assert.rejects(report(root, 'a', 'test', 'worker', 'pass', placeholder), /proof/)
   }
   await report(root, 'a', 'test', 'worker', 'pass', 'node --test ui.test.mjs，12/12')
   await assert.rejects(report(root, 'a', 'spec', 'wo\u200Brker'), /independent/)
   await assert.rejects(report(root, 'a', 'spec', '\u200B'), /actor/)
+})
+
+// Build a pre-upgrade on-disk fixture. All observations below go through the public store.
+async function historicalProject(t, actions) {
+  const root = await project(t)
+  const { projectId, head } = await readFactory(root)
+  let previous = projectId
+  for (const [revision, { format = 1, ...action }] of actions.entries()) {
+    const dir = join(root, '.scratch', 'mattskillsdeck-v4', String(revision + 1).padStart(10, '0') + '.rev')
+    await mkdir(dir, { recursive: true })
+    const entry = { format, previous, command: command({ projectId, revision }, { head, ...action }),
+      version: head, at: '2026-12-14T10:00:00.000Z' }
+    previous = createHash('sha256').update(JSON.stringify(entry)).digest('hex')
+    await writeFile(join(dir, 'command.json'), JSON.stringify({ ...entry, checksum: previous }))
+  }
+  return root
+}
+
+test('replays legacy reports without granting invalid approvals or unlocking their dependents', async t => {
+  const claims = (criterion, { proof = 'tests.log:12', quality = 'quality-reviewer' } = {}) => [
+    { op: 'evidence', criterion, kind: 'test', result: 'pass', actor: 'tester', proof },
+    { op: 'evidence', criterion, kind: 'spec', result: 'pass', actor: 'reviewer', proof: 'spec.md:30' },
+    { op: 'evidence', criterion, kind: 'quality', result: 'pass', actor: quality, proof: 'review.md:42' },
+  ]
+  const actions = [
+    create([criterion('a'), criterion('b', ['a']), criterion('c'), criterion('d'), criterion('e'), criterion('f')]),
+    ...claims('a', { quality: 'REVIEWER' }), ...claims('b'), ...claims('c', { proof: 'no  evidence.' }),
+    ...claims('d'), ...claims('e', { quality: 'Tes ter' }),
+    { op: 'counter', criterion: 'f', action: 'define', caseId: 'flash', input: 'load', expected: 'no flash' },
+    { op: 'counter', criterion: 'f', action: 'verify', caseId: 'flash', actual: '未知', proof: 'clip:2', actor: 'tester', result: 'pass' },
+    ...claims('f'), { op: 'pause' },
+  ]
+  const root = await historicalProject(t, actions)
+  const old = await readFactory(root)
+  const [run] = old.runs
+  assert.equal(old.revision, actions.length)
+  assert.equal(run.status, 'paused')
+  assert.deepEqual(run.criteria.map(c => c.status), ['stale', 'blocked', 'stale', 'accepted', 'stale', 'stale'])
+  assert.equal(run.criteria[5].counters[0].status, 'pending')
+  assert.equal(run.events.find(e => e.criterion === 'c').proof, 'no  evidence.')
+  assert.deepEqual(await readFactory(root), old)
+  await apply(root, { op: 'resume' })
+  await assert.rejects(report(root, 'b', 'test', 'tester'), /depend/)
+  await assert.rejects(report(root, 'a', 'test', 'tester', 'pass', '没有证据'), /proof/)
+  await accept(root, 'a')
+  const upgraded = await readFactory(root)
+  assert.deepEqual(upgraded.runs[0].criteria.map(c => c.status), ['accepted', 'stale', 'stale', 'accepted', 'stale', 'stale'])
+})
+
+test('cannot return to relaxed legacy validation after a new-format command', async t => {
+  const valid = { ...create(), format: 2 }
+  assert.equal((await readFactory(await historicalProject(t, [valid]))).revision, 1)
+  await assert.rejects(readFactory(await historicalProject(t, [valid, { op: 'pause' }])), /format/i)
 })

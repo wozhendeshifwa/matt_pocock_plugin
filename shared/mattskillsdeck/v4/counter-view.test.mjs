@@ -15,7 +15,7 @@ const { JSDOM } = require('jsdom')
 const React = require('react')
 const { act } = React
 
-async function mount(t, host = 'codex', canPrefill = true) {
+async function mount(t, host = 'codex', canPrefill = true, scope = 'workflow') {
   const project = await mkdtemp(join(tmpdir(), 'msd-counter-view-'))
   const read = () => readFactory(project)
   async function apply(action) {
@@ -23,7 +23,7 @@ async function mount(t, host = 'codex', canPrefill = true) {
     return writeFactory(project, { projectId, revision, head, requestId: randomUUID(), map: '23', ...action })
   }
   await apply({
-    op: 'create', title: '项目看板', strategy: 'parallel', scope: 'stage', mode: 'interactive',
+    op: 'create', title: '项目看板', strategy: 'parallel', scope, mode: 'interactive',
     criteria: [
       { id: 'ui', text: '待办可见', needs: ['test'], dependsOn: [] },
       { id: 'build', text: '打包', needs: ['test'], dependsOn: ['ui'] },
@@ -72,10 +72,11 @@ async function mount(t, host = 'codex', canPrefill = true) {
       el.dispatchEvent(new window.Event(el.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }))
     })
   }
-  await act(async () => root.render(React.createElement(Factory, { port, host, active: true, buildId: 'test' })))
+  const render = language => act(async () => root.render(React.createElement(Factory, { port, host, language, active: true, buildId: 'test' })))
+  await render('zh')
   await settle()
   await click('反例与修订')
-  return { apply, read, drafts, click, change, button, get, doc }
+  return { apply, read, drafts, click, change, button, get, doc, render }
 }
 
 test('preset checks distinguish a loading flash from a blanket collapse that hides actionable work', async t => {
@@ -201,4 +202,45 @@ test('a missing draft transport still gives a copyable preview without any send 
   assert.match(f.get('反例草稿 hidden').value, /caseId="hidden"/)
   assert.equal(f.drafts.length, 0)
   assert.equal((await f.read()).runs[0].status, 'prepared')
+})
+
+test('refresh cannot attach an edited counterexample to a revised criterion without rechecking', async t => {
+  const f = await mount(t)
+  await f.change('反例模板', 'flash')
+  const original = f.get('输入与操作').value
+  const criteria = (await f.read()).runs[0].events[0].criteria
+  const revise = text => f.apply({ op: 'revise', confirmed: true, criteria: [{ ...criteria[0], text }, ...criteria.slice(1)] })
+  await revise('新目标')
+  await f.click('刷新')
+  assert.equal(f.button('登记反例').disabled, true)
+  assert.equal(f.get('输入与操作').value, original)
+  await f.change('预期行为', '按修订条件核对首帧')
+  assert.equal(f.button('登记反例').disabled, true)
+  await revise(criteria[0].text)
+  await f.click('刷新')
+  assert.equal(f.button('登记反例').disabled, true)
+  await f.click('已按当前条件重新核对反例')
+  assert.equal((await f.read()).runs[0].records.length, 0)
+  await f.click('登记反例')
+  assert.equal((await f.read()).runs[0].records[0].entry.expected, '按修订条件核对首帧')
+  assert.deepEqual(f.drafts, [])
+})
+
+test('a planning-only counterexample draft never directs repair or test execution in either language', async t => {
+  const ui = await mount(t, 'dsh', true, 'stage')
+  await ui.change('反例模板', 'flash')
+  await ui.click('登记反例')
+  await ui.apply({ op: 'counter', criterion: 'ui', caseId: 'flash', actor: 'tester',
+    action: 'verify', actual: '待办任务消失', proof: 'demo.webm 0.1s', result: 'fail' })
+  await ui.click('刷新')
+  const zh = ui.get('反例草稿 flash').value
+  assert.doesNotMatch(zh, /完成局部修复后|action="repair"|action="verify"|失败，需诊断返工/)
+  assert.match(zh, /仅规划反例/)
+  await ui.render('en')
+  const en = ui.get('Check draft flash').value
+  assert.doesNotMatch(en, /After fixing|action="repair"|action="verify"|investigate and repair/)
+  assert.match(en, /Plan counterexamples only/)
+  await ui.click('Fill check plan flash')
+  assert.deepEqual(ui.drafts, [en])
+  assert.equal((await ui.read()).revision, 3)
 })

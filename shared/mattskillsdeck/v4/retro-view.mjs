@@ -1,4 +1,7 @@
-import { hasObservation, reviewImprovements } from './retro.mjs'
+import { draftData } from './draft-data.mjs'
+import { useDraftVersion } from './draft-version.mjs'
+import { hasObservation } from './observation.mjs'
+import { reviewImprovements } from './retro.mjs'
 
 const labels = {
   test: ['测试', 'Tests'], spec: ['规格审查', 'Specification review'], quality: ['质量审查', 'Quality review'],
@@ -19,9 +22,8 @@ function draft(snapshot, card, t) {
   const sources = [...new Set([history[0], history.find(source), history.findLast(source),
     card.lastRepair, history.at(-1)])].filter(Boolean)
   const excerpt = (_, text) => typeof text === 'string' && text.length > 512 ? text.slice(0, 511) + '…' : text
-  const data = JSON.stringify({ projectId, head, revision, map, criterion, method, goal, action,
-    adoption: decision.requestId, stale, sources }, excerpt).replace(/[<>`\u2028\u2029]/g, c =>
-    '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'))
+  const data = draftData({ projectId, head, revision, map, criterion, method, goal, action,
+    adoption: decision.requestId, stale, sources }, excerpt)
   return [
     t('只为当前项目起草一项流程改进。遵守原有范围和暂停，不执行变更，不改规则、技能、模型或配置，不扩大权限，不发送或上传材料。',
       'Draft one improvement for this project only. Respect scope and pauses. Do not apply changes, edit rules, skills, models or settings, extend permissions, send or upload material.'),
@@ -51,7 +53,8 @@ export function createRetroView(React) {
       'aria-label': label, value, disabled, maxLength: 2048, rows: 2, onChange: e => set(e.target.value),
     }))
   }
-  function Correction({ t, run, perform, disabled, write, selectSaved }) {
+  function Correction({ t, run, snapshot, perform, disabled, write, selectSaved }) {
+    const version = useDraftVersion(React, snapshot)
     const target = id => ({ id, version: run.events.findLast(e => e.op === 'revise' && e.affected.includes(id))?.revision })
     const [selected, choose] = useState(() => target(run.criteria[0].id))
     const criterion = selected.version === target(selected.id).version ? selected.id : ''
@@ -67,6 +70,7 @@ export function createRetroView(React) {
         const entry = { criterion, method, change, proof }
         const next = await write({ op: 'record', section: 'correction', entry })
         selectSaved(next)
+        version.clear()
         setChange('')
         setProof('')
       })
@@ -77,9 +81,10 @@ export function createRetroView(React) {
         [...(!goal ? [['', t('目标已变更，请重新选择纠正目标。', 'Goal changed. Choose a target again.')]] : []),
           ...run.criteria.map(item => [item.id, item.id + ' · ' + item.text])], disabled),
       select(t('验证方法', 'Verification method'), method, selectMethod, methods.map(id => [id, t.label(id)]), disabled),
-      input(t('纠正内容', 'Correction'), change, setChange, disabled),
-      input(t('纠正出处', 'Correction reference'), proof, setProof, disabled),
-      button(t('保存人工纠正', 'Save correction'), save, disabled || !methods.includes(method)))
+      input(t('纠正内容', 'Correction'), change, value => { version.touch(); setChange(value) }, disabled),
+      input(t('纠正出处', 'Correction reference'), proof, value => { version.touch(); setProof(value) }, disabled),
+      version.warning(t, t('已按当前版本重新核对纠正', 'Rechecked correction against current version'), disabled),
+      button(t('保存人工纠正', 'Save correction'), save, disabled || version.changed || !methods.includes(method)))
   }
 
   function FollowUp({ t, card, perform, disabled, write, stale }) {
@@ -166,7 +171,7 @@ export function createRetroView(React) {
     return h('div', { className: 'v4-stack', style: { overflowWrap: 'anywhere', minWidth: 0 } },
       note(t('项目 ', 'Project '), snapshot.projectId.slice(0, 12), ' · ', t(
         '采纳只记录本项目决定，不修改规则、技能或配置。', 'Adoption records a local decision only. Rules, skills and settings stay unchanged.')),
-      h(Correction, { t, run, perform, disabled, write, selectSaved }),
+      h(Correction, { t, run, snapshot, perform, disabled, write, selectSaved }),
       !card ? note(t('暂无改进建议。请先记录失败或人工纠正。', 'No suggestions yet. Record a failure or a human correction.')) :
         h('article', { className: 'v4-card' },
           select(t('改进建议', 'Improvement'), card.id, id => { choose(id); setError('') }, cards.map(c =>

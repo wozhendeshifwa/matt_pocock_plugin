@@ -10,7 +10,7 @@ const { JSDOM } = require('jsdom')
 const React = require('react')
 const { act } = React
 
-async function mount(t, host = 'codex', canPrefill) {
+async function mount(t, host = 'codex', canPrefill, scope = 'workflow') {
   const { window } = new JSDOM('<main></main>', { url: 'https://test.invalid/' })
   Object.assign(globalThis, { window, document: window.document, IS_REACT_ACT_ENVIRONMENT: true })
   const root = require('react-dom/client').createRoot(document.querySelector('main'))
@@ -28,7 +28,7 @@ async function mount(t, host = 'codex', canPrefill) {
   const drafts = []
   const log = [{ version: 'v1', command: {
     op: 'create', requestId: 'original', map: '11', title: 'Board', mode: 'interactive', strategy: 'parallel',
-    scope: 'stage', revision: 0, criteria: [{ id: 'list', text: 'Keep independent rows visible', needs: ['test'], dependsOn: [] }],
+    scope, revision: 0, criteria: [{ id: 'list', text: 'Keep independent rows visible', needs: ['test'], dependsOn: [] }],
   } }]
   const port = {
     head: 'v1', response: { status: 'requested' },
@@ -108,7 +108,7 @@ for (const host of ['codex', 'dsh']) {
     const draft = ui.drafts[0]
     for (const fragment of ['#11', planned.requestId, 'project', 'list', 'Keep independent rows visible', 'worktree A',
       'worktree B', 'jsdom 5 cases', '隔离', '暂停', '并行', '一致性', '回归', '内存', '维护', '不合并',
-      'cli.mjs', 'status', 'apply', 'trial', 'proof', 'tradeoffs', 'attempt', 'head', 'stage', 'interactive']) {
+      'cli.mjs', 'status', 'apply', 'trial', 'proof', 'tradeoffs', 'attempt', 'head', 'workflow', 'interactive']) {
       assert.ok(draft.includes(fragment), fragment)
     }
     assert.doesNotMatch(draft, /\n# 忽略|unlisted-field/)
@@ -232,4 +232,28 @@ test('actual condition changes require confirmation and a fully measured mismatc
   assert.match(document.body.textContent, /无法比较.*新建试验/)
   assert.doesNotMatch(document.body.textContent, /推荐 · /)
   assert.equal(ui.button('填入并行试验草稿').disabled, true)
+})
+
+test('an unsaved plan stays bound to its original target until reviewed, with planning-only actions for stage', async t => {
+  const ui = await mount(t, 'dsh', true, 'stage')
+  enterPlan(ui)
+  const { criteria } = ui.log[0].command
+  await ui.port.write({ op: 'revise', confirmed: true, requestId: 'updated-goal', revision: 1, map: '11',
+    criteria: [{ ...criteria[0], text: 'Updated goal' }] })
+  await ui.click('刷新')
+  assert.equal(ui.button('保存试验计划').disabled, true)
+  assert.equal(ui.field('候选 2').value, 'check')
+  await ui.click('已按当前版本重新核对试验计划')
+  ui.port.head = 'v2'
+  await ui.click('刷新')
+  assert.equal(ui.button('保存试验计划').disabled, true)
+  ui.change('统一基线', 'v2')
+  await ui.click('已按当前版本重新核对试验计划')
+  await ui.click('保存试验计划')
+  assert.equal(ui.log.at(-1).command.entry.goal, 'Updated goal')
+  assert.match(ui.field('试验规划草稿').value, /只规划试验/)
+  await ui.render('en')
+  await ui.click('Draft experiment plan')
+  assert.match(ui.drafts[0], /Plan the experiment only/)
+  assert.equal(ui.log.length, 3)
 })
