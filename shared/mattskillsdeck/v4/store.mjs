@@ -1,0 +1,187 @@
+import { createHash, randomUUID } from 'node:crypto'
+import { mkdir, open, readFile, readdir, realpath, rename, rmdir, unlink, writeFile } from 'node:fs/promises'
+import { fingerprint, inspect, storage } from './workspace.mjs'
+import { runsFrom } from './run.mjs'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { isDeepStrictEqual } from 'node:util'
+
+const cliPath = fileURLToPath(new URL('./cli.mjs', import.meta.url))
+const hash = text => createHash('sha256').update(text).digest('hex')
+
+export const maxCommandBytes = 1024 ** 2
+
+// Guard every transport, including direct host calls that did not pass through
+// JSON.parse. Validate and take ownership before yielding to any filesystem I/O.
+function jsonValue(value, depth = 0, budget = { nodes: 20000 }) {
+  if (depth > 13 || --budget.nodes < 0) throw new Error('Command too complex')
+  if (value === null || typeof value === 'boolean' || Number.isFinite(value)) return
+  if (typeof value === 'string' && value.length <= 16384) return
+  if (Array.isArray(value)) {
+    if (value.length > 512) throw new Error('Array too long')
+    for (const item of value) jsonValue(item, depth + 1, budget)
+    return
+  }
+  if (typeof value !== 'object' || Object.getPrototypeOf(value) !== Object.prototype) throw new Error('Expected JSON data')
+  const keys = Object.keys(value)
+  if (keys.length > 256) throw new Error('Too many fields')
+  for (const key of keys) {
+    if (key.length > 256 || ['__proto__', 'constructor', 'prototype'].includes(key)) throw new Error('Unsafe field')
+    jsonValue(Object.getOwnPropertyDescriptor(value, key).value, depth + 1, budget)
+  }
+}
+
+function ownCommand(command) {
+  jsonValue(command)
+  const bytes = JSON.stringify(command)
+  if (Buffer.byteLength(bytes) > maxCommandBytes) throw new Error('Command exceeds 1 MiB')
+  return JSON.parse(bytes)
+}
+
+const maxHistory = 32 * 1024 ** 2
+const maxRevisions = 5000
+const revisionName = n => String(n).padStart(10, '0') + '.rev'
+const canonical = path => process.platform === 'win32' ? resolve(path).toLowerCase() : resolve(path)
+
+async function directory(path, create = false) {
+  if (create) {
+    try {
+      await mkdir(path, { mode: 0o700 })
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error
+    }
+  }
+  const stat = await inspect(path)
+  if (!stat) return
+  if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('Unsafe directory or link: ' + path)
+  return stat
+}
+
+async function project(root) {
+  if (typeof root !== 'string' || !isAbsolute(root)) throw new Error('Expected absolute project directory')
+  const actual = await realpath(root)
+  const stat = await directory(root)
+  if (!stat || canonical(actual) !== canonical(root)) throw new Error('Unsafe project directory or link')
+  const projectId = hash(JSON.stringify([canonical(actual), stat.dev, stat.ino]))
+  return { root: actual, projectId, dir: storage(actual) }
+}
+
+async function exists(dir, create = false) {
+  return await directory(dirname(dir), create) && await directory(dir, create)
+}
+
+async function readLocal(path, limit) {
+  const stat = await inspect(path)
+  if (!stat?.isFile() || stat.nlink !== 1 || stat.size > limit) throw new Error('Missing, oversized or linked file: ' + path)
+  return readFile(path, 'utf8')
+}
+
+function checkCapacity(count, size) {
+  if (count > maxRevisions || size > maxHistory) throw new Error('Factory history limit reached (5000 commands / 32 MiB)')
+}
+
+async function load(root) {
+  const state = await project(root)
+  const { dir, projectId } = state
+  const log = []
+  const requests = new Set()
+  const names = await exists(dir) ? await readdir(dir) : []
+  const revisions = []
+  for (const name of names) {
+    if (name === '.gitignore') {
+      const ignore = await inspect(join(dir, name))
+      if (!ignore?.isFile() || ignore.nlink !== 1) throw new Error('Unsafe .gitignore link')
+    } else if (/^\d{10}\.rev$/.test(name)) revisions.push(name)
+    else if (!/^[\da-f-]{36}\.tmp$/.test(name)) throw new Error('Unexpected factory history file')
+  }
+  let size = 0
+  let previous = projectId
+  checkCapacity(revisions.length, size)
+  for (const name of revisions.sort()) {
+    if (name !== revisionName(log.length + 1)) throw new Error('Factory revision gap')
+    const dirPath = join(dir, name)
+    if (!await directory(dirPath)) throw new Error('Missing revision directory')
+    const raw = await readLocal(join(dirPath, 'command.json'), maxCommandBytes + 1024)
+    size += Buffer.byteLength(raw)
+    checkCapacity(log.length + 1, size)
+    const { checksum, ...entry } = JSON.parse(raw)
+    if (entry.command?.projectId !== projectId) throw new Error('Factory history projectId mismatch')
+    if (Object.keys(entry).length !== 5 || entry.format !== 1 ||
+        entry.command.revision !== log.length || requests.has(entry.command.requestId) ||
+        entry.previous !== previous || typeof entry.version !== 'string' || !/^[a-f0-9]{64}$/.test(entry.version) ||
+        typeof entry.at !== 'string' || new Date(entry.at).toISOString() !== entry.at ||
+        checksum !== hash(JSON.stringify(entry))) throw new Error('Factory history is corrupt or checksum does not match')
+    entry.command = ownCommand(entry.command)
+    previous = checksum
+    requests.add(entry.command.requestId)
+    log.push(entry)
+  }
+  return { ...state, head: await fingerprint(state.root), log, previous, size }
+}
+
+function snapshot({ projectId, head, log }) {
+  const runs = runsFrom(log, head)
+  return { projectId, revision: log.length, head, cliPath, runs }
+}
+
+// Publish complete bytes with create-if-absent semantics across host processes.
+// Interrupted writes leave only unreferenced temp files, never a lock to break.
+async function append(dir, entry) {
+  if (!await exists(dir, true)) throw new Error('Missing storage directory')
+  await writeFile(join(dir, '.gitignore'), '*\n', { flag: 'wx' }).catch(error => {
+    if (error.code !== 'EEXIST') throw error
+  })
+  if (!await directory(dir) || await readLocal(join(dir, '.gitignore'), 16) !== '*\n') throw new Error('Unsafe .gitignore')
+  const temp = join(dir, randomUUID() + '.tmp')
+  const target = join(dir, revisionName(entry.command.revision + 1))
+  await mkdir(temp, { mode: 0o700 })
+  const path = join(temp, 'command.json')
+  const file = await open(path, 'wx', 0o600)
+  try {
+    try {
+      await file.writeFile(JSON.stringify({ ...entry, checksum: hash(JSON.stringify(entry)) }))
+      await file.sync()
+    } finally {
+      await file.close()
+    }
+    // Nonempty revision directories cannot be replaced by rename.
+    if (!await exists(dir)) throw new Error('Missing storage directory')
+    await rename(temp, target)
+  } catch (error) {
+    await unlink(path)
+    await rmdir(temp)
+    throw error
+  }
+}
+
+export async function readFactory(root) {
+  return snapshot(await load(root))
+}
+
+export async function writeFactory(root, command) {
+  command = ownCommand(command)
+  const state = await load(root)
+  if (command.projectId !== state.projectId) throw new Error('projectId mismatch')
+  const previous = state.log.find(e => e.command.requestId === command.requestId)
+  if (previous) {
+    if (!isDeepStrictEqual(previous.command, command)) throw new Error('requestId was used for another command')
+    return snapshot(state)
+  }
+  if (command.revision !== state.log.length) throw new Error('revision conflict; read status before retrying')
+  const entry = { format: 1, previous: state.previous, command, version: state.head, at: new Date().toISOString() }
+  checkCapacity(state.log.length + 1, state.size + Buffer.byteLength(JSON.stringify(entry)) + 100)
+  state.log.push(entry)
+  const result = snapshot(state)
+  try {
+    await append(state.dir, entry)
+  } catch (error) {
+    if (!['EEXIST', 'EPERM', 'ENOTEMPTY'].includes(error.code) ||
+        (await load(root)).log.length <= command.revision) throw error
+    return writeFactory(root, command)
+  }
+  if (command.op === 'evidence') {
+    const now = await fingerprint(state.root)
+    if (now !== state.head) return snapshot({ ...state, head: now })
+  }
+  return result
+}

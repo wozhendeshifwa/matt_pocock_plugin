@@ -1,0 +1,400 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { cp, mkdir, mkdtemp, readFile, readdir, rm, symlink, unlink, utimes, writeFile } from 'node:fs/promises'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { randomUUID } from 'node:crypto'
+import { readFactory, writeFactory } from './store.mjs'
+
+async function project(t) {
+  const root = await mkdtemp(join(tmpdir(), 'msd-v4-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  return root
+}
+
+const criterion = (id, dependsOn = [], needs = ['test']) => ({ id, text: '验收 ' + id, needs, dependsOn })
+const create = (criteria = [criterion('a')]) => ({
+  op: 'create', title: '显示待办', strategy: 'standard', scope: 'stage', mode: 'interactive', criteria,
+})
+const command = ({ projectId, revision }, action) => ({ projectId, revision, requestId: randomUUID(), map: '23', ...action })
+const apply = async (root, action) => writeFactory(root, command(await readFactory(root), action))
+
+test('empty reads leave no files and a prepared map is recoverable only in its own project', async t => {
+  const root = await project(t)
+  const other = await project(t)
+  const initial = await readFactory(root)
+  assert.equal(initial.revision, 0)
+  assert.deepEqual(initial.runs, [])
+  assert.deepEqual(await readdir(root), [])
+  const start = command(initial, create())
+  await assert.rejects(writeFactory(other, start), /projectId/)
+  const saved = await writeFactory(root, start)
+  assert.equal(saved.revision, 1)
+  assert.equal(saved.runs[0].status, 'prepared')
+  assert.equal(saved.runs[0].baseline, initial.head)
+  assert.deepEqual(await readFactory(root), saved)
+  assert.deepEqual((await readFactory(other)).runs, [])
+})
+
+test('concurrent maps cannot overwrite each other and an identical retry is a read', async t => {
+  const root = await project(t)
+  const initial = await readFactory(root)
+  const a = command(initial, create())
+  const b = command(initial, { ...create(), map: '42' })
+  const writes = await Promise.allSettled([writeFactory(root, a), writeFactory(root, b)])
+  assert.equal(writes.filter(w => w.status === 'fulfilled').length, 1)
+  assert.match(String(writes.find(w => w.reason).reason), /revision/)
+  const [winner, retry] = writes[0].reason ? [b, a] : [a, b]
+  const both = await writeFactory(root, { ...retry, revision: 1 })
+  assert.equal(both.revision, 2)
+  assert.deepEqual(both.runs.map(r => r.map).sort(), ['23', '42'])
+  assert.deepEqual(await writeFactory(root, winner), both)
+  await assert.rejects(writeFactory(root, { ...winner, title: 'changed' }), /requestId/)
+  await assert.rejects(apply(root, create()), /exists/)
+  assert.deepEqual(await readFactory(root), both)
+})
+
+test('version covers HEAD, tracked and untracked bytes even when Git status stays dirty', async t => {
+  const root = await project(t)
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=local', '-c', 'user.email=local@example.invalid',
+    '-c', 'commit.gpgsign=false', ...args], { cwd: root, windowsHide: true, encoding: 'utf8' })
+  const source = join(root, 'script.js')
+  const current = async () => (await readFactory(root)).head
+  const empty = await current()
+  await writeFile(source, 'a')
+  assert.notEqual(await current(), empty, 'plain folders use content fingerprints')
+  git('init', '--quiet')
+  const untracked = await current()
+  await writeFile(source, 'b')
+  assert.notEqual(await current(), untracked)
+  git('add', 'script.js')
+  git('commit', '--quiet', '-m', 'fixture')
+  const clean = await current()
+  const saved = await apply(root, create())
+  assert.equal(saved.head, clean)
+  assert.equal(git('status', '--porcelain'), '')
+  git('commit', '--quiet', '--allow-empty', '-m', 'new version')
+  assert.notEqual(await current(), clean)
+  await writeFile(source, 'x')
+  await utimes(source, 1, 1)
+  const dirty = await current()
+  await writeFile(source, 'y')
+  await utimes(source, 1, 1)
+  assert.notEqual(await current(), dirty)
+  await writeFile(join(root, '.gitignore'), 'ignored.txt\n')
+  const beforeIgnored = await current()
+  await writeFile(join(root, 'ignored.txt'), 'ignored')
+  assert.equal(await current(), beforeIgnored)
+})
+
+test('validates the command, strategy and dependency graph before touching storage', async t => {
+  const root = await project(t)
+  const initial = await readFactory(root)
+  const invalid = [
+    { map: '../1' }, { map: '1e2' }, { map: 3 }, { op: 'exec' }, { requestId: '' },
+    { strategy: 'danger' }, { mode: 'silent' }, { scope: 'everything' }, { title: ' ' },
+    { path: 'C:/other' }, { head: 'stale' }, { criteria: [] },
+    { criteria: [criterion('a'), criterion('a')] },
+    { criteria: [criterion('a', ['missing'])] },
+    { criteria: [criterion('a', ['b']), criterion('b', ['a'])] },
+    { criteria: [criterion('a', [], ['codex'])] },
+    { criteria: [criterion('a', [], ['test', 'unknown'])] },
+    { criteria: [criterion('a/b')] },
+  ]
+  for (const fields of invalid) {
+    await assert.rejects(writeFactory(root, command(initial, { ...create(), ...fields })), JSON.stringify(fields))
+  }
+  assert.deepEqual(await readdir(root), [])
+  const prepared = await apply(root, { ...create([criterion('a', ['b']), criterion('b')]),
+    mode: 'autonomous', scope: 'workflow', strategy: 'parallel' })
+  const [run] = prepared.runs
+  assert.equal(run.strategy, 'parallel')
+  assert.deepEqual(run.available, ['b'])
+  assert.deepEqual(run.criteria[0].missing, ['test', 'spec', 'quality'])
+  assert.equal(run.criteria[0].status, 'blocked')
+  assert.match(run.next.join(' '), /b/)
+})
+
+const progress = (criterion, state, note = '复核当前进展', actor = 'worker') => ({
+  op: 'progress', criterion, state, actor, note,
+})
+
+test('persistent runs preserve waits, blocked work and pauses without replaying tasks', async t => {
+  const root = await project(t)
+  const plan = [criterion('ci'), criterion('build', ['ci']), criterion('ui')]
+  await apply(root, { ...create(plan), strategy: 'persistent' })
+  const active = await apply(root, progress('ci', 'running'))
+  assert.equal(active.runs[0].status, 'running')
+  await assert.rejects(apply(root, progress('build', 'running')), /depend/)
+  await assert.rejects(apply(root, progress('ci', 'waiting', '')), /note/)
+  const { runs: [waiting] } = await apply(root, progress('ci', 'waiting', '等待 CI #22 完成后读取结果'))
+  assert.deepEqual(waiting.available, ['ui'])
+  assert.match(waiting.next.join(' '), /等待 CI #22/)
+  assert.match(waiting.next.join(' '), /ui/)
+  const blocked = await apply(root, progress('ui', 'blocked', '缺少环境，核实权限'))
+  assert.deepEqual(blocked.runs[0].available, [])
+  assert.equal(blocked.runs[0].status, 'waiting')
+  await apply(root, { op: 'pause' })
+  await assert.rejects(apply(root, progress('ui', 'running')), /paused/)
+  const { runs: [paused] } = await readFactory(root)
+  assert.equal(paused.status, 'paused')
+  assert.equal(paused.paused, true)
+  assert.deepEqual(paused.available, [])
+  const { runs: [resumed] } = await apply(root, { op: 'resume' })
+  assert.equal(resumed.criteria[0].status, 'waiting')
+  assert.equal(resumed.criteria[2].status, 'blocked')
+  assert.equal(resumed.events.at(-1).op, 'resume')
+  const ready = await apply(root, progress('ui', 'ready', '环境已恢复'))
+  assert.deepEqual(ready.runs[0].available, ['ui'])
+  assert.equal(ready.runs[0].status, 'ready')
+  await assert.rejects(apply(root, { op: 'resume' }), /paused/)
+})
+
+const report = async (root, criterion, kind, actor, result = 'pass', proof = '运行本地回归，12 条通过') => {
+  const snapshot = await readFactory(root)
+  return writeFactory(root, command(snapshot, { op: 'evidence', head: snapshot.head, criterion, kind, actor, result, proof }))
+}
+
+test('only reported current tests, both independent reviews and required native results unlock dependents', async t => {
+  const root = await project(t)
+  await apply(root, create([criterion('ui', [], ['test', 'codex', 'dsh']), criterion('ship', ['ui'])]))
+  await apply(root, progress('ui', 'running', '代码调整', 'author'))
+  await assert.rejects(report(root, 'ui', 'spec', 'independent'), /test/)
+  await assert.rejects(report(root, 'ship', 'test', 'author'), /depend/)
+  await assert.rejects(report(root, 'ui', 'test', 'worker', 'pass', '   '), /proof/)
+  await assert.rejects(report(root, 'ui', 'test', 'worker', 'passed'), /result/)
+  await assert.rejects(apply(root, { op: 'evidence', criterion: 'ui', kind: 'test', actor: 'worker',
+    proof: '12 条通过', result: 'pass' }), /head/)
+  await report(root, 'ui', 'test', 'worker')
+  await assert.rejects(report(root, 'ui', 'spec', ' Author '), /independent/)
+  await assert.rejects(report(root, 'ui', 'quality', 'WORKER'), /independent/)
+  await report(root, 'ui', 'spec', 'reviewer')
+  await report(root, 'ui', 'quality', 'reviewer')
+  const partial = await report(root, 'ui', 'codex', 'witness')
+  assert.deepEqual(partial.runs[0].criteria[0].missing, ['dsh'])
+  assert.equal(partial.runs[0].criteria[1].status, 'blocked')
+  const { runs: [verified] } = await report(root, 'ui', 'dsh', 'witness')
+  assert.equal(verified.criteria[0].status, 'accepted')
+  assert.deepEqual(verified.available, ['ship'])
+  assert.equal(verified.criteria[0].evidence.length, 5)
+  await report(root, 'ship', 'test', 'worker')
+  await report(root, 'ship', 'spec', 'reviewer')
+  const { runs: [done] } = await report(root, 'ship', 'quality', 'reviewer')
+  assert.equal(done.status, 'accepted')
+  assert.deepEqual(done.next, [])
+  assert.equal(done.events.at(-1).head, done.head)
+})
+
+async function accept(root, criterion) {
+  await report(root, criterion, 'test', 'worker')
+  await report(root, criterion, 'spec', 'reviewer')
+  return report(root, criterion, 'quality', 'reviewer')
+}
+
+test('workspace drift invalidates approvals while preserving evidence history and explicit pause', async t => {
+  const root = await project(t)
+  await apply(root, create([criterion('a'), criterion('b', ['a'])]))
+  await accept(root, 'a')
+  const before = await accept(root, 'b')
+  await apply(root, { op: 'pause' })
+  await writeFile(join(root, 'new.ts'), 'changed')
+  const paused = await readFactory(root)
+  assert.equal(paused.runs[0].status, 'paused')
+  assert.deepEqual(paused.runs[0].criteria[0].evidence, [])
+  await assert.rejects(report(root, 'a', 'test', 'worker'), /paused/)
+  const changed = await apply(root, { op: 'resume' })
+  assert.equal(changed.runs[0].status, 'stale')
+  assert.equal(changed.runs[0].head, before.head)
+  assert.deepEqual(changed.runs[0].available, ['a'])
+  assert.deepEqual(changed.runs[0].criteria[0].missing, ['test', 'spec', 'quality'])
+  await assert.rejects(apply(root, { op: 'evidence', criterion: 'a', kind: 'test', actor: 'worker',
+    proof: '指向旧测试结果', result: 'pass', head: before.head }), /head/)
+  const current = await accept(root, 'a')
+  assert.equal(current.runs[0].head, current.head)
+  assert.equal(current.runs[0].criteria[1].status, 'stale')
+  assert.equal(current.runs[0].events.filter(e => e.op === 'evidence').length, 9)
+  assert.equal((await accept(root, 'b')).runs[0].status, 'accepted')
+})
+
+test('a failure reopens only affected work and requires fresh tests and review', async t => {
+  const root = await project(t)
+  await apply(root, create([criterion('a'), criterion('b', ['a']), criterion('c')]))
+  await accept(root, 'a')
+  await accept(root, 'b')
+  await accept(root, 'c')
+  const { runs: [failed] } = await report(root, 'a', 'quality', 'reviewer', 'fail', '展开时出现瞬时闪烁')
+  assert.equal(failed.status, 'rework')
+  assert.equal(failed.criteria[0].status, 'rework')
+  assert.equal(failed.criteria[1].status, 'blocked')
+  assert.equal(failed.criteria[2].status, 'accepted')
+  assert.match(failed.next.join(' '), /瞬时闪烁/)
+  await assert.rejects(report(root, 'a', 'quality', 'reviewer'), /test/)
+  const fresh = await accept(root, 'a')
+  assert.equal(fresh.runs[0].criteria[1].status, 'stale')
+  const done = await accept(root, 'b')
+  assert.equal(done.runs[0].status, 'accepted')
+  const reopen = await apply(root, progress('a', 'running', '修复反例', 'reviewer'))
+  assert.equal(reopen.runs[0].criteria[0].evidence.length, 0)
+  await report(root, 'a', 'test', 'worker')
+  await assert.rejects(report(root, 'a', 'spec', 'reviewer'), /independent/)
+})
+
+test('a frozen revision keeps unrelated evidence and invalidates transitive dependents', async t => {
+  const root = await project(t)
+  const criteria = [criterion('a'), criterion('b', ['a']), criterion('c', ['b']), criterion('d')]
+  await apply(root, create(criteria))
+  for (const c of criteria) await accept(root, c.id)
+  await apply(root, { op: 'pause' })
+  const changed = [{ ...criteria[0], text: '新的标准' }, ...criteria.slice(1)]
+  const { runs: [revised] } = await apply(root, { op: 'revise', criteria: changed })
+  assert.equal(revised.status, 'paused')
+  assert.deepEqual(revised.criteria.map(c => c.evidence.length), [0, 0, 0, 3])
+  assert.deepEqual(revised.events.at(-1).affected, ['a', 'b', 'c'])
+  assert.equal(revised.events[0].criteria[0].text, '验收 a')
+  const resumed = await apply(root, { op: 'resume' })
+  assert.deepEqual(resumed.runs[0].available, ['a'])
+  assert.equal(resumed.runs[0].status, 'stale')
+  await assert.rejects(apply(root, { op: 'revise', criteria: changed }), /unchanged/)
+})
+
+test('records are versioned local data, bounded, replayable and never counted as test results', async t => {
+  const root = await project(t)
+  await apply(root, create())
+  const record = entry => ({ op: 'record', section: 'media', entry })
+  const entry = { title: 'sample', proof: 'pass', rows: ['clip', 1, true, null], literal: '/outside' }
+  const saved = await apply(root, record(entry))
+  const run = saved.runs[0]
+  assert.equal(run.status, 'prepared')
+  assert.equal(run.records[0].requestId, run.events.at(-1).requestId)
+  assert.equal(run.records[0].revision, saved.revision)
+  assert.equal(run.records[0].head, saved.head)
+  assert.deepEqual(run.records[0].entry, entry)
+  assert.deepEqual(run.criteria[0].missing, ['test', 'spec', 'quality'])
+  for (const malformed of [
+    null, [], 123, { invalid: undefined }, { invalid: Infinity }, { invalid: new Date() },
+    { invalid: JSON.parse('{"__proto__":{}}') }, { invalid: 'x'.repeat(16385) },
+    { large: Array(512).fill('x'.repeat(256)) }, { list: Array(513).fill(false) },
+    JSON.parse('{"x":'.repeat(14) + 'null' + '}'.repeat(14)),
+  ]) await assert.rejects(apply(root, record(malformed)))
+  await assert.rejects(apply(root, { ...record(entry), section: 'execute' }))
+  assert.deepEqual(await readFactory(root), saved)
+})
+
+test('project storage rejects junctions instead of following data through links', async t => {
+  const root = await project(t)
+  const outside = await project(t)
+  const scratch = join(root, '.scratch')
+  const dir = join(scratch, 'mattskillsdeck-v4')
+  const rev = join(dir, '0000000001.rev')
+  const initial = await readFactory(root)
+  for (const level of [scratch, dir, rev, join(rev, 'command.json')]) {
+    try {
+      await symlink(outside, level, 'junction')
+    } catch (error) {
+      if (error.code !== 'EPERM') throw error
+      return t.skip('This sandbox forbids symlink fixtures; verify on a native filesystem')
+    }
+    await assert.rejects(readFactory(root), /link|directory/)
+    await assert.rejects(writeFactory(root, command(initial, create())), /link|directory/)
+    assert.deepEqual(await readdir(outside), [])
+    await unlink(level)
+    await mkdir(level)
+  }
+})
+
+test('project storage rejects foreign and corrupted history instead of silently restarting', async t => {
+  const root = await project(t)
+  const outside = await project(t)
+  const scratch = join(root, '.scratch')
+  const good = await apply(root, create())
+  const data = join(scratch, 'mattskillsdeck-v4')
+  await cp(scratch, join(outside, '.scratch'), { recursive: true })
+  await assert.rejects(readFactory(outside), /projectId/)
+  const first = join(data, '0000000001.rev', 'command.json')
+  const content = await readFile(first, 'utf8')
+  await writeFile(first, content.replace('显示待办', '错误目标'))
+  await assert.rejects(readFactory(root), /corrupt|checksum/)
+  await assert.rejects(writeFactory(root, command(good, { op: 'pause' })))
+  await writeFile(first, content)
+  assert.deepEqual(await readFactory(root), good)
+  await mkdir(join(data, '0000000003.rev'))
+  await assert.rejects(readFactory(root), /revision/)
+})
+
+test('CLI receives exactly one JSON command from stdin and can recover a lost reply across processes', async t => {
+  const root = await project(t)
+  const initial = await readFactory(root)
+  const cli = (args, input = '') => spawnSync(process.execPath, [initial.cliPath, ...args],
+    { input, encoding: 'utf8', windowsHide: true, cwd: root })
+  const help = cli(['help'])
+  assert.equal(help.status, 0, help.stderr)
+  for (const token of ['projectId', 'revision', 'requestId', 'head', 'pause', 'progress', 'evidence', 'revise', 'record']) {
+    assert.ok(help.stdout.includes(token))
+  }
+  assert.deepEqual(JSON.parse(cli(['status']).stdout), initial)
+  const request = JSON.stringify(command(initial, create()))
+  for (const [args, input] of [[['apply'], request + '\n' + request], [['apply'], 'not JSON'],
+    [['apply'], ' '.repeat(1024 ** 2 + 1)], [['apply', '--root=..'], request], [['exec'], 'whoami']]) {
+    const bad = cli(args, input)
+    assert.notEqual(bad.status, 0)
+    assert.equal(bad.stdout, '')
+    assert.match(bad.stderr, /help/)
+  }
+  assert.deepEqual(await readdir(root), [])
+  const first = cli(['apply'], request)
+  assert.equal(first.status, 0, first.stderr)
+  const saved = JSON.parse(first.stdout)
+  assert.equal(saved.revision, 1)
+  assert.deepEqual(JSON.parse(cli(['apply'], request).stdout), saved)
+  const waiting = JSON.stringify(command(saved, progress('a', 'waiting', 'CI #23 仍在排队')))
+  assert.equal(cli(['apply'], waiting).status, 0)
+  const resumed = JSON.parse(cli(['status']).stdout)
+  assert.equal(resumed.runs[0].status, 'waiting')
+  assert.equal(resumed.runs[0].events.at(-1).note, 'CI #23 仍在排队')
+})
+
+test('project storage rejects Git-tracked paths replaced by a linked ancestor', async t => {
+  const root = await project(t)
+  const outside = await project(t)
+  const nested = join(root, 'nested')
+  const git = (...args) => execFileSync('git', args, { cwd: root, windowsHide: true })
+  git('init', '--quiet')
+  await mkdir(nested)
+  await writeFile(join(nested, 'source.txt'), 'original')
+  git('add', 'nested')
+  await rm(nested, { recursive: true })
+  await writeFile(join(outside, 'source.txt'), 'unrelated')
+  try {
+    await symlink(outside, nested, 'junction')
+  } catch (error) {
+    if (error.code !== 'EPERM') throw error
+    return t.skip('This sandbox forbids symlink fixtures; verify on a native filesystem')
+  }
+  await assert.rejects(readFactory(root), /link|directory/)
+})
+
+test('simultaneous initial retries recover one committed event even with an interrupted temp file', async t => {
+  const root = await project(t)
+  const initial = await readFactory(root)
+  const first = command(initial, create())
+  const replies = await Promise.all(Array.from({ length: 10 }, () => writeFactory(root, first)))
+  for (const reply of replies) assert.deepEqual(reply, replies[0])
+  assert.equal(replies[0].revision, 1)
+  await mkdir(join(root, '.scratch', 'mattskillsdeck-v4', randomUUID() + '.tmp'))
+  const paused = await apply(root, { op: 'pause' })
+  assert.equal(paused.revision, 2)
+  assert.deepEqual(await writeFactory(root, first), paused)
+  assert.deepEqual(await readFactory(root + '/'), paused)
+})
+
+test('passing labels alone and invisible placeholders do not count as evidence', async t => {
+  const root = await project(t)
+  await apply(root, create())
+  for (const placeholder of ['pass', '  通过 ', 'OK', '待验证', '\u200B', 'N/A']) {
+    await assert.rejects(report(root, 'a', 'test', 'worker', 'pass', placeholder), /proof/)
+  }
+  await report(root, 'a', 'test', 'worker', 'pass', 'node --test ui.test.mjs，12/12')
+  await assert.rejects(report(root, 'a', 'spec', 'wo\u200Brker'), /independent/)
+  await assert.rejects(report(root, 'a', 'spec', '\u200B'), /actor/)
+})
