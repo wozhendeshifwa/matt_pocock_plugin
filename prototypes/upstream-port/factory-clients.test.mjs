@@ -121,13 +121,16 @@ for (const host of ['codex', 'dsh']) test(host + ' assembled client opens a map,
   assert.equal(changes.length, 1)
   assert.equal(changes[0].map, '42')
   assert.equal(messages.length, 0)
+  const preview = field('接续草稿').value
   button('填入当前聊天').click()
   await until(() => messages.length === 1 && !button('填入当前聊天').disabled)
   if (host === 'codex') {
     assert.equal(messages[0]._meta['openai/message'].send, false)
+    assert.equal(messages[0].content[0].text, preview)
     assert.match(messages[0].content[0].text, /^\$wayfinder/)
   } else {
     assert.equal(messages[0].whenDraftExists, 'append')
+    assert.equal(messages[0].prompt, preview)
     assert.equal(messages[0].sessionId, 'session-a')
     assert.match(messages[0].prompt, /^\/wayfinder/)
     assert.doesNotMatch(messages[0].prompt, /\$implement/)

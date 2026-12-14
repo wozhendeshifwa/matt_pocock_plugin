@@ -149,6 +149,7 @@ test('rejected writes keep user input and require an explicit refresh, with no r
   await f.click('保存运行')
   assert.match(f.doc.querySelector('[role=alert]').textContent, /revision conflict/)
   assert.equal(f.button('保存运行').disabled, true)
+  f.api.snapshot = { ...base, revision: 4, runs: [{ ...run, map: '75' }] }
   await f.click('刷新')
   assert.equal(f.get('交付目标').value, 'user input')
   assert.equal(f.get('验收条件 1').value, 'unchanged text')
@@ -213,4 +214,20 @@ test('a missing reporter or a failed refresh cannot show an unqualified acceptan
   await f.click('刷新')
   assert.doesNotMatch(f.doc.body.textContent, /已验收/)
   assert.match(f.doc.body.textContent, /待核对/)
+})
+
+test('pause is scoped to the run revision even when work is changing the source head', async t => {
+  const f = await mount(t, { ...base, runs: [run] })
+  await f.click('暂停')
+  assert.equal(f.writes[0].head, undefined)
+  assert.equal(f.writes[0].projectId, base.projectId)
+  assert.equal(f.writes[0].revision, 3)
+})
+
+test('when draft transport is unavailable the user can still inspect an unsent prompt', async t => {
+  const f = await mount(t, { ...base, runs: [run] }, { canPrefill: false })
+  assert.equal(f.button('填入当前聊天').disabled, true)
+  assert.match(f.doc.body.textContent, /草稿接口不可用/)
+  assert.match(f.get('接续草稿').value, /^\$wayfinder/)
+  assert.equal(f.drafts.length, 0)
 })

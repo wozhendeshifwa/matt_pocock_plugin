@@ -149,13 +149,14 @@ export function createFactoryView(React, extensions = {}) {
     const pending = React.useRef(null)
     const current = React.useRef(null)
     const disabled = !active || busy || stale
-    const run = snapshot?.runs.find(item => item.map === (map ?? snapshot.runs[0]?.map))
+    const run = snapshot?.runs.find(item => item.map === map)
     const paused = run?.paused || run?.status === 'paused'
     let prompt, unavailable
     if (run) {
       try { prompt = factoryPrompt(snapshot, run, { host, language }) }
       catch (err) { unavailable = err.message }
     }
+    const mayDraft = Boolean(prompt && !paused && !stale && run.status !== 'accepted')
     React.useLayoutEffect(() => {
       current.current = { active, snapshot, map }
       return () => { current.current = null }
@@ -200,6 +201,9 @@ export function createFactoryView(React, extensions = {}) {
         const next = checkSnapshot(await port.read())
         verify()
         setSnapshot(next)
+        // A refresh while editing an unlinked map must not switch to a run
+        // that was just created by a different client.
+        setMap(previous => previous ?? next.runs[0]?.map ?? '')
         setStale(false)
       }, true))
     }
@@ -211,9 +215,11 @@ export function createFactoryView(React, extensions = {}) {
       return perform(async verify => {
         const { projectId, revision } = snapshot
         const target = run ? run.map : action.map
-        const next = checkSnapshot(await port.write({
-          ...action, projectId, revision, requestId: newRequestId(), map: target, head: snapshot.head,
-        }))
+        const command = { ...action, projectId, revision, requestId: newRequestId(), map: target, head: snapshot.head }
+        // The user can pause a moving workspace. The project and run revision
+        // still have to match, and resuming requires a fresh workspace check.
+        if (command.op === 'pause') delete command.head
+        const next = checkSnapshot(await port.write(command))
         verify()
         setSnapshot(next)
         setMap(target)
@@ -262,8 +268,13 @@ export function createFactoryView(React, extensions = {}) {
         h('div', null, [stale ? t('待核对', 'Unverified') : t.term(run.status), ...[run.strategy, run.mode, run.scope].map(t.term)].join(' · ')),
         !stale && run.next.map((step, i) => h('div', { key: i }, step)),
         unavailable && h('div', { role: 'alert' }, unavailable),
+        mayDraft && port.canPrefill === false &&
+          h('div', { role: 'alert' }, t('草稿接口不可用，可在下方查看并手动复制。', 'Draft transport unavailable. Preview and copy the text below.')),
+        mayDraft && h('details', null,
+          h('summary', null, t('预览接续草稿', 'Preview continuation draft')),
+          h('textarea', { 'aria-label': t('接续草稿', 'Continuation draft'), value: prompt, readOnly: true, rows: 8 })),
         h('div', { className: 'v4-row' },
-          h('button', { type: 'button', className: 'v4-primary', disabled: disabled || paused || run.status === 'accepted' || !prompt,
+          h('button', { type: 'button', className: 'v4-primary', disabled: disabled || !mayDraft || port.canPrefill === false,
             onClick: () => handled(prefill(prompt)) }, t('填入当前聊天', 'Fill current chat')),
           h('button', { type: 'button', disabled: disabled || run.status === 'accepted',
             onClick: () => save({ op: paused ? 'resume' : 'pause', map: run.map }) }, t.term(paused ? 'resume' : 'pause'))),
