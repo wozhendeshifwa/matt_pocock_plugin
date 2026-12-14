@@ -1,0 +1,54 @@
+// Seek to sample centres. Times are requested positions, not decoded frame PTS.
+function seek(video, time, signal) {
+  return new Promise((resolve, reject) => {
+    function finish(error) {
+      clearTimeout(timeout)
+      signal.removeEventListener('abort', aborted)
+      video.removeEventListener('seeked', ready)
+      video.removeEventListener('error', failed)
+      if (error) reject(error)
+      else resolve()
+    }
+    const aborted = () => finish(signal.reason)
+    const failed = () => finish(new Error('无法定位该帧，请缩短区间或改用可定位的视频。'))
+    const ready = () => video.readyState >= 2 && Math.abs(video.currentTime - time) < 0.002 ? finish() : failed()
+    const timeout = setTimeout(failed, 4000)
+    signal.addEventListener('abort', aborted)
+    video.addEventListener('seeked', ready)
+    video.addEventListener('error', failed)
+    try { video.currentTime = time } catch { failed() }
+  })
+}
+
+export async function sampleChanges(video, { start, end }, signal) {
+  const canvas = video.ownerDocument.createElement('canvas')
+  const scale = Math.min(1, 240 / Math.max(video.videoWidth, video.videoHeight))
+  canvas.width = Math.max(1, Math.round(video.videoWidth * scale))
+  canvas.height = Math.max(1, Math.round(video.videoHeight * scale))
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })
+  if (!ctx) throw new Error('无法提取视频帧，可播放后手动记录观察。')
+  const count = Math.max(2, Math.min(120, Math.ceil(60 * (end - start))))
+  let previous
+  const changes = []
+  video.pause()
+  for (let index = 0; index < count; index++) {
+    signal.throwIfAborted()
+    const time = start + (end - start) * (index + 0.5) / count
+    await seek(video, time, signal)
+    signal.throwIfAborted()
+    const { width, height } = canvas
+    ctx.drawImage(video, 0, 0, width, height)
+    const frame = ctx.getImageData(0, 0, width, height).data
+    if (previous) {
+      let changed = 0
+      for (let i = 0; i < frame.length; i += 4) {
+        const difference = Math.abs(previous[i] - frame[i]) + Math.abs(previous[i + 1] - frame[i + 1]) + Math.abs(previous[i + 2] - frame[i + 2])
+        if (difference >= 72) changed++
+      }
+      if (changed) changes.push({ time, changed })
+    }
+    previous = frame
+  }
+  const peaks = changes.sort((a, b) => b.changed - a.changed).slice(0, 4).sort((a, b) => a.time - b.time)
+  return { count, pixels: canvas.width * canvas.height, peaks }
+}
