@@ -3,6 +3,9 @@ import { mapExecutionRequest } from '../map-execution-prompt.mjs'
 // Only trusted identity fields enter an executable example. Free-form notes,
 // titles, evidence and materials stay in the local status report.
 export function factoryPrompt(snapshot, run, { host, language = 'zh' }) {
+  // Main panel, counterexample checkpoints and the read-only tool all use
+  // this decision. History stays available without a continuation request.
+  if (run.paused || run.status === 'paused' || run.status === 'accepted') return null
   const en = language === 'en'
   const { map, strategy, mode, scope } = run
   if (!/^[1-9]\d*$/.test(map) || !snapshot.projectId || typeof snapshot.cliPath !== 'string' ||

@@ -30,6 +30,6 @@ await writeFile(new URL("manifest.json", output), JSON.stringify({
   factoryBuildId: factoryId,
   clientSha256LF: createHash("sha256").update(client).digest("hex"),
   output: "client.js",
-  adaptedBoundaries: ["inject", "openTextInNewSession", "diskGetSnapshot", "useStore.subscription", "DetailsDock.headerActions", "comments.pagination", "skills.dollarPrefix", "issueActions.scenarioDraft", "context.requests.v3", "skills.sourceDisplay", "skills.beforeUse", "issueActions.bottomBar", "versionControl.fullPaths", "issueActions.directCurrent", "nativeVisual.mapSurfaces", "factory.v4"],
+  adaptedBoundaries: ["inject", "openTextInNewSession", "diskGetSnapshot", "pendingSnapshotByCwd.cleanup", "useStore.subscription", "DetailsDock.headerActions", "comments.pagination", "skills.dollarPrefix", "issueActions.scenarioDraft", "context.requests.v3", "skills.sourceDisplay", "skills.beforeUse", "issueActions.bottomBar", "versionControl.fullPaths", "issueActions.directCurrent", "nativeVisual.mapSurfaces", "factory.v4"],
 }, null, 2) + "\n");
 console.log("Built original MattSkills client with Codex mounting adapter");

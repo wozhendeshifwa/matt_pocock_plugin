@@ -4,6 +4,15 @@ export function draftReceipt(result, t) {
   throw new Error(t('无法确认是否填入，请检查输入框。', 'Draft result unknown. Check the composer.'))
 }
 
+export function createSelect(React) {
+  const h = React.createElement
+  return function select(label, value, set, choices, disabled) {
+    return h('label', null, label, h('select', {
+      'aria-label': label, value, disabled, onChange: e => set(e.target.value),
+    }, choices.map(([id, name]) => h('option', { key: id, value: id }, name))))
+  }
+}
+
 export function useViewAction(React, unavailable) {
   const [pending, setPending] = React.useState(false)
   const [error, setError] = React.useState('')

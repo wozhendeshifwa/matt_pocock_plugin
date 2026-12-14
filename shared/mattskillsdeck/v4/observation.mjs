@@ -11,10 +11,34 @@ const placeholders = new Set([
   '未测试', '待测试', '未执行', '未核实', '待核实', '未确认', '待确认',
 ])
 
-const noMeasurement = /^(?:(?:目前|暂时|暂|尚|还|仍|至今)?(?:未|待|没有)(?:进行|完成|做过)?(?:测|实测|测量|复测|测试|验证|执行|运行|核实|确认|检验)(?:过)?|(?:not(?:yet)?|never|un)(?:measured|tested|verified|run|checked|executed|retested)(?:yet)?)$/u
+// A report must say something beyond the act or status of reporting. Consume
+// the vocabulary of a missing report, including combined clauses. Preserve any
+// specific finding ("无闪现"), number or reference ("test.log") for inspection.
+// Keep the earlier exact checks above for replay at the format-2 boundary.
+const reportLanguage = [
+  /(?:目前|暂时|至今|仍然|正在|尚|还|仍|暂|已|未见|未|没有|无|待|缺少|缺失|缺|可用|实际|有效|任何|能|可供|可|的|且|并|和|或)/gu,
+  /(?:进行|完成|做过|提供|补充|取得|获得|提交|收集|附上|过|实测|测量|复测|测试|验证|执行|运行|核实|查证|核对|确认|检验|测|证据|证明|结果|日志|记录|不足|通过|失败|未知)/gu,
+  /\b(?:no|not|yet|never|still|at this time|there|any|actual|the|of|for|is|are|was|were|has|have|been|and|or|none|missing|available|unavailable|valid|pending|unknown|provided|obtained|recorded|collected)\b/gu,
+  /\b(?:tests?|testing|verification|measurement|evidence|proof|results?|checks?|pass(?:ed)?|fail(?:ed)?|ok|tbd|todo|null|(?:un)?(?:measured|tested|verified|run|checked|executed|retested))\b/gu,
+]
+
+const compact = value => value.replace(/[\s\p{P}\p{S}]/gu, '')
+const meaningful = key => /[\p{L}\p{N}]/u.test(key) && !placeholders.has(key)
+
+function hasDetail(clause) {
+  const key = compact(clause)
+  if (!meaningful(key)) return false
+  // Preserve the existing guard against letter-spaced “not yet tested”.
+  if (/^(?:not(?:yet)?|never|un)(?:measured|tested|verified|run|checked|executed|retested)(?:yet)?$/u.test(key)) return false
+  let detail = clause.replace(/[\p{P}\p{S}]/gu, ' ').replace(/(?<=\p{Script=Han})\s+(?=\p{Script=Han})/gu, '')
+  for (const terms of reportLanguage) detail = detail.replace(terms, ' ')
+  return meaningful(compact(detail))
+}
 
 export function hasObservation(value, limit = 2048, format = 3) {
   if (typeof value !== 'string' || value.length > limit || value.includes('\0')) return false
-  const key = normalizedText(value).replace(/[\s\p{P}\p{S}]/gu, '')
-  return /[\p{L}\p{N}]/u.test(key) && !placeholders.has(key) && (format < 3 || !noMeasurement.test(key))
+  const normalized = normalizedText(value)
+  if (!meaningful(compact(normalized))) return false
+  if (format < 3) return true
+  return normalized.replace(/\bn\s*\/\s*a\b/gu, 'na').split(/[,;:!?.。/|、]+/u).some(hasDetail)
 }

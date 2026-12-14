@@ -253,6 +253,31 @@ test('refresh cannot attach an edited counterexample to a revised criterion with
   assert.deepEqual(f.drafts, [])
 })
 
+test('an accepted map keeps counterexample history without offering a continuation draft', async t => {
+  const f = await mount(t)
+  const [ui] = (await f.read()).runs[0].events[0].criteria
+  await f.apply({ op: 'revise', confirmed: true, criteria: [ui] })
+  await f.click('刷新')
+  await f.change('反例模板', 'flash')
+  await f.click('登记反例')
+  const check = { op: 'counter', criterion: 'ui', caseId: 'flash', action: 'verify', actor: 'tester' }
+  await f.apply({ ...check, result: 'pass', actual: 'No flash', proof: 'demo.webm 0–0.5s' })
+  for (const kind of ['test', 'spec', 'quality']) {
+    await f.apply({ op: 'evidence', criterion: 'ui', kind, actor: kind, result: 'pass', proof: kind + '.log:4' })
+  }
+  await f.click('刷新')
+  assert.equal((await f.read()).runs[0].status, 'accepted')
+  assert.equal(f.button('填入当前聊天').disabled, true)
+  assert.equal(f.button('填入反例草稿 flash').disabled, true)
+  assert.equal(f.get('反例草稿 flash'), null)
+  assert.match(f.doc.body.textContent, /demo.webm 0–0.5s/)
+  assert.deepEqual(f.drafts, [])
+  await f.apply({ ...check, result: 'fail', actual: 'Flash seen', proof: 'other.webm 0.4s' })
+  await f.click('刷新')
+  assert.equal(f.button('填入返工草稿 flash').disabled, false)
+  assert.ok(f.get('反例草稿 flash'))
+})
+
 test('a planning-only counterexample draft never directs repair or test execution in either language', async t => {
   const ui = await mount(t, 'dsh', true, 'stage')
   await ui.change('反例模板', 'flash')

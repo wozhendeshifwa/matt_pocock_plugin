@@ -255,6 +255,38 @@ test('only reported current tests, both independent reviews and required native 
   assert.equal(done.events.at(-1).head, done.head)
 })
 
+test('a witnessed failure revokes approvals in either role order, without excusing self-review on retry', async t => {
+  const root = await project(t)
+  await apply(root, create([criterion('ui', [], ['test', 'codex', 'dsh']), criterion('ship', ['ui'])]))
+  await accept(root, 'ui')
+  await report(root, 'ui', 'codex', 'tester')
+  await report(root, 'ui', 'dsh', 'tester')
+  assert.equal((await accept(root, 'ship')).runs[0].status, 'accepted')
+  await assert.rejects(report(root, 'ui', 'codex', 'reviewer', 'fail', '未提供测试证据'), /proof/)
+  const failure = await report(root, 'ui', 'codex', 'reviewer', 'fail', 'flash.webm 0.5s')
+  assert.deepEqual(await readFactory(root), failure)
+  assert.deepEqual(failure.runs[0].criteria.map(item => item.status), ['rework', 'blocked'])
+  assert.deepEqual(failure.runs[0].available, ['ui'])
+  assert.match(failure.runs[0].next.join(' '), /flash.webm/)
+  await verifyBoundary(root, 'ui')
+  await report(root, 'ui', 'test', 'tester')
+  await assert.rejects(report(root, 'ui', 'spec', 'REVIEWER'), /independent/)
+  await report(root, 'ui', 'spec', 'second')
+  await report(root, 'ui', 'quality', 'third')
+  for (const [kind, actor] of [['test', 'second'], ['dsh', 'fresh-quality'], ['spec', 'tester'], ['quality', 'tester']]) {
+    const { runs: [run] } = await report(root, 'ui', kind, actor, 'fail', kind + '.log:21')
+    assert.equal(run.status, 'rework')
+    assert.equal(run.events.at(-1).actor, actor)
+    await report(root, 'ui', 'test', 'tester')
+    await verifyBoundary(root, 'ui')
+    await assert.rejects(report(root, 'ui', 'spec', actor), /independent/)
+    await report(root, 'ui', 'spec', 'fresh-spec')
+    await report(root, 'ui', 'quality', kind === 'test' ? 'fresh-quality' : 'other-auditor')
+  }
+  await report(root, 'ui', 'codex', 'tester')
+  assert.deepEqual((await report(root, 'ui', 'dsh', 'tester')).runs[0].available, ['ship'])
+})
+
 test('native observations count as testing across both hosts and retests, in either review order', async t => {
   const root = await project(t)
   await apply(root, create([criterion('ui', [], ['test', 'codex', 'dsh'])]))
@@ -517,6 +549,23 @@ test('simultaneous initial retries recover one committed event even with an inte
   assert.deepEqual(await readFactory(root + '/'), paused)
 })
 
+test('missing-evidence statements cannot complete acceptance, while short observations and references can', async t => {
+  const root = await project(t)
+  await apply(root, create([criterion('a'), criterion('b', ['a'])]))
+  await verifyBoundary(root, 'a')
+  for (const proof of [
+    '尚无证据', '未提供测试证据', '无证据，未验证', '尚未取得测试结果', '暂无有效证据', '测试证据尚未提供',
+    '无测试证据。还未复测。', '未测试且未验证', 'No test evidence', 'no test evidence available',
+    'Not yet verified, no test results.', 'Test evidence not provided', 'No evidence and not yet tested',
+    'ＰＡＳＳ： 无证据 / not verified', '测试结果：暂无', 'Evidence: none', '尚未实测，待确认',
+  ]) await assert.rejects(report(root, 'a', 'test', 'worker', 'pass', proof), /proof/, proof)
+  assert.deepEqual((await readFactory(root)).runs[0].available, ['a'])
+  await report(root, 'a', 'test', 'worker', 'pass', '无闪现')
+  await report(root, 'a', 'spec', 'reviewer', 'pass', 'No evidence of a flash in frames 1–40')
+  const accepted = await report(root, 'a', 'quality', 'auditor', 'pass', 'review.log:42')
+  assert.deepEqual(accepted.runs[0].available, ['b'])
+})
+
 test('passing labels alone and invisible placeholders do not count as evidence', async t => {
   const root = await project(t)
   await apply(root, create())
@@ -603,6 +652,27 @@ test('old dependency reports remain readable across both format upgrades, withou
   await apply(root, { op: 'resume' })
   await accept(root, 'a')
   assert.equal((await readFactory(root)).runs[0].criteria[1].status, 'waiting')
+})
+
+test('a missing report from format 2 is rechecked only after replaying dependent history', async t => {
+  const counter = { op: 'counter', caseId: 'boundary', criterion: 'a' }
+  const actions = [
+    create([criterion('a'), criterion('b', ['a'])]),
+    { ...counter, action: 'define', input: 'load', expected: 'no flash' },
+    { ...counter, action: 'verify', actor: 'tester', result: 'pass', actual: 'No flash', proof: 'clip:1' },
+    ...['test', 'spec', 'quality'].map(kind => ({ format: 2, op: 'evidence', kind, actor: kind, criterion: 'a',
+      result: 'pass', proof: kind === 'test' ? '尚未取得实际测试结果，证据：N/A' : kind + '.log:2' })),
+    { ...progress('b', 'running'), format: 2 }, { ...progress('b', 'waiting', 'CI #9'), format: 2 },
+  ]
+  const root = await historicalProject(t, actions)
+  const { runs: [run] } = await readFactory(root)
+  assert.equal(run.events[3].unverified, true)
+  assert.equal(run.criteria[0].status, 'stale')
+  assert.deepEqual(run.criteria[1].blockedBy, ['a'])
+  assert.equal(run.criteria[1].note, 'CI #9')
+  const fixed = await accept(root, 'a')
+  assert.deepEqual(await readFactory(root), fixed)
+  assert.equal(fixed.runs[0].criteria[1].status, 'waiting')
 })
 
 test('cannot return to relaxed legacy validation after a new-format command', async t => {

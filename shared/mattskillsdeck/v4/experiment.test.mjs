@@ -70,6 +70,23 @@ test('ranks the median using the planned direction and reports ties without a ti
   assert.deepEqual(compare('max', 12), ['fold', 'check'])
 })
 
+test('a faster candidate needs specific evidence even when its metric and result look good', () => {
+  const compare = proof => replay([plan, trial('fold', 1, 1, { proof }), trial('fold', 2, 2),
+    trial('check', 1, 3), trial('check', 2, 4)])
+  for (const proof of [
+    '尚无证据', '未提供测试证据', '无证据，未验证', '尚未取得测试结果', '暂无有效证据', '未能提供任何可核实的测试证据',
+    'No test evidence', 'No test evidence available', 'Test results not yet available', 'No evidence of testing',
+    'Test evidence has not yet been provided', 'Not yet verified / pending', 'n o t y e t t e s t e d',
+  ]) {
+    const result = compare(proof)
+    assert.deepEqual(result.winners, [], proof)
+    assert.deepEqual(result.rows[0].reasons, ['proof'], proof)
+  }
+  for (const proof of ['No evidence of a flash in frames 1–40', 'No flash', '1 ms', 'test.log', '12/12', '可见', '无闪现', '0 错误']) {
+    assert.deepEqual(compare(proof).winners, ['fold'], proof)
+  }
+})
+
 test('requires comparable conditions, measured results, evidence and distinct repetitions from one source', () => {
   const entries = [plan, trial('fold', 2, 1), trial('check', 1, 100), trial('check', 2, 120)]
   const waiting = replay(entries)

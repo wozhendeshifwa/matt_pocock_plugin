@@ -96,6 +96,12 @@ export async function buildAdaptedClient() {
   const pageArgsAnchor = "const args = { state: 'closed', cursor: cursor, limit: ISSUE_PAGE_LIMIT, effortId: effortId, backendId: '' }"
   if (adapted.split(pageArgsAnchor).length !== 2) throw new Error('Closed Issue page request boundary changed')
   adapted = adapted.replace(pageArgsAnchor, "const args = { state: 'closed', cursor: cursor, limit: ISSUE_PAGE_LIMIT, effortId: effortId, backendId: '', labels: ((st.lblFilters || []).length === 1 && st.lblFilters[0] !== 'needs-triage') ? st.lblFilters.slice() : [] }")
+  // Only the detached cleanup chain lacks a rejection handler. Keep p itself
+  // rejected for readers, including when the host discards a stale reply.
+  const cleanup = 'p.finally(function(){ try{ const cur=pendingSnapshotByCwd.get(_mine.pendKey); if(cur && cur.promise===p) pendingSnapshotByCwd.delete(_mine.pendKey);}catch{} })'
+  if (adapted.split(cleanup).length !== 2) throw new Error('Pending snapshot cleanup boundary changed')
+  adapted = adapted.replace(cleanup, cleanup + '.catch(function(){})')
+
   const snapshotInstallAnchor = '    st.snapshot = snap\n    try { if (snap.setupLayout'
   if (adapted.split(snapshotInstallAnchor).length !== 2) throw new Error('Snapshot install boundary changed')
   adapted = adapted.replace(snapshotInstallAnchor, "    const previousPageRevision = st.snapshot && (st.snapshot.version || st.snapshot.generatedMs)\n    const nextPageRevision = snap.version || snap.generatedMs\n    if (st.snapshot && st.snapshot !== snap && st.issuePages && (st.refreshing || (previousPageRevision && nextPageRevision && previousPageRevision !== nextPageRevision))) {\n      st.issuePages = {}\n      if (st.closedFoldOpen === true || st.stateFilter === 'closed') Promise.resolve().then(function () { loadIssuePage(st, { view: 'list' }) })\n    }\n" + snapshotInstallAnchor)

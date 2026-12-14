@@ -41,8 +41,10 @@ function nextAction(counter, t, scope) {
 
 function counterDraft(props, item, counter, t) {
   const { snapshot, run, host, language } = props
+  const continuation = factoryPrompt(snapshot, run, { host, language })
+  if (!continuation) return null
   const checkpoint = [
-    factoryPrompt(snapshot, run, { host, language }),
+    continuation,
     t('## 反例检查与接续', '## Counterexample checkpoint'),
     (run.scope === 'stage' ? '' : 'op="counter" · ') + 'criterion=' + JSON.stringify(item.id) + ' · caseId=' + JSON.stringify(counter.caseId) +
       ' · r' + snapshot.revision + ' · head=' + snapshot.head,
@@ -129,7 +131,7 @@ export function createCounterView(React) {
     const [state, label] = nextAction(counter, t, props.run.scope)
     const history = props.run.records.filter(r => r.op === 'counter' && r.criterion === item.id && r.entry.caseId === id)
     let draft, unavailable
-    if (!props.stale && !props.run.paused) {
+    if (!props.stale) {
       try { draft = counterDraft(props, item, counter, t) } catch (error) { unavailable = error.message }
     }
     return h('article', { className: 'v4-card' },

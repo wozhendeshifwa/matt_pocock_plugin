@@ -1,5 +1,5 @@
 import { draftData } from './draft-data.mjs'
-import { useViewAction } from './view-actions.mjs'
+import { createSelect, useViewAction } from './view-actions.mjs'
 import { useDraftVersion } from './draft-version.mjs'
 import { hasObservation } from './observation.mjs'
 import { reviewImprovements } from './retro.mjs'
@@ -44,11 +44,7 @@ export function createRetroView(React) {
   const button = (label, onClick, disabled, primary) => h('button', {
     type: 'button', disabled, onClick, className: primary ? 'v4-primary' : undefined,
   }, label)
-  function select(label, value, set, choices, disabled) {
-    return h('label', null, label, h('select', {
-      'aria-label': label, value, disabled, onChange: e => set(e.target.value),
-    }, choices.map(([id, name]) => h('option', { key: id, value: id }, name))))
-  }
+  const select = createSelect(React)
   function input(label, value, set, disabled) {
     return h('label', null, label, h('textarea', {
       'aria-label': label, value, disabled, maxLength: 2048, rows: 2, onChange: e => set(e.target.value),

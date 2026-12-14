@@ -181,6 +181,34 @@ test('an unavailable host still has a read-only preview until paused', async t =
   assert.deepEqual(ui.drafts, [])
 })
 
+test('unsaved trial observations stay readable at a different head and editable only at the original version', async t => {
+  const ui = await mount(t)
+  enterPlan(ui)
+  await ui.click('保存试验计划')
+  ui.change('证据与观察', 'fold.log:8')
+  ui.change('取舍', 'more memory')
+  ui.change('实测值', '11')
+  ui.change('试验条件', 'cold cache')
+  ui.port.head = 'v2'
+  await ui.click('刷新')
+  assert.equal(ui.field('证据与观察')?.value, 'fold.log:8')
+  for (const name of ['证据与观察', '取舍', '实测值', '试验条件']) assert.equal(ui.field(name).readOnly, true, name)
+  for (const name of ['实测候选', '指标方向', '已核对本轮实际条件']) assert.equal(ui.field(name).disabled, true, name)
+  assert.equal(ui.button('保存本轮实测').disabled, true)
+  assert.equal(ui.button('填入并行试验草稿').disabled, true)
+  await ui.click('保存本轮实测')
+  await ui.render('en')
+  assert.match(document.body.textContent, /[Uu]nsaved.*v1/)
+  assert.equal(ui.field('Evidence and observations').value, 'fold.log:8')
+  assert.equal(ui.log.length, 2)
+  ui.port.head = 'v1'
+  await ui.click('Refresh')
+  assert.equal(ui.field('Evidence and observations').readOnly, false)
+  assert.equal(ui.field('Evidence and observations').value, 'fold.log:8')
+  assert.equal(ui.field('Conditions').value, 'cold cache')
+  assert.equal(ui.button('Save trial').disabled, false)
+})
+
 test('refresh cannot move an unsaved trial to a concurrent plan or another candidate', async t => {
   const ui = await mount(t)
   enterPlan(ui)

@@ -1,4 +1,5 @@
-import { draftReceipt } from './view-actions.mjs'
+import { useDraftVersion } from './draft-version.mjs'
+import { createSelect, draftReceipt } from './view-actions.mjs'
 import { factoryPrompt } from './factory-prompt.mjs'
 
 const terms = {
@@ -30,21 +31,24 @@ function newRequestId() {
 
 function createPreparation(React) {
   const h = React.createElement
-  return function Preparation({ t, save, disabled, selection, drafts, runs }) {
+  const choice = createSelect(React)
+  return function Preparation({ t, save, disabled, selection, drafts, snapshot }) {
     const key = selection?.map || ''
     const existing = drafts.current.get(key)
     const [map, setMap] = React.useState(existing?.map ?? key)
     const [title, setTitle] = React.useState(existing?.title ?? selection?.title ?? '')
-    const conflict = runs.some(item => item.map === map)
+    const version = useDraftVersion(React, snapshot, null, null, existing?.base)
+    const conflict = snapshot.runs.some(item => item.map === map)
     const empty = i => ({ id: 'c' + (i + 1), text: '', needs: ['test'], dependsOn: [] })
     const [criteria, setCriteria] = React.useState(existing?.criteria ?? [empty(0)])
+    const resize = items => { version.touch(); setCriteria(items) }
     const update = (index, patch) => setCriteria(items => items.map((item, i) => i === index ? { ...item, ...patch } : item))
     function toggle(i, field, id, label) {
       const ids = criteria[i][field]
       const checked = ids.includes(id)
       return h('label', { key: id },
         h('input', {
-          type: 'checkbox', 'aria-label': criteria[i].id + ' ' + label, checked,
+          type: 'checkbox', 'aria-label': criteria[i].id + ' ' + label, checked, disabled,
           onChange: () => update(i, { [field]: checked ? ids.filter(key => key !== id) : [...ids, id] }),
         }), label)
     }
@@ -52,17 +56,16 @@ function createPreparation(React) {
     const [scope, setScope] = React.useState(existing?.scope ?? 'workflow')
     const [strategy, setStrategy] = React.useState(existing?.strategy ?? 'standard')
     React.useLayoutEffect(() => {
-      drafts.current.set(key, { map, title, mode, scope, strategy, criteria })
-    }, [key, map, title, mode, scope, strategy, criteria])
+      drafts.current.set(key, { map, title, mode, scope, strategy, criteria, base: version.base })
+    }, [key, map, title, mode, scope, strategy, criteria, version.base])
     const input = (label, value, set, attrs) => h('label', null, label,
-      h('input', { ...attrs, 'aria-label': label, value, onChange: e => set(e.target.value), required: true }))
-    const select = (label, value, set, choices) => h('label', null, label,
-      h('select', { 'aria-label': label, value, onChange: e => set(e.target.value) },
-        choices.map(id => h('option', { key: id, value: id }, t.term(id)))))
+      h('input', { ...attrs, 'aria-label': label, value, disabled, onChange: e => set(e.target.value), required: true }))
+    const select = (label, value, set, choices) =>
+      choice(label, value, set, choices.map(id => [id, t.term(id)]), disabled)
     return h('form', {
-      className: 'v4-card', onSubmit: e => {
+      className: 'v4-card', onChange: version.touch, onSubmit: e => {
         e.preventDefault()
-        if (disabled || conflict) return
+        if (disabled || conflict || version.changed) return
         save({
           op: 'create', map, title: title.trim(), mode, scope, strategy,
           criteria: criteria.map(item => ({ ...item, text: item.text.trim() })),
@@ -91,11 +94,12 @@ function createPreparation(React) {
         i > 0 && h('div', { className: 'v4-row' }, criteria.slice(0, i).map(prior =>
           toggle(i, 'dependsOn', prior.id, t('依赖 ', 'After ') + prior.id))))),
       h('div', { className: 'v4-row' },
-        h('button', { type: 'button', disabled: disabled || criteria.length >= 100, onClick: () => setCriteria([...criteria, empty(criteria.length)]) },
+        h('button', { type: 'button', disabled: disabled || criteria.length >= 100, onClick: () => resize([...criteria, empty(criteria.length)]) },
           t('添加验收条件', 'Add criterion')),
-        criteria.length > 1 && h('button', { type: 'button', disabled, onClick: () => setCriteria(criteria.slice(0, -1)) },
+        criteria.length > 1 && h('button', { type: 'button', disabled, onClick: () => resize(criteria.slice(0, -1)) },
           t('移除最后一项', 'Remove last'))),
-      h('button', { className: 'v4-primary', type: 'submit', disabled: disabled || conflict }, t('保存运行', 'Save run')))
+      version.warning(t, t('已按当前版本重新核对运行计划', 'Rechecked plan against current version'), disabled),
+      h('button', { className: 'v4-primary', type: 'submit', disabled: disabled || conflict || version.changed }, t('保存运行', 'Save run')))
   }
 }
 
@@ -197,7 +201,7 @@ export function createFactoryView(React, extensions = {}) {
       try { prompt = factoryPrompt(snapshot, run, { host, language }) }
       catch (err) { unavailable = err.message }
     }
-    const mayDraft = Boolean(prompt && !paused && !stale && run.status !== 'accepted')
+    const mayDraft = Boolean(prompt && !stale)
     const canPrefill = port.canPrefill !== false && typeof port.prefill === 'function' && !paused && !stale
     React.useLayoutEffect(() => {
       current.current = { active, snapshot, map }
@@ -333,7 +337,7 @@ export function createFactoryView(React, extensions = {}) {
       }, snapshot.runs.map(item => h('option', { key: item.map, value: item.map }, '#' + item.map + ' · ' + item.title)),
       h('option', { value: '' }, t('＋ 新建运行', '+ New run'))),
       snapshot && !run && h(Preparation, {
-        t, save, disabled, key: draft?.map || '', selection: draft, drafts, runs: snapshot.runs,
+        t, save, disabled, key: draft?.map || '', selection: draft, drafts, snapshot,
       }),
       run && h('section', { className: 'v4-stack' },
         h('strong', null, '#' + run.map + ' · ' + run.title),

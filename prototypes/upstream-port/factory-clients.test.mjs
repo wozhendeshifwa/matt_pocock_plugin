@@ -45,7 +45,7 @@ test('both packaged clients have the same bytes from the repository root and ada
   assert.equal((await inspectBuild(dir)).built, false)
 })
 
-async function client(t, host, draftsAvailable = true) {
+async function client(t, host, draftsAvailable = true, delayedSnapshots) {
   const dom = new JSDOM('<main id="root"></main>', { url: 'https://local.invalid', runScripts: 'outside-only', pretendToBeVisual: true })
   const w = dom.window
   w.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} }
@@ -92,7 +92,9 @@ async function client(t, host, draftsAvailable = true) {
         : name === 'deck_current_project' ? { structuredContent: { ...route } }
         : name === 'deck_factory_read' || name === 'deck_factory_write' ? { structuredContent: snapshot(input, name === 'deck_factory_write') }
         : name === 'deck_upstream_read' ? { structuredContent: upstream(input) } : {}
-      queueMicrotask(() => w.dispatchEvent(new w.MessageEvent('message', { source: w, data: { jsonrpc: '2.0', id: request.id, result } })))
+      const reply = () => w.dispatchEvent(new w.MessageEvent('message', { source: w, data: { jsonrpc: '2.0', id: request.id, result } }))
+      if (delayedSnapshots && name === 'deck_upstream_read' && input.method === 'snapshot') delayedSnapshots.push(reply)
+      else queueMicrotask(reply)
     }
     w.eval(await readFile(new URL('sidebar-bridge.js', import.meta.url), 'utf8'))
     switchProject = () => { route.threadId = 'thread-B'; route.projectRoot = 'C:/other' }
@@ -136,6 +138,22 @@ async function client(t, host, draftsAvailable = true) {
   }
   return { doc, w, messages, reads, changes, switchProject, until, state }
 }
+
+test('Codex discards a delayed board snapshot after pagehide without an unhandled rejection', async t => {
+  const delayed = []
+  const { doc, w, until, reads, messages, changes } = await client(t, 'codex', true, delayed)
+  const tab = () => doc.querySelector('[data-mattskills-tab="factory"]')
+  await until(() => delayed.length && tab())
+  tab().click()
+  await until(() => reads.length && doc.querySelector('.msd-v4 form'))
+  w.dispatchEvent(new w.Event('pagehide'))
+  for (const reply of delayed) reply()
+  // Let the RPC handlers and the test runner's unhandled-rejection check run.
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(tab(), null)
+  assert.doesNotMatch(doc.body.textContent, /First linked map/)
+  assert.deepEqual([messages, changes], [[], []])
+})
 
 for (const host of ['codex', 'dsh']) test(host + ' keeps previews and local editing available without a composer', async t => {
   const { doc, state, until, messages, changes } = await client(t, host, false)

@@ -88,10 +88,13 @@ function activeItem(run, command) {
 const identity = actor => normalizedText(actor).replace(/\s+/gu, '')
 const review = kind => kind === 'spec' || kind === 'quality'
 
-function independent(item, { actor, kind }) {
+// Independence protects approvals. A witnessed failure must still reopen the
+// branch, and a failed review does not qualify its author as a signatory.
+function independent(item, { actor, kind, result }) {
+  if (result !== 'pass') return true
   const who = identity(actor)
   if (review(kind) && item.contributors.some(person => identity(person) === who)) return false
-  return !item.evidence.some(e => review(e.kind) && e.kind !== kind && identity(e.actor) === who)
+  return !item.evidence.some(e => e.result === 'pass' && review(e.kind) && e.kind !== kind && identity(e.actor) === who)
 }
 
 function progress(run, command) {
@@ -124,9 +127,7 @@ function validateReport(item, event, legacy, fields) {
     if (legacy) requireEvidence(hasObservation(event[field], 4096, 2), reason, 2)
     requireEvidence(hasObservation(event[field], 4096), reason, 3)
   }
-  if (event.op === 'evidence' || event.result === 'pass') {
-    requireEvidence(independent(item, event), 'Review must be independent of other reviews, implementation and testing', 2)
-  }
+  requireEvidence(independent(item, event), 'Review must be independent of other reviews, implementation and testing', 2)
 }
 
 function evidence(run, event, legacy) {

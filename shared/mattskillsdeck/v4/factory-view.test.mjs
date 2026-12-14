@@ -156,6 +156,60 @@ test('rejected writes keep user input and require an explicit refresh, with no r
   assert.equal(tries, 1)
 })
 
+test('a new run retains edits at their original head across refresh and run switches until explicitly checked', async t => {
+  const f = await mount(t)
+  f.api.snapshot = { ...base, head: 'firstHead' }
+  await f.click('刷新')
+  assert.equal(f.doc.querySelector('[role=alert]'), null, 'an untouched form follows the current head')
+  await f.change('地图编号', '42')
+  await f.change('交付目标', run.title)
+  await f.change('验收条件 1', 'First frame visible')
+  f.api.snapshot = { ...base, head: 'newHead', revision: 4, runs: [{ ...run, map: '75' }] }
+  await f.click('刷新')
+  assert.equal(f.button('保存运行').disabled, true)
+  assert.match(f.doc.querySelector('[role=alert]').textContent, /firstHead.*newHead/)
+  await f.change('选择运行', '75')
+  await f.change('选择运行', '')
+  await f.render({ language: 'en' })
+  assert.equal(f.get('Criterion 1').value, 'First frame visible')
+  await f.change('Goal', 'Revised')
+  assert.equal(f.button('Save run').disabled, true)
+  await act(() => f.doc.querySelector('form').requestSubmit())
+  assert.deepEqual(f.writes, [])
+  await f.click('Rechecked plan against current version')
+  await f.click('Save run')
+  assert.equal(f.writes.length, 1)
+  assert.equal(f.writes[0].head, 'newHead')
+  assert.equal(f.writes[0].title, 'Revised')
+  assert.equal(f.writes[0].criteria[0].text, 'First frame visible')
+  await f.change('Select run', '')
+  assert.equal(f.get('Criterion 1').value, '')
+})
+
+test('an in-flight save locks all new-run inputs and a failed save preserves them for retry', async t => {
+  const f = await mount(t)
+  await f.change('地图编号', '42')
+  await f.change('交付目标', run.title)
+  await f.change('验收条件 1', 'Keep the draft')
+  const write = f.api.write
+  let rejectSave
+  f.api.write = () => new Promise((resolve, reject) => { rejectSave = reject })
+  await f.click('保存运行')
+  for (const control of f.doc.querySelectorAll('form input, form select, form button')) {
+    assert.ok(control.matches(':disabled'), control.getAttribute('aria-label') || control.textContent)
+  }
+  await act(async () => rejectSave(new Error('offline')))
+  assert.equal(f.get('验收条件 1').value, 'Keep the draft')
+  assert.equal(f.button('保存运行').disabled, true)
+  f.api.write = write
+  await f.click('刷新')
+  assert.ok(!f.get('验收条件 1').matches(':disabled'))
+  await f.change('验收条件 1', 'Edited after retry')
+  await f.click('保存运行')
+  assert.equal(f.writes.length, 1)
+  assert.equal(f.writes[0].criteria[0].text, 'Edited after retry')
+})
+
 test('multiple criteria retain independent native requirements and prior dependencies', async t => {
   const f = await mount(t)
   await f.change('地图编号', '42')

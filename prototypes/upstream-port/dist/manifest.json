@@ -1,13 +1,14 @@
 {
   "upstreamVersion": "1.8.0-rc.7",
   "upstreamClientSha256": "ec0c03ff99cc0c917a979c2bc081ad255c068594931e652827580da67d2ba5e8",
-  "factoryBuildId": "aa27a7208b50",
-  "clientSha256LF": "2eb8bdf6b83378a845c019713e00249e1015b19d405cfa048a2d130e8ea5cdb7",
+  "factoryBuildId": "8483703f6544",
+  "clientSha256LF": "3ed6445a39fd4c6617acc0c3740d7247e1cbad3b59008f065beeba6f03f52ed5",
   "output": "client.js",
   "adaptedBoundaries": [
     "inject",
     "openTextInNewSession",
     "diskGetSnapshot",
+    "pendingSnapshotByCwd.cleanup",
     "useStore.subscription",
     "DetailsDock.headerActions",
     "comments.pagination",
