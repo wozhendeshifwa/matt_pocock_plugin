@@ -247,7 +247,8 @@ test('a frozen revision keeps unrelated evidence and invalidates transitive depe
   for (const c of criteria) await accept(root, c.id)
   await apply(root, { op: 'pause' })
   const changed = [{ ...criteria[0], text: '新的标准' }, ...criteria.slice(1)]
-  const { runs: [revised] } = await apply(root, { op: 'revise', criteria: changed })
+  const revision = { op: 'revise', criteria: changed, confirmed: true, head: (await readFactory(root)).head }
+  const { runs: [revised] } = await apply(root, revision)
   assert.equal(revised.status, 'paused')
   assert.deepEqual(revised.criteria.map(c => c.evidence.length), [0, 0, 0, 3])
   assert.deepEqual(revised.events.at(-1).affected, ['a', 'b', 'c'])
@@ -255,7 +256,7 @@ test('a frozen revision keeps unrelated evidence and invalidates transitive depe
   const resumed = await apply(root, { op: 'resume' })
   assert.deepEqual(resumed.runs[0].available, ['a'])
   assert.equal(resumed.runs[0].status, 'stale')
-  await assert.rejects(apply(root, { op: 'revise', criteria: changed }), /unchanged/)
+  await assert.rejects(apply(root, revision), /unchanged/)
 })
 
 test('records are versioned local data, bounded, replayable and never counted as test results', async t => {

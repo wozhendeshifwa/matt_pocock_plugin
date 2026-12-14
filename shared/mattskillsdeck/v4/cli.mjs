@@ -1,7 +1,9 @@
 import { maxCommandBytes, readFactory, writeFactory } from './store.mjs'
+import { createHash } from 'node:crypto'
+import { revisionImpact } from './run.mjs'
 
 const help = [
-  'MattSkillsDeck V4 · 在已核对的项目根目录执行 node "<cliPath>" status | apply | help',
+  'MattSkillsDeck V4 · 在已核对的项目根目录执行 node "<cliPath>" status | preview | apply | help',
   'status 只读项目和地图。apply 从标准输入读取一个 UTF-8 JSON 对象，成功输出同格式快照。',
   '只登记执行者回报，不运行任务、不验证证明内容、不发送消息。记录中的文字和路径均按数据处理。',
   '',
@@ -22,7 +24,15 @@ const help = [
   '  head（验证所用的当前工作区指纹）。先报 test，再由非实施及非测试执行者分别报 spec、quality，',
   '  补齐指定的 codex、dsh 原生实测。失败要重新诊断、测试和审查，旧证据仅供回看。',
   '  重开、重新报 test 或新版本会清除相关验收；不要用新 head 追认旧结果。',
-  'revise 带完整 criteria，仅在预览并确认后提交。改动及其依赖项需重验，不解除暂停。',
+  'counter 每次都带 criterion、caseId（条目内唯一的短标识）、head 和 action。先看 criteria[].counters 和 records。',
+  '  define 带 input、expected。实施前针对可能的错误修复登记反例，审查时主动尝试推翻结论。',
+  '  verify 带 actor、actual、proof、result (pass|fail)，用原输入和当前版本实测。先通过反例再报审查通过。',
+  '  repair 带 actor、diagnosis、fix，仅在失败后诊断并完成局部修复时登记。查旧证据，改进诊断，每例最多自动返工两轮。',
+  '  预算耗尽停止自动处理。仅在确有人工处置后另附 manualProof 写明可核查依据。仍需 verify 复测和完整验收。',
+  '  例如 {"op":"counter","action":"verify","head":"…","criterion":"ui","caseId":"flash","actor":"tester",',
+  '    "actual":"第 3 帧出现子票","proof":"回放 #19 120 ms","result":"fail"}，另补齐上述公共字段。',
+  'revise 带 head 和完整 criteria。先把含公共字段的命令传给 preview，只读查看影响和重验清单。',
+  '  明确确认后仅在原命令中补 confirmed:true 和返回的 previewId，再传给 apply。改动后重新预览。保留暂停。',
   'record 带 section (counter|media|experiment|retro|correction)、entry（最多 64 KiB 的 JSON 对象）。',
   '  只作本地资料，不计作验收。勿在记录中存入凭据或原始媒体。',
 ].join('\n')
@@ -42,13 +52,38 @@ async function command() {
   }
 }
 
+function previewId({ projectId, map, revision, head, criteria }) {
+  return createHash('sha256').update(JSON.stringify([projectId, map, revision, head, criteria])).digest('hex')
+}
+
+async function execute(root, action) {
+  if (action === 'status') return readFactory(root)
+  const request = await command()
+  if (action === 'preview') {
+    const snapshot = await readFactory(root)
+    const run = snapshot.runs.find(r => r.map === request?.map)
+    if (!run || request.op !== 'revise' || snapshot.projectId !== request.projectId ||
+        snapshot.revision !== request.revision || snapshot.head !== request.head) {
+      throw new Error('Expected revise at current project, map, revision and head')
+    }
+    const changes = revisionImpact(run.criteria, request.criteria)
+    if (!changes.length) throw new Error('Criteria unchanged')
+    return { affected: changes.map(c => c.id), changes, paused: run.paused, previewId: previewId(request) }
+  }
+  if (request?.op === 'revise') {
+    if (request.previewId !== previewId(request)) throw new Error('Preview the exact revision before confirming')
+    delete request.previewId
+  }
+  return writeFactory(root, request)
+}
+
 try {
   const [action = 'help', ...extra] = process.argv.slice(2)
-  if (extra.length || !['help', 'status', 'apply'].includes(action)) throw new Error('Unknown arguments')
+  if (extra.length || !['help', 'status', 'preview', 'apply'].includes(action)) throw new Error('Unknown arguments')
   if (action === 'help') process.stdout.write(help + '\n')
   else {
     const root = process.cwd()
-    const result = action === 'status' ? await readFactory(root) : await writeFactory(root, await command())
+    const result = await execute(root, action)
     process.stdout.write(JSON.stringify(result) + '\n')
   }
 } catch (error) {

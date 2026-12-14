@@ -168,6 +168,11 @@ export async function writeFactory(root, command) {
     return snapshot(state)
   }
   if (command.revision !== state.log.length) throw new Error('revision conflict; read status before retrying')
+  // Enforce confirmation on new writes without invalidating older history.
+  if (command.op === 'revise') {
+    if (command.head !== state.head) throw new Error('Missing or stale head; preview again')
+    if (command.confirmed !== true) throw new Error('Preview and explicitly confirm changes first (confirmed: true)')
+  }
   const entry = { format: 1, previous: state.previous, command, version: state.head, at: new Date().toISOString() }
   checkCapacity(state.log.length + 1, state.size + Buffer.byteLength(JSON.stringify(entry)) + 100)
   state.log.push(entry)
@@ -179,7 +184,7 @@ export async function writeFactory(root, command) {
         (await load(root)).log.length <= command.revision) throw error
     return writeFactory(root, command)
   }
-  if (command.op === 'evidence') {
+  if (['evidence', 'counter', 'revise'].includes(command.op)) {
     const now = await fingerprint(state.root)
     if (now !== state.head) return snapshot({ ...state, head: now })
   }
