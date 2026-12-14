@@ -1,6 +1,4 @@
-import { revisionImpact } from './run.mjs'
-
-const definition = ({ id, text, needs, dependsOn }) => ({ id, text, needs, dependsOn })
+import { criterionDefinition, revisionImpact } from './run.mjs'
 
 export function createRevisionEditor(React) {
   const h = React.createElement
@@ -41,7 +39,7 @@ export function createRevisionEditor(React) {
     const [error, setError] = useState('')
     function edit() {
       setBase({ projectId: snapshot.projectId, revision: snapshot.revision, head: snapshot.head, map: run.map })
-      setCriteria(run.criteria.map(definition))
+      setCriteria(run.criteria.map(criterionDefinition))
       setCounterChanges([])
       select(current)
       show(null)
@@ -103,7 +101,7 @@ export function createRevisionEditor(React) {
       h('strong', null, t('调整验收条件', 'Edit criteria'), ' · r', base.revision),
       changed && h('div', { role: 'alert' }, t('运行或版本已变化。请保留需要的文字，取消本次编辑后重新预览。',
         'Run or version changed. Copy any text you need, cancel and preview again.')),
-      h('select', { 'aria-label': t('选择修订条目', 'Criterion to edit'), value: item.id, onChange: e => select(e.target.value) },
+      h('select', { 'aria-label': t('选择修订条目', 'Criterion to edit'), disabled, value: item.id, onChange: e => select(e.target.value) },
         criteria.map(c => h('option', { key: c.id, value: c.id }, c.id + ' · ' + c.text))),
       h('label', null, label, h('textarea', {
         'aria-label': label, rows: 3, maxLength: 2000, disabled: locked, value: item.text,
@@ -117,7 +115,7 @@ export function createRevisionEditor(React) {
       error && h('div', { role: 'alert' }, error),
       h('div', { className: 'v4-row' },
         button(t('预览影响', 'Preview changes'), inspect, locked),
-        button(t('取消修订', 'Cancel edits'), () => setBase(null), false)),
+        button(t('取消修订', 'Cancel edits'), () => setBase(null), disabled)),
       preview && !changed && h(Impact, { changes: preview.changes, t }),
       preview && !changed && button(t('确认修订', 'Confirm revision'), confirm, locked))
   }

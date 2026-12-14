@@ -1,6 +1,6 @@
 # MattSkillsDeck DSH 首版规格与验收矩阵
 
-状态：已实现，视觉一致已验收
+历史首版已实现并完成视觉一致性验收。该结论仅适用于当时的安装包和宿主版本。软件工厂 V4 候选仍待 [#174 双端原生验收](https://github.com/wozhendeshifwa/matt_pocock_plugin/issues/174)。
 
 决定日期：2026-11-30
 对应决策票：[决策：确定 DSH 首版能力对齐、降级与验收矩阵](https://github.com/wozhendeshifwa/matt_pocock_plugin/issues/121)
@@ -24,13 +24,13 @@
 - 上游代码基线 `vendor/mattskills-1.8.0-rc.7`
 - 当前 Codex 适配作为回归基线，不因新增 DSH 包而退回或重写
 
-版本或摘要变化时，已有证据失效；必须重新记录版本、安装路径和包摘要后才能宣称通过。不得使用 `@latest` 自动安装 DSH 插件，因为当前 npm `latest` 与 `beta` 都指向 `1.9.0-beta.33`。
+版本或摘要变化后，旧证据只作历史参考。新候选须重新核对实际加载的版本、安装路径与包摘要，完成受影响入口的原生验收后才能宣称通过。不得使用 `@latest` 自动安装 DSH 插件，因为当前 npm `latest` 与 `beta` 都指向 `1.9.0-beta.33`。
 
 ## 产品边界
 
 ### 交付物
 
-本地 DSH bundle 使用独立源码目录和可复现构建。当前候选为 `mattskillsdeck-dsh@0.1.0-local.24`。
+本地 DSH bundle 使用独立源码目录和可复现构建。软件工厂 V4 当前候选为 `mattskillsdeck-dsh@0.1.0-local.24`，Codex 与 DSH 两端实际加载和交互结果待 #174 记录。
 
 1. 声明 `dsh.bundle.patch`，Host 与客户端半分离；
 2. 复用冻结的 `vendor/mattskills-1.8.0-rc.7` 领域与渲染代码；

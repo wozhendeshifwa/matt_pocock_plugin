@@ -306,30 +306,32 @@ test('counter results count as progress and reopening requires fresh checks even
 test('the flash and hidden-work checks independently reject wrong render traces at successive versions', async t => {
   const { root, apply } = await project(t)
   await apply(define)
-  await apply({ ...define, caseId: 'hidden', input: '混合待办和已完成子票', expected: '加载后待办可见' })
-  async function checkTrace(frames) {
-    await writeFile(join(root, 'trace.json'), JSON.stringify(frames))
+  await apply({ ...define, caseId: 'hidden', input: '父项缺失或关系确认已移除', expected: '独立待办默认可见且可搜' })
+  async function checkTrace(frames, search) {
+    await writeFile(join(root, 'trace.json'), JSON.stringify({ frames, search }))
     const trials = [
-      ['flash', frames.every(frame => !frame.includes('completed'))],
-      ['hidden', frames.at(-1).includes('open')],
+      ['flash', ['open', 'completed'].every(id => frames.every(frame => !frame.includes(id)) && search.includes(id))],
+      ['hidden', ['missing-parent', 'removed'].every(id => frames.at(-1).includes(id) && search.includes(id))],
     ]
     let run
     for (const [caseId, pass] of trials) {
       run = await apply({ ...verify, caseId, result: pass ? 'pass' : 'fail',
-        actual: '帧序列 ' + JSON.stringify(frames), proof: 'trace.json 0–' + (frames.length - 1) })
+        actual: '帧序列与搜索结果 ' + JSON.stringify({ frames, search }), proof: 'trace.json 0–' + (frames.length - 1) })
     }
     return run
   }
-  const flashing = await checkTrace([['completed', 'open'], ['open']])
+  const independent = ['missing-parent', 'removed']
+  const searchable = ['open', 'completed', ...independent]
+  const flashing = await checkTrace([['completed', 'open'], independent], searchable)
   assert.equal(flashing.status, 'rework')
   assert.equal(flashing.criteria[0].counters[0].status, 'failed')
   await apply({ ...repair, fix: '收起所有子票' })
-  const hidden = await checkTrace([[], []])
+  const hidden = await checkTrace([[], []], searchable)
   assert.notEqual(hidden.head, flashing.head)
   assert.equal(hidden.criteria[0].counters[1].status, 'failed')
   await assert.rejects(apply(report('test')), /repair/i)
-  await apply({ ...repair, caseId: 'hidden', diagnosis: '初始折叠未判断状态', fix: '仅折叠已完成子票' })
-  const corrected = await checkTrace([[], ['open']])
+  await apply({ ...repair, caseId: 'hidden', diagnosis: '未核对父项与子票关系', fix: '仅折叠父项存在且关系未被移除的子票' })
+  const corrected = await checkTrace([independent, independent], searchable)
   assert.notEqual(corrected.head, hidden.head)
   assert.deepEqual(corrected.criteria[0].counters.map(c => c.status), ['passed', 'passed'])
   assert.equal((await accept(apply)).status, 'accepted')

@@ -96,11 +96,16 @@ export async function buildAdaptedClient() {
   const pageArgsAnchor = "const args = { state: 'closed', cursor: cursor, limit: ISSUE_PAGE_LIMIT, effortId: effortId, backendId: '' }"
   if (adapted.split(pageArgsAnchor).length !== 2) throw new Error('Closed Issue page request boundary changed')
   adapted = adapted.replace(pageArgsAnchor, "const args = { state: 'closed', cursor: cursor, limit: ISSUE_PAGE_LIMIT, effortId: effortId, backendId: '', labels: ((st.lblFilters || []).length === 1 && st.lblFilters[0] !== 'needs-triage') ? st.lblFilters.slice() : [] }")
-  // Only the detached cleanup chain lacks a rejection handler. Keep p itself
-  // rejected for readers, including when the host discards a stale reply.
+  // Keep p rejected for the original loader, which reports real failures and
+  // guards against stale replies. Neither cleanup nor cache hydration owns it.
   const cleanup = 'p.finally(function(){ try{ const cur=pendingSnapshotByCwd.get(_mine.pendKey); if(cur && cur.promise===p) pendingSnapshotByCwd.delete(_mine.pendKey);}catch{} })'
   if (adapted.split(cleanup).length !== 2) throw new Error('Pending snapshot cleanup boundary changed')
   adapted = adapted.replace(cleanup, cleanup + '.catch(function(){})')
+  // The reuse branch only hydrates on success. Handle rejection on this
+  // observer alone, including when an unmounted panel discards a late reply.
+  const reuseEnd = '          return snap\n        })\n      } catch (eReuse)'
+  if (adapted.split(reuseEnd).length !== 2) throw new Error('Snapshot reuse boundary changed')
+  adapted = adapted.replace(reuseEnd, reuseEnd.replace('})', '}, function(){})'))
 
   const snapshotInstallAnchor = '    st.snapshot = snap\n    try { if (snap.setupLayout'
   if (adapted.split(snapshotInstallAnchor).length !== 2) throw new Error('Snapshot install boundary changed')

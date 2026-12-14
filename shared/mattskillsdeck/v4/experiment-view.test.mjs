@@ -69,6 +69,38 @@ function enterPlan({ change }) {
   change('隔离标识 2', 'worktree B')
 }
 
+test('a pending experiment plan locks every field, retains failed inputs and saves only the confirmed edit', async t => {
+  const ui = await mount(t)
+  enterPlan(ui)
+  const write = ui.port.write.bind(ui.port)
+  async function saveLater() {
+    const gate = Promise.withResolvers()
+    ui.port.write = async command => { await gate.promise; return write(command) }
+    await ui.click('保存试验计划')
+    for (const name of ['验收目标', '统一基线', '试验条件', '主要指标', '单位', '指标方向', '每个候选的轮次',
+      '候选 1', '隔离标识 1', '候选 2', '隔离标识 2']) {
+      const field = ui.field(name)
+      assert.ok(field.matches(':disabled') || field.readOnly, name)
+    }
+    assert.ok(ui.button('保存试验计划').disabled)
+    assert.ok(ui.button('添加候选').disabled)
+    return gate
+  }
+  const first = await saveLater()
+  await act(async () => first.reject(new Error('offline')))
+  assert.equal(ui.field('试验条件').value, 'jsdom 5 cases')
+  assert.equal(ui.field('候选 2').value, 'check')
+  assert.equal(ui.log.length, 1)
+  await ui.click('刷新')
+  assert.ok(!ui.field('试验条件').readOnly && !ui.field('试验条件').matches(':disabled'))
+  ui.change('试验条件', '5 cases, cold cache')
+  const second = await saveLater()
+  await act(async () => second.resolve())
+  assert.equal(ui.log.length, 2)
+  assert.equal(ui.log.at(-1).command.entry.conditions, '5 cases, cold cache')
+  assert.ok(ui.field('实测候选'))
+})
+
 test('saves an isolated plan against the selected criterion, preserving edits on conflicts and refresh', async t => {
   const ui = await mount(t)
   enterPlan(ui)

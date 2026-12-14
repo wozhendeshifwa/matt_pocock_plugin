@@ -30,6 +30,69 @@ function replay(entries, { head = 'current', extra = [], trialVersion = 'current
   return compareExperiments(run, head)[0]
 }
 
+test('a measured trial excludes its actor from signing the same criterion in either order', () => {
+  const start = { op: 'create', title: 'List', mode: 'autonomous', scope: 'workflow', strategy: 'parallel',
+    criteria: [...criteria, { ...criteria[0], id: 'other', text: 'Other item' }] }
+  const register = { op: 'record', section: 'experiment', entry: plan }
+  const check = { op: 'counter', caseId: 'child', head: 'current' }
+  const required = criterion => [
+    { ...check, criterion, action: 'define', input: 'Missing parent', expected: 'Visible' },
+    { ...check, criterion, action: 'verify', actor: 'checker', actual: 'Visible', proof: 'clip:1', result: 'pass' },
+    { op: 'evidence', criterion, head: 'current', kind: 'test', result: 'pass', actor: 'tester', proof: 'suite.log:1' },
+  ]
+  const review = { op: 'evidence', criterion: 'list', head: 'current', kind: 'spec', result: 'pass',
+    actor: 'M easurer', proof: 'review.log:4' }
+  const reports = ['fold', 'check'].flatMap(name => [1, 2].map(n => ({
+    ...register, actor: 'measurer', entry: trial(name, n, name === 'fold' ? 1 : 5),
+  })))
+  const read = actions => runsFrom([start, register, ...actions].map(({ format, ...action }, revision) => ({
+    command: { ...action, revision, requestId: 'r' + revision, map: '11' }, version: 'current', format,
+  })), 'current')[0]
+  const experiment = read(reports)
+  assert.equal(experiment.status, 'prepared')
+  assert.deepEqual(experiment.criteria[0].evidence, [])
+  const ready = [...reports, ...required('list')]
+  const run = read(ready)
+  assert.deepEqual(compareExperiments(run, 'current')[0].winners, ['fold'])
+  assert.deepEqual(run.criteria[0].missing, ['spec', 'quality'])
+  for (const kind of ['spec', 'quality']) {
+    assert.throws(() => read([...ready, { ...review, kind }]), /independent/)
+    assert.throws(() => read([...required('list'), { ...review, kind }, reports[0]]), /independent/)
+  }
+  const isolated = read([...ready, ...required('other'), { ...review, criterion: 'other' }])
+  assert.deepEqual(isolated.criteria[1].missing, ['quality'])
+  for (const entry of [{}, { type: 'trial' }, ...[
+    { planId: 'unknown' }, { candidate: 'missing' }, { attempt: 3 }, { proof: 'no data' }, { conditions: 'changed' },
+  ].map(patch => ({ ...reports[0].entry, ...patch }))]) {
+    const unrelated = read([{ ...reports[0], entry }, ...required('list'), review])
+    assert.deepEqual(unrelated.criteria[0].missing, ['quality'])
+  }
+})
+
+test('a legacy experiment self-review remains readable through both upgrades but cannot authorize dependents', () => {
+  const check = { op: 'counter', criterion: 'list', caseId: 'child', head: 'current' }
+  const commands = [
+    { op: 'create', title: 'List', mode: 'autonomous', scope: 'workflow', strategy: 'parallel',
+      criteria: [...criteria, { ...criteria[0], id: 'next', dependsOn: ['list'] }] },
+    { op: 'record', section: 'experiment', entry: plan },
+    { op: 'record', section: 'experiment', entry: trial('fold', 1, 1), actor: 'spec' },
+    { ...check, action: 'define', input: 'Missing parent', expected: 'Visible' },
+    { ...check, action: 'verify', actor: 'checker', actual: 'Visible', proof: 'clip:1', result: 'pass' },
+    ...['test', 'spec', 'quality'].map(kind => ({ op: 'evidence', kind, actor: kind, head: 'current',
+      criterion: 'list', result: 'pass', proof: kind + '.log:2' })),
+    { op: 'progress', criterion: 'next', actor: 'worker', state: 'waiting', note: 'CI #12', format: 2 },
+    { op: 'pause', format: 3 },
+  ]
+  const [run] = runsFrom(commands.map(({ format = 1, ...action }, revision) => ({
+    command: { ...action, revision, requestId: 'r' + revision, map: '11' }, version: 'current', format,
+  })), 'current')
+  assert.equal(run.paused, true)
+  assert.equal(run.events.find(e => e.kind === 'spec').unverified, true)
+  assert.equal(run.criteria[0].status, 'stale')
+  assert.deepEqual(run.criteria[1].blockedBy, ['list'])
+  assert.equal(run.criteria[1].note, 'CI #12')
+})
+
 test('historic trials during a pause or planning stage cannot produce a recommendation after resume', () => {
   for (const scope of ['stage', 'workflow']) {
     const commands = [
@@ -77,12 +140,15 @@ test('a faster candidate needs specific evidence even when its metric and result
     '尚无证据', '未提供测试证据', '无证据，未验证', '尚未取得测试结果', '暂无有效证据', '未能提供任何可核实的测试证据',
     'No test evidence', 'No test evidence available', 'Test results not yet available', 'No evidence of testing',
     'Test evidence has not yet been provided', 'Not yet verified / pending', 'n o t y e t t e s t e d',
+    '没有跑测试', '先跳过测试吧', '资料没有提供', '尚无结果', '已完成测试', '未测，没结果，也没证据',
+    'No data yet / tests skipped', 'Skipped all tests', "Didn't run tests", 'n o d a t a', '😕', 'SUCCESS',
   ]) {
     const result = compare(proof)
     assert.deepEqual(result.winners, [], proof)
     assert.deepEqual(result.rows[0].reasons, ['proof'], proof)
   }
-  for (const proof of ['No evidence of a flash in frames 1–40', 'No flash', '1 ms', 'test.log', '12/12', '可见', '无闪现', '0 错误']) {
+  for (const proof of ['No evidence of a flash in frames 1–40', 'No flash', '1 ms', 'test.log', '12/12', '可见', '无闪现', '0 错误',
+    '第 30 帧未见白块', '没有闪现，见 after.webm 0.5s', '未测内存，但用时 8 ms', 'no data in row 3']) {
     assert.deepEqual(compare(proof).winners, ['fold'], proof)
   }
 })

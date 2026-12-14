@@ -51,14 +51,31 @@ export function trialIssues(plan, trials) {
   return [...problems]
 }
 
+function currentTarget(run, plan, head) {
+  const { criterion, goal } = plan.entry
+  if (!head || plan.head !== head || run.events.some(event => event.op === 'revise' &&
+      event.revision > plan.revision && event.affected.includes(criterion))) return
+  return run.criteria.find(item => item.id === criterion && item.text === goal)
+}
+
+// Only an actual measurement tied to a current, earlier plan establishes
+// participation. It need not win or complete a series. It never grants a pass.
+export function measuredCriterion(run, trial) {
+  const { entry, head, revision } = trial
+  if (trial.unverified || trial.section !== 'experiment' || entry.type !== 'trial') return
+  const plan = run.records.find(r => r.requestId === entry.planId && r.section === 'experiment' && !r.unverified)
+  if (!plan || plan.revision >= revision || !validPlan(plan.entry) ||
+      !plan.entry.candidates.some(c => c.name === entry.candidate)) return
+  const prior = run.records.filter(r => !r.unverified && r.section === 'experiment' && r.entry.type === 'trial' &&
+    r.entry.planId === entry.planId && r.entry.candidate === entry.candidate)
+  if (trialIssues(plan.entry, [...prior, trial]).some(issue => issue !== 'missing' && issue !== 'failed')) return
+  return currentTarget(run, plan, head)
+}
+
 export function compareExperiments(run, head) {
   const records = run.records.filter(record => !record.unverified && record.section === 'experiment')
   return records.filter(record => validPlan(record.entry)).map(plan => {
-    const { criterion, goal } = plan.entry
-    const stale = plan.head !== head || !head ||
-      !run.criteria.some(item => item.id === criterion && item.text === goal) ||
-      run.events.some(event => event.op === 'revise' && event.revision > plan.revision &&
-        event.affected.includes(criterion))
+    const stale = !currentTarget(run, plan, head)
     const related = records.filter(record => record.entry.planId === plan.requestId)
     const unmatched = related.filter(({ entry, revision }) => entry.type !== 'trial' || revision <= plan.revision ||
       !plan.entry.candidates.some(item => item.name === entry.candidate))
@@ -114,8 +131,8 @@ export function experimentDraft(snapshot, run, plan, t) {
       'Keep each version fixed and measure one at a time in rotated order with identical data, conditions and metric.'),
     t('每轮先查正确性、数据一致性和回归，再记性能、内存、维护成本与取舍。记录原始证据和失败，未测项写明。仅全部可比时按指定方向比较全轮通过者的中位数，保留并列或无可用方案。试验不算最终验收。',
       'Each trial checks correctness, data consistency and regressions before performance. Report memory, maintenance cost, tradeoffs, evidence, failures and gaps. Compare medians in the planned direction only when comparable, among candidates passing every trial. Report ties or no winner. This does not certify acceptance.'),
-    t('由协调者在原项目串行回报每一轮。向 node <cliPath> apply 标准输入传一个 UTF-8 JSON，附最新 projectId、revision、head、map、唯一 requestId 和 actor。核对回读。下列字段用实测值替换，失败可省 value。',
-      'A coordinator reports one trial at a time in the original project. Send one UTF-8 JSON via stdin to node <cliPath> apply with current projectId, revision, head, map, unique requestId and actor. Verify the response. Supply actual values below. On failure value may be omitted.'),
+    t('由协调者在原项目串行回报每一轮。向 node <cliPath> apply 标准输入传一个 UTF-8 JSON，附最新 projectId、revision、head、map、唯一 requestId 和实际测量人的 actor。实测者不得签署该项的独立审查。核对回读。下列字段用实测值替换，失败可省 value。',
+      'A coordinator reports one trial at a time in the original project. Send one UTF-8 JSON via stdin to node <cliPath> apply with current projectId, revision, head, map, unique requestId and the person who measured the trial as actor. They cannot sign reviews for this criterion. Verify the response. Supply actual values below. On failure value may be omitted.'),
     'op="record", section="experiment", entry={type:"trial", planId, candidate:name, source, attempt:1..repeats, baseline, conditions, metric, unit, direction, result:"pass"|"fail", value:number, proof, tradeoffs}',
     t('source 为候选版本摘要，proof 标明本轮观察和可复查的证据位置。条件变化或证据缺失明确列出，不用计划值替代实际值。',
       'Use a candidate version digest for source and a checkable observation and reference for proof. Report deviations and missing evidence explicitly. Never substitute planned values for actual conditions.'),

@@ -8,17 +8,17 @@ function templates(t) {
     custom: { title: t('自定义', 'Custom'), input: '', expected: '' },
     flash: {
       title: t('加载时子票闪现', 'Child issues flash while loading'),
-      input: t('延迟加载已完成的子票，首次打开看板，逐帧检查从首次渲染到加载结束的过程。',
-        'Delay loading completed child issues. Open the board and inspect each frame from first render until loading finishes.'),
-      expected: t('应折叠的已完成子票从第一帧起就不闪现。保留完整时间段的帧证据。',
-        'Completed children that belong collapsed never flash, even in the first frame. Retain the full frame sequence.'),
+      input: t('父项存在，待办和已完成子票均指向它。分别模拟加载延迟、正常返回和读取失败，逐帧检查列表，再逐项搜索。',
+        'With a parent and both open and completed children, check slow loading, success and read failure. Inspect each frame, then search for each child.'),
+      expected: t('两类子票默认折叠，从第一帧起都不闪现，搜索时均可见。保留完整帧序列。',
+        'Both children stay folded by default without flashing in any frame. Search finds both. Retain the full frame sequence.'),
     },
     hidden: {
       title: t('一律折叠隐藏待办', 'Blanket collapse hides open work'),
-      input: t('同一地图同时包含待办和已完成子票，重新打开看板并等待加载完成，不手动展开。',
-        'Reopen the board with both open and completed children. Wait for loading without expanding anything.'),
-      expected: t('待办子票保持可见且可操作。一律折叠导致待办消失应判失败。',
-        'Open children remain visible and actionable. Hiding them by collapsing all children is a failure.'),
+      input: t('分别检查父项缺失、完整读取后确认关联已移除的待办。查看默认列表，再逐项搜索。',
+        'Check open work with a missing parent and work whose link was confirmed removed by a complete read. Inspect the default list, then search for each item.'),
+      expected: t('这两类独立待办在默认列表中可见，搜索也能找到。读取失败不能当成关联已移除。',
+        'Both independent tasks are visible by default and searchable. A failed read does not confirm removal.'),
     },
   }
 }

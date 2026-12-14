@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import { readFactory, writeFactory } from './store.mjs'
+import { factoryOperation } from './host.mjs'
 
 async function project(t) {
   const root = await mkdtemp(join(tmpdir(), 'msd-v4-'))
@@ -558,6 +559,14 @@ test('missing-evidence statements cannot complete acceptance, while short observ
     '无测试证据。还未复测。', '未测试且未验证', 'No test evidence', 'no test evidence available',
     'Not yet verified, no test results.', 'Test evidence not provided', 'No evidence and not yet tested',
     'ＰＡＳＳ： 无证据 / not verified', '测试结果：暂无', 'Evidence: none', '尚未实测，待确认',
+    '没测', '未做测试', '没跑测试', '还没测呢', '已跳过，暂无数据', '检查已经跳过了', '测试未做，无结果或资料',
+    '没有测试记录，也没有相关资料', '未实际执行过测试', '这次没有进行任何实测', '暂时不测', '未拿到数据',
+    'tests skipped', 'no data', 'no results', 'checks were skipped', 'I did not run any tests',
+    'We haven’t tested it yet', 'No information available', 'Testing was skipped and results are unavailable.',
+    '还没跑，no data / 未验证', '通过了', '已完成', '啊', '呢。', '…🤔！', 'done', 'All tests passed', 'ok, yep',
+    '尚未得到测试结果', '测试尚未开始', '测试没有做完', '未验证，暂无可核查的证据。', '未执行完测试',
+    'Nothing tested', 'Tests have not been performed', 'nothing to report', 'test not started', 'Not yet validated',
+    'ok for now', 'not enough data', 'No tests were carried out', '尚未通过测试', '测试尚未通过',
   ]) await assert.rejects(report(root, 'a', 'test', 'worker', 'pass', proof), /proof/, proof)
   assert.deepEqual((await readFactory(root)).runs[0].available, ['a'])
   await report(root, 'a', 'test', 'worker', 'pass', '无闪现')
@@ -595,6 +604,38 @@ async function historicalProject(t, actions) {
   }
   return root
 }
+
+test('out-of-scope stage measurements stay in history without consuming the future workflow budget', async t => {
+  const check = { op: 'counter', caseId: 'boundary', criterion: 'a' }
+  const define = { ...check, action: 'define', input: 'slow read', expected: 'no flash' }
+  const failure = { ...check, action: 'verify', actor: 'reviewer', result: 'fail', actual: 'flash', proof: 'old.webm:3', format: 2 }
+  const repair = { ...check, action: 'repair', actor: 'quality-reviewer', diagnosis: 'late data', fix: 'defer rows', format: 2 }
+  const root = await historicalProject(t, [
+    { ...create([criterion('a'), criterion('b')]), scope: 'stage' }, define,
+    { op: 'evidence', kind: 'test', criterion: 'a', actor: 'other', proof: 'old.log', result: 'fail' },
+    failure, repair, failure, { ...progress('b', 'waiting', 'CI #7'), format: 2 },
+  ])
+  const before = await readFactory(root)
+  const { runs: [run] } = await factoryOperation(root, true, command(before, { op: 'promote', confirmed: true, head: before.head }))
+  assert.deepEqual(run.records.slice(1).map(r => [r.unverified, r.entry.round]), [[true, 0], [true, 1], [true, 1]])
+  assert.equal(run.events[2].unverified, true)
+  assert.equal(run.records.at(-1).entry.proof, 'old.webm:3')
+  assert.equal(run.criteria[1].note, 'CI #7')
+  assert.deepEqual(run.criteria[0].contributors, [])
+  assert.deepEqual(run.criteria[0].evidence, [])
+  assert.deepEqual(run.criteria[0].counters, [{ caseId: 'boundary', input: 'slow read', expected: 'no flash', round: 0, status: 'pending' }])
+  assert.doesNotMatch(run.next.join(' '), /old.webm|返工/)
+  const accepted = await accept(root, 'a')
+  assert.equal(accepted.runs[0].criteria[0].status, 'accepted')
+  assert.deepEqual(await readFactory(root), accepted)
+
+  // The identical fail/repair chain was authorized in a full workflow.
+  const workflow = await historicalProject(t, [create(), define, failure, repair, failure])
+  const previous = await readFactory(workflow)
+  const [counter] = previous.runs[0].criteria[0].counters
+  assert.deepEqual([counter.status, counter.round, counter.proof], ['failed', 1, failure.proof])
+  await assert.rejects(verifyBoundary(workflow, 'a'), /repair/i)
+})
 
 test('replays legacy reports without granting invalid approvals or unlocking their dependents', async t => {
   const claims = (criterion, { proof = 'tests.log:12', quality = 'quality-reviewer' } = {}) => [

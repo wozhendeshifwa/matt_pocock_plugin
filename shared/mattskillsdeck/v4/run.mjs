@@ -1,4 +1,5 @@
 import { hasObservation, normalizedText } from './observation.mjs'
+import { measuredCriterion } from './experiment.mjs'
 
 const kinds = ['test', 'codex', 'dsh', 'spec', 'quality']
 export const currentFormat = 3
@@ -90,11 +91,19 @@ const review = kind => kind === 'spec' || kind === 'quality'
 
 // Independence protects approvals. A witnessed failure must still reopen the
 // branch, and a failed review does not qualify its author as a signatory.
-function independent(item, { actor, kind, result }) {
-  if (result !== 'pass') return true
+function signedReview(item, actor, except) {
   const who = identity(actor)
-  if (review(kind) && item.contributors.some(person => identity(person) === who)) return false
-  return !item.evidence.some(e => e.result === 'pass' && review(e.kind) && e.kind !== kind && identity(e.actor) === who)
+  return item.evidence.some(e => e.result === 'pass' && review(e.kind) && e.kind !== except && identity(e.actor) === who)
+}
+
+function independent(item, { actor, kind, result }, format = currentFormat) {
+  if (result !== 'pass') return true
+  if (review(kind)) {
+    const who = identity(actor)
+    if (item.contributors.some(person => identity(person) === who)) return false
+    if (format >= 3 && item.trialActors?.some(person => identity(person) === who)) return false
+  }
+  return !signedReview(item, actor, kind)
 }
 
 function progress(run, command) {
@@ -127,7 +136,10 @@ function validateReport(item, event, legacy, fields) {
     if (legacy) requireEvidence(hasObservation(event[field], 4096, 2), reason, 2)
     requireEvidence(hasObservation(event[field], 4096), reason, 3)
   }
-  requireEvidence(independent(item, event), 'Review must be independent of other reviews, implementation and testing', 2)
+  // Apply trial identity checks to old approvals only at the format-3
+  // boundary, after replaying earlier dependent actions.
+  requireEvidence(independent(item, event, legacy ? 2 : currentFormat),
+    'Review must be independent of other reviews, implementation and testing', 2)
 }
 
 function evidence(run, event, legacy) {
@@ -245,15 +257,15 @@ function invalidateBranch(run, item) {
   for (const c of run.criteria) if (affected.has(c.id)) invalidate(c)
 }
 
-const schema = ({ id, text, needs, dependsOn }) => ({ id, text, needs, dependsOn })
+export const criterionDefinition = ({ id, text, needs, dependsOn }) => ({ id, text, needs, dependsOn })
 
 // Shared by the preview and commit paths. Include removals in the preview.
 export function affectedCriteria(previous, next, counterChanges) {
-  return revisionImpact(previous, next.map(schema), counterChanges).map(change => change.id)
+  return revisionImpact(previous, next.map(criterionDefinition), counterChanges).map(change => change.id)
 }
 
 export function revisionImpact(previous, next, counterChanges = []) {
-  const before = definitions(previous.map(schema))
+  const before = definitions(previous.map(criterionDefinition))
   const after = definitions(next)
   check(Array.isArray(counterChanges), 'Expected a list of counterexample changes')
   const byCriterion = new Map()
@@ -281,7 +293,7 @@ export function revisionImpact(previous, next, counterChanges = []) {
     const old = before.find(c => c.id === id)
     const current = after.find(c => c.id === id)
     return {
-      id, direct: changed.includes(id), before: old && schema(old), after: current && schema(current),
+      id, direct: changed.includes(id), before: old && criterionDefinition(old), after: current && criterionDefinition(current),
       counters: previous.find(c => c.id === id)?.counters?.map(c => c.caseId) ?? [],
       edits: byCriterion.get(id) ?? [],
     }
@@ -296,7 +308,7 @@ function revise(run, event) {
   run.criteria = next.map(item => {
     const previous = run.criteria.find(c => c.id === item.id)
     if (!previous) return item
-    Object.assign(previous, schema(item))
+    Object.assign(previous, criterionDefinition(item))
     // A changed expectation is not a repair. Preserve failure, budget and
     // original records. Invalidate all previous passes for this target.
     for (const edit of event.counterChanges ?? []) {
@@ -399,21 +411,54 @@ const counterActions = {
   repair: ['diagnosis', 'fix', 'manualProof'],
 }
 
-function record(run, event) {
+function record(run, event, legacy) {
   check(['counter', 'media', 'experiment', 'retro', 'correction'].includes(event.section), 'Invalid record section')
   const entry = event.entry
   check(entry && typeof entry === 'object' && !Array.isArray(entry), 'Expected a record object')
   check(new TextEncoder().encode(JSON.stringify(entry)).length <= 65536, 'Record exceeds 64 KiB')
+  const item = measuredCriterion(run, event)
+  if (item) {
+    check(legacy || !signedReview(item, event.actor), 'Trial actor must be independent of signed reviews')
+    // Trial records constrain reviewer identity but do not report progress.
+    const actors = item.trialActors ??= []
+    if (!actors.includes(event.actor)) actors.push(event.actor)
+  }
   run.records.push(event)
+}
+
+function applyCriterionEvent(run, event, legacy) {
+  const { op, head } = event
+  if (['progress', 'evidence', 'counter'].includes(op) && run.head !== head) {
+    run.criteria.forEach(invalidate)
+    run.head = head
+  }
+  if (op === 'progress') progress(run, event)
+  if (op === 'evidence') evidence(run, event, legacy)
+  if (op === 'counter') counter(run, event, legacy)
+  if (op === 'revise') revise(run, event)
+}
+
+// First replay the original sequence so historical repairs retain their
+// failure links and round numbers. At the planning boundary, rebuild only
+// the live state from authorized events. Never rewrite the original records.
+function restorePlan(run) {
+  const [creation, ...events] = run.events
+  const plan = prepare(creation, creation.head)
+  for (const event of events) {
+    if (!executionReport(event)) applyCriterionEvent(plan, { ...event }, true)
+  }
+  run.head = plan.head
+  run.criteria = plan.criteria
 }
 
 // Invalidate only live claims and their dependents. Preserve the audit log,
 // unrelated approvals, explicit pauses and already-consumed repair budgets.
 function reassessLegacy(runs, format = currentFormat) {
   for (const run of runs.values()) {
+    if (format >= 3 && run.scope === 'stage' && run.events.some(e => e.op !== 'record' && executionReport(e))) restorePlan(run)
     for (const item of run.criteria) {
       for (const event of item.evidence) {
-        if (!independent(item, event)) markUnverified(event, 2)
+        if (!independent(item, event, format)) markUnverified(event, format)
       }
       let invalid = item.evidence.some(e => e.rejectedAtFormat <= format)
       if (format >= 3 && item.status === 'accepted' && !item.counters.length) invalid = true
@@ -482,16 +527,9 @@ export function runsFrom(log, currentHead) {
       check(legacy, 'This stage is for planning only')
       markUnverified(event, 3)
     }
-    if (['progress', 'evidence', 'counter'].includes(op) && run.head !== version) {
-      run.criteria.forEach(invalidate)
-      run.head = version
-    }
-    if (op === 'progress') progress(run, command)
-    if (op === 'evidence') evidence(run, event, legacy)
-    if (op === 'counter') counter(run, event, legacy)
-    if (op === 'revise') revise(run, event)
+    applyCriterionEvent(run, event, legacy)
     if (op === 'record') {
-      record(run, event)
+      record(run, event, legacy)
       const { entry, ...reference } = event
       run.events.push(reference)
     } else run.events.push(event)

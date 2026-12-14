@@ -58,7 +58,7 @@ async function client(t, host, draftsAvailable = true, delayedSnapshots) {
     selection: { backendId: 'github' }, backendModules: [{ id: 'github' }],
   }
   const state = { projectId: 'project-A', head: 'abc', revision: 0, runs: [], cliPath: 'C:\\Deck\\cli.mjs' }
-  const messages = [], changes = [], reads = []
+  const messages = [], changes = [], reads = [], boardRequests = []
   function snapshot(payload, write) {
     if (host === 'codex') assert.equal(payload.expectedThreadId, route.threadId)
     else {
@@ -88,6 +88,7 @@ async function client(t, host, draftsAvailable = true, delayedSnapshots) {
       if (!request.id) return
       const { name, arguments: input } = request.params
       if (request.method === 'ui/message') messages.push(request.params)
+      if (name === 'deck_upstream_read') boardRequests.push(input.method)
       const result = request.method === 'ui/initialize' ? { hostCapabilities: draftsAvailable ? { experimental: { 'openai/message': { draft: {} } } } : {} }
         : name === 'deck_current_project' ? { structuredContent: { ...route } }
         : name === 'deck_factory_read' || name === 'deck_factory_write' ? { structuredContent: snapshot(input, name === 'deck_factory_write') }
@@ -136,16 +137,19 @@ async function client(t, host, draftsAvailable = true, delayedSnapshots) {
     }
     assert.fail('Timed out: ' + (doc.querySelector('.msd-v4')?.outerHTML || doc.body.textContent).slice(-2000))
   }
-  return { doc, w, messages, reads, changes, switchProject, until, state }
+  return { doc, w, messages, reads, changes, switchProject, until, state, boardRequests }
 }
 
 test('Codex discards a delayed board snapshot after pagehide without an unhandled rejection', async t => {
   const delayed = []
-  const { doc, w, until, reads, messages, changes } = await client(t, 'codex', true, delayed)
+  const { doc, w, until, reads, messages, changes, boardRequests } = await client(t, 'codex', true, delayed)
   const tab = () => doc.querySelector('[data-mattskills-tab="factory"]')
   await until(() => delayed.length && tab())
   tab().click()
   await until(() => reads.length && doc.querySelector('.msd-v4 form'))
+  // The second initialization reads the chain immediately after reusing the
+  // in-flight snapshot. Wait for that host request, not just the factory tab.
+  await until(() => delayed.length >= 2 && boardRequests.filter(method => method === 'chain').length >= 2)
   w.dispatchEvent(new w.Event('pagehide'))
   for (const reply of delayed) reply()
   // Let the RPC handlers and the test runner's unhandled-rejection check run.

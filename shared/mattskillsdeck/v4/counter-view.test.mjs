@@ -76,18 +76,18 @@ async function mount(t, host = 'codex', canPrefill = true, scope = 'workflow') {
   await render('zh')
   await settle()
   await click('反例与修订')
-  return { apply, read, drafts, click, change, button, get, doc, render }
+  return { apply, read, port, drafts, click, change, button, get, doc, render }
 }
 
 test('preset checks distinguish a loading flash from a blanket collapse that hides actionable work', async t => {
   const f = await mount(t)
   await f.change('反例模板', 'flash')
-  assert.match(f.get('输入与操作').value, /加载/)
-  assert.match(f.get('预期行为').value, /帧/)
+  assert.match(f.get('输入与操作').value, /待办.*已完成.*加载.*失败/)
+  assert.match(f.get('预期行为').value, /默认折叠.*帧.*搜索/)
   await f.click('登记反例')
   await f.change('反例模板', 'hidden')
-  assert.match(f.get('输入与操作').value, /待办/)
-  assert.match(f.get('预期行为').value, /可见/)
+  assert.match(f.get('输入与操作').value, /父项缺失.*确认.*移除/)
+  assert.match(f.get('预期行为').value, /独立待办.*可见.*搜索/)
   await f.click('登记反例')
   const before = await f.read()
   const run = before.runs[0]
@@ -102,6 +102,13 @@ test('preset checks distinguish a loading flash from a blanket collapse that hid
     assert.ok(expected.includes(token), token)
   }
   assert.match(f.doc.body.textContent, /已请求填入.*未发送/)
+  await f.render('en')
+  await f.change('Counterexample template', 'flash')
+  assert.match(f.get('Input and actions').value, /open and completed.*loading.*failure/i)
+  assert.match(f.get('Expected behavior').value, /folded by default.*frame.*search/i)
+  await f.change('Counterexample template', 'hidden')
+  assert.match(f.get('Input and actions').value, /missing parent.*confirmed.*remov/i)
+  assert.match(f.get('Expected behavior').value, /independent.*visible.*search/i)
   assert.deepEqual(await f.read(), before)
 })
 
@@ -121,18 +128,37 @@ test('DSH keeps custom inputs as data and presents evidence and repair history i
   assert.equal(f.doc.querySelector('script'), null)
   assert.match(f.doc.body.textContent, /待办任务消失/)
   assert.ok(f.doc.body.textContent.includes(failed.head))
-  const fixed = await f.apply({ ...report, action: 'repair', diagnosis: '父项一律收起', fix: '只折叠已完成子票' })
+  const fixed = await f.apply({ ...report, action: 'repair', diagnosis: '未核对父项是否存在', fix: '保留缺少父项的独立待办' })
   await f.click('刷新')
-  assert.match(f.doc.body.textContent, /父项一律收起.*只折叠已完成子票/)
+  assert.match(f.doc.body.textContent, /未核对父项是否存在.*保留缺少父项的独立待办/)
   await f.click('填入复测草稿 custom')
   assert.match(f.drafts[1], /复测.*1 \/ 2/)
   assert.equal((await f.read()).revision, fixed.revision)
   await f.apply({ ...report, action: 'verify', actual: '待办可见', proof: 'demo2.webm 0.2s', result: 'pass' })
   await f.click('刷新')
-  assert.match(f.doc.body.textContent, /demo.webm 0.1s.*只折叠已完成子票.*demo2.webm 0.2s/)
+  assert.match(f.doc.body.textContent, /demo.webm 0.1s.*保留缺少父项的独立待办.*demo2.webm 0.2s/)
   await f.click('暂停')
   assert.equal(f.button('登记反例').disabled, true)
   assert.equal(f.get('反例草稿 custom'), null)
+})
+
+test('a pending revision cannot be cancelled or switched before its receipt', async t => {
+  const f = await mount(t)
+  await f.click('调整验收条件')
+  await f.change('修订验收条件', '独立待办可见')
+  await f.click('预览影响')
+  const gate = Promise.withResolvers()
+  f.port.write = () => gate.promise
+  await f.click('确认修订')
+  assert.equal(f.get('修订验收条件').disabled, true)
+  assert.equal(f.get('选择修订条目').disabled, true)
+  assert.equal(f.button('取消修订').disabled, true)
+  assert.equal(f.button('刷新').disabled, true)
+  await act(async () => gate.reject(new Error('offline')))
+  assert.equal(f.get('修订验收条件').value, '独立待办可见')
+  await f.click('刷新')
+  assert.equal(f.get('选择修订条目').disabled, false)
+  assert.equal(f.button('取消修订').disabled, false)
 })
 
 test('paused edits show direct changes, transitive rechecks and exact native needs before confirmation', async t => {
