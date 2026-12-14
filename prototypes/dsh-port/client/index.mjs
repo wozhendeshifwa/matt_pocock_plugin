@@ -262,6 +262,7 @@ function createDshPlugin(React, upstreamPlugin, PACKAGE_ID) {
       }
       let panelRegistered = false
       const draftOperations = createDraftOperations()
+      const factoryPanel = MattSkillsFactoryV4.createFactoryPanel(React)
       const actionDrafts = new Map()
       installPanelShellStyle(document)
 
@@ -349,12 +350,37 @@ function createDshPlugin(React, upstreamPlugin, PACKAGE_ID) {
       }
 
       function PanelRuntime(props) {
-        if (props?.sessionId) runtime.currentSessionId = props.sessionId
+        runtime.currentSessionId = props?.sessionId || ''
         useObservable(captureStore)
         const language = useObservable(locale)
         const isEnglish = language?.active === 'en'
+        const workspace = React.useSyncExternalStore(listener => {
+          const off = [ctx.get('sessions')?.list, ctx.get('workspaces')?.list].map(store => store?.subscribe?.(listener))
+          return () => off.forEach(dispose => dispose?.())
+        }, () => JSON.stringify(currentProject().project || null))
+        const factory = React.useMemo(() => {
+          const identity = JSON.parse(workspace)
+          async function call(method, command) {
+            function verify() {
+              const actual = captureTarget()
+              if (!identity || identity.sessionId !== actual.sessionId || identity.workspaceId !== actual.workspaceId ||
+                normalizePath(identity.cwd) !== normalizePath(actual.cwd)) throw new Error('Session 或 Workspace 已切换。')
+            }
+            verify()
+            const result = await ctx.get('connection').rpc.call('/api', 'dsws', {
+              method, payload: { workspaceId: identity.workspaceId, expectedWorkspace: identity.workspacePath, ...(command ? { command } : {}) },
+            })
+            verify()
+            if (result?.ok !== true) throw new Error(result?.error?.message || 'DSH 工厂记录不可用。')
+            return result.value
+          }
+          return factoryPanel.bind('dsh', identity?.workspacePath, {
+            read: () => call('factoryRead'), write: command => call('factoryWrite', command),
+          }, codexActions, draftOperations)
+        }, [workspace])
         return React.createElement(PanelShell, {
           Panel: captured.panel,
+          factory,
           Settings: captured.settings,
           Status: captured.status,
           Run: captured.run,
@@ -368,6 +394,7 @@ function createDshPlugin(React, upstreamPlugin, PACKAGE_ID) {
 
       const services = {
         actionDrafts,
+        factoryNavigation: factoryPanel.navigation,
         codexActions,
         draftOperations,
         requestPreparation: null,

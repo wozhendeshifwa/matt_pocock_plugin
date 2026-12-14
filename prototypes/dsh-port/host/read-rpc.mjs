@@ -24,7 +24,7 @@ function promptOptions(payload) {
 }
 
 const RPC_ID = /^[A-Za-z0-9_-]{1,128}$/
-const ENDPOINT = /^(snapshot|refresh|detect|chain|selection|bindings|registry|cwd|probe|issuesPage|mapTickets|listLabels|setupLayout|openFolder|openPath|logExport|logClear|namingPlan|namingResult|handoffLatest|handoffResolve|focus|issueDetail|issueComments|issueAction|contextRequest|gitRead|gitStatus|gitDiff|gitLog|skillsList|skillsGet|status|settingsGet|settingsUpdate|writeRequest|writeConfirm|refreshSkills)$/
+const ENDPOINT = /^(snapshot|refresh|detect|chain|selection|bindings|registry|cwd|probe|issuesPage|mapTickets|listLabels|setupLayout|openFolder|openPath|logExport|logClear|namingPlan|namingResult|handoffLatest|handoffResolve|focus|issueDetail|issueComments|issueAction|contextRequest|gitRead|gitStatus|gitDiff|gitLog|skillsList|skillsGet|status|settingsGet|settingsUpdate|writeRequest|writeConfirm|refreshSkills|factoryRead|factoryWrite)$/
 
 function failure(message) {
   return { ok: false, error: { code: 'internal', message: String(message), details: {} } }
@@ -222,6 +222,22 @@ export function createReadRpc({ ctx, run, logger, service } = {}) {
   }
 
   const versionControl = createVersionControlAdapter({ ctx, logger, target })
+
+  async function factory(payload, write) {
+    if (Object.keys(payload).some(key => !['workspaceId', 'expectedWorkspace', 'command'].includes(key))) {
+      throw new Error('Unexpected factory argument')
+    }
+    const { workspaceId, expectedWorkspace, command } = payload
+    const registered = ctx.get('workspaceRegistry')?.list?.()
+    // expectedWorkspace is only an identity assertion. Filesystem operations
+    // always use the path owned by the registry, never the caller's string.
+    const matches = Array.isArray(registered) ? registered.filter(item =>
+      item.path && String(item.workspaceId || item.id || '') === workspaceId) : []
+    if (!workspaceId || typeof expectedWorkspace !== 'string' || matches.length !== 1 ||
+      !samePath(matches[0].path, expectedWorkspace)) throw new Error('Workspace unavailable or changed')
+    const { factoryOperation } = await sharedModule('v4/host.mjs')
+    return factoryOperation(await realpath(matches[0].path), write, command)
+  }
 
   async function snapshot(payload) {
     if (!String(payload?.cwd || '').trim()) {
@@ -716,6 +732,8 @@ export function createReadRpc({ ctx, run, logger, service } = {}) {
     ['issueComments', issueComments],
     ['issueAction', issueAction],
     ['contextRequest', contextRequest],
+    ['factoryRead', payload => factory(payload, false)],
+    ['factoryWrite', payload => factory(payload, true)],
     ['gitRead', gitRead],
     ['gitStatus', payload => versionControl.gitStatus(payload)],
     ['gitDiff', payload => versionControl.gitDiff(payload)],

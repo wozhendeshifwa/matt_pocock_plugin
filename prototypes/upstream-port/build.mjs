@@ -1,12 +1,13 @@
 import { build } from "esbuild";
 import { readFile, mkdir, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import path from "node:path";
 import { buildAdaptedClient } from "./build-adapted-client.mjs";
+import { buildFactoryPanel } from './build-factory.mjs';
 
 const runtime = await build({
-  entryPoints: [new URL("browser-runtime.mjs", import.meta.url).pathname.replace(/^\/(\w:)/, "$1")],
+  entryPoints: [fileURLToPath(new URL("browser-runtime.mjs", import.meta.url))],
   bundle: true, write: false, format: "iife", platform: "browser",
   define: { "process.env.NODE_ENV": '"production"' },
   minify: true, legalComments: "inline",
@@ -18,7 +19,7 @@ const output = outIndex >= 0 ? pathToFileURL(path.resolve(process.argv[outIndex 
 await mkdir(output, { recursive: true });
 // Adapt host actions, cache hydration and comment pagination. Keep the remaining
 // renderer and its eventual fresh snapshot response intact.
-await writeFile(new URL("client.js", output), runtime.outputFiles[0].text + "\n;\n" + adapted);
+await writeFile(new URL("client.js", output), await buildFactoryPanel() + "\n;\n" + runtime.outputFiles[0].text + "\n;\n" + adapted);
 await writeFile(new URL("manifest.json", output), JSON.stringify({
   upstreamVersion: "1.8.0-rc.7",
   upstreamClientSha256: createHash("sha256").update(original).digest("hex"),
