@@ -9,21 +9,19 @@ export function createMediaView(React) {
     key: label, type: 'button', disabled, onClick, className,
   }, label)
 
-  function Editor({ snapshot, run, write, prefill, active, baseline, cancel, t }) {
+  function Editor({ snapshot, run, write, prefill, active, baseline, cancel, t, perform, setFeedback }) {
     const canRead = typeof globalThis.window?.URL?.createObjectURL === 'function'
     const [form, setForm] = useState({
       source: '', start: '', end: '', clue: '', observation: '', sameScene: false,
       steps: baseline?.entry.steps || '', goal: baseline?.entry.goal || '',
     })
-    const [error, setError] = useState('')
-    const [notice, setNotice] = useState('')
-    const [saving, setSaving] = useState(false)
+
     const [file, setFile] = useState(null)
     const [clip, setClip] = useState(null)
     const [scan, setScan] = useState(null)
     const [scanning, setScanning] = useState(false)
     const [unavailable, setUnavailable] = useState(false)
-    const disabled = scanning || saving || !active
+    const disabled = scanning || !active
     const video = useRef(null)
     const task = useRef(null)
     useEffect(() => () => { if (file) window.URL.revokeObjectURL(file.url) }, [file])
@@ -36,11 +34,10 @@ export function createMediaView(React) {
       const selected = input.files?.[0]
       if (!selected) return
       input.value = ''
-      setError('')
+      setFeedback(null)
       setUnavailable(false)
       setScan(null)
       setClip(null)
-      setNotice('')
       setForm({ ...form, sameScene: false, observation: '', source: selected.name, start: '', end: '' })
       try {
         const url = window.URL.createObjectURL(selected)
@@ -61,7 +58,7 @@ export function createMediaView(React) {
     async function extract() {
       const controller = new AbortController()
       task.current = controller
-      setError('')
+      setFeedback(null)
       setScan(null)
       setScanning(true)
       try {
@@ -69,32 +66,23 @@ export function createMediaView(React) {
         const result = await sampleChanges(video.current, range, controller.signal, t)
         if (!controller.signal.aborted) setScan(result)
       } catch (e) {
-        if (!controller.signal.aborted) setError(e.message)
+        if (!controller.signal.aborted) setFeedback({ error: e.message })
       } finally {
         setScanning(false)
       }
     }
 
-    async function submit(save) {
-      setSaving(true)
-      setError('')
-      setNotice('')
-      try {
+    function submit(save) {
+      return perform(async () => {
         const entry = material(form, clip, scan, baseline, t)
-        if (save) {
-          await write({ op: 'record', section: 'media', entry })
-          setNotice(t('片段记录已保存。', 'Segment recorded.'))
-        } else {
-          await prefill(draft(run.map, { entry, head: snapshot.head ?? '' }, baseline, t))
-          setNotice(t('草稿已填入，未发送。', 'Draft filled in, not sent.'))
-        }
-      } catch (e) { setError(e.message) }
-      finally { setSaving(false) }
+        if (!save) return prefill(draft(run.map, { entry, head: snapshot.head ?? '' }, baseline, t))
+        await write({ op: 'record', section: 'media', entry })
+        return t('片段记录已保存。', 'Segment recorded.')
+      })
     }
     function update(key, value) {
       if (key === 'start' || key === 'end') setScan(null)
-      setError('')
-      setNotice('')
+      setFeedback(null)
       const sameScene = form.sameScene && !['source', 'start', 'end', 'steps', 'goal'].includes(key)
       setForm({ ...form, sameScene, [key]: value })
     }
@@ -148,8 +136,6 @@ export function createMediaView(React) {
       baseline && h('label', null, h('input', {
         type: 'checkbox', checked: form.sameScene, disabled, onChange: e => update('sameScene', e.target.checked),
       }), t('已按修前条件复现同一场景', 'Reproduced the same scenario under the original conditions')),
-      error && h('div', { role: 'alert' }, error),
-      notice && h('div', { role: 'status' }, notice),
       h('div', { className: 'v4-row' },
         button(t('保存片段记录', 'Save segment'), () => submit(true), disabled, 'v4-primary'),
         button(t('填入草稿', 'Fill draft'), () => submit(false), disabled)))
@@ -159,22 +145,33 @@ export function createMediaView(React) {
     const { run, language, active } = props
     const [comparisonId, setComparisonId] = useState(null)
     const [pending, setPending] = useState(false)
-    const [error, setError] = useState('')
+    const [feedback, setFeedback] = useState(null)
     const t = (zh, en) => language === 'en' ? en : zh
     const records = (run.records ?? []).filter(isMediaRecord)
     const byId = new Map(records.map(record => [record.requestId, record]))
     const selected = byId.get(comparisonId)
-    async function replay(record, before) {
+    async function perform(action) {
       setPending(true)
-      setError('')
-      try {
-        await props.prefill(draft(run.map, record, before, t, record.head !== props.snapshot.head))
-      } catch (e) { setError(e.message) }
+      setFeedback(null)
+      try { setFeedback({ notice: await action() }) }
+      catch (e) { setFeedback({ error: e?.message || String(e) }) }
       finally { setPending(false) }
     }
+    async function prefill(text) {
+      const result = await props.prefill(text)
+      if (result?.status === 'filled') return t('已填入草稿，未发送。', 'Draft filled. Not sent.')
+      if (result?.status === 'requested') return t('已请求填入，未发送。请核对聊天输入框。', 'Draft requested. Not sent. Check the composer.')
+      throw new Error(t('无法确认是否填入，请检查输入框。', 'Draft result unknown. Check the composer.'))
+    }
+    function compare(id) {
+      setFeedback(null)
+      setComparisonId(id)
+    }
     return h('div', { className: 'v4-stack', style: { overflowWrap: 'anywhere', minWidth: 0 } },
-      h(Editor, { ...props, active: active && !pending, key: selected?.requestId ?? null, t, baseline: selected, cancel: () => setComparisonId(null) }),
-      error && h('div', { role: 'alert' }, error),
+      h(Editor, { ...props, active: active && !pending, key: selected?.requestId ?? null, t, baseline: selected,
+        cancel: () => compare(null), perform, prefill, setFeedback }),
+      feedback?.error && h('div', { role: 'alert' }, feedback.error),
+      feedback?.notice && h('div', { role: 'status' }, feedback.notice),
       records.slice().reverse().map(record => {
         const { requestId, entry, head, at } = record
         const linked = byId.get(entry.baselineId)
@@ -192,8 +189,8 @@ export function createMediaView(React) {
           head !== props.snapshot.head && note(t('旧版本记录，需重验。', 'Earlier revision. Recheck the evidence.')),
           entry.baselineId && !before && note(t('缺少关联的修前记录。', 'Original segment missing.')),
           (!entry.baselineId || before) && button(entry.baselineId ? t('填入对照草稿', 'Draft comparison') : t('填入复现草稿', 'Draft reproduction'),
-            () => replay(record, before), pending || !active),
-          !entry.baselineId && !selected && button(t('开始修后对照', 'Compare after fix'), () => setComparisonId(requestId), pending || !active))
+            () => perform(() => prefill(draft(run.map, record, before, t, head !== props.snapshot.head))), pending || !active),
+          !entry.baselineId && !selected && button(t('开始修后对照', 'Compare after fix'), () => compare(requestId), pending || !active))
       }))
   }
   return function MediaView(props) {

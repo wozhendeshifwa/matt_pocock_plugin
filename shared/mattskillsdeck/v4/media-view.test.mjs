@@ -21,7 +21,7 @@ function mount(t, host) {
   const writes = [], drafts = []
   const props = {
     host, language: 'zh', active: true, snapshot: { projectId: 'local' }, run: { map: '170', records: [] },
-    prefill: async text => { drafts.push(text) }, write: async action => { writes.push(action) },
+    prefill: async text => { drafts.push(text); return { status: 'requested' } }, write: async action => { writes.push(action) },
   }
   const render = overrides => act(() => root.render(React.createElement(Media, { ...props, ...overrides })))
   render()
@@ -97,12 +97,48 @@ test('the English editor keeps notes on port failure and clears them when the ma
   await click('Fill draft')
   assert.match(drafts[0], /Video not read/)
   assert.match(drafts[0], /no audio transcription/)
+  assert.equal(document.querySelector('[role=status]').textContent, 'Draft requested. Not sent. Check the composer.')
   render({ language: 'en', run: { map: '171', records: [] } })
   assert.equal(field('Source').value, '')
   fill('Source', 'local/new.webm')
   render({ language: 'en', run: { map: '171', records: [] }, snapshot: { projectId: 'other' } })
   assert.equal(field('Source').value, '')
 })
+
+for (const host of ['codex', 'dsh']) {
+  test(host + ' distinguishes requested, filled, and unknown acknowledgements across all draft actions', async t => {
+    const { render, fill, click, writes } = mount(t, host)
+    const entry = {
+      source: 'old.webm', start: 0, end: 1, clue: '闪烁', observation: '', steps: '', goal: '', baselineId: null,
+    }
+    const records = [
+      { section: 'media', requestId: 'original', head: 'base', entry },
+      { section: 'media', requestId: 'fixed', head: 'next', entry: { ...entry, source: 'new.webm', baselineId: 'original' } },
+    ]
+    let response, attempts = 0
+    render({ run: { map: '170', records }, prefill: async () => { attempts++; return response } })
+    fill('素材位置', 'test.webm')
+    fill('起点（秒）', '0')
+    fill('终点（秒）', '1')
+    const messages = () => [...document.querySelectorAll('[role=status], [role=alert]')].map(e => e.textContent)
+    for (const action of ['填入草稿', '填入复现草稿', '填入对照草稿']) {
+      response = { status: 'requested' }
+      await click(action)
+      assert.deepEqual(messages(), ['已请求填入，未发送。请核对聊天输入框。'])
+      response = { status: 'filled' }
+      await click(action)
+      assert.deepEqual(messages(), ['已填入草稿，未发送。'])
+    }
+    for (const [action, result] of [['填入草稿', undefined], ['填入复现草稿', { status: 'ok' }], ['填入对照草稿', null]]) {
+      response = result
+      await click(action)
+      assert.deepEqual(messages(), ['无法确认是否填入，请检查输入框。'])
+      assert.equal(document.querySelector('[role=status]'), null)
+    }
+    assert.equal(attempts, 9)
+    assert.deepEqual(writes, [])
+  })
+}
 
 test('history never drafts extra fields injected through an external record', async t => {
   const { render, click, drafts } = mount(t, 'codex')

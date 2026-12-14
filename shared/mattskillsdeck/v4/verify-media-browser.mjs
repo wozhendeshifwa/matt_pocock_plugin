@@ -26,7 +26,10 @@ const script = buildSync({
       window.drafts = []
       window.render = (active = true) => root.render(React.createElement(Media, {
         host: location.pathname.slice(1), language: 'zh', run, snapshot, active,
-        prefill: async text => { window.drafts.push(text) },
+        prefill: async text => {
+          window.drafts.push(text)
+          return { status: location.pathname === '/codex' ? 'requested' : 'filled' }
+        },
         write: async action => {
           run.records = [...run.records, { ...action, head: snapshot.head, requestId: 'clip-' + run.records.length }]
           render()
@@ -161,6 +164,8 @@ try {
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= 320), '320px reflow')
     await button('填入对照草稿').click()
     const replay = await page.evaluate(() => drafts.at(-1))
+    assert.equal(await page.getByRole('status').textContent(), host === 'codex'
+      ? '已请求填入，未发送。请核对聊天输入框。' : '已填入草稿，未发送。')
     assert.match(replay, /clip-1/)
     assert.match(replay, /clip-0/)
     assert.match(replay, /fixed\.webm/)
