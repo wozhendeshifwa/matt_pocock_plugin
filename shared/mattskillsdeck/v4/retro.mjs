@@ -1,10 +1,15 @@
 const detail = event => event.op === 'counter' ? event.entry : event
 const normalize = text => text.normalize('NFKC').replace(/\p{Cf}/gu, '').trim().toLowerCase().replace(/\s+/gu, ' ')
 
-export function hasObservation(value) {
-  return typeof value === 'string' && value.length <= 2048 && !value.includes('\0') &&
+export function hasObservation(value, limit = 2048) {
+  return typeof value === 'string' && value.length <= limit && !value.includes('\0') &&
     /[\p{L}\p{N}]/u.test(value) &&
-    !/^(?:pass(?:ed)?|fail(?:ed)?|ok|通过|失败|待验证|未验证|未实测|无|暂无证据|无证据|n\/a|todo|none|pending|unknown)$/u.test(normalize(value))
+    !/^(?:pass(?:ed)?|fail(?:ed)?|ok|通过|失败|待验证|未验证|未实测|无|暂无证据|无证据|n\/a|todo|none|pending|unknown|no evidence|not verified|未提供|缺少证据)$/u.test(normalize(value))
+}
+
+function reportedResult(event) {
+  const { actual, proof, result } = detail(event)
+  if (hasObservation(proof, 4096) && (event.op !== 'counter' || hasObservation(actual, 4096))) return result
 }
 
 function improvement(series, t) {
@@ -75,7 +80,7 @@ function timelines(run) {
       byMethod.set(method, series)
     }
     const series = byMethod.get(method)
-    if (record?.op === 'record' || record?.entry.manualProof) {
+    if (record?.op === 'record' || hasObservation(record?.entry.manualProof, 4096)) {
       const change = record.op === 'record' ? record.entry.change : record.entry.fix
       const key = normalize(change)
       if (!series.corrections.has(key)) series.corrections.set(key, { change, sources: [] })
@@ -106,12 +111,14 @@ function failureSummary(history) {
   let repairs = 0
   const failures = new Set()
   for (const event of history) {
-    const { action, result, proof } = detail(event)
+    const { action, proof } = detail(event)
+    const result = reportedResult(event)
     if (action === 'repair') {
       state = 'retest'
       repairs++
       lastRepair = event
-    } else if (result === 'pass') state = 'recovered'
+    } else if (!result) state = 'missing'
+    else if (result === 'pass') state = 'recovered'
     else {
       failures.add(event.op === 'counter' ? event.requestId : event.head + '/' + normalize(proof))
       if (state === 'retest') state = 'failedAgain'
@@ -135,9 +142,9 @@ function followUp(records, series, sources, stale) {
   function advance(revision) {
     while (series.history[index]?.revision < revision) {
       const event = series.history[index++]
-      const { result, proof } = detail(event)
-      latest = result && !inspected.has(normalize(proof)) ? event : undefined
-      if (result) inspected.add(normalize(proof))
+      const proof = reportedResult(event) && normalize(detail(event).proof)
+      latest = proof && !inspected.has(proof) ? event : undefined
+      if (proof) inspected.add(proof)
     }
     while (sources[feedback + 1]?.revision < revision) feedback++
     return latest?.revision > sources[feedback].revision ? latest : undefined
@@ -194,7 +201,7 @@ export function reviewImprovements(snapshot, language = 'zh') {
           action, ...summary, stale, ...followUp(log.get(id) || [], series, sources, stale),
         })
       }
-      const first = series.history.findIndex(event => detail(event).result === 'fail')
+      const first = series.history.findIndex(event => reportedResult(event) === 'fail')
       if (first >= 0) {
         const history = series.history.slice(first)
         card([history[0]], history, improvement(series, t), failureSummary(history), !currentResult(series, snapshot.head))
@@ -205,7 +212,7 @@ export function reviewImprovements(snapshot, language = 'zh') {
         const observed = latest?.revision > correction.revision
         const action = t('将人工纠正「' + change + '」加入「' + goal + '」的复测步骤，并核对实际执行记录。',
           'Add the correction “' + change + '” to the retest for “' + goal + '” and verify the execution trace.')
-        const result = observed && detail(latest).result
+        const result = observed && reportedResult(latest)
         const state = result ? (result === 'pass' ? 'observedPass' : 'observedFail') : 'missing'
         card(sources, observed ? [...sources, latest] : sources, action, { state },
           observed ? !currentResult(series, snapshot.head) : !series.item || correction.head !== snapshot.head)

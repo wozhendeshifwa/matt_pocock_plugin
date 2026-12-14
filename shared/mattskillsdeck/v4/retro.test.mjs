@@ -223,3 +223,18 @@ test('durable follow-up survives host reads without changing acceptance or cross
   assert.equal((await a.read()).effect, 'stale')
   assert.equal((await b.read()).effect, 'unadopted')
 })
+
+test('an explicit absence of evidence cannot become a recovery or authorize a positive follow-up', () => {
+  const { add } = project()
+  const [failed] = add(report('test', 'fail', 'suite.log:111'))
+  add(decision(failed, 'adopt'))
+  const [unknown] = add(report('test', 'pass', '无'))
+  assert.equal(unknown.state, 'missing')
+  assert.equal(unknown.candidate, undefined)
+  assert.equal(add(verify(failed, 'r3', 'r4'))[0].effect, 'pending')
+  const [actual] = add(report('test', 'pass', 'suite.log:220'))
+  assert.equal(actual.state, 'recovered')
+  const [fresh] = add(verify(failed, 'r3', 'r6', 'no evidence'))
+  assert.equal(fresh.effect, 'pending')
+  assert.equal(add(verify(failed, 'r3', 'r6'))[0].effect, 'observedPass')
+})
