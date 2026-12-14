@@ -25,7 +25,7 @@ const script = buildSync({
       const snapshot = { projectId: 'local', head: 'base', runs: [run] }
       window.drafts = []
       window.render = (active = true) => root.render(React.createElement(Media, {
-        host: location.pathname.slice(1), language: 'zh', run, snapshot, active,
+        host: location.pathname.slice(1), language: 'zh', run, snapshot, active, canPrefill: window.allowPrefill !== false,
         prefill: async text => {
           window.drafts.push(text)
           return { status: location.pathname === '/codex' ? 'requested' : 'filled' }
@@ -71,7 +71,7 @@ try {
     await page.addScriptTag({ content: script })
     const button = name => page.getByRole('button', { name, exact: true })
     const fill = (name, value) => page.getByLabel(name, { exact: true }).fill(value)
-    await page.locator('input[type=file]').setInputFiles(before)
+    await page.getByLabel('选择本地录屏').setInputFiles(before)
     if (blocked) {
       await page.getByText(/无法读取本地视频/).waitFor()
       await fill('起点（秒）', '0.4')
@@ -118,13 +118,27 @@ try {
     const location = await peak.textContent()
     await fill('素材位置', 'samples/flash.webm')
     await fill('口述原话或备注', '刷新时闪了一下')
+    await page.getByLabel('选择本地字幕').setInputFiles({
+      name: 'voice.srt', mimeType: 'text/plain',
+      buffer: Buffer.from('1\n00:00:00,000 --> 00:00:00,400\n段外私密文字\n\n2\n00:00:00,450 --> 00:00:00,550\n这里之前有白块'),
+    })
+    await page.getByText(/0\.450–0\.550.*这里之前有白块/).waitFor()
     await fill('人工核对的观察', '白块在 0.508 秒出现')
     await fill('复现步骤与条件', '320px 侧栏，刷新待办')
     await fill('验收目标', '加载期间不短暂显示子票，独立待办一直可见')
+    await page.evaluate(() => { window.allowPrefill = false; render() })
+    await button('预览录屏草稿').click()
+    const preview = page.getByLabel('录屏草稿', { exact: true })
+    await preview.focus()
+    assert.ok(await preview.evaluate(el => el.readOnly && el.selectionStart === 0 && el.selectionEnd === el.value.length))
+    assert.ok(await button('填入草稿').isDisabled())
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= 320), '320px preview')
+    assert.deepEqual(await page.evaluate(() => drafts), [])
     await button('保存片段记录').click()
     await button('开始修后对照').click()
+    await page.evaluate(() => { window.allowPrefill = true; render() })
     await page.evaluate(() => { snapshot.head = 'fixed' })
-    await page.locator('input[type=file]').setInputFiles(after)
+    await page.getByLabel('选择本地录屏').setInputFiles(after)
     await page.getByText(/320 × 180/).waitFor()
     await fill('起点（秒）', '0.4')
     await fill('终点（秒）', '0.6')
@@ -145,7 +159,9 @@ try {
     assert.equal(records[1].entry.baselineId, records[0].requestId)
     assert.equal(records[1].entry.clip.name, 'fixed.webm')
     assert.deepEqual(records[1].entry.scan.peaks, [])
-    assert.doesNotMatch(JSON.stringify(records), /blob:|data:video|fakepath/)
+    assert.doesNotMatch(JSON.stringify(records), /blob:|data:video|fakepath|段外私密文字/)
+    assert.match(JSON.stringify(records[0]), /这里之前有白块/)
+    assert.doesNotMatch(JSON.stringify(records[1]), /这里之前有白块/)
     assert.deepEqual(await page.evaluate(() => drafts), [])
     await button('填入草稿').click()
     const [draft] = await page.evaluate(() => drafts)
@@ -162,10 +178,15 @@ try {
     await page.waitForFunction(() => !document.querySelector('video'))
     await page.getByText(/修后对照.*fixed.webm/).waitFor()
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= 320), '320px reflow')
+    await button('预览对照草稿').click()
+    const comparison = await page.getByLabel('对照草稿', { exact: true }).inputValue()
+    assert.match(comparison, /这里之前有白块/)
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= 320), '320px historical preview')
     await button('填入对照草稿').click()
     const replay = await page.evaluate(() => drafts.at(-1))
     assert.equal(await page.getByRole('status').textContent(), host === 'codex'
       ? '已请求填入，未发送。请核对聊天输入框。' : '已填入草稿，未发送。')
+    assert.equal(replay, comparison)
     assert.match(replay, /clip-1/)
     assert.match(replay, /clip-0/)
     assert.match(replay, /fixed\.webm/)
