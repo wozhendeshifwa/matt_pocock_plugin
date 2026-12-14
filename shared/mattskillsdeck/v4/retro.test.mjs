@@ -16,12 +16,12 @@ const failure = { ...counter, action: 'verify', actual: '首帧闪现', result: 
 const repair = { ...counter, action: 'repair', diagnosis: '任务数据迟到', fix: '等待返回后决定折叠' }
 const pass = { ...counter, action: 'verify', actual: '无闪现', result: 'pass', proof: 'after.webm 0-800ms' }
 
-function project() {
+function project(format = 2) {
   const log = []
   const read = (head = 'v1') => ({ projectId: 'project', revision: log.length, head, runs: runsFrom(log, head) })
   function add(action, head = 'v1') {
     const command = { revision: log.length, requestId: 'r' + (log.length + 1), map: '11', head, ...action }
-    log.push({ version: head, command, at: '2026-12-14T10:00:00.000Z' })
+    log.push({ format, version: head, command, at: '2026-12-14T10:00:00.000Z' })
     return reviewImprovements(read(head))
   }
   add(create)
@@ -89,7 +89,7 @@ const correction = { op: 'record', section: 'correction', actor: 'reviewer', ent
 
 test('a human correction must cite a real criterion, method and observation before becoming a suggestion', () => {
   const { add } = project()
-  for (const bad of [{ change: {} }, { proof: '待验证' }, { criterion: 'missing' }, { method: 'counter:none' }]) {
+  for (const bad of [{ change: {} }, { proof: '待验证' }, { proof: '没有证据。' }, { proof: ' no   evidence！' }, { criterion: 'missing' }, { method: 'counter:none' }]) {
     assert.deepEqual(add({ ...correction, entry: { ...correction.entry, ...bad } }), [])
   }
   const [first] = add(correction)
@@ -225,7 +225,7 @@ test('durable follow-up survives host reads without changing acceptance or cross
 })
 
 test('an explicit absence of evidence cannot become a recovery or authorize a positive follow-up', () => {
-  const { add } = project()
+  const { add } = project(1)
   const [failed] = add(report('test', 'fail', 'suite.log:111'))
   add(decision(failed, 'adopt'))
   const [unknown] = add(report('test', 'pass', '无'))
@@ -237,4 +237,36 @@ test('an explicit absence of evidence cannot become a recovery or authorize a po
   const [fresh] = add(verify(failed, 'r3', 'r6', 'no evidence'))
   assert.equal(fresh.effect, 'pending')
   assert.equal(add(verify(failed, 'r3', 'r6'))[0].effect, 'observedPass')
+})
+
+test('a legacy placeholder for mandatory human intervention cannot make a later counterexample look recovered', () => {
+  const { add, read } = project(1)
+  add(define)
+  const [original] = add(failure)
+  add(decision(original, 'adopt'))
+  add(repair)
+  add({ ...failure, proof: 'trace-2.webm 100ms' })
+  add(repair)
+  add({ ...failure, proof: 'trace-3.webm 100ms' })
+  add({ ...repair, manualProof: '没有证据。' })
+  const cards = add(pass)
+  assert.equal(cards.length, 1)
+  assert.equal(cards[0].state, 'missing')
+  assert.equal(cards[0].candidate, undefined)
+  const [run] = read().runs
+  assert.equal(run.status, 'blocked')
+  assert.equal(run.criteria[0].counters[0].round, 2)
+  assert.equal(run.criteria[0].counters[0].status, 'failed')
+  assert.match(run.nextEn.join(' '), /human intervention.*trace-3/)
+})
+
+test('a legacy review by a later native witness cannot count as a successful correction', () => {
+  const { add, read } = project(1)
+  add({ ...correction, entry: { ...correction.entry, method: 'spec' } })
+  add(report('test', 'pass', 'suite.log:123'))
+  add({ ...report('spec', 'pass', 'spec.md:32'), actor: 'Witness' })
+  add({ ...report('codex', 'pass', 'codex.webm:120ms'), actor: 'witness' })
+  const [card] = add({ ...report('codex', 'pass', 'codex.webm:240ms'), actor: 'other' })
+  assert.equal(card.state, 'missing')
+  assert.equal(read().runs[0].events[3].unverified, true)
 })

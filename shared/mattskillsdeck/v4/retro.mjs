@@ -1,13 +1,9 @@
-const detail = event => event.op === 'counter' ? event.entry : event
-const normalize = text => text.normalize('NFKC').replace(/\p{Cf}/gu, '').trim().toLowerCase().replace(/\s+/gu, ' ')
+import { hasObservation, normalizedText as normalize } from './observation.mjs'
 
-export function hasObservation(value, limit = 2048) {
-  return typeof value === 'string' && value.length <= limit && !value.includes('\0') &&
-    /[\p{L}\p{N}]/u.test(value) &&
-    !/^(?:pass(?:ed)?|fail(?:ed)?|ok|通过|失败|待验证|未验证|未实测|无|暂无证据|无证据|n\/a|todo|none|pending|unknown|no evidence|not verified|未提供|缺少证据)$/u.test(normalize(value))
-}
+const detail = event => event.op === 'counter' ? event.entry : event
 
 function reportedResult(event) {
+  if (event.unverified) return
   const { actual, proof, result } = detail(event)
   if (hasObservation(proof, 4096) && (event.op !== 'counter' || hasObservation(actual, 4096))) return result
 }
@@ -80,7 +76,7 @@ function timelines(run) {
       byMethod.set(method, series)
     }
     const series = byMethod.get(method)
-    if (record?.op === 'record' || hasObservation(record?.entry.manualProof, 4096)) {
+    if (record?.op === 'record' || (!record?.unverified && hasObservation(record?.entry.manualProof, 4096))) {
       const change = record.op === 'record' ? record.entry.change : record.entry.fix
       const key = normalize(change)
       if (!series.corrections.has(key)) series.corrections.set(key, { change, sources: [] })
@@ -113,7 +109,8 @@ function failureSummary(history) {
   for (const event of history) {
     const { action, proof } = detail(event)
     const result = reportedResult(event)
-    if (action === 'repair') {
+    if (event.unverified) state = 'missing'
+    else if (action === 'repair') {
       state = 'retest'
       repairs++
       lastRepair = event

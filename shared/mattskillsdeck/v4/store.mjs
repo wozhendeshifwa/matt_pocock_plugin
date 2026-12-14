@@ -106,7 +106,7 @@ async function load(root) {
     checkCapacity(log.length + 1, size)
     const { checksum, ...entry } = JSON.parse(raw)
     if (entry.command?.projectId !== projectId) throw new Error('Factory history projectId mismatch')
-    if (Object.keys(entry).length !== 5 || entry.format !== 1 ||
+    if (Object.keys(entry).length !== 5 || ![1, 2].includes(entry.format) ||
         entry.command.revision !== log.length || requests.has(entry.command.requestId) ||
         entry.previous !== previous || typeof entry.version !== 'string' || !/^[a-f0-9]{64}$/.test(entry.version) ||
         typeof entry.at !== 'string' || new Date(entry.at).toISOString() !== entry.at ||
@@ -173,7 +173,7 @@ export async function writeFactory(root, command) {
     if (command.head !== state.head) throw new Error('Missing or stale head; preview again')
     if (command.confirmed !== true) throw new Error('Preview and explicitly confirm changes first (confirmed: true)')
   }
-  const entry = { format: 1, previous: state.previous, command, version: state.head, at: new Date().toISOString() }
+  const entry = { format: 2, previous: state.previous, command, version: state.head, at: new Date().toISOString() }
   checkCapacity(state.log.length + 1, state.size + Buffer.byteLength(JSON.stringify(entry)) + 100)
   state.log.push(entry)
   const result = snapshot(state)

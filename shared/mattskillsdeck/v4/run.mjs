@@ -1,3 +1,5 @@
+import { hasObservation, normalizedText } from './observation.mjs'
+
 const kinds = ['test', 'codex', 'dsh', 'spec', 'quality']
 export const automaticRepairLimit = 2
 const exhausted = counter => counter.status === 'failed' && counter.round >= automaticRepairLimit
@@ -77,7 +79,14 @@ function activeItem(run, command) {
   return item
 }
 
-const identity = actor => actor.normalize('NFKC').replace(/\p{Cf}/gu, '').trim().toLowerCase()
+const identity = actor => normalizedText(actor).replace(/\s+/gu, '')
+const review = kind => kind === 'spec' || kind === 'quality'
+
+function independent(item, { actor, kind }) {
+  const who = identity(actor)
+  if (review(kind) && item.contributors.some(person => identity(person) === who)) return false
+  return !item.evidence.some(e => review(e.kind) && e.kind !== kind && identity(e.actor) === who)
+}
 
 function progress(run, command) {
   const item = activeItem(run, command)
@@ -90,28 +99,36 @@ function progress(run, command) {
   Object.assign(item, { actor, note, status: state })
 }
 
-function observation(value, name) {
-  text(value, name, 4096)
-  const detail = identity(value)
-  const placeholder = /^(?:pass(?:ed)?|fail(?:ed)?|ok|通过|失败|待验证|未验证|未实测|暂无证据|无证据|n\/a|todo|none|pending)$/u
-  check(/[\p{L}\p{N}]/u.test(detail) && !placeholder.test(detail),
-    'Include an observation or evidence reference in ' + name)
+// Keep the original sequence replayable, including dependencies that were
+// satisfied under format 1. Never admit new reports under those rules.
+function validateReport(item, event, legacy, fields) {
+  function requireEvidence(valid, reason) {
+    if (valid) return
+    check(legacy, reason)
+    event.unverified = true
+  }
+  for (const field of fields) {
+    text(event[field], field, 4096)
+    requireEvidence(hasObservation(event[field], 4096), 'Include an observation or evidence reference in ' + field)
+  }
+  if (event.op === 'evidence' || event.result === 'pass') {
+    requireEvidence(independent(item, event), 'Review must be independent of other reviews, implementation and testing')
+  }
 }
 
-function evidence(run, event) {
+function evidence(run, event, legacy) {
   const item = activeItem(run, event)
-  const { kind, actor, proof, result } = event
+  const { kind, actor, result } = event
   check(item.needs.includes(kind), 'Unexpected evidence kind')
   check(['pass', 'fail'].includes(result), 'Invalid evidence result')
-  observation(proof, 'proof')
   check(result !== 'pass' || !item.counters.some(c => c.status === 'failed'), 'Repair failed counterexamples first')
   check(!['waiting', 'blocked'].includes(item.status), 'Report progress to clear a wait or block first')
-  if (kind === 'spec' || kind === 'quality') {
+  if (review(kind)) {
     check(!item.missing.includes('test'), 'Report a passing test before review')
     check(result !== 'pass' || item.counters.every(c => c.status === 'passed'), 'Verify counterexamples before approval')
-    check(!item.contributors.some(person => identity(person) === identity(actor)), 'Review must be independent')
   }
-  if (kind === 'test' && !item.contributors.includes(actor)) item.contributors.push(actor)
+  validateReport(item, event, legacy, ['proof'])
+  if (!review(kind) && !item.contributors.includes(actor)) item.contributors.push(actor)
   if (result === 'fail' || (kind === 'test' && item.evidence.some(e => e.kind === kind))) {
     invalidateBranch(run, item)
   }
@@ -143,7 +160,7 @@ function defineCounter(run, event) {
   return { input, expected, round: 0 }
 }
 
-function reportCounter(run, event) {
+function reportCounter(run, event, legacy) {
   const { actor, caseId, result, actual, proof, revision, diagnosis, fix } = event
   const item = activeItem(run, event)
   const counter = item.counters.find(c => c.caseId === caseId)
@@ -153,32 +170,32 @@ function reportCounter(run, event) {
   const previous = counter.failureRevision ? { failureRevision: counter.failureRevision } : {}
   if (event.action === 'repair') {
     check(counter.status === 'failed', 'A repair requires a failed counterexample')
-    observation(diagnosis, 'diagnosis')
-    observation(fix, 'fix')
+    validateReport(item, event, legacy, ['diagnosis', 'fix'])
     const manual = exhausted(counter)
     if (manual) {
       check(event.manualProof !== undefined, 'Repair budget exhausted; provide manualProof after human intervention')
-      observation(event.manualProof, 'manualProof')
+      validateReport(item, event, legacy, ['manualProof'])
     } else {
       check(event.manualProof === undefined, 'Unexpected manualProof before budget exhaustion')
       counter.round++
     }
     invalidateBranch(run, item)
+    if (event.unverified) counter.missingRepair = { ...previous, proof: counter.proof }
     counter.status = 'retest'
     item.status = 'rework'
     return { diagnosis, fix, round: counter.round, ...previous, ...(manual && { manualProof: event.manualProof }) }
   }
   check(counter.status !== 'failed', 'Repair the failed counterexample before retesting')
   check(['pass', 'fail'].includes(result), 'Invalid counterexample result')
-  observation(actual, 'actual')
-  observation(proof, 'proof')
+  validateReport(item, event, legacy, ['actual', 'proof'])
+  if (legacy && counter.missingRepair && result === 'pass') event.unverified = true
+  if (legacy) counter.unverified = event.unverified
   if (result === 'fail') {
     invalidateBranch(run, item)
+    delete counter.missingRepair
     Object.assign(counter, { status: 'failed', failureRevision: revision, proof })
     item.status = 'rework'
   } else {
-    check(!item.evidence.some(e => ['spec', 'quality'].includes(e.kind) && identity(e.actor) === identity(actor)),
-      'Review must be independent')
     counter.status = 'passed'
     delete counter.failureRevision
     delete counter.proof
@@ -188,12 +205,12 @@ function reportCounter(run, event) {
   return { actual, proof, result, round: counter.round, ...previous }
 }
 
-function counter(run, event) {
+function counter(run, event, legacy) {
   const { action, caseId, op, criterion, actor, revision, requestId, at, head } = event
   slug(caseId, 'caseId')
-  const detail = action === 'define' ? defineCounter(run, event) : reportCounter(run, event)
+  const detail = action === 'define' ? defineCounter(run, event) : reportCounter(run, event, legacy)
   run.records.push({ op, criterion, ...(actor && { actor }), revision, requestId, at, head,
-    section: 'counter', entry: { action, caseId, ...detail } })
+    ...(event.unverified && { unverified: true }), section: 'counter', entry: { action, caseId, ...detail } })
 }
 
 function dependents(criteria, changed) {
@@ -260,39 +277,51 @@ function describe(run, currentHead) {
   if (run.head !== currentHead) run.criteria.forEach(invalidate)
   run.available = []
   run.next = []
+  run.nextEn = []
   for (const item of run.criteria) {
+    const next = (zh, en) => {
+      run.next.push(item.id + ' · ' + zh)
+      run.nextEn.push(item.id + ' · ' + en)
+    }
     item.blockedBy = blockedBy(run, item)
     const failed = item.counters.filter(c => c.status === 'failed')
     const retests = item.counters.filter(c => c.status === 'retest')
     if ((failed.length || retests.length) && !['waiting', 'blocked', 'running'].includes(item.status)) item.status = 'rework'
     if (item.blockedBy.length) {
       item.status = 'blocked'
-      run.next.push(item.id + ' · 先验收 ' + item.blockedBy.join(', '))
+      const dependencies = item.blockedBy.join(', ')
+      next('先验收 ' + dependencies, 'Accept ' + dependencies + ' first')
     } else if (failed.some(exhausted)) {
       item.status = 'blocked'
       for (const c of failed.filter(exhausted)) {
-        run.next.push(item.id + ' · 反例 ' + c.caseId + ' 自动返工预算已耗尽，等待人工处置和复测 · ' + c.proof)
+        next('反例 ' + c.caseId + ' 自动返工预算已耗尽，等待人工处置和复测 · ' + c.proof,
+          'Counterexample ' + c.caseId + ' reached the repair limit. Await human intervention and a retest · ' + c.proof)
       }
     } else if (item.status === 'waiting' || item.status === 'blocked') {
-      run.next.push(item.id + ' · 核查解除条件 ' + item.note)
+      next('核查解除条件 ' + item.note, 'Check the condition for resuming · ' + item.note)
     } else if (item.status === 'running') {
-      run.next.push(item.id + ' · 先向 ' + item.actor + ' 核对进展，不重复执行 · ' + item.note)
+      next('先向 ' + item.actor + ' 核对进展，不重复执行 · ' + item.note,
+        'Confirm progress with ' + item.actor + ' before proceeding. Avoid duplicate work · ' + item.note)
     } else if (item.status !== 'accepted') {
       run.available.push(item.id)
-      for (const c of failed) run.next.push(item.id + ' · 诊断反例 ' + c.caseId + ' 并返工 · ' + c.proof)
-      for (const c of retests) run.next.push(item.id + ' · 按原输入复测反例 ' + c.caseId)
-      if (item.evidence.at(-1)?.result === 'fail') run.next.push(item.id + ' · 诊断失败并重新测试 · ' + item.evidence.at(-1).proof)
-      run.next.push(item.id + ' · ' + item.text + ' · 待验证 ' + item.missing.join(', '))
+      for (const c of failed) next('诊断反例 ' + c.caseId + ' 并列出返工步骤 · ' + c.proof,
+        'Diagnose counterexample ' + c.caseId + ' and identify repair steps · ' + c.proof)
+      for (const c of retests) next('按原输入复测反例 ' + c.caseId, 'Retest counterexample ' + c.caseId + ' with its original input')
+      const last = item.evidence.at(-1)
+      if (last?.result === 'fail') next('诊断失败并重新测试 · ' + last.proof, 'Diagnose the failure and retest · ' + last.proof)
+      next(item.text + ' · 待验证 ' + item.missing.join(', '), item.text + ' · Missing checks · ' + item.missing.join(', '))
     }
   }
   if (run.paused) {
     run.status = 'paused'
     run.available = []
     run.next = ['已暂停，仅显式 resume 后接续。']
+    run.nextEn = ['Paused. Wait for an explicit resume.']
   } else if (run.criteria.some(c => c.status === 'rework')) run.status = 'rework'
   else if (run.head !== currentHead || run.criteria.some(c => c.status === 'stale')) {
     run.status = 'stale'
     run.next.unshift('基线或验收条件已变更，按当前版本复核。')
+    run.nextEn.unshift('The baseline or criteria changed. Recheck the current version.')
   } else if (run.criteria.every(c => c.status === 'accepted')) run.status = 'accepted'
   else if (run.criteria.some(c => c.status === 'running')) run.status = 'running'
   else if (run.available.length) run.status = run.criteria.every(c => !c.contributors.length && !c.evidence.length) ? 'prepared' : 'ready'
@@ -326,9 +355,35 @@ function record(run, event) {
   run.records.push(event)
 }
 
+// Invalidate only live claims and their dependents. Preserve the audit log,
+// unrelated approvals, explicit pauses and already-consumed repair budgets.
+function reassessLegacy(runs) {
+  for (const run of runs.values()) {
+    for (const item of run.criteria) {
+      for (const event of item.evidence) {
+        if (!independent(item, event)) event.unverified = true
+      }
+      let invalid = item.evidence.some(e => e.unverified)
+      for (const counter of item.counters) {
+        if (counter.missingRepair) Object.assign(counter, counter.missingRepair, { status: 'failed' })
+        if (counter.missingRepair || counter.unverified) invalid = true
+        delete counter.missingRepair
+        delete counter.unverified
+      }
+      if (invalid) invalidateBranch(run, item)
+    }
+  }
+}
+
 export function runsFrom(log, currentHead) {
   const runs = new Map()
-  for (const { command, version, at } of log) {
+  let legacy = true
+  for (const { command, version, at, format = 2 } of log) {
+    check(format === 2 || (legacy && format === 1), 'Invalid factory history format or downgrade')
+    if (legacy && format === 2) {
+      reassessLegacy(runs)
+      legacy = false
+    }
     const { op, map, projectId, ...rest } = command
     check(typeof op === 'string' && Object.hasOwn(operations, op), 'Unsupported operation')
     if (op === 'counter') check(typeof command.action === 'string' && Object.hasOwn(counterActions, command.action), 'Invalid counter action')
@@ -354,8 +409,8 @@ export function runsFrom(log, currentHead) {
       run.head = version
     }
     if (op === 'progress') progress(run, command)
-    if (op === 'evidence') evidence(run, event)
-    if (op === 'counter') counter(run, event)
+    if (op === 'evidence') evidence(run, event, legacy)
+    if (op === 'counter') counter(run, event, legacy)
     if (op === 'revise') revise(run, event)
     if (op === 'record') {
       record(run, event)
@@ -363,5 +418,6 @@ export function runsFrom(log, currentHead) {
       run.events.push(reference)
     } else run.events.push(event)
   }
+  if (legacy) reassessLegacy(runs)
   return [...runs.values()].map(run => describe(run, currentHead))
 }

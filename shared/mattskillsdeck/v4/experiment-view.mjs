@@ -1,3 +1,4 @@
+import { useDraftVersion } from './draft-version.mjs'
 import { compareExperiments, experimentDraft, trialIssues, validPlan } from './experiment.mjs'
 
 export function createExperimentView(React) {
@@ -36,10 +37,12 @@ export function createExperimentView(React) {
       unit: 'ms', direction: 'min', repeats: '3', candidates: [candidate(), candidate()],
     })
     const update = (field, value) => set({ ...form, [field]: value })
+    const item = run.criteria.find(c => c.id === form.criterion)
+    const version = useDraftVersion(React, snapshot, run, item, true)
     const edit = (index, field, value) => update('candidates',
       form.candidates.map((item, i) => i === index ? { ...item, [field]: value } : item))
     function submit() {
-      const goal = run.criteria.find(c => c.id === form.criterion)?.text
+      const goal = item?.text
       const entry = { ...form, type: 'plan', goal, repeats: Number(form.repeats) }
       if (!validPlan(entry)) throw new Error(t(
         '请填写目标和试验条件，设置 2–50 轮。候选名称和隔离标识各自不能重复。',
@@ -48,8 +51,9 @@ export function createExperimentView(React) {
     }
     return h('div', { className: 'v4-card' },
       h('strong', null, t('新建对照试验', 'New experiment')),
-      select(t('验收目标', 'Criterion'), form.criterion, value => update('criterion', value),
-        run.criteria.map(item => [item.id, item.id + ' · ' + item.text])),
+      select(t('验收目标', 'Criterion'), item?.id ?? '', value => update('criterion', value),
+        [...(!item ? [['', t('目标已移除，请重新选择。', 'Target removed. Choose another criterion.')]] : []),
+          ...run.criteria.map(item => [item.id, item.id + ' · ' + item.text])]),
       controls(t, form, update),
       input(t('每个候选的轮次', 'Trials per candidate'), form.repeats, value => update('repeats', value),
         { type: 'number', min: 2, max: 50 }),
@@ -63,7 +67,8 @@ export function createExperimentView(React) {
           disabled || form.candidates.length >= 12),
         form.candidates.length > 2 && button(t('移除末项', 'Remove last'),
           () => update('candidates', form.candidates.slice(0, -1)), disabled)),
-      button(t('保存试验计划', 'Save plan'), () => save(submit), disabled, true))
+      version.warning(t, t('已按当前版本重新核对试验计划', 'Rechecked plan against current version'), disabled || !item),
+      button(t('保存试验计划', 'Save plan'), () => save(submit), disabled || !item || version.changed, true))
   }
 
   const reasons = {
@@ -196,6 +201,12 @@ export function createExperimentView(React) {
     const disabled = pending || !active || stale || run.paused || run.status === 'accepted'
     const report = reports.find(item => item.plan.requestId === chosen)
     const needsTrials = report && !report.stale && report.rows.some(row => row.reasons.includes('missing'))
+    const planning = run.scope !== 'workflow'
+    const parallel = run.strategy === 'parallel'
+    const draftLabel = planning ? t('试验规划草稿', 'Experiment plan') :
+      parallel ? t('并行试验草稿', 'Experiment draft') : t('试验草稿', 'Experiment draft')
+    const actionLabel = planning ? t('填入试验规划草稿', 'Draft experiment plan') :
+      parallel ? t('填入并行试验草稿', 'Draft parallel experiment') : t('填入试验草稿', 'Draft experiment')
     let preview, unavailable
     if (needsTrials && !run.paused && run.status !== 'accepted' && !stale) {
       try { preview = experimentDraft(snapshot, run, report.plan, t) }
@@ -233,11 +244,11 @@ export function createExperimentView(React) {
         h(Report, { t, report, stale }),
         unavailable && h('div', { role: 'alert' }, unavailable),
         preview && h('details', null,
-          h('summary', null, t('预览并行试验草稿', 'Preview parallel experiment')),
-          h('textarea', { 'aria-label': t('并行试验草稿', 'Experiment draft'), value: preview, rows: 8, readOnly: true })),
+          h('summary', null, t('预览', 'Preview ') + draftLabel),
+          h('textarea', { 'aria-label': draftLabel, value: preview, rows: 8, readOnly: true })),
         preview && props.canPrefill === false && note(t('草稿接口不可用，请复制预览内容。',
           'Draft transport unavailable. Copy from the preview.')),
-        button(t('填入并行试验草稿', 'Draft parallel experiment'), () => perform(() => props.prefill(preview)),
+        button(actionLabel, () => perform(() => props.prefill(preview)),
           disabled || !preview || props.canPrefill === false),
         !report.stale && h(TrialForm, { key: report.plan.requestId, t, report, save, disabled }))
         : h(PlanForm, { ...props, t, save, disabled }),

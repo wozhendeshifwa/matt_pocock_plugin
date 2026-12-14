@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { compareExperiments } from './experiment.mjs'
+import { compareExperiments, experimentDraft } from './experiment.mjs'
 import { runsFrom } from './run.mjs'
 
 const criteria = [{ id: 'list', text: 'Keep independent rows visible', needs: ['test'], dependsOn: [] }]
@@ -58,6 +58,7 @@ test('requires comparable conditions, measured results, evidence and distinct re
   for (const [field, value] of [
     ['baseline', 'v0'], ['metric', 'peak memory'], ['conditions', 'warm cache'], ['direction', 'max'],
     ['unit', 's'], ['proof', '   '], ['proof', 'PASS'], ['proof', 'Ｐ\u200bＡＳＳ'], ['proof', '无证据'],
+    ['proof', '没有证据。'], ['proof', ' Ｎｏ　ｅｖｉｄｅｎｃｅ！'], ['proof', '待 验证'], ['proof', '未实测'],
     ['source', 'fold-v1'], ['source', ''],
     ['attempt', 2], ['attempt', 3], ['result', 'unknown'], ['value', '0'], ['value', null], ['tradeoffs', ''],
   ]) {
@@ -97,4 +98,22 @@ test('requires a fixed metric, at least two isolated candidates and a bounded re
   const comparison = replay([plan, invalid, ...['fold', 'check'].flatMap(name => [1, 2].map(n => trial(name, n, 8)))])
   assert.deepEqual(comparison.winners, [])
   assert.equal(comparison.unmatched.length, 1)
+})
+
+test('planning a candidate comparison never authorizes development or reporting, regardless of parallel strategy', () => {
+  const snapshot = { projectId: 'local', head: 'v1', cliPath: '/local/cli.mjs' }
+  const task = { map: '11', mode: 'interactive', strategy: 'parallel', scope: 'stage' }
+  const draft = (options, t) => experimentDraft(snapshot, { ...task, ...options }, { entry: plan, requestId: 'plan' }, t)
+  const zh = draft({}, text => text)
+  const en = draft({}, (_, text) => text)
+  assert.doesNotMatch(zh, /并行研发|串行回报|逐一处理|cliPath> apply/)
+  assert.match(zh, /只规划试验/)
+  assert.doesNotMatch(en, /develop in parallel|reports one trial|cliPath> apply/)
+  assert.match(en, /Plan the experiment only/)
+  const workflow = draft({ scope: 'workflow' }, (_, text) => text)
+  assert.match(workflow, /develop in parallel/)
+  assert.match(workflow, /cliPath> apply/)
+  const standard = draft({ scope: 'workflow', strategy: 'standard' }, (_, text) => text)
+  assert.doesNotMatch(standard, /develop in parallel/)
+  assert.match(standard, /sequentially/)
 })

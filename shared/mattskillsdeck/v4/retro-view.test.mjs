@@ -206,3 +206,18 @@ test('a failed follow-up write preserves its note, and revising the same ID cann
   ui.change('纠正目标', 'list')
   assert.equal(ui.button('保存人工纠正').disabled, false)
 })
+
+test('retains the original version of a correction until it has been checked against the new workspace', async t => {
+  const ui = await mount(t)
+  ui.change('纠正内容', '检查旧目标的回归')
+  ui.change('纠正出处', '访谈记录 #4')
+  ui.port.head = 'v2'
+  await ui.click('刷新')
+  assert.equal(ui.button('保存人工纠正').disabled, true)
+  assert.equal(ui.field('纠正出处').value, '访谈记录 #4')
+  await ui.click('已按当前版本重新核对纠正')
+  assert.equal(ui.log.length, 1)
+  await ui.click('保存人工纠正')
+  assert.equal(ui.log.at(-1).command.head, 'v2')
+  assert.equal(ui.log.at(-1).command.entry.proof, '访谈记录 #4')
+})
