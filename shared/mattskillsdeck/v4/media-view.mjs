@@ -10,7 +10,7 @@ export function createMediaView(React) {
   }, label)
 
   function Editor({ snapshot, run, write, prefill, active, baseline, cancel, t }) {
-    const canRead = typeof window.URL.createObjectURL === 'function'
+    const canRead = typeof globalThis.window?.URL?.createObjectURL === 'function'
     const [form, setForm] = useState({
       source: '', start: '', end: '', clue: '', observation: '', sameScene: false,
       steps: baseline?.entry.steps || '', goal: baseline?.entry.goal || '',
@@ -66,7 +66,7 @@ export function createMediaView(React) {
       setScanning(true)
       try {
         const range = readSegment(form, clip.duration, t)
-        const result = await sampleChanges(video.current, range, controller.signal)
+        const result = await sampleChanges(video.current, range, controller.signal, t)
         if (!controller.signal.aborted) setScan(result)
       } catch (e) {
         if (!controller.signal.aborted) setError(e.message)
@@ -95,7 +95,8 @@ export function createMediaView(React) {
       if (key === 'start' || key === 'end') setScan(null)
       setError('')
       setNotice('')
-      setForm({ ...form, [key]: value })
+      const sameScene = form.sameScene && !['source', 'start', 'end', 'steps', 'goal'].includes(key)
+      setForm({ ...form, sameScene, [key]: value })
     }
     const field = (key, label, type) => h('label', null, label,
       h(type ? 'input' : 'textarea', {
@@ -116,10 +117,12 @@ export function createMediaView(React) {
         type: 'file', accept: 'video/*', 'aria-label': t('选择本地录屏', 'Choose local recording'), disabled,
         style: { width: '100%', boxSizing: 'border-box' }, onChange: e => select(e.target),
       }),
+      canRead && !file && !unavailable && note(t('尚未读取视频。可先填写素材位置与线索。', 'No video loaded. You can enter a reference and clues first.')),
       (!canRead || unavailable) && note(t('无法读取本地视频，可填写线索。请检查格式与宿主权限。',
         'Cannot read this video. Check the format and host permissions, or enter clues manually.')),
       file && h('video', {
         key: file.url, src: file.url, ref: video, preload: 'auto', controls: !scanning, muted: true, playsInline: true,
+        disableRemotePlayback: true, controlsList: 'noremoteplayback',
         style: { width: '100%', maxHeight: 240 }, onLoadedData: e => loaded(e.currentTarget),
         onError: () => { setUnavailable(true); setClip(null); setScan(null) },
       }),
@@ -128,7 +131,7 @@ export function createMediaView(React) {
       note(t('填写文件名或项目内相对路径。', 'Use a filename or project-relative path.')),
       h('div', { style: { display: 'grid', gridTemplateColumns: 'minmax(0,1fr) minmax(0,1fr)', gap: 6 } },
         field('start', t('起点（秒）', 'Start (s)'), 'number'), field('end', t('终点（秒）', 'End (s)'), 'number')),
-      clip && note(t('建议选择不超过 2 秒的片段，每秒最多采样 60 次，共最多 120 次。', 'For best results select up to 2 seconds. Up to 60 samples/s, capped at 120.')),
+      clip && note(t('建议选择不超过 2 秒的片段，每秒约采样 60 次，共最多 120 次。', 'For best results select up to 2 seconds. About 60 samples/s, capped at 120.')),
       clip && button(scanning ? t('提取中…', 'Sampling…') : t('提取片段变化', 'Sample changes'), extract, disabled),
       scan && h('div', { className: 'v4-stack' },
         note(sampleReport(scan, t)),
@@ -174,7 +177,8 @@ export function createMediaView(React) {
       error && h('div', { role: 'alert' }, error),
       records.slice().reverse().map(record => {
         const { requestId, entry, head, at } = record
-        const before = byId.get(entry.baselineId)
+        const linked = byId.get(entry.baselineId)
+        const before = linked?.entry.baselineId === null ? linked : null
         return h('div', { className: 'v4-card', key: requestId },
           h('strong', null, (entry.baselineId ? t('修后对照 · ', 'After · ') : t('修前 · ', 'Before · ')) + entry.source + ' · ' + interval(entry) + ' s'),
           note([requestId, head, at].filter(v => typeof v === 'string').join(' · ')),

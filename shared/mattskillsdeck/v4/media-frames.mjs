@@ -1,5 +1,5 @@
 // Seek to sample centres. Times are requested positions, not decoded frame PTS.
-function seek(video, time, signal) {
+function seek(video, time, signal, t) {
   return new Promise((resolve, reject) => {
     function finish(error) {
       clearTimeout(timeout)
@@ -10,7 +10,7 @@ function seek(video, time, signal) {
       else resolve()
     }
     const aborted = () => finish(signal.reason)
-    const failed = () => finish(new Error('无法定位该帧，请缩短区间或改用可定位的视频。'))
+    const failed = () => finish(new Error(t('无法定位该帧，请缩短区间或改用可定位的视频。', 'Cannot seek. Try a shorter range or a seekable video.')))
     const ready = () => video.readyState >= 2 && Math.abs(video.currentTime - time) < 0.002 ? finish() : failed()
     const timeout = setTimeout(failed, 4000)
     signal.addEventListener('abort', aborted)
@@ -20,13 +20,13 @@ function seek(video, time, signal) {
   })
 }
 
-export async function sampleChanges(video, { start, end }, signal) {
+export async function sampleChanges(video, { start, end }, signal, t) {
   const canvas = video.ownerDocument.createElement('canvas')
   const scale = Math.min(1, 240 / Math.max(video.videoWidth, video.videoHeight))
   canvas.width = Math.max(1, Math.round(video.videoWidth * scale))
   canvas.height = Math.max(1, Math.round(video.videoHeight * scale))
   const ctx = canvas.getContext('2d', { willReadFrequently: true })
-  if (!ctx) throw new Error('无法提取视频帧，可播放后手动记录观察。')
+  if (!ctx) throw new Error(t('无法提取视频帧，可播放后手动记录观察。', 'Frame sampling is unavailable. Play the video and enter observations manually.'))
   const count = Math.max(2, Math.min(120, Math.ceil(60 * (end - start))))
   let previous
   const changes = []
@@ -34,7 +34,7 @@ export async function sampleChanges(video, { start, end }, signal) {
   for (let index = 0; index < count; index++) {
     signal.throwIfAborted()
     const time = start + (end - start) * (index + 0.5) / count
-    await seek(video, time, signal)
+    await seek(video, time, signal, t)
     signal.throwIfAborted()
     const { width, height } = canvas
     ctx.drawImage(video, 0, 0, width, height)

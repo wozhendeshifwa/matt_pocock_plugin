@@ -120,3 +120,26 @@ test('history never drafts extra fields injected through an external record', as
   assert.doesNotMatch(drafts[0], /PRIVATE-TEXT|other.mp4/)
   assert.doesNotMatch(document.body.textContent, /other.mp4|bad2/)
 })
+
+test('editing comparison conditions invalidates confirmation and retains the original scenario', async t => {
+  const { field, fill, click, render, drafts } = mount(t, 'codex')
+  const entry = {
+    source: 'old.webm', start: 0, end: 1, clue: '闪烁', observation: '', steps: '320px 下刷新', goal: '不显示子票', baselineId: null,
+  }
+  render({ run: { map: '170', records: [{ section: 'media', requestId: 'original', head: 'base', entry }] } })
+  await click('开始修后对照')
+  fill('素材位置', 'new.webm')
+  fill('起点（秒）', '0')
+  fill('终点（秒）', '1')
+  const confirm = () => act(() => document.querySelector('input[type=checkbox]').click())
+  confirm()
+  fill('复现步骤与条件', '宽度改变到 480px')
+  await click('填入草稿')
+  assert.deepEqual(drafts, [])
+  assert.equal(field('复现步骤与条件').value, '宽度改变到 480px')
+  confirm()
+  await click('填入草稿')
+  assert.match(drafts[0], /320px 下刷新/)
+  assert.match(drafts[0], /宽度改变到 480px/)
+  assert.match(drafts[0], /核对条件差异/)
+})
