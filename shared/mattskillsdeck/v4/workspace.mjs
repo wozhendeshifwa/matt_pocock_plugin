@@ -1,0 +1,140 @@
+import { execFile } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { lstat, open, readdir, readlink } from 'node:fs/promises'
+import { dirname, join, relative, resolve, sep } from 'node:path'
+import { promisify } from 'node:util'
+
+const run = promisify(execFile)
+const data = '.scratch/mattskillsdeck-v4'
+export const storage = root => join(root, data)
+
+export async function inspect(path) {
+  try {
+    return await lstat(path)
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error
+  }
+}
+
+async function inGit(root) {
+  for (let dir = root; ; dir = dirname(dir)) {
+    if (await inspect(join(dir, '.git'))) return true
+    if (dirname(dir) === dir) return false
+  }
+}
+
+// Only inspect Git's index and references. Avoid diff drivers, clean filters,
+// optional index writes, fsmonitor hooks and inherited repository overrides.
+async function git(root, ...args) {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key)))
+  const { stdout } = await run('git', ['--no-optional-locks', '-c', 'core.fsmonitor=false', '-C', root, ...args], {
+    cwd: dirname(process.execPath), env, windowsHide: true, timeout: 15000, maxBuffer: 16 * 1024 * 1024,
+  })
+  if (stdout.includes('\uFFFD')) throw new Error('Unsupported Git path encoding')
+  return stdout
+}
+
+async function gitFiles(root, digest) {
+  const [head, index, extra] = await Promise.all([
+    git(root, 'rev-parse', '--verify', '--quiet', 'HEAD').catch(error => {
+      if (error.code !== 1) throw error
+      return 'unborn'
+    }),
+    git(root, 'ls-files', '--stage', '-z', '--', '.'),
+    git(root, 'ls-files', '--others', '--exclude-standard', '-z', '--', '.'),
+  ])
+  digest.update(head)
+  const paths = extra.split('\0').filter(Boolean)
+  for (const row of index.split('\0').filter(Boolean)) {
+    const path = row.slice(row.indexOf('\t') + 1)
+    if (!internal(path)) {
+      digest.update(row).update('\0')
+      paths.push(path)
+    }
+  }
+  return paths.filter(path => !internal(path))
+}
+
+function internal(path) {
+  if (process.platform === 'win32') path = path.toLowerCase()
+  return path === data || path.startsWith(data + '/')
+}
+
+async function plainFiles(root, paths, prefix = '') {
+  for (const item of await readdir(join(root, prefix), { withFileTypes: true })) {
+    const name = prefix + item.name
+    if (internal(name) || item.name === '.git') continue
+    if (item.isDirectory()) await plainFiles(root, paths, name + '/')
+    else paths.push(name)
+    if (paths.length > 50000) throw new Error('Workspace exceeds 50000 files')
+  }
+  return paths
+}
+
+// A tracked directory can have been replaced by a junction after git add.
+// Check each ancestor before opening its descendants, even for deleted paths.
+async function checkParents(root, path, checked) {
+  if (path === root || checked.has(path)) return
+  await checkParents(root, dirname(path), checked)
+  const stat = await inspect(path)
+  if (stat && !stat.isDirectory()) throw new Error('Unsafe workspace directory or link: ' + path)
+  checked.add(path)
+}
+
+// Keep only hashes, never file contents. A fresh process always starts cold.
+// Replacements and edits with restored mtimes change file identity or ctime.
+let lastWorkspace
+
+function stamp(stat) {
+  return [stat.dev, stat.ino, stat.size, stat.ctimeNs, stat.mtimeNs, stat.mode].join(':')
+}
+
+async function content(root, name, budget) {
+  const path = resolve(root, name)
+  if (relative(root, path).split(sep).join('/') !== name || name.split('/').includes('..')) {
+    throw new Error('Unsafe workspace path')
+  }
+  await checkParents(root, dirname(path), budget.checked)
+  const stat = await lstat(path, { bigint: true }).catch(error => {
+    if (error.code !== 'ENOENT') throw error
+  })
+  if (!stat) return [name, 'deleted']
+  if (stat.isSymbolicLink()) return [name, 'link', await readlink(path)]
+  if (!stat.isFile()) throw new Error('Unsupported nested repository or special file: ' + name)
+  budget.remaining -= Number(stat.size)
+  if (budget.remaining < 0) throw new Error('Workspace exceeds 1 GiB')
+  const key = stamp(stat)
+  const cached = budget.previous?.get(name)
+  if (cached?.key === key && stat.ctimeNs % 1000000n !== 0n) {
+    budget.current.set(name, cached)
+    return cached.row
+  }
+  const file = await open(path, 'r')
+  try {
+    const digest = createHash('sha256')
+    for await (const block of file.createReadStream({ autoClose: false })) digest.update(block)
+    if (stamp(await file.stat({ bigint: true })) !== key) throw new Error('File changed during verification: ' + name)
+    const row = [name, Number(stat.mode), digest.digest('hex')]
+    budget.current.set(name, { key, row })
+    return row
+  } finally {
+    await file.close()
+  }
+}
+
+export async function fingerprint(root) {
+  const digest = createHash('sha256')
+  const files = await inGit(root) ? await gitFiles(root, digest) : await plainFiles(root, [])
+  if (files.length > 50000) throw new Error('Workspace exceeds 50000 files')
+  files.sort()
+  const budget = {
+    remaining: 1024 ** 3, checked: new Set(), current: new Map(),
+    previous: lastWorkspace?.root === root ? lastWorkspace.hashes : undefined,
+  }
+  for (let i = 0; i < files.length; i += 16) {
+    const batch = await Promise.all(files.slice(i, i + 16).map(name => content(root, name, budget)))
+    digest.update(JSON.stringify(batch))
+  }
+  lastWorkspace = { root, hashes: budget.current }
+  return digest.digest('hex')
+}

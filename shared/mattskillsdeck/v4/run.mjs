@@ -1,0 +1,248 @@
+const kinds = ['test', 'codex', 'dsh', 'spec', 'quality']
+
+function check(ok, reason) {
+  if (!ok) throw new Error(reason)
+}
+
+function fields(value, allowed) {
+  check(value && typeof value === 'object' && !Array.isArray(value), 'Expected an object')
+  for (const key of Object.keys(value)) check(allowed.includes(key), 'Unexpected field: ' + key)
+}
+
+function text(value, key, limit) {
+  check(typeof value === 'string' && value.trim() && value.length <= limit && !value.includes('\0'), 'Invalid ' + key)
+}
+
+function slug(value, key, limit = 64) {
+  text(value, key, limit)
+  check(/^[a-zA-Z0-9][a-zA-Z0-9_.:-]*$/.test(value), 'Invalid ' + key)
+}
+
+function definitions(criteria) {
+  check(Array.isArray(criteria) && criteria.length && criteria.length <= 100, 'Expected 1–100 criteria')
+  const items = new Map()
+  for (const definition of criteria) {
+    fields(definition, ['id', 'text', 'needs', 'dependsOn'])
+    const { id, text: goal, needs, dependsOn } = definition
+    slug(id, 'criterion id')
+    check(!items.has(id), 'Duplicate criterion ' + id)
+    text(goal, 'criterion text', 2000)
+    check(Array.isArray(needs) && needs.includes('test') && needs.length <= kinds.length &&
+      new Set(needs).size === needs.length && needs.every(k => kinds.includes(k)), 'Invalid needs; test required')
+    check(Array.isArray(dependsOn) && dependsOn.length <= 100 && new Set(dependsOn).size === dependsOn.length,
+      'Invalid dependsOn')
+    const required = kinds.filter(k => needs.includes(k) || k === 'spec' || k === 'quality')
+    items.set(id, { id, text: goal, needs: required, dependsOn, missing: [...required],
+      evidence: [], contributors: [], status: 'prepared' })
+  }
+  const visited = new Set()
+  const visit = (id, path) => {
+    check(items.has(id), 'Unknown dependency')
+    check(!path.has(id), 'Cyclic dependency')
+    if (visited.has(id)) return
+    path.add(id)
+    for (const prior of items.get(id).dependsOn) visit(prior, path)
+    path.delete(id)
+    visited.add(id)
+  }
+  for (const id of items.keys()) visit(id, new Set())
+  return [...items.values()]
+}
+
+function prepare(action, head) {
+  const { map, title, mode, scope, strategy } = action
+  text(title, 'title', 300)
+  check(['autonomous', 'interactive'].includes(mode), 'Invalid mode')
+  check(['stage', 'workflow'].includes(scope), 'Invalid scope')
+  check(['standard', 'parallel', 'persistent'].includes(strategy), 'Invalid strategy')
+  return {
+    map, title, mode, scope, strategy, baseline: head, head, status: 'prepared', paused: false,
+    criteria: definitions(action.criteria), events: [], records: [],
+  }
+}
+
+function blockedBy(run, item) {
+  return item.dependsOn.filter(id => run.criteria.find(c => c.id === id).status !== 'accepted')
+}
+
+function activeItem(run, command) {
+  check(!run.paused, 'Map is paused')
+  const item = run.criteria.find(c => c.id === command.criterion)
+  check(item, 'Unknown criterion')
+  check(!blockedBy(run, item).length, 'Resolve dependencies first')
+  text(command.actor, 'actor', 120)
+  check(identity(command.actor), 'Invalid actor')
+  return item
+}
+
+const identity = actor => actor.normalize('NFKC').replace(/\p{Cf}/gu, '').trim().toLowerCase()
+
+function progress(run, command) {
+  const item = activeItem(run, command)
+  const { actor, state, note } = command
+  text(note, 'note', 4096)
+  check(['running', 'waiting', 'blocked', 'ready'].includes(state), 'Invalid progress state')
+  if (item.evidence.length) invalidateBranch(run, item)
+  if (!item.contributors.includes(actor)) item.contributors.push(actor)
+  Object.assign(item, { actor, note, status: state })
+}
+
+function evidence(run, event) {
+  const item = activeItem(run, event)
+  const { kind, actor, proof, result } = event
+  check(item.needs.includes(kind), 'Unexpected evidence kind')
+  check(['pass', 'fail'].includes(result), 'Invalid evidence result')
+  text(proof, 'proof', 4096)
+  const detail = identity(proof)
+  check(/[\p{L}\p{N}]/u.test(detail) && !/^(?:pass(?:ed)?|fail(?:ed)?|ok|通过|失败|待验证|n\/a|todo)$/u.test(detail),
+    'Include an observation or evidence reference in proof')
+  check(!['waiting', 'blocked'].includes(item.status), 'Report progress to clear a wait or block first')
+  if (kind === 'spec' || kind === 'quality') {
+    check(!item.missing.includes('test'), 'Report a passing test before review')
+    check(!item.contributors.some(person => identity(person) === identity(actor)), 'Review must be independent')
+  }
+  if (kind === 'test' && !item.contributors.includes(actor)) item.contributors.push(actor)
+  if (result === 'fail' || (kind === 'test' && item.evidence.some(e => e.kind === kind))) {
+    invalidateBranch(run, item)
+  }
+  item.evidence = [...item.evidence.filter(e => e.kind !== kind), event]
+  item.missing = item.needs.filter(k => !item.evidence.some(e => e.kind === k && e.result === 'pass'))
+  item.status = result === 'fail' ? 'rework' : item.missing.length ? 'ready' : 'accepted'
+}
+
+function dependents(criteria, changed) {
+  const affected = new Set(changed)
+  for (const id of affected) {
+    for (const item of criteria) if (item.dependsOn.includes(id)) affected.add(item.id)
+  }
+  return affected
+}
+
+function invalidateBranch(run, item) {
+  const affected = dependents(run.criteria, [item.id])
+  for (const c of run.criteria) if (affected.has(c.id)) invalidate(c)
+}
+
+const schema = ({ id, text, needs, dependsOn }) => ({ id, text, needs, dependsOn })
+
+// Shared by the preview and commit paths. Include removals in the preview.
+export function affectedCriteria(previous, next) {
+  const before = definitions(previous.map(schema))
+  const after = definitions(next.map(schema))
+  const changed = []
+  for (const item of before) {
+    const match = after.find(c => c.id === item.id)
+    if (!match || match.text !== item.text || match.needs.join() !== item.needs.join() ||
+        match.dependsOn.slice().sort().join() !== item.dependsOn.slice().sort().join()) changed.push(item.id)
+  }
+  for (const item of after) if (!before.some(c => c.id === item.id)) changed.push(item.id)
+  return [...dependents(after, changed)]
+}
+
+function revise(run, event) {
+  const next = definitions(event.criteria)
+  event.affected = affectedCriteria(run.criteria, next)
+  check(event.affected.length, 'Criteria unchanged')
+  run.criteria = next.map(item => {
+    const previous = run.criteria.find(c => c.id === item.id)
+    if (!previous) return item
+    if (event.affected.includes(item.id)) invalidate(previous)
+    return Object.assign(previous, schema(item))
+  })
+}
+
+function invalidate(item) {
+  item.evidence = []
+  item.missing = [...item.needs]
+  if (!['waiting', 'blocked', 'running'].includes(item.status)) item.status = 'stale'
+}
+
+function describe(run, currentHead) {
+  if (run.head !== currentHead) run.criteria.forEach(invalidate)
+  run.available = []
+  run.next = []
+  for (const item of run.criteria) {
+    item.blockedBy = blockedBy(run, item)
+    if (item.blockedBy.length) {
+      item.status = 'blocked'
+      run.next.push(item.id + ' · 先验收 ' + item.blockedBy.join(', '))
+    } else if (item.status === 'waiting' || item.status === 'blocked') {
+      run.next.push(item.id + ' · 核查解除条件 ' + item.note)
+    } else if (item.status === 'running') {
+      run.next.push(item.id + ' · 先向 ' + item.actor + ' 核对进展，不重复执行 · ' + item.note)
+    } else if (item.status !== 'accepted') {
+      run.available.push(item.id)
+      if (item.status === 'rework') run.next.push(item.id + ' · 诊断失败并重新测试 · ' + item.evidence.at(-1).proof)
+      run.next.push(item.id + ' · ' + item.text + ' · 待验证 ' + item.missing.join(', '))
+    }
+  }
+  if (run.paused) {
+    run.status = 'paused'
+    run.available = []
+    run.next = ['已暂停，仅显式 resume 后接续。']
+  } else if (run.criteria.some(c => c.status === 'rework')) run.status = 'rework'
+  else if (run.head !== currentHead || run.criteria.some(c => c.status === 'stale')) {
+    run.status = 'stale'
+    run.next.unshift('基线或验收条件已变更，按当前版本复核。')
+  } else if (run.criteria.every(c => c.status === 'accepted')) run.status = 'accepted'
+  else if (run.criteria.some(c => c.status === 'running')) run.status = 'running'
+  else if (run.available.length) run.status = run.criteria.every(c => !c.actor && !c.evidence.length) ? 'prepared' : 'ready'
+  else if (run.criteria.some(c => c.status === 'waiting')) run.status = 'waiting'
+  else run.status = 'blocked'
+  return run
+}
+
+const operations = {
+  create: ['title', 'mode', 'scope', 'strategy', 'criteria'],
+  pause: [],
+  resume: [],
+  progress: ['criterion', 'state', 'note'],
+  evidence: ['criterion', 'kind', 'proof', 'result'],
+  revise: ['criteria'],
+  record: ['section', 'entry'],
+}
+
+function record(run, event) {
+  check(['counter', 'media', 'experiment', 'retro', 'correction'].includes(event.section), 'Invalid record section')
+  const entry = event.entry
+  check(entry && typeof entry === 'object' && !Array.isArray(entry), 'Expected a record object')
+  check(new TextEncoder().encode(JSON.stringify(entry)).length <= 65536, 'Record exceeds 64 KiB')
+  run.records.push(event)
+}
+
+export function runsFrom(log, currentHead) {
+  const runs = new Map()
+  for (const { command, version, at } of log) {
+    const { op, map, projectId, ...rest } = command
+    check(typeof op === 'string' && Object.hasOwn(operations, op), 'Unsupported operation')
+    fields(command, ['op', 'projectId', 'revision', 'requestId', 'map', 'head', 'actor', ...operations[op]])
+    check(typeof map === 'string' && /^[1-9][0-9]{0,15}$/.test(map) && Number.isSafeInteger(Number(map)), 'Invalid map')
+    slug(command.requestId, 'requestId', 128)
+    if (command.actor !== undefined) text(command.actor, 'actor', 120)
+    if (command.head !== undefined || op === 'evidence') check(command.head === version, 'Missing or stale head; recheck the workspace')
+    if (op === 'create') {
+      check(!runs.has(map), 'Map already exists')
+      runs.set(map, prepare(command, version))
+    }
+    const run = runs.get(map)
+    check(run, 'Unknown map')
+    if (op === 'pause' || op === 'resume') {
+      check(run.paused === (op === 'resume'), run.paused ? 'Already paused' : 'Map is not paused')
+      run.paused = !run.paused
+    }
+    const event = { ...rest, op, head: version, at, revision: command.revision + 1 }
+    if (['progress', 'evidence'].includes(op) && run.head !== version) {
+      run.criteria.forEach(invalidate)
+      run.head = version
+    }
+    if (op === 'progress') progress(run, command)
+    if (op === 'evidence') evidence(run, event)
+    if (op === 'revise') revise(run, event)
+    if (op === 'record') {
+      record(run, event)
+      const { entry, ...reference } = event
+      run.events.push(reference)
+    } else run.events.push(event)
+  }
+  return [...runs.values()].map(run => describe(run, currentHead))
+}
