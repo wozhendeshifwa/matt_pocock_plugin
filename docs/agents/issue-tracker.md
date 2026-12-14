@@ -44,3 +44,9 @@ Used by `/wayfinder`. The **map** is a single issue with **child** issues as tic
 - **Frontier query**: list the map's open children (`gh issue list --state open`, scoped to the map's sub-issues / task list), drop any with an open blocker (`issue_dependencies_summary.blocked_by > 0`, or an open issue in the `Blocked by` line) or an assignee; first in map order wins.
 - **Claim**: `gh issue edit <n> --add-assignee @me`, the session's first write.
 - **Resolve**: `gh issue comment <n> --body "<answer>"`, then `gh issue close <n>`, then append a context pointer (gist + link) to the map's Decisions-so-far.
+
+## Architecture improvement maps
+
+For a selected `+ 架构优化` candidate, use one spec issue as its implementation map. Give it both `spec` and `wayfinder:map`, retain the full spec and the map's Notes, Decisions so far, Not yet specified, and Out of scope sections, and state in Notes that implementation is in scope. The sidebar shows this issue as a map. Do not add `ready-for-agent` to the map.
+
+After the user approves the ticket breakdown, attach each implementation ticket directly to that map. Add `architecture:improvement` and `wayfinder:task`, and add `ready-for-agent` once the spec and blocking links are confirmed. Create `architecture:improvement` if missing, preserving existing labels. Use native blocking links when available. Before creating anything, look for a valid existing map, spec, or ticket for the same candidate. Close the map after every child passes acceptance and final code review passes, following a fresh check of children and blockers.

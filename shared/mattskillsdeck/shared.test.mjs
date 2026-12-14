@@ -140,7 +140,13 @@ test('architecture request pauses at candidate selection and interface confirmat
     assert.match(text, language === 'zh' ? /选定候选前，不提出 interface 方案/ : /Do not propose an interface before I select a candidate/)
     assert.match(text, /\$to-spec[\s\S]*\$to-tickets[\s\S]*\$implement-spec/)
     assert.match(text, language === 'zh' ? /取得我对拆分的确认/ : /obtain my approval/)
-    assert.match(text, language === 'zh' ? /已有有效产物只补缺项/ : /Reuse valid existing artifacts/)
+    assert.match(text, language === 'zh' ? /已有有效产物只补缺项/ : /Reuse valid artifacts/)
+    assert.match(text, /architecture:improvement/)
+    assert.match(text, /wayfinder:map/)
+    assert.match(text, /wayfinder:task/)
+    assert.match(text, /ready-for-agent/)
+    assert.match(text, language === 'zh' ? /地图的直属子票/ : /direct child of that map/)
+    assert.match(text, language === 'zh' ? /先核对真实子票及阻塞状态，再关闭地图/ : /checking the actual child and blocker state first/)
   }
 })
 
