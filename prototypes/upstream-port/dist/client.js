@@ -8113,7 +8113,7 @@ ${hostRules}
     // Host, evidence kind and reviewer labels can accompany any status.
     /\b(?:codex|dsh|deepseek(?:\s*harness)?)\b(?:\s*端)?/gu,
     /(?:双宿主|宿主|客户端|桌面|本机|双端|两端|原生|实机|独立|规格|质量|代码|进行中|等待|均|与)/gu,
-    /(?:验收|审查|审核|审阅|评审|复核|测试|实测)(?:者|员|中)?/gu,
+    /(?:验收|审核|审阅|评审|复核)(?:者|员|中)?|(?:审查|测试|实测)(?:者|员|中)/gu,
     /\b(?:hosts?|desktop|native|independent|spec(?:ification)?s?|quality|code|testers?)\b/gu,
     /\b(?:in progress|awaiting|waiting|requested|conducted|attempted)\b/gu,
     /\b(?:acceptance|(?:un)?accepted|reviews?|reviewers?|(?:un)?reviewed|reviewing|approval|approved)\b/gu
@@ -8133,15 +8133,21 @@ ${hostRules}
   ];
   var compact = (value) => value.replace(/[\s\p{P}\p{S}]/gu, "");
   var meaningful = (key) => /[\p{L}\p{N}]/u.test(key) && !placeholders.has(key);
+  function hasReportDetail(detail2) {
+    for (const terms2 of reportLanguage) detail2 = detail2.replace(terms2, " ");
+    return meaningful(compact(detail2));
+  }
   function hasDetail(clause, format) {
     const key = compact(clause);
     if (!meaningful(key)) return false;
     if (/^(?:not(?:yet)?|never|un)(?:measured|tested|verified|run|checked|executed|retested)(?:yet)?$/u.test(key)) return false;
     if (/^no(?:test)?(?:data|info(?:rmation)?|evidence|results?|reports?|logs?)$/u.test(key)) return false;
     let detail2 = clause.replace(/\b(?:did|do|does|has|have|had|is|are|was|were)n['’]t\b/gu, "not").replace(/[\p{P}\p{S}]/gu, " ").replace(/(?<=\p{Script=Han})\s+(?=\p{Script=Han})/gu, "");
-    if (format >= 5) for (const terms2 of acceptanceLanguage) detail2 = detail2.replace(terms2, " ");
-    for (const terms2 of reportLanguage) detail2 = detail2.replace(terms2, " ");
-    return meaningful(compact(detail2));
+    if (!hasReportDetail(detail2)) return false;
+    if (format < 5) return true;
+    const original = detail2;
+    for (const terms2 of acceptanceLanguage) detail2 = detail2.replace(terms2, " ");
+    return original === detail2 || hasReportDetail(detail2);
   }
   function hasObservation(value, limit = 2048, format = 5) {
     if (typeof value !== "string" || value.length > limit || value.includes("\0")) return false;
@@ -10610,7 +10616,7 @@ ${hostRules}
           }
         }
       };
-      return { component, host, project, port, navigation, buildId: "be5ff70baf44" };
+      return { component, host, project, port, navigation, buildId: "d092b12437ce" };
     }
     return { bind, navigation };
   }
