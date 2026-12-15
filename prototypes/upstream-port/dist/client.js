@@ -8109,6 +8109,15 @@ ${hostRules}
     "\u672A\u786E\u8BA4",
     "\u5F85\u786E\u8BA4"
   ]);
+  var acceptanceLanguage = [
+    // Host, evidence kind and reviewer labels can accompany any status.
+    /\b(?:codex|dsh|deepseek(?:\s*harness)?)\b(?:\s*端)?/gu,
+    /(?:双宿主|宿主|客户端|桌面|本机|双端|两端|原生|实机|独立|规格|质量|代码|进行中|等待|均|与)/gu,
+    /(?:验收|审查|审核|审阅|评审|复核|测试|实测)(?:者|员|中)?/gu,
+    /\b(?:hosts?|desktop|native|independent|spec(?:ification)?s?|quality|code|testers?)\b/gu,
+    /\b(?:in progress|awaiting|waiting|requested|conducted|attempted)\b/gu,
+    /\b(?:acceptance|(?:un)?accepted|reviews?|reviewers?|(?:un)?reviewed|reviewing|approval|approved)\b/gu
+  ];
   var reportLanguage = [
     // Testing and reporting actions, then their objects and status.
     /(?:开始|进行|完成|执行|运行|开展|做过|提供|补充|取得|得到|获得|拿到|提交|收集|附上|出具|跳过|略过|忽略|省略|取消|推迟|安排)/gu,
@@ -8124,22 +8133,23 @@ ${hostRules}
   ];
   var compact = (value) => value.replace(/[\s\p{P}\p{S}]/gu, "");
   var meaningful = (key) => /[\p{L}\p{N}]/u.test(key) && !placeholders.has(key);
-  function hasDetail(clause) {
+  function hasDetail(clause, format) {
     const key = compact(clause);
     if (!meaningful(key)) return false;
     if (/^(?:not(?:yet)?|never|un)(?:measured|tested|verified|run|checked|executed|retested)(?:yet)?$/u.test(key)) return false;
     if (/^no(?:test)?(?:data|info(?:rmation)?|evidence|results?|reports?|logs?)$/u.test(key)) return false;
     let detail2 = clause.replace(/\b(?:did|do|does|has|have|had|is|are|was|were)n['’]t\b/gu, "not").replace(/[\p{P}\p{S}]/gu, " ").replace(/(?<=\p{Script=Han})\s+(?=\p{Script=Han})/gu, "");
+    if (format >= 5) for (const terms2 of acceptanceLanguage) detail2 = detail2.replace(terms2, " ");
     for (const terms2 of reportLanguage) detail2 = detail2.replace(terms2, " ");
     return meaningful(compact(detail2));
   }
-  function hasObservation(value, limit = 2048, format = 3) {
+  function hasObservation(value, limit = 2048, format = 5) {
     if (typeof value !== "string" || value.length > limit || value.includes("\0")) return false;
     const normalized = normalizedText(value);
     if (!meaningful(compact(normalized))) return false;
     if (format < 3) return true;
     if (/[\p{L}\p{N}_-]+\.log\b/u.test(normalized)) return true;
-    return normalized.replace(/\bn\s*\/\s*a\b/gu, "na").split(/[,;:!?.。/|、]+/u).some(hasDetail);
+    return normalized.replace(/\bn\s*\/\s*a\b/gu, "na").split(/[,;:!?.。/|、]+/u).some((clause) => hasDetail(clause, format));
   }
 
   // draft-data.mjs
@@ -8156,7 +8166,7 @@ ${hostRules}
   var text = (value, limit = 2048) => typeof value === "string" && value.length <= limit && !!normalizedText(value) && !value.includes("\0");
   var controls = ["baseline", "conditions", "metric", "unit", "direction"];
   function validPlan(entry) {
-    if (entry?.type !== "plan" || !text(entry.criterion, 64) || !text(entry.goal, 2e3) || !hasObservation(entry.baseline, 256) || !hasObservation(entry.conditions) || !text(entry.metric, 120) || !text(entry.unit, 32) || !["min", "max"].includes(entry.direction) || !Number.isInteger(entry.repeats) || entry.repeats < 2 || entry.repeats > 50) return false;
+    if (entry?.type !== "plan" || !text(entry.criterion, 64) || !text(entry.goal, 2e3) || !hasObservation(entry.baseline, 256, 4) || !hasObservation(entry.conditions, 2048, 4) || !text(entry.metric, 120) || !text(entry.unit, 32) || !["min", "max"].includes(entry.direction) || !Number.isInteger(entry.repeats) || entry.repeats < 2 || entry.repeats > 50) return false;
     const { candidates } = entry;
     if (!Array.isArray(candidates) || candidates.length < 2 || candidates.length > 12) return false;
     for (const field of ["name", "isolation"]) {
@@ -8170,23 +8180,23 @@ ${hostRules}
     }
     return true;
   }
-  function measurementIssues(plan, { entry, actor }) {
+  function measurementIssues(plan, { entry, actor }, format) {
     const issues = controls.filter((field) => plan[field] !== entry[field]);
     if (!text(actor, 120)) issues.push("actor");
-    if (!hasObservation(entry.proof)) issues.push("proof");
-    if (!hasObservation(entry.tradeoffs)) issues.push("tradeoffs");
-    if (!hasObservation(entry.source, 256)) issues.push("source");
+    if (!hasObservation(entry.proof, 2048, format)) issues.push("proof");
+    if (!hasObservation(entry.tradeoffs, 2048, 4)) issues.push("tradeoffs");
+    if (!hasObservation(entry.source, 256, 4)) issues.push("source");
     if (!["pass", "fail"].includes(entry.result)) issues.push("result");
     if (!(entry.result === "fail" && entry.value == null) && !Number.isFinite(entry.value)) issues.push("value");
     if (!Number.isInteger(entry.attempt) || entry.attempt < 1 || entry.attempt > plan.repeats) issues.push("attempt");
     return issues;
   }
-  function trialIssues(plan, trials) {
+  function trialIssues(plan, trials, format) {
     const problems = /* @__PURE__ */ new Set();
     const attempts = /* @__PURE__ */ new Set();
     for (const trial of trials) {
       const { entry } = trial;
-      const issues = measurementIssues(plan, trial);
+      const issues = measurementIssues(plan, trial, format);
       for (const issue of issues) problems.add(issue);
       if (entry.source !== trials[0].entry.source) problems.add("source");
       if (entry.result === "fail") problems.add("failed");
@@ -10600,7 +10610,7 @@ ${hostRules}
           }
         }
       };
-      return { component, host, project, port, navigation, buildId: "05376ef902b0" };
+      return { component, host, project, port, navigation, buildId: "be5ff70baf44" };
     }
     return { bind, navigation };
   }
