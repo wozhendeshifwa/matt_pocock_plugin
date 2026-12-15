@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { factoryOperation } from './host.mjs'
@@ -134,7 +134,9 @@ test('only a new same-method observation after adoption and a recorded applicati
   const [after] = add(report('codex', 'pass', 'trace.webm 80ms'))
   assert.equal(after.candidate.requestId, 'r10')
   assert.equal(after.effect, 'pending')
-  assert.equal(add(verify(card, 'r4', 'r10', '待验证'))[0].effect, 'pending')
+  for (const application of ['待验证', '未实际应用', 'not applied']) {
+    assert.equal(add(verify(card, 'r4', 'r10', application))[0].effect, 'pending')
+  }
   const [checked] = add(verify(card, 'r4', 'r10'))
   assert.equal(checked.effect, 'observedPass')
   assert.equal(checked.checks[0].evidence.proof, 'trace.webm 80ms')
@@ -143,14 +145,15 @@ test('only a new same-method observation after adoption and a recorded applicati
   assert.equal(reviewImprovements(read('v2'))[0].effect, 'stale')
   const next = add(report('codex', 'fail', 'trace2.webm 200ms'))
   assert.equal(next.find(item => item.id === card.id).effect, 'stale')
-  const failed = add(verify(card, 'r4', 'r13')).find(item => item.id === card.id)
+  const failureId = next.find(item => item.id === card.id).candidate.requestId
+  const failed = add(verify(card, 'r4', failureId)).find(item => item.id === card.id)
   assert.equal(failed.effect, 'observedFail')
   const rejected = add(decision(card, 'reject')).find(item => item.id === card.id)
   assert.equal(rejected.effect, 'rejected')
   assert.equal(rejected.checks.length, 2)
   assert.equal(rejected.decisions.length, 2)
   add(decision(card, 'adopt'))
-  const reset = add(verify(card, 'r4', 'r13')).find(item => item.id === card.id)
+  const reset = add(verify(card, 'r4', failureId)).find(item => item.id === card.id)
   assert.equal(reset.effect, 'pending')
   assert.equal(reset.checks.length, 2)
   assert.equal(reviewImprovements({ ...read(), projectId: 'other' }).find(item => item.id === 'other/11/2').decision, undefined)
@@ -200,7 +203,7 @@ test('the review links a recovered counterexample to the actual repair and manua
 
 test('durable follow-up survives host reads without changing acceptance or crossing project boundaries', async t => {
   async function localProject() {
-    const root = await mkdtemp(join(tmpdir(), 'msd-retro-'))
+    const root = await mkdtemp(join(await realpath(tmpdir()), 'msd-retro-'))
     t.after(() => rm(root, { force: true, recursive: true }))
     async function add(action) {
       const { projectId, head, revision } = await readFactory(root)

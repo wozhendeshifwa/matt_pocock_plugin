@@ -64,6 +64,16 @@ function output(result, command) {
   return String(result?.stdout || '')
 }
 
+async function registeredDirectory(workspace) {
+  const root = workspace?.path
+  if (typeof root !== 'string' || !path.isAbsolute(root)) return null
+  try {
+    return await realpath(root)
+  } catch {
+    return null
+  }
+}
+
 function samePath(left, right) {
   const normalize = value => {
     const text = path.resolve(String(value))
@@ -234,13 +244,7 @@ export function createReadRpc({ ctx, run, logger, service, lifetime } = {}) {
     const registry = ctx.get('workspaceRegistry')
     if (!registry || typeof registry.list !== 'function') throw new Error('workspace identity service is unavailable')
     const workspaces = registry.list()
-    const allowed = await Promise.all((Array.isArray(workspaces) ? workspaces : []).map(async workspace => {
-      try {
-        return await realpath(workspace.path)
-      } catch {
-        return null
-      }
-    }))
+    const allowed = await Promise.all((Array.isArray(workspaces) ? workspaces : []).map(registeredDirectory))
     if (!allowed.some(candidate => candidate && samePath(candidate, directory))) {
       throw new Error('cwd is not a registered Workspace')
     }
@@ -272,8 +276,9 @@ export function createReadRpc({ ctx, run, logger, service, lifetime } = {}) {
       throw new Error('Missing Session or Workspace identity')
     }
     const matches = registered.filter(item => String(item?.workspaceId || item?.id || '') === workspaceId)
-    const paths = registered.filter(item => typeof item?.path === 'string' && path.isAbsolute(item.path) &&
-      samePath(item.path, expectedWorkspace))
+    // Count aliases too, but never turn a selected link into an eligible root.
+    const roots = await Promise.all(registered.map(registeredDirectory))
+    const paths = registered.filter((_, index) => roots[index] && samePath(roots[index], expectedWorkspace))
     const owners = registered.filter(item => Array.isArray(item?.sessionIds) && item.sessionIds.includes(sessionId))
     if (matches.length !== 1 || paths.length !== 1 || owners.length !== 1 ||
         matches[0] !== paths[0] || matches[0] !== owners[0]) throw new Error('Session or Workspace unavailable or changed')

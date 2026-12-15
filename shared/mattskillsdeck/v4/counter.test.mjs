@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -10,7 +10,7 @@ import { factoryOperation } from './host.mjs'
 
 const ui = { id: 'ui', text: '待办可见', needs: ['test'], dependsOn: [] }
 async function project(t, criteria = [ui]) {
-  const root = await mkdtemp(join(tmpdir(), 'msd-counter-'))
+  const root = await mkdtemp(join(await realpath(tmpdir()), 'msd-counter-'))
   t.after(() => rm(root, { force: true, recursive: true }))
   const read = () => readFactory(root)
   async function apply(action) {
@@ -160,7 +160,9 @@ test('a third failure blocks automatic work without consuming an unrelated task 
   assert.match(exhausted.next.join(' '), /预算.*人工/)
   assert.notEqual(exhausted.status, 'accepted')
   await assert.rejects(apply(repair), /budget/i)
-  await assert.rejects(apply({ ...manual, manualProof: 'OK' }), /manualProof/)
+  for (const manualProof of ['OK', '未人工处置', '等待人工处理', '无人工操作', 'No manual intervention', 'No human action taken']) {
+    await assert.rejects(apply({ ...manual, manualProof }), /manualProof/)
+  }
   await assert.rejects(apply({ op: 'progress', criterion: 'ui', actor: 'bot', state: 'running', note: '再试一次' }), /budget/i)
   const paused = await apply({ op: 'pause' })
   for (const action of [manual, verify, { ...define, caseId: 'untested' }]) await assert.rejects(apply(action), /paused/i)

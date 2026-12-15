@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import {
   mkdir,
   mkdtemp,
+  realpath,
   readFile,
   rm,
   stat,
@@ -83,7 +84,7 @@ for (const required of [
 assert(!second.build.artifact.packedFiles.some((file) => file.endsWith('.test.mjs')), 'tests must not be packed')
 assert(![...packedFiles].some(file => file.startsWith('shared/mattskillsdeck/v4/verify-')), 'do not ship verification fixtures')
 const factory = await import(pathToFileURL(path.join(packageRoot, 'shared/mattskillsdeck/v4/host.mjs')))
-const project = await mkdtemp(path.join(os.tmpdir(), 'mattskillsdeck-installed-'))
+const project = await mkdtemp(path.join(await realpath(os.tmpdir()), 'mattskillsdeck-installed-'))
 try {
   const state = await factory.factoryOperation(project, false)
   assert.equal(state.cliPath, path.join(packageRoot, 'shared/mattskillsdeck/v4/cli.mjs'))

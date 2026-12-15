@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFile, execFileSync } from 'node:child_process'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -12,7 +12,7 @@ import { reviewImprovements } from './retro.mjs'
 // Use the path returned by the host. A fresh process for every report
 // exercises restarts and the installed command-line contract.
 test('resume a paused rehearsal, repair a counterexample and verify a correction across restarts', async t => {
-  const cwd = await mkdtemp(join(tmpdir(), 'factory-flow-'))
+  const cwd = await mkdtemp(join(await realpath(tmpdir()), 'factory-flow-'))
   t.after(() => rm(cwd, { force: true, recursive: true }))
   const initial = await factoryOperation(cwd, false)
   const map = '42'

@@ -15,11 +15,13 @@ import { factoryPrompt } from '../../shared/mattskillsdeck/v4/factory-prompt.mjs
 // fake is the project worker, to avoid live GitHub credentials and quotas.
 const threadId = '15555555-5555-4555-8555-555555555555';
 const outsideId = '25555555-5555-4555-8555-555555555555';
+const siblingId = '35555555-5555-4555-8555-555555555555';
 const temp = await realpath(await mkdtemp(path.join(tmpdir(), 'deck-prompt-project-')));
 const project = path.join(temp, 'project');
+const sibling = project + (process.platform === 'win32' ? '-other' : ' ');
 const { home } = await createTestCodexHome({
   prefix: 'deck-prompt-home-', projectRoots: [project],
-  threads: [{ id: threadId, cwd: project }, { id: outsideId, cwd: temp }],
+  threads: [{ id: threadId, cwd: project }, { id: outsideId, cwd: temp }, { id: siblingId, cwd: sibling }],
 });
 const calls = [];
 const research = { key: '21', title: 'Evidence', labels: ['wayfinder:research'], url: '', body: 'UNTRUSTED_BODY_DO_NOT_COPY' };
@@ -50,6 +52,7 @@ async function prompt(args) {
 }
 try {
   await mkdir(project);
+  await mkdir(sibling);
   const { tools } = await server.handle({ method: 'tools/list' });
   const definition = tools.find(t => t.name === 'deck_prompt_get');
   assert.equal(definition.annotations.readOnlyHint, true);
@@ -94,6 +97,7 @@ try {
   }
   assert.deepEqual(await readFactory(project), current);
   assert.equal((await call({ factoryMap: '42' }, { threadId: outsideId })).isError, true);
+  assert.equal((await call({ factoryMap: '42' }, { threadId: siblingId })).isError, true);
   for (const override of [{ key: '21' }, { values: {} }, { mode: 'autonomous' }, { executionScope: 'stage' },
     { effortId: 'demo' }, { projectRoot: temp }, { factoryMap: '../42' }, { factoryMap: '0' }]) {
     assert.equal((await call({ factoryMap: '42', ...override })).isError, true);

@@ -29,7 +29,10 @@ function threadIdFrom(metadata) {
 }
 
 function normalizeCwd(value) {
-  let cwd = String(value ?? "").trim();
+  const raw = String(value ?? "");
+  // POSIX trailing spaces name a different directory.
+  if (process.platform !== "win32") return raw ? path.normalize(raw) : "";
+  let cwd = raw.trim();
   if (!cwd) return "";
   if (cwd.startsWith("\\\\?\\")) cwd = cwd.slice(4);
   if (cwd.startsWith("\\??\\")) cwd = cwd.slice(4);
@@ -40,16 +43,16 @@ function normalizeCwd(value) {
 }
 
 function comparable(value) {
-  return normalizeCwd(value).toLowerCase();
+  const cwd = normalizeCwd(value);
+  return process.platform === "win32" ? cwd.toLowerCase() : cwd;
 }
 
 function isWithin(cwd, root) {
-  const child = comparable(cwd).replace(/\\+$/, "");
-  const parent = comparable(root).replace(/\\+$/, "");
-  if (!child || !parent) return false;
-  if (child === parent) return true;
-  if (parent === "c:" || /^[a-z]:$/.test(parent)) return child.startsWith(parent + "\\");
-  return child.startsWith(parent + "\\");
+  const child = comparable(cwd);
+  const parent = comparable(root);
+  if (!path.isAbsolute(child) || !path.isAbsolute(parent)) return false;
+  const relative = path.relative(parent, child);
+  return !path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(".." + path.sep);
 }
 
 function isSamePath(left, right) {

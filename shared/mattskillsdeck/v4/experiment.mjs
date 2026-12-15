@@ -1,4 +1,4 @@
-import { draftData } from './draft-data.mjs'
+import { draftData, isReporterPath } from './draft-data.mjs'
 import { hasObservation, normalizedText } from './observation.mjs'
 
 function median(trials) {
@@ -12,9 +12,9 @@ const text = (value, limit = 2048) => typeof value === 'string' && value.length 
 
 const controls = ['baseline', 'conditions', 'metric', 'unit', 'direction']
 
-export function validPlan(entry) {
+export function validPlan(entry, format) {
   if (entry?.type !== 'plan' || !text(entry.criterion, 64) || !text(entry.goal, 2000) ||
-      !hasObservation(entry.baseline, 256, 4) || !hasObservation(entry.conditions, 2048, 4) ||
+      !hasObservation(entry.baseline, 256, format) || !hasObservation(entry.conditions, 2048, format) ||
       !text(entry.metric, 120) || !text(entry.unit, 32) || !['min', 'max'].includes(entry.direction) ||
       !Number.isInteger(entry.repeats) || entry.repeats < 2 || entry.repeats > 50) return false
   const { candidates } = entry
@@ -35,8 +35,8 @@ function measurementIssues(plan, { entry, actor }, format) {
   const issues = controls.filter(field => plan[field] !== entry[field])
   if (!text(actor, 120)) issues.push('actor')
   if (!hasObservation(entry.proof, 2048, format)) issues.push('proof')
-  if (!hasObservation(entry.tradeoffs, 2048, 4)) issues.push('tradeoffs')
-  if (!hasObservation(entry.source, 256, 4)) issues.push('source')
+  if (!hasObservation(entry.tradeoffs, 2048, format)) issues.push('tradeoffs')
+  if (!hasObservation(entry.source, 256, format)) issues.push('source')
   if (!['pass', 'fail'].includes(entry.result)) issues.push('result')
   if (!(entry.result === 'fail' && entry.value == null) && !Number.isFinite(entry.value)) issues.push('value')
   if (!Number.isInteger(entry.attempt) || entry.attempt < 1 || entry.attempt > plan.repeats) issues.push('attempt')
@@ -72,7 +72,7 @@ export function measuredCriterion(run, trial, format) {
   const { entry, head, revision } = trial
   if (trial.unverified || trial.section !== 'experiment' || entry.type !== 'trial') return
   const plan = run.records.find(r => r.requestId === entry.planId && r.section === 'experiment' && !r.unverified)
-  if (!plan || plan.revision >= revision || !validPlan(plan.entry) ||
+  if (!plan || plan.revision >= revision || !validPlan(plan.entry, format) ||
       !plan.entry.candidates.some(c => c.name === entry.candidate)) return
   if (measurementIssues(plan.entry, trial, format).length) return
   return currentTarget(run, plan, head)
@@ -112,7 +112,7 @@ export function compareExperiments(run, head) {
 export function experimentDraft(snapshot, run, plan, t) {
   const { projectId, head, cliPath } = snapshot
   const { criterion, goal, candidates, repeats, baseline, conditions, metric, unit, direction } = plan.entry
-  if (!projectId || !/^(?:[A-Za-z]:[\\/]|\/|\\\\).*[/\\]cli\.mjs$/i.test(cliPath) || /[\r\n\0]/.test(cliPath)) {
+  if (!projectId || !isReporterPath(cliPath)) {
     throw new Error(t('缺少工厂身份或回报入口。', 'Missing factory identity or reporter.'))
   }
   const context = [
