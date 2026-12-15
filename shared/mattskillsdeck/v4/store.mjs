@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, open, readFile, readdir, realpath, rename, rmdir, unlink, writeFile } from 'node:fs/promises'
 import { fingerprint, inspect, storage } from './workspace.mjs'
 import { currentFormat, runsFrom } from './run.mjs'
+import { improvementLibrary } from './retro.mjs'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
@@ -132,7 +133,8 @@ async function load(root) {
 
 function snapshot({ projectId, head, log }) {
   const runs = runsFrom(log, head)
-  return { projectId, revision: log.length, head, cliPath, runs }
+  const improvements = improvementLibrary({ projectId, head, runs })
+  return { projectId, revision: log.length, head, cliPath, runs, improvements }
 }
 
 // Publish complete bytes with create-if-absent semantics across host processes.

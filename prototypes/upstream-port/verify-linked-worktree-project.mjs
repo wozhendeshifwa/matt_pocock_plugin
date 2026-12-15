@@ -3,6 +3,7 @@ import {mkdtemp,mkdir,writeFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {execFileSync} from 'node:child_process';
+import {factoryOperation} from '../../shared/mattskillsdeck/v4/host.mjs';
 import {linkedWorktreeProject} from './linked-worktree-project.mjs';
 const directory=await mkdtemp(path.join(tmpdir(),'deck-worktree-association-'));
 const root=path.join(directory,'registered'),worktree=path.join(directory,'linked');
@@ -13,7 +14,19 @@ try {
   const registered={path:root,projectId:'fixture'};
   assert.deepEqual(await linkedWorktreeProject(worktree,[registered]),registered);
   await mkdir(path.join(worktree,'sub'));
-  assert.deepEqual(await linkedWorktreeProject(path.join(worktree,'sub'),[registered]),registered);
+  const owner=await linkedWorktreeProject(path.join(worktree,'sub'),[registered]);
+  assert.deepEqual(owner,registered);
+  const {projectId}=await factoryOperation(root,false);
+  const write=(revision,action)=>factoryOperation(root,true,{projectId,revision,requestId:'r'+revision,map:'11',...action});
+  await write(0,{op:'create',title:'Review',mode:'interactive',scope:'workflow',strategy:'standard',
+    criteria:[{id:'one',text:'Task list',needs:['test'],dependsOn:[]}]});
+  await write(1,{op:'record',section:'correction',entry:{
+    criterion:'one',method:'test',change:'Keep task visible',proof:'trace.log:20',
+  }});
+  const suggestion=projectId+'/11/2';
+  await write(2,{op:'record',section:'retro',entry:{type:'adopt',suggestion}});
+  const linked=await factoryOperation(owner.path,false);
+  assert.deepEqual(linked.improvements.entries.map(item=>item.id),[suggestion]);
   assert.equal(await linkedWorktreeProject(worktree,[{path:directory,projectId:'wrong'}]),null);
   const marker=await import('node:fs/promises').then(fs=>fs.readFile(path.join(worktree,'.git'),'utf8'));
   const gitdir=marker.trim().slice('gitdir: '.length);
