@@ -180,6 +180,7 @@ test('a faster candidate needs specific evidence even when its metric and result
     '没有跑测试', '先跳过测试吧', '资料没有提供', '尚无结果', '已完成测试', '未测，没结果，也没证据',
     'No data yet / tests skipped', 'Skipped all tests', "Didn't run tests", 'n o d a t a', '😕', 'SUCCESS',
     '原生验收进行中', 'native acceptance not conducted', 'DSH 未实测', '双端原生验收均通过',
+    '未进行试验', '未实际跑过基准测试', 'No benchmark data', 'trials pending',
   ]) {
     const result = compare(proof)
     assert.deepEqual(result.winners, [], proof)

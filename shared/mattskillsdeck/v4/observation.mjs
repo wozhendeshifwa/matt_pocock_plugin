@@ -16,6 +16,9 @@ const placeholders = new Set([
 // Chinese terms before particles. Leave domain words, numbers and references
 // for the reviewer. Keep the exact format-2 check above for historical replay.
 const acceptanceLanguage = [
+  // A label alone cannot document a manual repair, a trial or use of a change.
+  /(?:人工|手动|人为|介入|干预|处置|处理|应用|采用|落实|试验|实验|基准|跑分)/gu,
+  /\b(?:manual(?:ly)?|human|interventions?|actions?|applied|application|adopted|trials?|experiments?|benchmarks?)\b/gu,
   // Host, evidence kind and reviewer labels can accompany any status.
   /\b(?:codex|dsh|deepseek(?:\s*harness)?)\b(?:\s*端)?/gu,
   /(?:双宿主|宿主|客户端|桌面|本机|双端|两端|原生|实机|独立|规格|质量|代码|进行中|等待|均|与)/gu,

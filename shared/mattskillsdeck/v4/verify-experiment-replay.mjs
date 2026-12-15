@@ -2,7 +2,7 @@
 // node shared/mattskillsdeck/v4/verify-experiment-replay.mjs (Node 24.4+).
 // Only this entry point creates a disposable project. Importing the adapter is inert.
 import assert from 'node:assert/strict'
-import { mkdtempDisposable } from 'node:fs/promises'
+import { mkdtempDisposable, realpath } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { compareExperiments } from './experiment.mjs'
@@ -86,7 +86,7 @@ async function replay(fixture, root) {
 if (import.meta.main) {
   let input = ''
   for await (const chunk of process.stdin.setEncoding('utf8')) input += chunk
-  const project = await mkdtempDisposable(join(tmpdir(), 'experiment-replay-'))
+  const project = await mkdtempDisposable(join(await realpath(tmpdir()), 'experiment-replay-'))
   try { console.log(JSON.stringify(await replay(JSON.parse(input), project.path), null, 2)) }
   finally { await project.remove() }
 }

@@ -45,6 +45,11 @@ test('continuation anchors actual version, counterexample repair, local waits an
       assert.match(text, /核对.*地图.*实施票/)
     }
     const stage = factoryPrompt(snapshot, { ...run, scope: 'stage' }, { host, language })
+    const prefix = host === 'codex' ? '$' : '/'
+    assert.ok(text.includes(prefix + 'implement-spec') && text.includes(prefix + 'implement '))
+    assert.match(text, language === 'zh' ? /合并前.*最新.*PR/ : /latest PR.*before merg/i)
+    assert.match(text, language === 'zh' ? /发布.*部署.*破坏性.*授权/ : /permission.*release.*deploy.*destructive/i)
+    assert.doesNotMatch(stage, /[/$]implement\b/)
     assert.doesNotMatch(stage, /action="repair"|action="verify"|op="evidence"|开始实施|implement-spec/)
     assert.match(stage, language === 'zh' ? /仅记录规划进展/ : /Report planning progress only/)
     assert.match(stage, language === 'zh' ? /面板.*确认.*范围/ : /panel.*confirm.*scope/i)

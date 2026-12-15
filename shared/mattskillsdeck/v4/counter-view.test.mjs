@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -16,7 +16,7 @@ const React = require('react')
 const { act } = React
 
 async function mount(t, host = 'codex', canPrefill = true, scope = 'workflow') {
-  const project = await mkdtemp(join(tmpdir(), 'msd-counter-view-'))
+  const project = await mkdtemp(join(await realpath(tmpdir()), 'msd-counter-view-'))
   const read = () => readFactory(project)
   async function apply(action) {
     const { projectId, revision, head } = await read()

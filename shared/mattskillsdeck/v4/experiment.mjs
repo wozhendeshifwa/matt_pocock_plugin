@@ -1,4 +1,4 @@
-import { draftData } from './draft-data.mjs'
+import { draftData, isReporterPath } from './draft-data.mjs'
 import { hasObservation, normalizedText } from './observation.mjs'
 
 function median(trials) {
@@ -112,7 +112,7 @@ export function compareExperiments(run, head) {
 export function experimentDraft(snapshot, run, plan, t) {
   const { projectId, head, cliPath } = snapshot
   const { criterion, goal, candidates, repeats, baseline, conditions, metric, unit, direction } = plan.entry
-  if (!projectId || !/^(?:[A-Za-z]:[\\/]|\/|\\\\).*[/\\]cli\.mjs$/i.test(cliPath) || /[\r\n\0]/.test(cliPath)) {
+  if (!projectId || !isReporterPath(cliPath)) {
     throw new Error(t('缺少工厂身份或回报入口。', 'Missing factory identity or reporter.'))
   }
   const context = [

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, mkdir, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rm, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -7,7 +7,7 @@ import { createSidebarServer } from './sidebar-server.mjs'
 import { createReadRpc } from '../dsh-port/host/read-rpc.mjs'
 
 test('both host endpoints share a registered project and reject stale identities and misrouted writes', async t => {
-  const temp = await mkdtemp(join(tmpdir(), 'msd-host-rpc-'))
+  const temp = await mkdtemp(join(await realpath(tmpdir()), 'msd-host-rpc-'))
   t.after(() => rm(temp, { recursive: true, force: true }))
   const projectRoot = join(temp, 'project')
   const other = join(temp, 'other')
@@ -76,6 +76,23 @@ test('both host endpoints share a registered project and reject stale identities
     await assert.rejects(dsh('factoryRead'), /Session|Workspace/)
     registered.pop()
   }
+  await t.test('a second registration through a directory alias is ambiguous', async sub => {
+    const alias = join(temp, 'project-alias')
+    try {
+      await symlink(projectRoot, alias, 'junction')
+    } catch (error) {
+      if (process.platform === 'win32' && error.code === 'EPERM') return sub.skip('Junction creation unavailable')
+      throw error
+    }
+    registered.push({ workspaceId: 'alias', path: alias, sessionIds: [] })
+    try {
+      await assert.rejects(dsh('factoryRead'), /Workspace/)
+      await assert.rejects(dsh('factoryRead', { revisionOnly: true }), /Workspace/)
+      await assert.rejects(dsh('factoryWrite', { command: create }), /Workspace/)
+    } finally {
+      registered.pop()
+    }
+  })
   workspace.sessionIds = undefined
   await assert.rejects(dsh('factoryRead'), /Session|Workspace/)
   workspace.sessionIds = ['session-a']

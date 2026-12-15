@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { cp, mkdir, mkdtemp, readFile, readdir, rm, symlink, unlink, utimes, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, realpath, readFile, readdir, rm, symlink, unlink, utimes, writeFile } from 'node:fs/promises'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -9,7 +9,7 @@ import { readFactory, writeFactory } from './store.mjs'
 import { factoryOperation } from './host.mjs'
 
 async function project(t) {
-  const root = await mkdtemp(join(tmpdir(), 'msd-v4-'))
+  const root = await mkdtemp(join(await realpath(tmpdir()), 'msd-v4-'))
   t.after(() => rm(root, { recursive: true, force: true }))
   return root
 }
