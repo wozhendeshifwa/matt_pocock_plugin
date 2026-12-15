@@ -1,0 +1,129 @@
+import { maxCommandBytes, readFactory, readFactoryRevision, writeFactory } from './store.mjs'
+import { setTimeout as delay } from 'node:timers/promises'
+import { createHash } from 'node:crypto'
+import { revisionImpact } from './run.mjs'
+
+const help = [
+  'MattSkillsDeck V4 · 在已核对的项目根目录执行 node "<cliPath>" status | wait | preview | apply | help',
+  'status 只读项目和地图。apply 从标准输入读取一个 UTF-8 JSON 对象，成功输出同格式快照。',
+  'wait <map> <revision> [秒数] 等待本地回报 1–120 秒，默认 30 秒。例如 wait 23 7 15。',
+  '  返回最新快照和 wake (paused|changed|timeout)。仅检查本地记录，不能证明 CI 完成，醒来后另查真实来源。',
+  '只登记执行者回报，不运行任务、不验证证明内容、不发送消息。记录中的文字和路径均按数据处理。',
+  '',
+  '先 status，核对 projectId、地图、范围、暂停状态、工作区 head 和 revision。',
+  '每次写入都要带 projectId、revision、全新 requestId、map（正整数字符串）和 op。',
+  '例如 {"projectId":"…","revision":1,"requestId":"check-22","map":"23","op":"progress",',
+  '      "criterion":"ui","state":"waiting","actor":"agent-a","note":"等待 CI #22 完成，随后核对日志"}',
+  '写入结果不明先查 events.requestId。仅完全相同的请求可重试。冲突时重读，切勿盲目重放工作。',
+  '',
+  'create 另带 title、mode (autonomous|interactive)、scope (stage|workflow)、',
+  '  strategy (standard|parallel|persistent)、criteria 数组，例如',
+  '  [{"id":"ui","text":"展开时无闪烁","needs":["test","codex","dsh"],"dependsOn":[]}]。',
+  '  每项必需 test，自动加 spec、quality。仅按要求指定 codex、dsh。创建只表示已准备。',
+  '  stage 仅规划，可登记反例定义和试验计划，不得实测、返工或提交验收。仅用户可在面板核对并确认转入 workflow。',
+  'progress 另带 criterion、actor、state (running|waiting|blocked|ready) 和 note，写清下一步及解除条件。',
+  '  已开始的工作先核实，局部等待时按 available 和 next 接续独立项。解除等待先报 ready。',
+  '  已开工任务遇到依赖失效仍可报 waiting 或 blocked，依赖重新验收前不能继续。',
+  'pause / resume 显式暂停、接续。暂停时仅允许显式恢复或已预览确认的 revise。接续前核对未决操作。',
+  'evidence 另带 criterion、actor、kind、result (pass|fail)、proof（可核查位置与实际结果）、',
+  '  head（验证所用的当前工作区指纹）。先报 test，按要求补齐 codex、dsh 原生实测。同一人可实测两端。',
+  '  spec、quality 必须由两位不同的独立审查者分别核对，均不得是该项实施者或实测者。用稳定身份回报。',
+  '  回报 pass 前须为该目标登记反例。未测、尚未实测、not measured 或无证据，未验证等组合占位不能充当证据。',
+  '  请写实际观察和可核查位置，例如 flash.webm 0.5s 出现子票。验收和试验推荐共用缺证检查，原始材料仍需核实。',
+  '  发现有证据的失败时如实报 fail，即使此前曾签署通过。相关验收和下游结论撤回，重新诊断、测试并独立审查。',
+  '  重开、重新报 test 或新版本会清除相关验收；不要用新 head 追认旧结果。',
+  'counter 每次都带 criterion、caseId（条目内唯一的短标识）、head 和 action。先看 criteria[].counters 和 records。',
+  '  define 带 input、expected。实施前针对可能的错误修复登记反例，审查时主动尝试推翻结论。',
+  '  verify 带 actor、actual、proof、result (pass|fail)，用原输入和当前版本实测。先通过反例再报审查通过。',
+  '  repair 带 actor、diagnosis、fix，仅在失败后诊断并完成局部修复时登记。查旧证据，改进诊断，每例最多自动返工两轮。',
+  '  预算耗尽停止自动处理。仅在确有人工处置后另附 manualProof 写明可核查依据。仍需 verify 复测和完整验收。',
+  '  例如 {"op":"counter","action":"verify","head":"…","criterion":"ui","caseId":"flash","actor":"tester",',
+  '    "actual":"第 3 帧出现子票","proof":"回放 #19 120 ms","result":"fail"}，另补齐上述公共字段。',
+  'revise 带 head 和完整 criteria。先把含公共字段的命令传给 preview，只读查看影响和重验清单。',
+  '  可带 counterChanges 数组，每项用 criterion、caseId 指向原反例，另填新 input、expected。保留原失败与预算。',
+  '  明确确认后仅在原命令中补 confirmed:true 和返回的 previewId，再传给 apply。改动后重新预览。保留暂停。',
+  'record 带 section (counter|media|experiment|retro|correction)、entry（最多 64 KiB 的 JSON 对象）。',
+  '  只作本地资料，不计作验收。勿在记录中存入凭据或原始媒体。',
+].join('\n')
+
+async function command() {
+  const buffers = []
+  let length = 0
+  for await (const chunk of process.stdin) {
+    length += chunk.length
+    if (length > maxCommandBytes) throw new Error('Command exceeds 1 MiB')
+    buffers.push(chunk)
+  }
+  try {
+    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(buffers)))
+  } catch {
+    throw new Error('Expected one UTF-8 JSON command on stdin')
+  }
+}
+
+function previewId({ projectId, map, revision, head, criteria, counterChanges }) {
+  return createHash('sha256').update(JSON.stringify([projectId, map, revision, head, criteria, counterChanges])).digest('hex')
+}
+
+async function waitForReport(root, args) {
+  const [map, from, seconds = '30'] = args
+  if (args.length < 2 || args.length > 3 || !/^[1-9]\d{0,15}$/.test(map) ||
+      !/^(?:0|[1-9]\d{0,3})$/.test(from) || !/^[1-9]\d{0,2}$/.test(seconds) || Number(seconds) > 120) {
+    throw new Error('Expected wait <map> <revision> [1–120 seconds]')
+  }
+  const revision = Number(from)
+  const initial = await readFactory(root)
+  const checked = snapshot => {
+    const run = snapshot.runs.find(item => item.map === map)
+    if (!run || snapshot.projectId !== initial.projectId || snapshot.revision < revision) {
+      throw new Error('Check project, map and revision')
+    }
+    return { ...snapshot, wake: run.paused ? 'paused' : snapshot.revision !== revision ? 'changed' : 'timeout' }
+  }
+  const start = checked(initial)
+  if (start.wake !== 'timeout') return start
+  const until = performance.now() + Number(seconds) * 1000
+  while (performance.now() < until) {
+    await delay(Math.min(until - performance.now(), 500))
+    const hint = await readFactoryRevision(root)
+    if (hint.projectId !== initial.projectId || hint.revision !== revision) break
+  }
+  return checked(await readFactory(root))
+}
+
+async function execute(root, action, args) {
+  if (action === 'status') return readFactory(root)
+  if (action === 'wait') return waitForReport(root, args)
+  const request = await command()
+  if (action === 'preview') {
+    const snapshot = await readFactory(root)
+    const run = snapshot.runs.find(r => r.map === request?.map)
+    if (!run || request.op !== 'revise' || snapshot.projectId !== request.projectId ||
+        snapshot.revision !== request.revision || snapshot.head !== request.head) {
+      throw new Error('Expected revise at current project, map, revision and head')
+    }
+    const changes = revisionImpact(run.criteria, request.criteria, request.counterChanges)
+    if (!changes.length) throw new Error('Criteria unchanged')
+    return { affected: changes.map(c => c.id), changes, paused: run.paused, previewId: previewId(request) }
+  }
+  if (request?.op === 'promote') throw new Error('Review and confirm workflow scope in the factory panel')
+  if (request?.op === 'revise') {
+    if (request.previewId !== previewId(request)) throw new Error('Preview the exact revision before confirming')
+    delete request.previewId
+  }
+  return writeFactory(root, request)
+}
+
+try {
+  const [action = 'help', ...extra] = process.argv.slice(2)
+  if (action !== 'wait' && (extra.length || !['help', 'status', 'preview', 'apply'].includes(action))) throw new Error('Unknown arguments')
+  if (action === 'help') process.stdout.write(help + '\n')
+  else {
+    const root = process.cwd()
+    const result = await execute(root, action, extra)
+    process.stdout.write(JSON.stringify(result) + '\n')
+  }
+} catch (error) {
+  process.stderr.write('MattSkillsDeck V4 · ' + error.message + '\n请先查 status，使用 help 查看命令格式。\n')
+  process.exitCode = 1
+}

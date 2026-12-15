@@ -11,6 +11,7 @@ const session = { id: "handoff-view-fixture", cwd: snapshot.value.workspaceRoot 
 const state = { current: session.id, byId: { [session.id]: session }, items: [session] };
 const actions = [];
 let file = null;
+let prefix;
 let cancelled = false;
 const clipboard = [];
 Object.defineProperty(window.navigator, "clipboard", { value: { async writeText(text) { clipboard.push(text); } } });
@@ -21,12 +22,17 @@ const dispose = window.MattSkillsCodex.mount(window.document.getElementById("roo
     getSnapshot: () => ({ active: language }),
     subscribe: listener => { listeners.add(listener); return () => listeners.delete(listener); },
   },
-  codexActions: { async prefill(target, text) { actions.push({ target, text }); } },
+  codexActions: {
+    capabilities: { nativeDraftRequest: true, active: true, new: true },
+    captureTarget: () => ({ threadId: session.id, projectRoot: session.cwd }),
+    async prefill(target, text) { actions.push({ target, text }); return { status: "requested", target }; },
+  },
   sessions: { get: () => session, list: { getSnapshot: () => state, subscribe: () => () => {} } },
   connection: { rpc: { async call(channel, endpoint, request) {
     const method = request.method;
     if (["snapshot", "refresh"].includes(method)) return snapshot;
     if (method === "cwd") return { ok: true, value: { ok: true, cwd: session.cwd, workspaceRoot: session.cwd } };
+    if (method === "handoffResolve") prefix = request.payload.name;
     if (["handoffLatest", "handoffResolve"].includes(method)) return { ok: true, value: { ok: true, file } };
     if (method === "namingPlan") return { ok: true, value: { ok: true, orders: [], tracked: [], failures: [], suggestions: cancelled ? [] : [{ id: "suggestion", title: "[#7] 恢复接手与命名流程", issueKey: "7" }] } };
     if (method === "cancelNewSessionWatcher") { cancelled = true; return { ok: true, value: { ok: true, cancelled: true } }; }
@@ -37,15 +43,18 @@ async function until(check) {
   for (let i = 0; i < 150; i++) { if (check()) return; await new Promise(resolve => setTimeout(resolve, 20)); }
   assert.fail("Handoff UI timeout");
 }
-const find = pattern => [...window.document.querySelectorAll('[aria-label]')].find(el => pattern.test(el.getAttribute("aria-label")));
+const find = action => window.document.querySelector('[data-board-action="' + action + '"]');
 try {
-  await until(() => find(/交接：发送|Handoff: send/));
-  find(/交接：发送|Handoff: send/).click();
+  await until(() => find('handoff'));
+  find('handoff').click();
   await until(() => actions.length === 1);
   assert.equal(actions[0].target, "active");
   assert.match(actions[0].text, /handoff/);
-  file = "20261107-120000-000-test.md";
-  find(/尚未生成交接文档|No handoff doc yet|开新会话并预填|Open a new session with/).click();
+  assert.ok(actions[0].text.includes(session.cwd));
+  file = actions[0].text.match(/\d{8}-\d{6}-\d{3}/)[0] + "-test.md";
+  await until(() => prefix && !find('new').disabled);
+  assert.equal(prefix, file.slice(0,19) + "*");
+  find('new').click();
   await until(() => actions.length === 2);
   assert.equal(actions[1].target, "new");
   assert.ok(actions[1].text.includes(file));

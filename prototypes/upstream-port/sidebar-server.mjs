@@ -11,6 +11,19 @@ import { createDeckToolsForHost } from "../../vendor/mattskills-1.8.0-rc.7/lib/p
 
 import { promptTool, getPrompt } from './prompt-tool.mjs';
 import { sandboxTools, dispatchSandbox } from '../sandbox-tasks/adapter.mjs';
+import { factoryOperation } from '../../shared/mattskillsdeck/v4/host.mjs';
+
+const factoryTools = [false, true].map(write => ({
+  name: write ? 'deck_factory_write' : 'deck_factory_read',
+  description: write ? 'Update only this project’s local factory plan and materials.' : 'Read this project’s local factory runs.',
+  inputSchema: {
+    type: 'object', additionalProperties: false,
+    required: write ? ['expectedThreadId', 'command'] : ['expectedThreadId'],
+    properties: { expectedThreadId: { type: 'string' }, ...(write ? { command: { type: 'object' } } : { revisionOnly: { type: 'boolean' } }) },
+  },
+  annotations: { readOnlyHint: !write, destructiveHint: false, openWorldHint: false },
+  _meta: { ui: { visibility: ['app'] } },
+}));
 
 // The service owns no project. Each sidebar instance resolves its project per
 // request from the host-provided thread identity, so the data root is keyed by
@@ -31,7 +44,7 @@ const [themeCss, ...scripts] = await Promise.all(["theme.css", "dist/client.js",
 const resourceRevision = createHash('sha256').update([themeCss, ...scripts, JSON.stringify(resourceMeta)].join('\n')).digest('hex').slice(0,16);
 const uri = 'ui://deck-sidebar/board-' + resourceRevision + '.html';
 const uris = new Set([uri, 'ui://deck-sidebar/board.html', 'ui://deck-sidebar/board-v3.html', 'ui://deck-sidebar/board-v4.html']);
-const html = '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>MattSkillsDeck</title><style>' +
+const html = '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="media-src blob:"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>MattSkillsDeck</title><style>' +
   themeCss.replace(/<\/style/gi, '<\\/style') + '</style></head><body><main id="root"></main>' +
   // The write-method list is injected by the server so the bridge never keeps a
   // second copy of rpc-endpoints.mjs and read/write routing cannot drift.
@@ -80,10 +93,11 @@ async function handle(request) {
     }));
   }
   switch (request.method) {
-    case "initialize": return { protocolVersion: request.params.protocolVersion, capabilities: { tools: {}, resources: {} }, serverInfo: { name: "deck-sidebar-probe", version: "1.8.0-rc.7-codex.3" } };
+    case "initialize": return { protocolVersion: request.params.protocolVersion, capabilities: { tools: {}, resources: {} }, serverInfo: { name: "deck-sidebar-probe", version: "1.8.0-rc.7-codex.4" } };
     case "ping": return {};
     case "tools/list": return { tools: [
       ...sandboxTools,
+      ...factoryTools,
       promptTool,
       { name: "deck_current_project", description: "Resolve this UI request's host-provided thread identity to its local project.", inputSchema: { type: "object", additionalProperties: false }, annotations: { readOnlyHint: true }, _meta: { ui: { visibility: ["app"] } } },
       { name: "open_deck_sidebar_probe", title: "MattSkillsDeck", description: "Open the original MattSkills sidebar. Each panel follows the active chat's project when the host supplies a trustworthy thread identity.", inputSchema: { type: "object", additionalProperties: false }, annotations: { readOnlyHint: true }, _meta: { ui: { resourceUri: uri }, "openai/ui": { entrypoints: [{ type: "thread" }] } } },
@@ -106,6 +120,19 @@ async function handle(request) {
       if (!uris.has(request.params.uri)) throw new Error("Sidebar resource not found");
       return { contents: [{ uri: request.params.uri, mimeType, text: html, _meta: resourceMeta }] };
     case "tools/call": {
+      const factoryTool = factoryTools.find(tool => tool.name === request.params.name);
+      if (factoryTool) {
+        try {
+          const project = await resolveProject(request.params._meta);
+          const args = request.params.arguments || {};
+          if (!project?.threadId || args.expectedThreadId !== project.threadId) throw new Error('聊天已切换，请重新打开工厂。');
+          if (Object.keys(args).some(key => !Object.hasOwn(factoryTool.inputSchema.properties, key))) {
+            throw new Error('Unexpected factory argument');
+          }
+          const value = await factoryOperation(projectKey(project), factoryTool.name === 'deck_factory_write', args.command, args.revisionOnly);
+          return { content: [{ type: 'text', text: 'Factory revision ' + value.revision }], structuredContent: value };
+        } catch (error) { return { isError: true, content: [{ type: 'text', text: error.message }] }; }
+      }
       if (sandboxTools.some(tool => tool.name === request.params.name)) {
         try {
           const project = await resolveProject(request.params._meta);

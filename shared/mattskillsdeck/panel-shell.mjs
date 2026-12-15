@@ -92,6 +92,7 @@ export function createPanelShell(React) {
     Settings,
     Status,
     Run,
+    factory,
     panelProps,
     locale,
     labels = DEFAULT_PANEL_LABELS,
@@ -102,6 +103,7 @@ export function createPanelShell(React) {
       () => locale?.getSnapshot?.().active ?? 'zh',
     )
     const tabs = [{ id: 'board', label: labels.board, component: Panel }]
+    if (factory) tabs.push({ id: 'factory', label: language === 'en' ? 'Factory' : '工厂', component: factory.component })
     if (panelProps.sandboxTasks) {
       tabs.push({
         id: 'sandbox',
@@ -113,6 +115,14 @@ export function createPanelShell(React) {
     if (Status) tabs.push({ id: 'status', label: labels.status, component: Status })
     if (Run) tabs.push({ id: 'run', label: labels.run, component: Run })
     const [active, setActive] = React.useState('board')
+    const [selection, setSelection] = React.useState(null)
+    React.useEffect(() => factory?.navigation.subscribe(target => {
+      const path = value => String(value || '').replace(/\\/g, '/').replace(/\/+$/, '')
+        .replace(/^[A-Za-z]:.*/, text => text.toLowerCase())
+      if (!target.project || path(target.project) !== path(factory.project)) return
+      setSelection({ ...target, project: factory.project })
+      setActive('factory')
+    }), [factory?.navigation, factory?.project])
     return React.createElement('div', { className: 'mattskills-shell' },
       tabs.length > 1
         ? React.createElement('div', { className: 'mattskills-tabs', role: 'tablist' },
@@ -135,7 +145,13 @@ export function createPanelShell(React) {
         typeof renderTabExtras === 'function'
           ? React.createElement(React.Fragment, { key: `${tab.id}-extras` }, renderTabExtras(tab.id, language))
           : null,
-        React.createElement(tab.component, { key: 'panel', ...panelProps }),
+        tab.id === 'factory'
+          ? React.createElement(tab.component, {
+              key: factory.project || 'unbound', host: factory.host, port: factory.port,
+              buildId: factory.buildId, active: active === tab.id, language,
+              selection: selection?.project === factory.project ? selection : null,
+            })
+          : React.createElement(tab.component, { key: 'panel', ...panelProps }),
       ]))
     )
   }

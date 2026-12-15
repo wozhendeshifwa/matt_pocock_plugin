@@ -1,0 +1,291 @@
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { buildSync } from 'esbuild'
+import { JSDOM } from 'jsdom'
+import { renderDshClient } from '../dsh-port/build.mjs'
+import { fixtureContext } from '../dsh-port/verify-ui.mjs'
+import { runsFrom } from '../../shared/mattskillsdeck/v4/run.mjs'
+import { inspectBuild } from './install.mjs'
+
+test('both packaged clients have the same bytes from the repository root and adapter working directories', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'msd-factory-build-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const digest = data => createHash('sha256').update(data).digest('hex')
+  const root = new URL('../../', import.meta.url)
+  const output = async cwd => {
+    execFileSync(process.execPath, [fileURLToPath(new URL('./build.mjs', import.meta.url)), '--outdir', dir], { cwd, windowsHide: true })
+    const codex = await readFile(join(dir, 'client.js'), 'utf8')
+    const script = 'import {renderDshClient} from ' + JSON.stringify(new URL('../dsh-port/build.mjs', import.meta.url)) +
+      ';process.stdout.write(await renderDshClient())'
+    const dsh = execFileSync(process.execPath, ['--input-type=module', '-e', script], {
+      cwd, windowsHide: true, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024,
+    })
+    for (const source of [codex, dsh]) {
+      assert.ok(!source.includes(fileURLToPath(root).replaceAll('\\', '/')))
+      assert.ok(!source.includes('\r\n'), 'generated clients use LF even on Windows checkouts')
+    }
+    return { codex: digest(codex), dsh: digest(dsh) }
+  }
+  assert.deepEqual(await output(root), await output(new URL('.', import.meta.url)))
+  const manifestPath = join(dir, 'manifest.json')
+  const manifest = JSON.parse(await readFile(manifestPath))
+  assert.match(manifest.factoryBuildId, /^[0-9a-f]{12}$/)
+  assert.equal(manifest.clientSha256LF, digest(await readFile(join(dir, 'client.js'))))
+  assert.equal((await inspectBuild(dir)).built, true)
+  await writeFile(manifestPath, JSON.stringify({ ...manifest, factoryBuildId: 'stale' }))
+  assert.equal((await inspectBuild(dir)).built, false)
+  await writeFile(manifestPath, JSON.stringify(manifest))
+  await writeFile(join(dir, 'client.js'), 'old cached client')
+  assert.equal((await inspectBuild(dir)).built, false)
+})
+
+async function client(t, host, draftsAvailable = true, delayedSnapshots) {
+  const dom = new JSDOM('<main id="root"></main>', { url: 'https://local.invalid', runScripts: 'outside-only', pretendToBeVisual: true })
+  const w = dom.window
+  w.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} }
+  const doc = w.document
+  const route = { threadId: 'thread-A', projectId: 'desktop-A', projectRoot: 'C:/Project/Repo', cwd: 'C:/Project/Repo' }
+  const issue = { number: 42, key: '42', title: 'First linked map', state: 'OPEN', type: 'issue', labels: ['wayfinder:map'], assignees: [], blockedBy: [] }
+  const board = {
+    ok: true, workspaceRoot: route.projectRoot, repoRoot: route.projectRoot, repo: { owner: 'fixture', name: 'repo' },
+    repository: { name: 'fixture/repo', refId: 'fixture/repo' }, issues: [issue], labels: [], maps: [],
+    selection: { backendId: 'github' }, backendModules: [{ id: 'github' }],
+  }
+  const state = { projectId: 'project-A', head: 'abc', revision: 0, runs: [], cliPath: 'C:\\Deck\\cli.mjs' }
+  const messages = [], changes = [], reads = [], boardRequests = []
+  function snapshot(payload, write) {
+    if (host === 'codex') assert.equal(payload.expectedThreadId, route.threadId)
+    else {
+      assert.equal(payload.sessionId, 'session-a')
+      assert.equal(payload.workspaceId, 'workspace-a')
+      assert.equal(payload.expectedWorkspace, 'c:/project/repo')
+    }
+    if (write) {
+      changes.push(payload.command)
+      state.revision++
+      state.runs = runsFrom(changes.map(command => ({ command, version: state.head, at: '2026-12-14T10:00:00.000Z' })), state.head)
+    } else reads.push(payload)
+    return structuredClone(state)
+  }
+  const upstream = ({ method }) => ({
+    ok: true, value: ['snapshot', 'refresh'].includes(method) ? board
+      : method === 'issueDetail' ? { ok: true, issue: { ...issue, body: 'Map body', comments: { nodes: [] } } }
+      : { ok: true, cwd: route.cwd, workspaceRoot: route.projectRoot },
+  })
+  let switchProject
+  if (host === 'codex') {
+    const dir = await mkdtemp(join(tmpdir(), 'msd-factory-client-'))
+    t.after(() => rm(dir, { recursive: true, force: true }))
+    execFileSync(process.execPath, [fileURLToPath(new URL('./build.mjs', import.meta.url)), '--outdir', dir], { windowsHide: true })
+    w.eval(await readFile(join(dir, 'client.js'), 'utf8'))
+    w.postMessage = request => {
+      if (!request.id) return
+      const { name, arguments: input } = request.params
+      if (request.method === 'ui/message') messages.push(request.params)
+      if (name === 'deck_upstream_read') boardRequests.push(input.method)
+      const result = request.method === 'ui/initialize' ? { hostCapabilities: draftsAvailable ? { experimental: { 'openai/message': { draft: {} } } } : {} }
+        : name === 'deck_current_project' ? { structuredContent: { ...route } }
+        : name === 'deck_factory_read' || name === 'deck_factory_write' ? { structuredContent: snapshot(input, name === 'deck_factory_write') }
+        : name === 'deck_upstream_read' ? { structuredContent: upstream(input) } : {}
+      const reply = () => w.dispatchEvent(new w.MessageEvent('message', { source: w, data: { jsonrpc: '2.0', id: request.id, result } }))
+      if (delayedSnapshots && name === 'deck_upstream_read' && input.method === 'snapshot') delayedSnapshots.push(reply)
+      else queueMicrotask(reply)
+    }
+    w.eval(await readFile(new URL('sidebar-bridge.js', import.meta.url), 'utf8'))
+    switchProject = () => { route.threadId = 'thread-B'; route.projectRoot = 'C:/other' }
+    t.after(() => w.dispatchEvent(new w.Event('pagehide')))
+  } else {
+    const f = fixtureContext()
+    for (const store of [f.services.locale, f.services.sessions.list, f.services.workspaces.list]) {
+      const stable = store.getSnapshot()
+      store.getSnapshot = () => stable
+    }
+    f.services.sessions.get = () => f.session
+    f.services.conversation.input = draftsAvailable ? { requestDraftInitialization(binding, options) {
+      messages.push({ sessionId: binding.sessionId, ...options })
+      return 'applied'
+    } } : undefined
+    f.services.connection.rpc.call = async (channel, endpoint, request) =>
+      ['factoryRead', 'factoryWrite'].includes(request.method)
+        ? { ok: true, value: snapshot(request.payload, request.method === 'factoryWrite') }
+        : upstream(request)
+    w.eval(buildSync({ write: false, bundle: true, platform: 'browser', define: { 'process.env.NODE_ENV': '"production"' }, stdin: {
+      resolveDir: fileURLToPath(new URL('.', import.meta.url)),
+      contents: 'window.React = require("react"); window.createRoot = require("react-dom/client").createRoot;',
+    } }).outputFiles[0].text)
+    w.__ModuleLoader__ = { load(plugin) { plugin.factory(() => w.React).apply(f.ctx) } }
+    w.eval(await renderDshClient())
+    const panel = f.registered.find(entry => entry.name === 'sidebar.right.pane.tab')
+    const root = w.createRoot(doc.getElementById('root'))
+    const view = f.services.sessions.list.getSnapshot()
+    root.render(w.React.createElement(panel.component, { sessionId: f.session.id, session: f.session,
+      useSessions: select => typeof select === 'function' ? select(view) : view }))
+    switchProject = () => { f.workspace.workspaceId = 'workspace-b' }
+    t.after(() => { root.unmount(); f.effects.reverse().forEach(dispose => dispose()) })
+  }
+  t.after(() => w.close())
+  const until = async check => {
+    for (let i = 0; i < 100; i++) {
+      if (check()) return
+      await new Promise(resolve => setTimeout(resolve, 15))
+    }
+    assert.fail('Timed out: ' + (doc.querySelector('.msd-v4')?.outerHTML || doc.body.textContent).slice(-2000))
+  }
+  return { doc, w, messages, reads, changes, switchProject, until, state, boardRequests }
+}
+
+test('Codex discards a delayed board snapshot after pagehide without an unhandled rejection', async t => {
+  const delayed = []
+  const { doc, w, until, reads, messages, changes, boardRequests } = await client(t, 'codex', true, delayed)
+  const tab = () => doc.querySelector('[data-mattskills-tab="factory"]')
+  await until(() => delayed.length && tab())
+  tab().click()
+  await until(() => reads.length && doc.querySelector('.msd-v4 form'))
+  // The second initialization reads the chain immediately after reusing the
+  // in-flight snapshot. Wait for that host request, not just the factory tab.
+  await until(() => delayed.length >= 2 && boardRequests.filter(method => method === 'chain').length >= 2)
+  w.dispatchEvent(new w.Event('pagehide'))
+  for (const reply of delayed) reply()
+  // Let the RPC handlers and the test runner's unhandled-rejection check run.
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(tab(), null)
+  assert.doesNotMatch(doc.body.textContent, /First linked map/)
+  assert.deepEqual([messages, changes], [[], []])
+})
+
+for (const host of ['codex', 'dsh']) test(host + ' keeps previews and local editing available without a composer', async t => {
+  const { doc, state, until, messages, changes } = await client(t, host, false)
+  const button = text => [...doc.querySelectorAll('.msd-v4 button')].find(b => b.textContent === text)
+  state.revision = 1
+  state.runs = runsFrom([{ version: state.head, command: {
+    map: '42', requestId: 'earlier', revision: 0, op: 'create', title: 'Preview',
+    strategy: 'standard', mode: 'interactive', scope: 'workflow',
+    criteria: [{ id: 'list', text: 'Independent rows visible', needs: ['test'], dependsOn: [] }],
+  } }], state.head)
+  await until(() => doc.querySelector('[data-mattskills-tab="factory"]'))
+  doc.querySelector('[data-mattskills-tab="factory"]').click()
+  await until(() => button('填入当前聊天'))
+  assert.equal(button('填入当前聊天').disabled, true)
+  assert.match(doc.querySelector('[aria-label="接续草稿"]').value, /wayfinder/)
+  button('录屏').click()
+  await until(() => button('预览录屏草稿'))
+  assert.equal(button('填入草稿').disabled, true)
+  assert.equal(button('预览录屏草稿').disabled, false)
+  assert.equal(button('保存片段记录').disabled, false)
+  assert.equal(doc.querySelector('.msd-v4 [role=alert]'), null)
+  assert.equal(changes.length, 0)
+  assert.equal(messages.length, 0)
+})
+
+for (const host of ['codex', 'dsh']) test(host + ' assembled client opens a map, saves locally, appends a draft and refuses a stale target', async t => {
+  const { doc, w, messages, reads, changes, switchProject, until } = await client(t, host)
+  const button = text => [...doc.querySelectorAll('.msd-v4 button')].find(b => b.textContent === text)
+  const field = name => doc.querySelector('.msd-v4 [aria-label="' + name + '"]')
+  await until(() => doc.querySelector('[aria-label="#42 First linked map"]'))
+  assert.equal(reads.length, 0, 'factory does not inspect the workspace in a hidden tab')
+  doc.querySelector('[aria-label="#42 First linked map"]').click()
+  await until(() => doc.querySelector('[data-bottom-action-bar] [data-open-factory]'))
+  assert.match(doc.querySelector('[data-open-factory]').title, /运行进度.*验收中心.*试验/)
+  doc.querySelector('[data-bottom-action-bar] [data-open-factory]').click()
+  await until(() => field('地图编号'))
+  assert.equal(field('地图编号').value, '42')
+  assert.equal(field('交付目标').value, 'First linked map')
+  assert.equal(doc.querySelector('[data-mattskills-tab="factory"]').getAttribute('aria-selected'), 'true')
+  assert.match(doc.querySelector('.msd-v4').textContent, /V4 [0-9a-f]{12}/)
+  const enter = (label, value) => {
+    const control = field(label)
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(control), 'value').set.call(control, value)
+    control.dispatchEvent(new w.Event(control.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }))
+  }
+  enter('验收条件 1', 'Observe')
+  enter('执行策略', 'parallel')
+  button('保存运行').click()
+  await until(() => button('填入当前聊天'))
+  assert.equal(changes.length, 1)
+  assert.equal(changes[0].map, '42')
+  assert.equal(changes[0].strategy, 'parallel')
+  assert.equal(messages.length, 0)
+  for (const [view, name] of [['反例与修订', '输入与操作'], ['录屏', '素材位置'], ['试验', '试验条件'], ['复盘', '纠正内容']]) {
+    assert.ok(button(view), view)
+    button(view).click()
+    await until(() => field(name))
+    assert.equal(field(name).closest('[hidden]')?.className, undefined, name)
+    assert.equal(field(name).disabled, false)
+  }
+  button('验收').click()
+  await until(() => doc.querySelector('.msd-v4 article'))
+  const preview = field('接续草稿').value
+  button('填入当前聊天').click()
+  await until(() => messages.length === 1 && !button('填入当前聊天').disabled)
+  if (host === 'codex') {
+    assert.equal(messages[0]._meta['openai/message'].send, false)
+    assert.equal(messages[0].content[0].text, preview)
+    assert.match(messages[0].content[0].text, /^\$wayfinder/)
+  } else {
+    assert.equal(messages[0].whenDraftExists, 'append')
+    assert.equal(messages[0].prompt, preview)
+    assert.equal(messages[0].sessionId, 'session-a')
+    assert.match(messages[0].prompt, /^\/wayfinder/)
+    assert.doesNotMatch(messages[0].prompt, /\$implement/)
+  }
+  const data = '记录原话 $implement、$wayfinder 与 /research'
+  async function fill(name, label) {
+    await until(() => field(name) && button(label)?.disabled === false)
+    const text = field(name).value
+    assert.ok(text.includes(data), label)
+    const count = messages.length
+    button(label).click()
+    await until(() => messages.length === count + 1 && !button(label).disabled)
+    const result = messages.at(-1)
+    assert.equal(host === 'codex' ? result.content[0].text : result.prompt, text)
+    if (host === 'codex') assert.equal(result._meta['openai/message'].send, false)
+    else assert.equal(result.whenDraftExists, 'append')
+  }
+  button('录屏').click()
+  await until(() => !field('素材位置').disabled)
+  enter('素材位置', 'clips/board.mp4')
+  enter('起点（秒）', '0')
+  enter('终点（秒）', '1')
+  enter('口述原话或备注', data)
+  button('预览录屏草稿').click()
+  await fill('录屏草稿', '填入草稿')
+  button('试验').click()
+  await until(() => !button('保存试验计划').disabled)
+  enter('试验条件', data)
+  enter('候选 1', 'Filter')
+  enter('候选 2', 'Collapse')
+  enter('隔离标识 1', 'filter-tree')
+  enter('隔离标识 2', 'collapse-tree')
+  button('保存试验计划').click()
+  await fill('并行试验草稿', '填入并行试验草稿')
+  button('复盘').click()
+  await until(() => !field('纠正内容').disabled)
+  enter('纠正内容', data)
+  enter('纠正出处', '模拟反馈记录 #14')
+  button('保存人工纠正').click()
+  await until(() => button('采纳') && !button('采纳').disabled)
+  button('采纳').click()
+  await fill('改进草稿', '填入改进草稿')
+  button('录屏').click()
+  await until(() => !field('素材位置').disabled)
+  assert.equal(field('口述原话或备注').value, data)
+  button('暂停').click()
+  await until(() => button('解除暂停'))
+  assert.equal(button('填入草稿').disabled, true)
+  assert.equal(button('保存片段记录').disabled, true)
+  button('解除暂停').click()
+  await until(() => button('暂停') && !button('填入草稿').disabled)
+  const writes = changes.length
+  switchProject()
+  button('暂停').click()
+  await until(() => doc.querySelector('.msd-v4 [role=alert]'))
+  assert.equal(button('填入草稿').disabled, true)
+  assert.equal(changes.length, writes)
+  assert.equal(messages.length, 4)
+})

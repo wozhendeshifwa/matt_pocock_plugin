@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import {
   mkdir,
   mkdtemp,
+  realpath,
   readFile,
   rm,
   stat,
@@ -69,6 +70,11 @@ for (const required of [
   'shared/mattskillsdeck/context-requests.mjs',
   'shared/mattskillsdeck/issue-actions.mjs',
   'shared/mattskillsdeck/map-execution-prompt.mjs',
+  'shared/mattskillsdeck/v4/host.mjs',
+  'shared/mattskillsdeck/v4/cli.mjs',
+  'shared/mattskillsdeck/v4/draft-data.mjs',
+  'shared/mattskillsdeck/v4/draft-version.mjs',
+  'shared/mattskillsdeck/v4/observation.mjs',
   'vendor/mattskills-1.8.0-rc.7/package.json',
   'vendor/mattskills-1.8.0-rc.7/lib/tracker/backends/github/counts.js',
   'vendor/mattskills-1.8.0-rc.7/lib/tracker/backends/github/queries.js',
@@ -76,6 +82,15 @@ for (const required of [
   assert(packedFiles.has(required), `packed artifact is missing ${required}`)
 }
 assert(!second.build.artifact.packedFiles.some((file) => file.endsWith('.test.mjs')), 'tests must not be packed')
+assert(![...packedFiles].some(file => file.startsWith('shared/mattskillsdeck/v4/verify-')), 'do not ship verification fixtures')
+const factory = await import(pathToFileURL(path.join(packageRoot, 'shared/mattskillsdeck/v4/host.mjs')))
+const project = await mkdtemp(path.join(await realpath(os.tmpdir()), 'mattskillsdeck-installed-'))
+try {
+  const state = await factory.factoryOperation(project, false)
+  assert.equal(state.cliPath, path.join(packageRoot, 'shared/mattskillsdeck/v4/cli.mjs'))
+} finally {
+  await rm(project, { recursive: true, force: true })
+}
 
 const host = await import(`${pathToFileURL(path.join(packageRoot, 'host', 'index.mjs')).href}?first`)
 const shared = await import(`${pathToFileURL(path.join(packageRoot, 'shared', 'mattskillsdeck', 'index.mjs')).href}?first`)

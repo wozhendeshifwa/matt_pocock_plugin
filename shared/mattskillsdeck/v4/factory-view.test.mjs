@@ -1,0 +1,369 @@
+import assert from 'node:assert/strict'
+import { createRequire } from 'node:module'
+import { test } from 'node:test'
+import { createFactoryView } from './factory-view.mjs'
+
+const require = createRequire(new URL('../../../prototypes/upstream-port/package.json', import.meta.url))
+const { JSDOM } = require('jsdom')
+const React = require('react')
+const { act } = React
+const base = { projectId: 'project-A', revision: 3, cliPath: 'C:\\My Deck\\cli.mjs', head: 'abc123', runs: [] }
+const run = {
+  map: '42', title: 'Keep tasks visible', status: 'prepared', mode: 'interactive', strategy: 'parallel', scope: 'workflow',
+  criteria: [{ id: 'c1', text: 'Tasks remain visible', status: 'ready', missing: ['test', 'spec', 'quality'] }],
+  next: ['Check c1'], events: [], baseline: 'baseline', records: [],
+}
+
+async function mount(t, initial = base, extra = {}, extensions) {
+  const dom = new JSDOM('<main></main>', { url: 'https://local.invalid', pretendToBeVisual: true })
+  const w = dom.window
+  const doc = w.document
+  Object.assign(globalThis, { window: w, document: doc, IS_REACT_ACT_ENVIRONMENT: true })
+  const root = require('react-dom/client').createRoot(doc.querySelector('main'))
+  t.after(async () => {
+    await act(() => root.unmount())
+    w.close()
+    for (const key of ['window', 'document', 'IS_REACT_ACT_ENVIRONMENT']) delete globalThis[key]
+  })
+  const Factory = createFactoryView(React, extensions)
+  const writes = [], drafts = []
+  const api = {
+    snapshot: initial,
+    async read() { return api.snapshot },
+    async write(cmd) {
+      writes.push(cmd)
+      return api.snapshot = { ...api.snapshot, revision: api.snapshot.revision + 1, runs: [run] }
+    },
+    async prefill(text) { drafts.push(text); return { status: 'requested' } },
+    ...extra,
+  }
+  const render = (props = {}) => act(async () => root.render(React.createElement(Factory, {
+    port: api, host: 'codex', active: true, buildId: 'test-build', ...props,
+  })))
+  await render()
+  const get = label => doc.querySelector('[aria-label="' + label + '"]')
+  const button = label => [...doc.querySelectorAll('button')].find(b => b.textContent === label)
+  const change = (label, value) => act(() => {
+    const control = get(label)
+    assert.ok(control, label)
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(control), 'value').set.call(control, value)
+    control.dispatchEvent(new w.Event(control.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }))
+  })
+  const click = label => act(async () => {
+    assert.ok(button(label), label)
+    button(label).click()
+  })
+  return { api, writes, drafts, render, change, click, button, get, doc }
+}
+
+test('prepare a local map with explicit choices, inspect gaps and request a draft without starting work', async t => {
+  const f = await mount(t)
+  await f.change('地图编号', '42')
+  await f.change('交付目标', run.title)
+  await f.change('验收条件 1', run.criteria[0].text)
+  await f.change('执行模式', 'interactive')
+  await f.change('执行范围', 'workflow')
+  await f.change('执行策略', 'parallel')
+  await f.click('保存运行')
+  assert.equal(f.writes.length, 1)
+  const cmd = f.writes[0]
+  assert.match(cmd.requestId, /^[\w-]+$/)
+  assert.deepEqual(cmd, {
+    projectId: 'project-A', requestId: cmd.requestId, revision: 3, head: 'abc123', map: '42', op: 'create', title: run.title,
+    mode: 'interactive', scope: 'workflow', strategy: 'parallel',
+    criteria: [{ id: 'c1', text: 'Tasks remain visible', needs: ['test'], dependsOn: [] }],
+  })
+  assert.match(f.doc.body.textContent, /已准备/)
+  assert.match(f.doc.body.textContent, /Check c1/)
+  assert.match(f.doc.body.textContent, /缺少.*测试.*规格.*质量/)
+  assert.equal(f.drafts.length, 0)
+  await f.click('填入当前聊天')
+  assert.equal(f.drafts.length, 1)
+  assert.match(f.drafts[0], /^\$wayfinder/)
+  assert.match(f.drafts[0], /并行推进/)
+  assert.equal(f.writes.length, 1)
+  assert.match(f.doc.body.textContent, /已请求填入.*未发送/)
+  assert.match(f.doc.body.textContent, /已准备/)
+})
+
+test('select an existing map from the board, read history and pause or resume only the selected run', async t => {
+  const waiting = {
+    ...run, map: '76', status: 'waiting',
+    criteria: [{ ...run.criteria[0], status: 'waiting', actor: 'Agent A', note: 'Waiting for CI',
+      evidence: [{ kind: 'test', result: 'fail', proof: 'output.log:72', actor: 'Worker', head: 'abc123' }] }],
+    events: [{ op: 'progress', at: '2026-12-14', note: 'tried locally', actor: 'Worker', criterion: 'c1', revision: 2 }],
+  }
+  const writes = []
+  const f = await mount(t, { ...base, runs: [run, waiting] }, {
+    async write(cmd) {
+      writes.push(cmd)
+      const paused = cmd.op === 'pause'
+      return this.snapshot = { ...this.snapshot, revision: cmd.revision + 1,
+        runs: [run, { ...waiting, paused, status: paused ? 'paused' : 'waiting' }] }
+    },
+  })
+  await f.render({ selection: { map: '76', title: 'Already linked' } })
+  assert.equal(f.get('选择运行').value, '76')
+  for (const label of ['等待中', 'Agent A', 'Waiting for CI', 'output.log:72', 'Worker', 'baseline', 'abc123', 'tried locally']) {
+    assert.ok(f.doc.body.textContent.includes(label), label)
+  }
+  await f.click('暂停')
+  assert.equal(f.button('填入当前聊天').disabled, true)
+  await f.click('刷新')
+  assert.match(f.doc.body.textContent, /已暂停/)
+  await f.click('解除暂停')
+  assert.deepEqual(writes.map(x => [x.op, x.revision, x.map]), [['pause', 3, '76'], ['resume', 4, '76']])
+  assert.equal(f.drafts.length, 0)
+  await f.change('选择运行', '42')
+  assert.equal(f.doc.body.textContent.includes('output.log:72'), false)
+  await f.render({ selection: { map: '81', title: 'Prepare from board' } })
+  assert.equal(f.get('地图编号').value, '81')
+  assert.equal(f.get('交付目标').value, 'Prepare from board')
+})
+
+test('recheck changes before prefilling, never trust a different project, and recover after a read failure', async t => {
+  const initial = { ...base, runs: [run] }
+  const f = await mount(t, initial)
+  f.api.snapshot = { ...initial, revision: 4, runs: [{ ...run, paused: true, status: 'paused' }] }
+  await f.click('填入当前聊天')
+  assert.equal(f.drafts.length, 0)
+  assert.match(f.doc.querySelector('[role=alert]').textContent, /已变化/)
+  assert.equal(f.button('填入当前聊天').disabled, true)
+  f.api.snapshot = { ...initial, projectId: 'project-B', runs: [{ ...run, title: 'B secret' }] }
+  await f.click('刷新')
+  assert.match(f.doc.querySelector('[role=alert]').textContent, /项目/)
+  assert.doesNotMatch(f.doc.body.textContent, /B secret/)
+  assert.equal(f.button('暂停').disabled, true)
+  f.api.snapshot = initial
+  await f.click('刷新')
+  assert.equal(f.button('填入当前聊天').disabled, false)
+  assert.equal(f.doc.querySelector('[role=alert]'), null)
+})
+
+test('rejected writes keep user input and require an explicit refresh, with no retry', async t => {
+  let tries = 0
+  const f = await mount(t, base, { async write() { tries++; throw new Error('revision conflict') } })
+  await f.change('地图编号', '42')
+  await f.change('交付目标', 'user input')
+  await f.change('验收条件 1', 'unchanged text')
+  await f.click('保存运行')
+  assert.match(f.doc.querySelector('[role=alert]').textContent, /revision conflict/)
+  assert.equal(f.button('保存运行').disabled, true)
+  f.api.snapshot = { ...base, revision: 4, runs: [{ ...run, map: '75' }] }
+  await f.click('刷新')
+  assert.equal(f.get('交付目标').value, 'user input')
+  assert.equal(f.get('验收条件 1').value, 'unchanged text')
+  assert.equal(tries, 1)
+})
+
+test('a new run retains edits at their original head across refresh and run switches until explicitly checked', async t => {
+  const f = await mount(t)
+  f.api.snapshot = { ...base, head: 'firstHead' }
+  await f.click('刷新')
+  assert.equal(f.doc.querySelector('[role=alert]'), null, 'an untouched form follows the current head')
+  await f.change('地图编号', '42')
+  await f.change('交付目标', run.title)
+  await f.change('验收条件 1', 'First frame visible')
+  f.api.snapshot = { ...base, head: 'newHead', revision: 4, runs: [{ ...run, map: '75' }] }
+  await f.click('刷新')
+  assert.equal(f.button('保存运行').disabled, true)
+  assert.match(f.doc.querySelector('[role=alert]').textContent, /firstHead.*newHead/)
+  await f.change('选择运行', '75')
+  await f.change('选择运行', '')
+  await f.render({ language: 'en' })
+  assert.equal(f.get('Criterion 1').value, 'First frame visible')
+  await f.change('Goal', 'Revised')
+  assert.equal(f.button('Save run').disabled, true)
+  await act(() => f.doc.querySelector('form').requestSubmit())
+  assert.deepEqual(f.writes, [])
+  await f.click('Rechecked plan against current version')
+  await f.click('Save run')
+  assert.equal(f.writes.length, 1)
+  assert.equal(f.writes[0].head, 'newHead')
+  assert.equal(f.writes[0].title, 'Revised')
+  assert.equal(f.writes[0].criteria[0].text, 'First frame visible')
+  await f.change('Select run', '')
+  assert.equal(f.get('Criterion 1').value, '')
+})
+
+test('an in-flight save locks all new-run inputs and a failed save preserves them for retry', async t => {
+  const f = await mount(t)
+  await f.change('地图编号', '42')
+  await f.change('交付目标', run.title)
+  await f.change('验收条件 1', 'Keep the draft')
+  const write = f.api.write
+  let rejectSave
+  f.api.write = () => new Promise((resolve, reject) => { rejectSave = reject })
+  await f.click('保存运行')
+  for (const control of f.doc.querySelectorAll('form input, form select, form button')) {
+    assert.ok(control.matches(':disabled'), control.getAttribute('aria-label') || control.textContent)
+  }
+  await act(async () => rejectSave(new Error('offline')))
+  assert.equal(f.get('验收条件 1').value, 'Keep the draft')
+  assert.equal(f.button('保存运行').disabled, true)
+  f.api.write = write
+  await f.click('刷新')
+  assert.ok(!f.get('验收条件 1').matches(':disabled'))
+  await f.change('验收条件 1', 'Edited after retry')
+  await f.click('保存运行')
+  assert.equal(f.writes.length, 1)
+  assert.equal(f.writes[0].criteria[0].text, 'Edited after retry')
+})
+
+test('multiple criteria retain independent native requirements and prior dependencies', async t => {
+  const f = await mount(t)
+  await f.change('地图编号', '42')
+  await f.change('交付目标', 'Desktop')
+  await f.change('验收条件 1', 'Codex')
+  await act(() => f.get('c1 Codex').click())
+  await f.click('添加验收条件')
+  await f.change('验收条件 2', 'DSH')
+  await act(() => f.get('c2 DSH').click())
+  await act(() => f.get('c2 依赖 c1').click())
+  await f.click('保存运行')
+  assert.deepEqual(f.writes[0].criteria, [
+    { id: 'c1', text: 'Codex', needs: ['test', 'codex'], dependsOn: [] },
+    { id: 'c2', text: 'DSH', needs: ['test', 'dsh'], dependsOn: ['c1'] },
+  ])
+})
+
+test('extensions mount lazily, keep state when hidden and cannot supply trusted envelope fields', async t => {
+  const media = React => ({ active, write }) => React.createElement('button', {
+    onClick: () => write({ op: 'record', section: 'media', entry: { note: 'before' },
+      revision: -1, requestId: 'untrusted', projectId: 'other', map: '12', head: 'stale' }),
+  }, active ? 'Save clip' : 'Hidden clip')
+  const f = await mount(t, { ...base, runs: [run] }, {}, { media })
+  assert.equal(f.button('Hidden clip'), undefined)
+  await f.click('录屏')
+  await f.click('Save clip')
+  assert.deepEqual(f.writes.map(x => [x.projectId, x.revision, x.map, x.head]), [['project-A', 3, '42', 'abc123']])
+  assert.notEqual(f.writes[0].requestId, 'untrusted')
+  await f.click('验收')
+  assert.ok(f.button('Hidden clip'))
+})
+
+test('a late read while switching views cannot post or replay an old draft', async t => {
+  const initial = { ...base, runs: [run] }
+  const f = await mount(t, initial)
+  let release
+  f.api.read = () => new Promise(resolve => { release = resolve })
+  await f.click('填入当前聊天')
+  await f.render({ active: false })
+  await act(async () => release(initial))
+  assert.equal(f.drafts.length, 0)
+  f.api.read = async () => initial
+  await f.render()
+  assert.equal(f.button('填入当前聊天').disabled, false)
+  assert.equal(f.drafts.length, 0)
+})
+
+test('only a visible panel checks revision hints, disables stale controls and preserves edits until a full refresh', async t => {
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  let checks = 0, reads = 0
+  const f = await mount(t, { ...base, runs: [run] }, {
+    async read() { reads++; return this.snapshot },
+    async revision() { checks++; return { projectId: base.projectId, revision: this.snapshot.revision } },
+  })
+  const tick = () => act(async () => t.mock.timers.tick(15000))
+  await tick()
+  assert.equal(checks, 1)
+  assert.equal(reads, 1)
+  await f.change('选择运行', '')
+  await f.change('地图编号', '70')
+  await f.change('交付目标', 'Preserve this')
+  f.api.snapshot = { ...base, revision: 4, runs: [{ ...run, paused: true, status: 'paused' }] }
+  await tick()
+  assert.equal(reads, 1)
+  assert.match(f.doc.body.textContent, /新记录.*刷新/)
+  assert.equal(f.button('保存运行').disabled, true)
+  await f.click('刷新')
+  assert.equal(reads, 2)
+  assert.equal(f.get('交付目标').value, 'Preserve this')
+  await f.change('选择运行', '42')
+  assert.equal(f.button('填入当前聊天').disabled, true)
+  await f.render({ active: false })
+  await tick()
+  assert.equal(checks, 2)
+  assert.equal(f.writes.length, 0)
+})
+
+test('progress summarizes actual state and keeps all steps and evidence gaps reachable in English', async t => {
+  const first = run.criteria[0]
+  const current = {
+    ...run, status: 'waiting', available: [], next: ['c1 · 核查解除条件 CI #45', 'c2 · 先验收 c1'],
+    nextEn: ['c1 · Check CI #45', 'c2 · Accept c1 first'],
+    criteria: [
+      { ...first, status: 'waiting', actor: 'tester', note: 'CI #45' },
+      { ...first, id: 'c2', text: 'Baseline', status: 'blocked', dependsOn: ['c1'], blockedBy: ['c1'] },
+    ],
+  }
+  const f = await mount(t, { ...base, runs: [current] }, { canPrefill: false })
+  assert.match(f.doc.body.textContent, /运行进度.*0\s*\/\s*2/)
+  assert.equal(f.doc.querySelector('[role=alert]'), null)
+  assert.equal(f.get('下一步').open, false)
+  assert.match(f.get('下一步').textContent, /CI #45.*先验收 c1/)
+  await f.render({ language: 'en' })
+  assert.match(f.get('Next steps').textContent, /c1.*CI #45.*c2.*c1/)
+  assert.doesNotMatch(f.doc.body.textContent, /[\u4e00-\u9fff]/u)
+})
+
+test('a same-map creation conflict keeps the local goal and criteria available while inspecting the saved run', async t => {
+  const f = await mount(t, base, { async write() { throw new Error('revision conflict') } })
+  await f.render({ selection: { map: '42', title: 'Linked goal' } })
+  await f.change('交付目标', 'My private goal')
+  await f.change('验收条件 1', 'Keep these notes')
+  await f.click('保存运行')
+  f.api.snapshot = { ...base, revision: 4, runs: [run] }
+  await f.click('刷新')
+  assert.equal(f.get('交付目标').value, 'My private goal')
+  assert.equal(f.get('验收条件 1').value, 'Keep these notes')
+  assert.equal(f.button('保存运行').disabled, true)
+  await f.change('选择运行', '42')
+  assert.match(f.doc.body.textContent, /Keep tasks visible/)
+  assert.ok(f.button('暂停'))
+  await f.change('选择运行', '')
+  assert.equal(f.get('验收条件 1').value, 'Keep these notes')
+  await f.change('地图编号', '43')
+  assert.equal(f.button('保存运行').disabled, false)
+})
+
+test('a missing reporter or a failed refresh cannot show an unqualified acceptance or actionable draft', async t => {
+  const f = await mount(t, { ...base, cliPath: '', runs: [run] })
+  assert.equal(f.button('填入当前聊天').disabled, true)
+  assert.match(f.doc.body.textContent, /回报入口/)
+  f.api.snapshot = { ...base, runs: [{ ...run, status: 'accepted' }] }
+  await f.click('刷新')
+  assert.match(f.doc.body.textContent, /已验收/)
+  f.api.read = async () => { throw new Error('offline') }
+  await f.click('刷新')
+  assert.doesNotMatch(f.doc.body.textContent, /已验收/)
+  assert.match(f.doc.body.textContent, /待核对/)
+})
+
+test('revoked legacy reports keep the original record but lose the pass label', async t => {
+  const history = { op: 'evidence', kind: 'test', actor: 'tester', result: 'pass', unverified: true,
+    proof: 'Old observation', revision: 1, criterion: 'c1' }
+  const f = await mount(t, { ...base, runs: [{ ...run, events: [history] }] })
+  const report = () => f.doc.querySelector('.v4-report .v4-meta')?.textContent
+  assert.match(report(), /旧回报未通过复核/)
+  assert.doesNotMatch(report(), / · 通过 · /)
+  await f.render({ language: 'en' })
+  assert.match(report(), /Legacy report unverified/)
+  assert.match(f.doc.querySelector('pre').textContent, /"result": "pass"/)
+})
+
+test('pause is scoped to the run revision even when work is changing the source head', async t => {
+  const f = await mount(t, { ...base, runs: [run] })
+  await f.click('暂停')
+  assert.equal(f.writes[0].head, undefined)
+  assert.equal(f.writes[0].projectId, base.projectId)
+  assert.equal(f.writes[0].revision, 3)
+})
+
+test('when draft transport is unavailable the user can still inspect an unsent prompt', async t => {
+  const f = await mount(t, { ...base, runs: [run] }, { canPrefill: false })
+  assert.equal(f.button('填入当前聊天').disabled, true)
+  assert.match(f.doc.body.textContent, /草稿接口不可用/)
+  assert.match(f.get('接续草稿').value, /^\$wayfinder/)
+  assert.equal(f.drafts.length, 0)
+})

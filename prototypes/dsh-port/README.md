@@ -16,6 +16,12 @@ The Host half supplies the repository identity, Issue/map/PR snapshot shapes,
 spec child completeness, skill provider, persistent data, write authorization,
 recovery, and the same structured version-control reads used by Codex.
 
+Open a map in **Factory** or select the Factory tab. Choose a strategy,
+save the criteria and preview the continuation before appending it to the
+current session. Only an authorized host session can execute the plan.
+Review [V4 reporting and recovery](../../docs/agents/factory-prompts.md)
+in the source repository. Use the packaged CLI path from the actual preview.
+
 Build:
 
 ```powershell

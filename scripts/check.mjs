@@ -8,9 +8,9 @@ const sandbox = path.join(root, 'prototypes/sandbox-tasks');
 const sidebar = path.join(root, 'prototypes/upstream-port');
 const dsh = path.join(root, 'prototypes/dsh-port');
 const shared = path.join(root, 'shared');
-function run(label, cwd, args, quiet = false) {
+function run(label, cwd, args, quiet = false, timeout = 120000) {
   if (!quiet) console.log(`\n[check] ${label}`);
-  const result = spawnSync(process.execPath, args, { cwd, stdio: 'inherit', windowsHide: true, timeout: 120000 });
+  const result = spawnSync(process.execPath, args, { cwd, stdio: 'inherit', windowsHide: true, timeout });
   if (result.error || result.status !== 0) {
     console.error(`[check] FAILED: ${label}${result.error ? ` (${result.error.message})` : ''}`);
     process.exit(result.status || 1);
@@ -39,8 +39,17 @@ run('shared MattSkillsDeck logic', root, ['--test', 'shared/mattskillsdeck/share
 const tests = fs.readdirSync(sandbox).filter(name => name.endsWith('.test.mjs')).sort();
 if (!tests.length) throw new Error('沙箱测试清单为空。');
 run('sandbox regressions', sandbox, ['--test', ...tests]);
-run('DSH factory', root, ['--test','prototypes/dsh-port/factory.test.mjs']);
+run('DSH factory and subprocess lifecycle', root, ['--test', 'prototypes/dsh-port/factory.test.mjs', 'prototypes/dsh-port/subprocess-runner.test.mjs']);
 run('sidebar build', sidebar, ['build.mjs']);
+const v4 = path.join(shared, 'mattskillsdeck', 'v4');
+const factoryTests = fs.readdirSync(v4).filter(name => name.endsWith('.test.mjs')).sort();
+if (!factoryTests.length) throw new Error('工厂测试清单为空。');
+run('V4 runs, reporting CLI and both factory clients', root, ['--test',
+  'prototypes/upstream-port/factory-clients.test.mjs', 'prototypes/upstream-port/factory-host.test.mjs',
+  ...factoryTests.map(name => path.join(v4, name)),
+]);
+// Two sequential browser runs, including shutdown of each temporary profile.
+run('V4 narrow factory panels', sidebar, ['verify-factory-layout.mjs'], false, 240000);
 run('DSH package build and deterministic artifact', root, ['prototypes/dsh-port/verify-package.mjs']);
 run('packed DSH Issue counts and history RPC', root, ['prototypes/dsh-port/verify-count-page.mjs']);
 run('shared visual parity', root, ['prototypes/dsh-port/verify-visual-parity.mjs']);

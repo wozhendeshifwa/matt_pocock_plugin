@@ -32,7 +32,6 @@ export async function captureClientPlugin(file) {
   assert.doesNotMatch(source, /__MATTSKILLSDECK_PACKAGE_ID__/, 'package identity must be materialized by the build')
   assert.doesNotMatch(source, /__ADAPTED_UPSTREAM_CLIENT__|__SHARED_PANEL_SHELL__|__SHARED_THEME_CSS__/, 'build markers must be materialized')
   assert.doesNotMatch(source, /__DSH_SKILL_INVOCATION__/, 'DSH skill invocation must be materialized')
-  assert.match(source, /prompt: dshSkillText\(text, DSH_SKILL_NAMES\)/, 'DSH drafts must use slash skill invocations')
   assert.match(source, /className:\s*'mattskills-shell'/, 'the DSH sidebar must use the shared Codex panel shell')
   assert.match(source, /data-architecture-action/, 'the DSH sidebar must include the architecture action')
   assert.match(source, /newArchitectureReview/, 'the DSH sidebar must include the shared architecture request')
@@ -61,7 +60,7 @@ export async function captureClientPlugin(file) {
       removeEventListener() {},
     },
     document: {
-      getElementById: () => null,
+      getElementById: id => styles.find(node => node.id === id) ?? null,
       head: { append: style => styles.push(style), appendChild: style => styles.push(style) },
       createElement: tag => ({
         tagName: String(tag).toUpperCase(),
@@ -88,7 +87,7 @@ export async function captureClientPlugin(file) {
     if (specifier === 'react') return fakeReact()
     throw new Error(`unexpected client module: ${specifier}`)
   })
-  return { plugin, registration, source, styles, createDshPlugin: context.createDshPlugin }
+  return { plugin, registration, source, styles }
 }
 
 export function fixtureContext() {
@@ -228,7 +227,7 @@ export function fixtureContext() {
 }
 
 export async function verifyUi(sourcePath) {
-  const { plugin, styles, createDshPlugin } = await captureClientPlugin(sourcePath)
+  const { plugin, styles } = await captureClientPlugin(sourcePath)
   assert(styles.length === 0, 'styles are installed during apply, not factory creation')
   for (const required of ['connection', 'slots', 'locale', 'workspaces', 'sessions', 'uiWorkspace', 'conversation']) {
     assert(plugin.inject.includes(required), `plugin must inject ${required}`)
@@ -319,7 +318,7 @@ export async function verifyUi(sourcePath) {
     },
   }
   panel.services.uiWorkspace.connectWorkspace = async () => 'new-session'
-  createDshPlugin(fakeReact(), {
+  test.createDshPlugin(fakeReact(), {
     apply(ctx) {
       actions = ctx.get('codexActions')
       ctx.get('slots').register({ name: 'sidebar.right.pane.tab' }, () => null)
@@ -334,13 +333,16 @@ export async function verifyUi(sourcePath) {
     assert.equal(writes.at(-1).prompt, '/wayfinder\n/to-spec')
     assert.equal(writes.at(-1).whenDraftExists, 'append')
   }
+  const preview = '/wayfinder\n原话 "$implement、$wayfinder"'
+  await actions.prefill('active', preview, { expectedIdentity, formatted: true })
+  assert.equal(writes.at(-1).prompt, preview, 'preformatted factory previews retain the original quoted text')
   panel.workspace.workspaceId = 'workspace-b'
   await assert.rejects(actions.prefill('new', '$wayfinder', { expectedIdentity }), /Workspace 已切换/)
-  assert.equal(writes.length, 2)
+  assert.equal(writes.length, 3)
   for (outcome of ['blocked', 'preserved', undefined]) {
     await assert.rejects(actions.prefill('active', '$research'), /阻止|保留原草稿|无法确认/)
   }
-  assert.equal(writes.length, 5, 'no retries on a non-applied draft')
+  assert.equal(writes.length, 6, 'no retries on a non-applied draft')
 
   const operations = test.createDraftOperations()
   const first = operations.begin()

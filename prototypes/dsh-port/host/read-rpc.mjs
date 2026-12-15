@@ -1,4 +1,4 @@
-import { realpath } from 'node:fs/promises'
+import { lstat, readdir, realpath } from 'node:fs/promises'
 import path from 'node:path'
 import { createVersionControlAdapter } from './version-control.mjs'
 import { VENDOR_SKILL_NAMES, SUPPLEMENTAL_SKILL_NAMES } from './skill-catalog.mjs'
@@ -24,7 +24,7 @@ function promptOptions(payload) {
 }
 
 const RPC_ID = /^[A-Za-z0-9_-]{1,128}$/
-const ENDPOINT = /^(snapshot|refresh|detect|chain|selection|bindings|registry|cwd|probe|issuesPage|mapTickets|listLabels|setupLayout|openFolder|openPath|logExport|logClear|namingPlan|namingResult|handoffLatest|handoffResolve|focus|issueDetail|issueComments|issueAction|contextRequest|gitRead|gitStatus|gitDiff|gitLog|skillsList|skillsGet|status|settingsGet|settingsUpdate|writeRequest|writeConfirm|refreshSkills)$/
+const ENDPOINT = /^(snapshot|refresh|detect|chain|selection|bindings|registry|cwd|probe|issuesPage|mapTickets|listLabels|setupLayout|openFolder|openPath|logExport|logClear|namingPlan|namingResult|handoffLatest|handoffResolve|focus|issueDetail|issueComments|issueAction|contextRequest|gitRead|gitStatus|gitDiff|gitLog|skillsList|skillsGet|status|settingsGet|settingsUpdate|writeRequest|writeConfirm|refreshSkills|factoryRead|factoryWrite)$/
 
 function failure(message) {
   return { ok: false, error: { code: 'internal', message: String(message), details: {} } }
@@ -64,12 +64,50 @@ function output(result, command) {
   return String(result?.stdout || '')
 }
 
+async function registeredDirectory(workspace) {
+  const root = workspace?.path
+  if (typeof root !== 'string' || !path.isAbsolute(root)) return null
+  try {
+    return await realpath(root)
+  } catch {
+    return null
+  }
+}
+
 function samePath(left, right) {
   const normalize = value => {
     const text = path.resolve(String(value))
     return /^[A-Za-z]:/.test(text) ? text.toLowerCase() : text
   }
   return normalize(left) === normalize(right)
+}
+
+// The panel sends a timestamp prefix while the document is being written.
+// Match directory entries, never resolve a client-supplied name as a path.
+async function handoffFile(cwd, name = '') {
+  if (typeof name !== 'string' || name === '*') return null
+  const prefix = name.endsWith('*') ? name.slice(0, -1) : ''
+  const scratch = path.join(cwd, '.scratch')
+  const directory = path.join(scratch, 'handoff')
+  let latest = null
+  try {
+    // Reject symlinks and junctions in either component before listing files.
+    if (!(await lstat(scratch)).isDirectory() || !(await lstat(directory)).isDirectory()) return null
+    for (const file of await readdir(directory)) {
+      if (!/\.md$/i.test(file) || /[\\\x00-\x1f]/.test(file)) continue
+      if (prefix ? !file.startsWith(prefix) : name && file !== name) continue
+      const info = await lstat(path.join(directory, file))
+      if (!info.isFile()) continue
+      if (!latest || info.mtimeMs > latest.mtimeMs ||
+          (info.mtimeMs === latest.mtimeMs && file > latest.file)) {
+        latest = { file, mtimeMs: info.mtimeMs }
+      }
+    }
+    return latest?.file ?? null
+  } catch (error) {
+    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return null
+    throw error
+  }
 }
 
 function backendIdOf(service) {
@@ -179,7 +217,7 @@ async function mapLimit(items, limit, operation) {
   return results
 }
 
-export function createReadRpc({ ctx, run, logger, service } = {}) {
+export function createReadRpc({ ctx, run, logger, service, lifetime } = {}) {
   if (!ctx?.get) throw new Error('ctx is required')
   if (typeof run !== 'function') throw new Error('read runner is required')
   if (!service) throw new Error('host service is required')
@@ -206,13 +244,7 @@ export function createReadRpc({ ctx, run, logger, service } = {}) {
     const registry = ctx.get('workspaceRegistry')
     if (!registry || typeof registry.list !== 'function') throw new Error('workspace identity service is unavailable')
     const workspaces = registry.list()
-    const allowed = await Promise.all((Array.isArray(workspaces) ? workspaces : []).map(async workspace => {
-      try {
-        return await realpath(workspace.path)
-      } catch {
-        return null
-      }
-    }))
+    const allowed = await Promise.all((Array.isArray(workspaces) ? workspaces : []).map(registeredDirectory))
     if (!allowed.some(candidate => candidate && samePath(candidate, directory))) {
       throw new Error('cwd is not a registered Workspace')
     }
@@ -221,7 +253,37 @@ export function createReadRpc({ ctx, run, logger, service } = {}) {
     return { repo: remote, cwd: directory }
   }
 
-  const versionControl = createVersionControlAdapter({ ctx, logger, target })
+  const versionControl = createVersionControlAdapter({ ctx, logger, target, lifetime })
+
+  async function handoff(payload, name) {
+    const { cwd } = await target(payload.cwd, { github: false })
+    return { ok: true, file: await handoffFile(cwd, name) }
+  }
+
+  async function factory(payload, write) {
+    const allowed = ['sessionId', 'workspaceId', 'expectedWorkspace', write ? 'command' : 'revisionOnly']
+    if (Object.keys(payload).some(key => !allowed.includes(key))) {
+      throw new Error('Unexpected factory argument')
+    }
+    const { sessionId, workspaceId, expectedWorkspace, command } = payload
+    const { factoryOperation } = await sharedModule('v4/host.mjs')
+    const registered = ctx.get('workspaceRegistry')?.list?.()
+    // The client checks the active tab. The registry independently supplies
+    // Session membership and the only path eligible for project storage.
+    if (!Array.isArray(registered) || typeof sessionId !== 'string' || !sessionId.trim() ||
+        typeof workspaceId !== 'string' || !workspaceId.trim() ||
+        typeof expectedWorkspace !== 'string' || !path.isAbsolute(expectedWorkspace)) {
+      throw new Error('Missing Session or Workspace identity')
+    }
+    const matches = registered.filter(item => String(item?.workspaceId || item?.id || '') === workspaceId)
+    // Count aliases too, but never turn a selected link into an eligible root.
+    const roots = await Promise.all(registered.map(registeredDirectory))
+    const paths = registered.filter((_, index) => roots[index] && samePath(roots[index], expectedWorkspace))
+    const owners = registered.filter(item => Array.isArray(item?.sessionIds) && item.sessionIds.includes(sessionId))
+    if (matches.length !== 1 || paths.length !== 1 || owners.length !== 1 ||
+        matches[0] !== paths[0] || matches[0] !== owners[0]) throw new Error('Session or Workspace unavailable or changed')
+    return factoryOperation(matches[0].path, write, command, payload.revisionOnly)
+  }
 
   async function snapshot(payload) {
     if (!String(payload?.cwd || '').trim()) {
@@ -634,7 +696,7 @@ export function createReadRpc({ ctx, run, logger, service } = {}) {
     return { ...request, goal: dshSkillText(request.goal, DSH_SKILLS), text: dshSkillText(request.text, DSH_SKILLS) }
   }
 
-  async function gitRead(payload) {
+  async function gitRead(payload, signal) {
     const { cwd } = await target(payload?.cwd, { github: false })
     const action = String(payload?.action || 'status')
     const outputs = {
@@ -645,7 +707,7 @@ export function createReadRpc({ ctx, run, logger, service } = {}) {
     }
     const argv = outputs[action]
     if (!argv) throw new Error('unsupported git read action')
-    const result = await read('git', argv, cwd)
+    const result = await run('git', argv, { cwd, signal })
     return { action, text: output(result, `git ${action}`).slice(0, 500_000) }
   }
 
@@ -709,17 +771,19 @@ export function createReadRpc({ ctx, run, logger, service } = {}) {
     ['logClear', async () => ({ ok: true })],
     ['namingPlan', async () => ({ ok: true, plans: [] })],
     ['namingResult', async () => ({ ok: true })],
-    ['handoffLatest', async () => ({ ok: false, file: null })],
-    ['handoffResolve', async () => ({ ok: false, file: null })],
+    ['handoffLatest', payload => handoff(payload)],
+    ['handoffResolve', payload => handoff(payload, payload.name)],
     ['focus', async () => ({ ok: true })],
     ['issueDetail', issueDetail],
     ['issueComments', issueComments],
     ['issueAction', issueAction],
     ['contextRequest', contextRequest],
+    ['factoryRead', payload => factory(payload, false)],
+    ['factoryWrite', payload => factory(payload, true)],
     ['gitRead', gitRead],
-    ['gitStatus', payload => versionControl.gitStatus(payload)],
-    ['gitDiff', payload => versionControl.gitDiff(payload)],
-    ['gitLog', payload => versionControl.gitLog(payload)],
+    ['gitStatus', versionControl.gitStatus],
+    ['gitDiff', versionControl.gitDiff],
+    ['gitLog', versionControl.gitLog],
     ['skillsList', skillsList],
     ['skillsGet', skillsGet],
     ['status', () => service.status()],

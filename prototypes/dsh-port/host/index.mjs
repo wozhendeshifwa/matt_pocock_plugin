@@ -68,7 +68,8 @@ async function activate(ctx, rawConfig) {
   const skillCatalog = createSkillCatalog({ vendorSkillsDir, supplementalSkillsDir })
   const subprocess = ctx.get?.('subprocess')
   const timer = ctx.get?.('timer')
-  const runner = createSubprocessRunner({ subprocess, timer, timeoutMs: config.writeTimeoutMs })
+  const lifetime = new AbortController()
+  const runner = createSubprocessRunner({ subprocess, timer, lifetime: lifetime.signal, timeoutMs: config.writeTimeoutMs })
   const service = createHostService({
     ctx,
     dataStore,
@@ -78,7 +79,7 @@ async function activate(ctx, rawConfig) {
     dataWarning: data.warning,
   })
   const readRpc = runner
-    ? createReadRpc({ ctx, run: runner, logger, service })
+    ? createReadRpc({ ctx, run: runner, logger, service, lifetime: lifetime.signal })
     : { dispose: () => {}, available: false, reason: 'subprocess service is unavailable' }
 
   let disposeSkills
@@ -95,6 +96,7 @@ async function activate(ctx, rawConfig) {
   ctx.effect?.(() => {
     disposeService = ctx.provide?.('mattskillsdeck', service)
     return async () => {
+      lifetime.abort(new Error('MattSkillsDeck plugin disposed'))
       try { disposeService?.() } catch {}
       try { disposeSkills?.() } catch {}
       try { readRpc.dispose?.() } catch {}

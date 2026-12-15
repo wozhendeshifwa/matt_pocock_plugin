@@ -2,6 +2,7 @@ import { factoryOptions, factoryPolicy, factoryWorkflow, deliveryPolicy, specifi
 
 export function mapExecutionRequest(url = '<编号或链接>', mode, values = {}) {
   const options = factoryOptions('mapExecute', { ...values, mode: mode ?? values.mode })
+  options.strategy = values.strategy
   const autonomous = options.mode === 'autonomous'
   const en = options.language === 'en'
   const project = values.project ? (en ? 'Project: ' : '项目：') + String(values.project) + '\n' : ''
@@ -41,7 +42,7 @@ ${autonomous ? '完全自主、静默输入：在任务范围和已有授权内�
 ## 持续推进
 
 - 先核实地图、子 issue、依赖和进展，接续已有成果，保留无关改动。纯决策目标止于决策。获准实施的目标覆盖 wayfinder 的“仅规划／每会话一票”默认限制，持续完成范围内的决策、实现、审查、整合和验收，无需等待“继续”。必要新增工作纳入地图，范围外建议另记。
-- 无阻塞、无人处理且独立的 issue 尽量交子代理并行，冲突或顺序依赖串行。子代理须使用 matt 插件对应的注入提示词，补齐范围、依赖、交付物和验收条件；无法获取或使用时如实报告。主代理负责认领调度、依赖、主线、审查整合及最终验收，并及时更新 issue 和地图。
+- ${options.strategy === 'standard' ? '按依赖逐票调度，先验证当前成果再接续下一项。' : '无阻塞、无人处理且独立的 issue 尽量交子代理并行，冲突或顺序依赖串行。'}子代理须使用 matt 插件对应的注入提示词，补齐范围、依赖、交付物和验收条件；无法获取或使用时如实报告。主代理负责认领调度、依赖、主线、审查整合及最终验收，并及时更新 issue 和地图。
 
 ## 研发交付（仅适用于已授权的代码工作）
 

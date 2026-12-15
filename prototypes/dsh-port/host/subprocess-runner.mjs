@@ -1,9 +1,45 @@
-export function createSubprocessRunner({ subprocess, timer, timeoutMs = 120_000 } = {}) {
+export function commandSignal(signal, lifetime) {
+  return signal && lifetime ? AbortSignal.any([signal, lifetime]) : signal ?? lifetime
+}
+
+// Cordis timeout(callback, ms) returns a disposer. Its promise overload rejects
+// on plugin teardown, so promise-only adapters need both outcomes observed.
+export function commandDeadline(timer, ms, signal) {
+  let cancelTimer
+  let onAbort
+  const promise = new Promise((resolve, reject) => {
+    signal?.throwIfAborted()
+    onAbort = () => reject(signal.reason || new Error('command aborted'))
+    signal?.addEventListener('abort', onAbort, { once: true })
+    if (typeof timer?.timeout !== 'function') {
+      const id = setTimeout(resolve, ms)
+      cancelTimer = () => clearTimeout(id)
+      return
+    }
+    const handle = timer.timeout.length === 1 ? timer.timeout(ms) : timer.timeout(resolve, ms)
+    if (typeof handle === 'function') cancelTimer = handle
+    else {
+      handle?.then?.(resolve, reject)
+      cancelTimer = () => handle?.cancel?.()
+    }
+  })
+  return {
+    promise,
+    dispose() {
+      if (onAbort) signal?.removeEventListener('abort', onAbort)
+      return cancelTimer?.()
+    },
+  }
+}
+
+export function createSubprocessRunner({ subprocess, timer, lifetime, timeoutMs = 120_000 } = {}) {
   if (!subprocess?.resolveExecutable || !subprocess?.spawn) return null
   return async function run(command, args, { cwd, signal } = {}) {
     if (!Array.isArray(args) || args.some(value => typeof value !== 'string')) throw new Error('argv must be strings')
+    signal = commandSignal(signal, lifetime)
     signal?.throwIfAborted()
-    const executable = await subprocess.resolveExecutable(command)
+    const executable = await subprocess.resolveExecutable(command, undefined, signal)
+    signal?.throwIfAborted()
     const handle = subprocess.spawn({
       argv: [executable, ...args],
       cwd,
@@ -14,21 +50,12 @@ export function createSubprocessRunner({ subprocess, timer, timeoutMs = 120_000 
       },
       graceMs: 2_000,
     })
-    let timerHandle
-    const deadline = new Promise((_, reject) => {
-      timerHandle = typeof timer?.timeout === 'function'
-        ? timer.timeout(timeoutMs)
-        : new Promise(resolve => setTimeout(resolve, timeoutMs))
-      Promise.resolve(timerHandle).then(() => reject(new Error('write command timed out')))
-    })
-    let onAbort
-    const aborted = new Promise((_, reject) => {
-      if (!signal) return
-      onAbort = () => reject(signal.reason || new Error('write command aborted'))
-      signal.addEventListener('abort', onAbort, { once: true })
-    })
+    const deadline = commandDeadline(timer, timeoutMs, signal)
     try {
-      const result = await Promise.race([handle.done, deadline, aborted])
+      const result = await Promise.race([
+        handle.done,
+        deadline.promise.then(() => { throw new Error('write command timed out') }),
+      ])
       const collected = (stream) => stream?.finalize?.() || stream?.readFrom?.(0) || {}
       const stdout = collected(handle.collected?.stdout).text || ''
       const stderr = collected(handle.collected?.stderr).text || ''
@@ -37,8 +64,7 @@ export function createSubprocessRunner({ subprocess, timer, timeoutMs = 120_000 
       try { handle.terminate?.() } catch {}
       throw error
     } finally {
-      if (signal && onAbort) signal.removeEventListener('abort', onAbort)
-      try { timerHandle?.cancel?.() } catch {}
+      await deadline.dispose()
     }
   }
 }

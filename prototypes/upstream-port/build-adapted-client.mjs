@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises'
 import { adaptArchitectureAction } from './architecture-action-client.mjs'
 import { adaptCommentPagination } from './comment-pagination-client.mjs'
 import { adaptContextRequests } from './context-request-client.mjs'
+import { adaptHandoff } from './handoff-client.mjs'
 import { adaptDirectIssueActions } from './direct-issue-actions-client.mjs'
 import { adaptIssueActions } from './issue-actions-client.mjs'
 import { adaptNativeVisualSurfaces } from './native-visual-surface-client.mjs'
@@ -59,10 +60,7 @@ export async function buildAdaptedClient() {
   `)
   }
 
-  adapted = adapted.replace('const doHandoff = function (st) {', 'const doHandoff = async function (st) {')
-  const handoffAck = "      inject(st, text)\n      flash(st, tr('toast.injectedHandoff'), 'ok')"
-  if (adapted.split(handoffAck).length !== 2) throw new Error('Handoff acknowledgment boundary changed')
-  adapted = adapted.replace(handoffAck, '      if (await inject(st, text) === false) return;')
+  adapted = adaptHandoff(adapted)
   adapted = adaptSkillPreparation(adapted)
   adapted = adaptVersionControlPaths(adapted)
   adapted = adaptNativeVisualSurfaces(adapted)
@@ -96,6 +94,17 @@ export async function buildAdaptedClient() {
   const pageArgsAnchor = "const args = { state: 'closed', cursor: cursor, limit: ISSUE_PAGE_LIMIT, effortId: effortId, backendId: '' }"
   if (adapted.split(pageArgsAnchor).length !== 2) throw new Error('Closed Issue page request boundary changed')
   adapted = adapted.replace(pageArgsAnchor, "const args = { state: 'closed', cursor: cursor, limit: ISSUE_PAGE_LIMIT, effortId: effortId, backendId: '', labels: ((st.lblFilters || []).length === 1 && st.lblFilters[0] !== 'needs-triage') ? st.lblFilters.slice() : [] }")
+  // Keep p rejected for the original loader, which reports real failures and
+  // guards against stale replies. Neither cleanup nor cache hydration owns it.
+  const cleanup = 'p.finally(function(){ try{ const cur=pendingSnapshotByCwd.get(_mine.pendKey); if(cur && cur.promise===p) pendingSnapshotByCwd.delete(_mine.pendKey);}catch{} })'
+  if (adapted.split(cleanup).length !== 2) throw new Error('Pending snapshot cleanup boundary changed')
+  adapted = adapted.replace(cleanup, cleanup + '.catch(function(){})')
+  // The reuse branch only hydrates on success. Handle rejection on this
+  // observer alone, including when an unmounted panel discards a late reply.
+  const reuseEnd = '          return snap\n        })\n      } catch (eReuse)'
+  if (adapted.split(reuseEnd).length !== 2) throw new Error('Snapshot reuse boundary changed')
+  adapted = adapted.replace(reuseEnd, reuseEnd.replace('})', '}, function(){})'))
+
   const snapshotInstallAnchor = '    st.snapshot = snap\n    try { if (snap.setupLayout'
   if (adapted.split(snapshotInstallAnchor).length !== 2) throw new Error('Snapshot install boundary changed')
   adapted = adapted.replace(snapshotInstallAnchor, "    const previousPageRevision = st.snapshot && (st.snapshot.version || st.snapshot.generatedMs)\n    const nextPageRevision = snap.version || snap.generatedMs\n    if (st.snapshot && st.snapshot !== snap && st.issuePages && (st.refreshing || (previousPageRevision && nextPageRevision && previousPageRevision !== nextPageRevision))) {\n      st.issuePages = {}\n      if (st.closedFoldOpen === true || st.stateFilter === 'closed') Promise.resolve().then(function () { loadIssuePage(st, { view: 'list' }) })\n    }\n" + snapshotInstallAnchor)

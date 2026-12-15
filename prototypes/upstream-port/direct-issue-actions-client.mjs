@@ -134,6 +134,7 @@ export function DirectIssueActions({ st, issue, colorHex, narrow, toolbar = fals
     ]);
   }
   const isMap = request.skill === 'wayfinder' && request.target.labels.includes('wayfinder:map');
+  const factoryNavigation = isMap && ctx.get('factoryNavigation');
   const showDialog = request.kind === 'execute' && (isMap || request.skill === 'implement-spec');
   const ticketOptions = !showDialog && (request.kind === 'fix' ||
     (request.kind === 'execute' && request.target.labels.includes('ready-for-agent')));
@@ -150,6 +151,15 @@ export function DirectIssueActions({ st, issue, colorHex, narrow, toolbar = fals
     } catch (error) { update({ status: '无法确认目标聊天：' + String(error.message || error), retry: null }); }
   };
   return h('span', { 'data-issue-direct-actions': true, style: { display: 'inline-flex', alignItems: 'center', flexWrap: 'wrap', gap: 4, minWidth: 0, maxWidth: '100%' } }, [
+    factoryNavigation && !request.roleConflict ? h('button', {
+      key: 'factory', type: 'button', className: 'dsws-btn', 'data-open-factory': '', disabled: pending,
+      title: en ? 'Run progress, acceptance, recordings, experiments and review' : '运行进度、验收中心、录屏、试验与复盘',
+      onClick: event => {
+        event.stopPropagation();
+        if (scope !== actionDraftKey(st, '', '')) return;
+        factoryNavigation.open(issue.number, issue.title, st.snapshot?.workspaceRoot || st.cwd);
+      },
+    }, en ? 'Open in factory' : '在工厂打开') : null,
     modeSelection?.choiceKey === choiceKey ? h(MapExecutionModeDialog, { key: 'mode', target: modeSelection.target, isMap, disabled: pending, onCancel: () => setModeSelection(null), onConfirm: (mode, executionScope) => {
       const { target, identity } = modeSelection;
       setModeSelection(null);

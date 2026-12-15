@@ -62,14 +62,15 @@ export function specificationPolicy(options) {
 
 export function deliveryPolicy(options, single = false) {
   const en = options.language === 'en'
+  const serial = options.strategy === 'standard'
   const ticket = en
     ? 'For one implementation ticket use $implement. Verify the agreed baseline, scope, blockers and acceptance first. Reproduce bugs, write a regression test, implement and verify behavior. Return changes, test evidence, gaps and next step. Request extra work from the coordinator. Never start nested agents.'
     : '单票用 $implement，先核实基线、规格、依赖和验收。Bug 先复现并定位根因，先写回归测试再修复。验证行为并回传改动、测试证据、缺口和下一步。额外工作交主代理调度，不嵌套派生代理。'
   if (single) return ticket
   return [
     en
-      ? 'For the whole authorized spec use $implement-spec. The coordinator retrieves each child prompt via deck_prompt_get(key, mode, executionScope="stage") when available. Verify the skill and scope, add baseline, dependencies and acceptance, never copy map-wide authority. If unavailable verify an equivalent local source or report the gap. Use fresh contexts and separate worktrees. Parallelize independent tickets, serialize conflicts and integration.'
-      : '整份规格用 $implement-spec。主代理优先通过 deck_prompt_get 按 key、继承的 mode 和 executionScope="stage" 获取子票提示词，核实技能与范围，补齐基线、依赖和验收，不下放整图权限。工具不可用时查证同版本提示词来源，无法取得如实报告。每票独立上下文和 worktree，独立任务并行，冲突和集成串行。',
+      ? 'For the whole authorized spec use $implement-spec. The coordinator retrieves each child prompt via deck_prompt_get(key, mode, executionScope="stage") when available. Verify the skill and scope, add baseline, dependencies and acceptance, never copy map-wide authority. If unavailable verify an equivalent local source or report the gap. Use fresh contexts and separate worktrees. ' + (serial ? 'Schedule one ticket at a time.' : 'Parallelize independent tickets, serialize conflicts and integration.')
+      : '整份规格用 $implement-spec。主代理优先通过 deck_prompt_get 按 key、继承的 mode 和 executionScope="stage" 获取子票提示词，核实技能与范围，补齐基线、依赖和验收，不下放整图权限。工具不可用时查证同版本提示词来源，无法取得如实报告。每票独立上下文和 worktree，' + (serial ? '按依赖逐票调度。' : '独立任务并行，冲突和集成串行。'),
     ticket,
     en
       ? 'Validate each ticket. Independently review the integrated diff for spec compliance and code quality. Before merging, verify the latest PR head against the reviewed baseline, scope and acceptance. Reuse evidence only if all are unchanged. Investigate findings, fix confirmed issues, retest and re-review. Repeated failure calls for a new diagnosis. Missing review or blockers prevent merge.'

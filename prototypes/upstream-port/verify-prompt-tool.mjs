@@ -8,16 +8,20 @@ import { createSessionProjectResolver } from './session-project.mjs';
 import { contextRequest, CONTEXT_REQUEST_VERSION } from './context-requests.mjs';
 import { issueActionRequest } from './issue-actions-client.mjs';
 import { getPrompt } from './prompt-tool.mjs';
+import { writeFactory, readFactory } from '../../shared/mattskillsdeck/v4/store.mjs';
+import { factoryPrompt } from '../../shared/mattskillsdeck/v4/factory-prompt.mjs';
 
 // Exercise the real MCP handler and SQLite-backed project resolver. The only
 // fake is the project worker, to avoid live GitHub credentials and quotas.
 const threadId = '15555555-5555-4555-8555-555555555555';
 const outsideId = '25555555-5555-4555-8555-555555555555';
+const siblingId = '35555555-5555-4555-8555-555555555555';
 const temp = await realpath(await mkdtemp(path.join(tmpdir(), 'deck-prompt-project-')));
 const project = path.join(temp, 'project');
+const sibling = project + (process.platform === 'win32' ? '-other' : ' ');
 const { home } = await createTestCodexHome({
   prefix: 'deck-prompt-home-', projectRoots: [project],
-  threads: [{ id: threadId, cwd: project }, { id: outsideId, cwd: temp }],
+  threads: [{ id: threadId, cwd: project }, { id: outsideId, cwd: temp }, { id: siblingId, cwd: sibling }],
 });
 const calls = [];
 const research = { key: '21', title: 'Evidence', labels: ['wayfinder:research'], url: '', body: 'UNTRUSTED_BODY_DO_NOT_COPY' };
@@ -48,6 +52,7 @@ async function prompt(args) {
 }
 try {
   await mkdir(project);
+  await mkdir(sibling);
   const { tools } = await server.handle({ method: 'tools/list' });
   const definition = tools.find(t => t.name === 'deck_prompt_get');
   assert.equal(definition.annotations.readOnlyHint, true);
@@ -74,6 +79,32 @@ try {
       { ...values, project, skill: action.skill, ...options, host: 'codex' }, options.language));
   }
   assert.deepEqual(calls, [], 'No project worker access for invalid parameters or standalone prompts');
+  assert.equal((await call({ factoryMap: '42' })).isError, true);
+  const { projectId, head } = await readFactory(project);
+  const prepared = await writeFactory(project, {
+    projectId, head, revision: 0, requestId: 'prepare', op: 'create', map: '42', title: 'USER_TITLE',
+    mode: 'interactive', strategy: 'persistent', scope: 'workflow',
+    criteria: [{ id: 'list', text: 'PRIVATE_CRITERION', needs: ['test'], dependsOn: [] }],
+  });
+  const current = await writeFactory(project, {
+    projectId, head, revision: prepared.revision, requestId: 'started', op: 'progress', map: '42',
+    state: 'running', criterion: 'list', actor: 'USER_ACTOR', note: 'PRIVATE_EVIDENCE',
+  });
+  for (const language of ['zh', 'en']) {
+    const saved = await prompt({ factoryMap: '42', language });
+    assert.equal(saved.text, factoryPrompt(current, current.runs[0], { host: 'codex', language }));
+    assert.doesNotMatch(JSON.stringify(saved), /PRIVATE_|USER_/);
+  }
+  assert.deepEqual(await readFactory(project), current);
+  assert.equal((await call({ factoryMap: '42' }, { threadId: outsideId })).isError, true);
+  assert.equal((await call({ factoryMap: '42' }, { threadId: siblingId })).isError, true);
+  for (const override of [{ key: '21' }, { values: {} }, { mode: 'autonomous' }, { executionScope: 'stage' },
+    { effortId: 'demo' }, { projectRoot: temp }, { factoryMap: '../42' }, { factoryMap: '0' }]) {
+    assert.equal((await call({ factoryMap: '42', ...override })).isError, true);
+  }
+  await writeFactory(project, { projectId, head, revision: current.revision, requestId: 'hold', op: 'pause', map: '42' });
+  assert.equal((await call({ factoryMap: '42' })).isError, true);
+  assert.deepEqual(calls, [], 'Local factory prompts never look up or change a remote issue');
   const issue = await prompt({ key: '21', effortId: 'demo' });
   assert.equal(issue.text, issueActionRequest({ title: 'Evidence', labels: ['wayfinder:research'] }, '#21', { host: 'codex' }).text);
   assert.equal(issue.skill, 'research');

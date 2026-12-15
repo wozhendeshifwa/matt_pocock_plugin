@@ -33,11 +33,17 @@ function createDshPlugin(React, upstreamPlugin, PACKAGE_ID) {
   let runtime = null
 
   function installSharedThemeStyle(documentObject) {
-    if (!documentObject?.head || documentObject.getElementById?.('mattskills-shared-theme-style')) return
-    const style = documentObject.createElement('style')
-    style.id = 'mattskills-shared-theme-style'
-    style.textContent = SHARED_THEME_CSS
-    documentObject.head.appendChild(style)
+    if (!documentObject?.head) return
+    const id = 'mattskills-shared-theme-style'
+    const previous = documentObject.getElementById?.(id)
+    const owner = previous?.dataset?.plugin
+    if (previous && (previous.tagName !== 'STYLE' || (owner && owner !== PACKAGE_ID))) return
+    const style = previous || documentObject.createElement('style')
+    if (!previous) style.id = id
+    // DSH collects styles by package during registration. This one is added later, in apply.
+    if (style.dataset && !owner) style.dataset.plugin = PACKAGE_ID
+    if (style.textContent !== SHARED_THEME_CSS) style.textContent = SHARED_THEME_CSS
+    if (!previous) documentObject.head.appendChild(style)
   }
 
   function normalizePath(value) {
@@ -134,21 +140,21 @@ function createDshPlugin(React, upstreamPlugin, PACKAGE_ID) {
       return { binding: reference.binding, release: () => reference.release?.() }
     }
 
-    async function request(binding, text, mode) {
+    async function request(binding, text, mode, formatted = false) {
       if (!conversation?.input || typeof conversation.input.requestDraftInitialization !== 'function') {
         throw new Error('DSH 草稿服务不可用')
       }
       return conversation.input.requestDraftInitialization(binding, {
-        prompt: dshSkillText(text, DSH_SKILL_NAMES),
+        prompt: formatted ? text : dshSkillText(text, DSH_SKILL_NAMES),
         whenDraftExists: modeOf(mode),
       })
     }
 
     return {
-      async current(sessionId, text, mode = 'append') {
+      async current(sessionId, text, mode = 'append', formatted = false) {
         const target = bindingOf(sessionId)
         try {
-          return { status: await request(target.binding, text, mode), sessionId: String(sessionId) }
+          return { status: await request(target.binding, text, mode, formatted), sessionId: String(sessionId) }
         } finally {
           target.release?.()
         }
@@ -262,6 +268,7 @@ function createDshPlugin(React, upstreamPlugin, PACKAGE_ID) {
       }
       let panelRegistered = false
       const draftOperations = createDraftOperations()
+      const factoryPanel = MattSkillsFactoryV4.createFactoryPanel(React)
       const actionDrafts = new Map()
       installPanelShellStyle(document)
 
@@ -286,7 +293,7 @@ function createDshPlugin(React, upstreamPlugin, PACKAGE_ID) {
           nativeDraftRequest: true,
           reliableDraft: true,
         },
-        async prefill(target, text, { expectedIdentity } = {}) {
+        async prefill(target, text, { expectedIdentity, formatted } = {}) {
           const project = captureTarget()
           if (expectedIdentity && (
             expectedIdentity.sessionId !== project.sessionId ||
@@ -295,7 +302,7 @@ function createDshPlugin(React, upstreamPlugin, PACKAGE_ID) {
           )) throw new Error('Session 或 Workspace 已切换，请重新选择草稿目标。')
           const result = target === 'new'
             ? await draft.prepareNewSessionDraft(project.workspaceId, text, 'append')
-            : await draft.current(project.sessionId, text, 'append')
+            : await draft.current(project.sessionId, text, 'append', formatted)
           if (result.status === 'blocked') throw new Error('DSH 已阻止本次草稿填入。')
           if (result.status === 'preserved') throw new Error('DSH 已保留原草稿，未填入本次请求。')
           if (result.status !== 'applied') {
@@ -349,12 +356,46 @@ function createDshPlugin(React, upstreamPlugin, PACKAGE_ID) {
       }
 
       function PanelRuntime(props) {
-        if (props?.sessionId) runtime.currentSessionId = props.sessionId
+        runtime.currentSessionId = props?.sessionId || ''
         useObservable(captureStore)
         const language = useObservable(locale)
         const isEnglish = language?.active === 'en'
+        const workspace = React.useSyncExternalStore(listener => {
+          const off = [ctx.get('sessions')?.list, ctx.get('workspaces')?.list].map(store => store?.subscribe?.(listener))
+          return () => off.forEach(dispose => dispose?.())
+        }, () => JSON.stringify(currentProject().project || null))
+        const factory = React.useMemo(() => {
+          const identity = JSON.parse(workspace)
+          async function call(method, args = {}) {
+            function verify() {
+              const actual = captureTarget()
+              if (!identity || identity.sessionId !== actual.sessionId || identity.workspaceId !== actual.workspaceId ||
+                normalizePath(identity.cwd) !== normalizePath(actual.cwd)) throw new Error('Session 或 Workspace 已切换。')
+            }
+            verify()
+            const result = await ctx.get('connection').rpc.call('/api', 'dsws', {
+              method, payload: { ...args, sessionId: identity.sessionId, workspaceId: identity.workspaceId,
+                expectedWorkspace: identity.workspacePath },
+            })
+            verify()
+            if (result?.ok !== true) throw new Error(result?.error?.message || 'DSH 工厂记录不可用。')
+            return result.value
+          }
+          return factoryPanel.bind('dsh', identity?.workspacePath, {
+            read: () => call('factoryRead'),
+            revision: () => call('factoryRead', { revisionOnly: true }),
+            write: command => call('factoryWrite', { command }),
+          }, {
+            captureTarget,
+            capabilities: { active: typeof conversation?.input?.requestDraftInitialization === 'function' },
+            // V4 already renders DSH skill names in the preview. Quoted notes
+            // and raw evidence must reach the composer byte for byte.
+            prefill: (target, text, options) => codexActions.prefill(target, text, { ...options, formatted: true }),
+          }, draftOperations)
+        }, [workspace])
         return React.createElement(PanelShell, {
           Panel: captured.panel,
+          factory,
           Settings: captured.settings,
           Status: captured.status,
           Run: captured.run,
@@ -368,6 +409,7 @@ function createDshPlugin(React, upstreamPlugin, PACKAGE_ID) {
 
       const services = {
         actionDrafts,
+        factoryNavigation: factoryPanel.navigation,
         codexActions,
         draftOperations,
         requestPreparation: null,
@@ -395,6 +437,7 @@ function createDshPlugin(React, upstreamPlugin, PACKAGE_ID) {
       installSharedThemeStyle(document)
     },
     __test: {
+      createDshPlugin,
       createDraftOperations,
       createDraftPort,
       normalizePath,

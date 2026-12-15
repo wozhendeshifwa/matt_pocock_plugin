@@ -1,6 +1,6 @@
 import {readFile, realpath} from 'node:fs/promises';
 import path from 'node:path';
-const same = (a,b) => a.replace(/\\/g,'/').toLowerCase() === b.replace(/\\/g,'/').toLowerCase();
+const same = (a, b) => path.relative(a, b) === '';
 // Only Git's registered linked-worktree metadata can associate a checkout
 // outside the project's root; a guessed common path or stale rollout cannot.
 export async function linkedWorktreeProject(cwd, roots) {
