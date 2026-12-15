@@ -91,6 +91,58 @@ test('a finished run and a namesake keep distinct decisions, including rejection
   assert.deepEqual((await read()).improvements.entries.map(item => item.status), ['active', 'retired'])
 })
 
+test('revising only counter B expires approvals but preserves A and downstream C', async t => {
+  const { add, read } = await project(t)
+  const goals = [...criteria, { id: 'down', text: '下游', needs: ['test'], dependsOn: ['list'] }]
+  await add({ op: 'revise', confirmed: true, criteria: goals })
+  const cases = [['list', 'A'], ['list', 'B'], ['down', 'C']]
+  for (const [criterion, caseId] of cases) {
+    await add({ ...define, criterion, caseId, input: '场景' + caseId })
+    const state = await add({ ...correction, entry: { ...correction.entry, criterion, method: 'counter:' + caseId } })
+    const card = reviewImprovements(state).at(-1)
+    await add(decision(card.id, 'adopt'))
+    await add({ ...counter, action: 'verify', criterion, caseId, result: 'pass', actual: '观察无闪现', proof: caseId + '.webm' })
+    if (caseId !== 'A') {
+      const kinds = caseId === 'B' ? ['test', 'codex', 'spec', 'quality'] : ['test', 'spec', 'quality']
+      for (const kind of kinds) await add({ ...report(kind, 'pass', caseId + kind + '.log:50'), criterion })
+    }
+  }
+  const state = await read()
+  assert.equal(state.runs[0].status, 'accepted')
+  await add({ op: 'revise', confirmed: true, criteria: goals, counterChanges: [
+    { criterion: 'list', caseId: 'B', input: '场景B', expected: '修订 B' },
+  ] })
+  const after = await read()
+  const labels = after.improvements.entries.map(item => [item.method, item.status])
+  assert.deepEqual(labels, [['counter:A', 'active'], ['counter:B', 'retired'], ['counter:C', 'active']])
+  assert.ok(after.runs[0].criteria.every(item => !item.evidence.length && item.counters.every(c => c.status === 'pending')))
+  assert.ok(reviewImprovements(after).every(card => card.stale && !card.candidate))
+
+  // A can still use a fresh report without reviving its previous pass.
+  const fresh = await add({ ...counter, action: 'verify', caseId: 'A', result: 'pass', actual: '观察无闪现', proof: 'A2.webm' })
+  const [a] = reviewImprovements(fresh)
+  assert.equal(a.candidate?.revision, fresh.revision)
+  const checked = await add(decision(a.id, 'verify', {
+    decisionId: a.decision.requestId, evidenceId: a.candidate.requestId, application: '新增回归见 updated.log:91',
+  }))
+  assert.equal(reviewImprovements(checked)[0].effect, 'observedPass')
+
+  // A second V4 correction after this revision already has its own persistent ID.
+  const second = await add({ ...correction, entry: {
+    ...correction.entry, method: 'counter:A', change: '核对末帧再验收',
+  } })
+  const id = second.projectId + '/11/' + second.revision
+  await add(decision(id, 'adopt'))
+  const both = await read()
+  const originals = state.improvements.entries.map(item => item.id)
+  assert.deepEqual(both.improvements.entries.map(item => item.id), [...originals, id])
+  assert.deepEqual(both.improvements.issues, [])
+  await add({ op: 'revise', confirmed: true, criteria: goals, counterChanges: [
+    { criterion: 'list', caseId: 'A', input: '场景A', expected: '修订 A' },
+  ] })
+  assert.deepEqual((await read()).improvements.entries.map(item => item.status), ['retired', 'retired', 'active', 'retired'])
+})
+
 test('an explicit pause survives another adopt; resume, revoke and replacement are auditable without restarting a task', async t => {
   const { add, read } = await project(t)
   const [first] = reviewImprovements(await add(correction))
@@ -120,6 +172,32 @@ test('an explicit pause survives another adopt; resume, revoke and replacement a
   assert.equal(replacement.history.at(-1).type, 'revoke')
   assert.equal(reviewImprovements(state)[0].effect, 'replaced')
   assert.equal(reviewImprovements(state)[1].effect, 'rejected')
+})
+
+test('project controls for an adoption leave the paused source and its execution gates intact', async t => {
+  const { add, read } = await project(t)
+  const [first] = reviewImprovements(await add(correction))
+  await add(decision(first.id, 'adopt'))
+  const paused = await add({ op: 'pause' })
+  for (const [type, status] of [['pause', 'paused'], ['resume', 'active'], ['revoke', 'revoked']]) {
+    const written = await add(decision(first.id, type))
+    const after = await read()
+    assert.deepEqual(after, written)
+    assert.equal(after.improvements.entries[0].status, status)
+    assert.equal(after.runs[0].status, 'paused')
+    assert.deepEqual(after.runs[0].available, [])
+    assert.deepEqual(after.runs[0].criteria, paused.runs[0].criteria)
+  }
+  const audit = await read()
+  assert.deepEqual(audit.improvements.entries[0].history.map(item => item.type), ['adopt', 'pause', 'resume', 'revoke'])
+  for (const blocked of [
+    correction, define, report('test', 'fail', 'suite.log:40'),
+    decision(first.id, 'adopt'), decision(first.id, 'verify'), decision(first.id, 'reject'),
+    decision(first.id, 'pause', { extra: 'arbitrary material' }), decision(first.id, 'resume'),
+    decision('other/11/2', 'pause'), decision(first.id, 'replace', { replacement: first.id }),
+  ]) await assert.rejects(add(blocked), /paused/i)
+  assert.deepEqual(await read(), audit)
+  assert.equal((await add({ op: 'resume' })).improvements.entries[0].status, 'revoked')
 })
 
 test('foreign, malformed and misrouted records are isolated without interpreting historical text', async t => {
@@ -152,6 +230,25 @@ test('foreign, malformed and misrouted records are isolated without interpreting
   assert.equal(runs[0].status, 'prepared')
   assert.equal(runs[0].records[0].entry.command, 'secret metadata')
   assert.equal(runs[0].records.length, 8)
+})
+
+test('isolates incomplete verifications without changing a valid adoption or its later review', async t => {
+  const { add, read } = await project(t)
+  await add(define)
+  const [first] = reviewImprovements(await add(correction))
+  await add(decision(first.id, 'adopt'))
+  await add(report('codex', 'pass', 'first-frame.webm 120ms'))
+  const valid = { decisionId: 'r4', evidenceId: 'r5', application: '改进应用见 review.log:9' }
+  for (const fields of [{}, { ...valid, application: '待验证' }, { ...valid, decisionId: '' }, { ...valid, evidenceId: 5 }]) {
+    await add(decision(first.id, 'verify', fields))
+  }
+  await add(decision(first.id, 'verify', valid))
+  const state = await read()
+  assert.equal(state.improvements.entries[0].status, 'active')
+  assert.deepEqual(state.improvements.issues, [6, 7, 8, 9].map(revision => ({
+    map: '11', revision, reason: 'invalid-verification',
+  })))
+  assert.equal(reviewImprovements(state)[0].effect, 'observedPass')
 })
 
 test('interrupted publication and two clients retrying one decision preserve the original records and one revision', async t => {

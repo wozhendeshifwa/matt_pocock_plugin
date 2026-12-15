@@ -1,3 +1,7 @@
+import { hasObservation } from './observation.mjs'
+
+const validReference = value => typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$/.test(value)
+
 // Only transitions between known suggestions can change automatic application.
 // Replacement points to a separately adopted suggestion. It never grants a new
 // adoption or follows a link to decide what to execute.
@@ -42,6 +46,11 @@ export function projectDecisions(snapshot, suggestions, issues) {
       continue
     }
     if (type === 'verify') {
+      const { decisionId, evidenceId, application } = record.entry
+      if (!validReference(decisionId) || !validReference(evidenceId) || !hasObservation(application)) {
+        isolate('invalid-verification')
+        continue
+      }
       state.records.push(record)
       continue
     }

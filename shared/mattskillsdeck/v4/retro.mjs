@@ -39,10 +39,23 @@ function timelines(run, issues) {
   for (const event of run.events) {
     if (event.op === 'create' || event.op === 'revise') {
       criteria = new Map(event.criteria.map(item => [item.id, item]))
+      // Keep V4's segment boundaries for suggestion IDs. A sibling edit
+      // expires evidence, but an unchanged check can still use new reports.
       for (const id of event.affected || []) {
-        for (const series of current.get(id)?.values() ?? []) series.retiredBy = event
-        current.delete(id)
-        if (!criteria.has(id)) definitions.delete(id)
+        const next = criteria.get(id)
+        const methods = current.get(id)
+        for (const [method, series] of methods ?? []) {
+          const changed = series.definition
+            ? event.counterChanges?.some(edit => edit.criterion === id && edit.caseId === series.definition.entry.caseId)
+            : !next?.needs.includes(method) && !['spec', 'quality'].includes(method)
+          series.end = series.history.length
+          series.timeline.expiredAt = event.revision
+          if (!next || next.text !== series.goal || changed) {
+            series.timeline.retiredBy = event
+            methods.delete(method)
+          }
+        }
+        if (!next) definitions.delete(id)
       }
       for (const { criterion, caseId, input, expected } of event.counterChanges ?? []) {
         const { revision, requestId, head, at } = event
@@ -82,9 +95,12 @@ function timelines(run, issues) {
     } else continue
     if (!current.has(criterion)) current.set(criterion, new Map())
     const byMethod = current.get(criterion)
-    if (!byMethod.has(method)) {
+    const previous = byMethod.get(method)
+    if (!previous || previous.end !== undefined) {
       const definition = definitions.get(criterion)?.get(method)
-      const series = { criterion, method, definition, goal: criteria.get(criterion).text, history: [], corrections: new Map() }
+      const timeline = previous?.timeline ?? { history: [], expiredAt: 0 }
+      const series = { criterion, method, definition, goal: criteria.get(criterion).text,
+        timeline, history: timeline.history, start: timeline.history.length, corrections: new Map() }
       all.push(series)
       byMethod.set(method, series)
     }
@@ -98,7 +114,7 @@ function timelines(run, issues) {
     if (event.op !== 'record') series.history.push(record || event)
   }
   for (const series of all) {
-    if (current.get(series.criterion)?.get(series.method) === series) {
+    if (!series.timeline.retiredBy) {
       series.item = run.criteria.find(item => item.id === series.criterion)
     }
   }
@@ -108,7 +124,7 @@ function timelines(run, issues) {
 function currentResult(series, head) {
   const { item, definition, history } = series
   const latest = history.at(-1)
-  if (!item || latest.head !== head) return false
+  if (!item || latest.head !== head || latest.revision <= series.timeline.expiredAt) return false
   if (!definition) return item.evidence.some(event => event.requestId === latest.requestId)
   const check = item.counters.find(counter => counter.caseId === definition.entry.caseId)
   const { action, result } = latest.entry
@@ -196,19 +212,20 @@ function reviewProject(snapshot, language) {
   const issues = []
   for (const run of snapshot.runs) {
     for (const series of timelines(run, issues)) {
-      const { criterion, method, definition, goal } = series
+      const { criterion, method, definition, goal, timeline: { retiredBy, expiredAt } } = series
       const card = (sources, history, action, summary, stale) => {
         const events = definition ? [definition, ...history] : history
         const id = [snapshot.projectId, run.map, sources[0].revision].join('/')
         suggestions.push({
-          id, retired: !series.item, retiredBy: series.retiredBy, source: sources[0], definition,
+          id, retired: Boolean(retiredBy), retiredBy, source: sources[0], definition,
           map: run.map, title: run.title, criterion, method, goal, history: events,
           action, ...summary, stale, audit: records => followUp(records, series, sources, stale),
         })
       }
-      const first = series.history.findIndex(event => reportedResult(event) === 'fail')
+      const segment = series.history.slice(series.start, series.end)
+      const first = segment.findIndex(event => reportedResult(event) === 'fail')
       if (first >= 0) {
-        const history = series.history.slice(first)
+        const history = series.history.slice(series.start + first)
         card([history[0]], history, improvement(series, t), failureSummary(history), !currentResult(series, snapshot.head))
       }
       for (const { change, sources } of series.corrections.values()) {
@@ -220,7 +237,7 @@ function reviewProject(snapshot, language) {
         const result = observed && reportedResult(latest)
         const state = result ? (result === 'pass' ? 'observedPass' : 'observedFail') : 'missing'
         card(sources, observed ? [...sources, latest] : sources, action, { state },
-          observed ? !currentResult(series, snapshot.head) : !series.item || correction.head !== snapshot.head)
+          observed ? !currentResult(series, snapshot.head) : correction.revision <= expiredAt || correction.head !== snapshot.head)
       }
     }
   }
