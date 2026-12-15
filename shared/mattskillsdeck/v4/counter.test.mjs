@@ -342,8 +342,10 @@ test('invisible inputs and explicit missing evidence cannot stand in for observe
   await assert.rejects(apply({ ...define, input: '\u200b' }), /input/)
   await assert.rejects(apply({ ...define, expected: '\u200b' }), /expected/)
   const before = await apply(define)
-  for (const proof of ['未实测', '暂无证据', '无证据', '未验证', 'none', 'pending', '   N/A  ']) {
+  for (const proof of ['未实测', '暂无证据', '无证据', '未验证', 'none', 'pending', '   N/A  ',
+    'DSH 端未验收', 'Codex 与 DSH 均未验收', 'native acceptance in progress']) {
     await assert.rejects(apply({ ...verify, proof }), /proof/)
+    await assert.rejects(apply({ ...verify, actual: proof }), /actual/)
   }
   assert.deepEqual((await read()).runs[0], before)
 })

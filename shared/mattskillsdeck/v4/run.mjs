@@ -2,7 +2,7 @@ import { hasObservation, normalizedText } from './observation.mjs'
 import { measuredCriterion, recognizedInFormat3 } from './experiment.mjs'
 
 const kinds = ['test', 'codex', 'dsh', 'spec', 'quality']
-export const currentFormat = 4
+export const currentFormat = 5
 export const automaticRepairLimit = 2
 const exhausted = counter => counter.status === 'failed' && counter.round >= automaticRepairLimit
 
@@ -124,25 +124,27 @@ function markUnverified(event, format) {
   event.rejectedAtFormat = Math.min(event.rejectedAtFormat ?? format, format)
 }
 
-function validateReport(item, event, legacy, fields) {
-  function requireEvidence(valid, reason, format) {
+function validateReport(item, event, format, fields) {
+  function requireEvidence(valid, reason, gate) {
     if (valid) return
-    check(legacy, reason)
-    markUnverified(event, format)
+    // Format 3 first rejected invalid reports on write.
+    check(format < 3 || format < gate, reason)
+    markUnverified(event, gate)
   }
   for (const field of fields) {
     text(event[field], field, 4096)
     const reason = 'Include an observation or evidence reference in ' + field
-    if (legacy) requireEvidence(hasObservation(event[field], 4096, 2), reason, 2)
-    requireEvidence(hasObservation(event[field], 4096), reason, 3)
+    if (format < 3) requireEvidence(hasObservation(event[field], 4096, 2), reason, 2)
+    if (format < 5) requireEvidence(hasObservation(event[field], 4096, 3), reason, 3)
+    requireEvidence(hasObservation(event[field], 4096), reason, 5)
   }
   // Apply trial identity checks to old approvals only at the format-3
   // boundary, after replaying earlier dependent actions.
-  requireEvidence(independent(item, event, legacy ? 2 : currentFormat),
+  requireEvidence(independent(item, event, format),
     'Review must be independent of other reviews, implementation and testing', 2)
 }
 
-function evidence(run, event, legacy) {
+function evidence(run, event, format) {
   const item = activeItem(run, event)
   const { kind, actor, result } = event
   check(item.needs.includes(kind), 'Unexpected evidence kind')
@@ -153,8 +155,8 @@ function evidence(run, event, legacy) {
     check(!item.missing.includes('test'), 'Report a passing test before review')
     check(item.counters.every(c => c.status === 'passed'), 'Verify counterexamples before approval')
   }
-  validateReport(item, event, legacy, ['proof'])
-  check(legacy || result === 'fail' || item.counters.length, 'Define a counterexample for this criterion before reporting a pass')
+  validateReport(item, event, format, ['proof'])
+  check(format < 3 || result === 'fail' || item.counters.length, 'Define a counterexample for this criterion before reporting a pass')
   if (!review(kind) && !item.contributors.includes(actor)) item.contributors.push(actor)
   if (result === 'fail' || (kind === 'test' && item.evidence.some(e => e.kind === kind))) {
     invalidateBranch(run, item)
@@ -191,7 +193,7 @@ function defineCounter(run, event) {
   return { input, expected, round: 0 }
 }
 
-function reportCounter(run, event, legacy) {
+function reportCounter(run, event, format) {
   const { actor, caseId, result, actual, proof, revision, diagnosis, fix } = event
   const item = activeItem(run, event)
   const counter = item.counters.find(c => c.caseId === caseId)
@@ -201,11 +203,11 @@ function reportCounter(run, event, legacy) {
   const previous = counter.failureRevision ? { failureRevision: counter.failureRevision } : {}
   if (event.action === 'repair') {
     check(counter.status === 'failed', 'A repair requires a failed counterexample')
-    validateReport(item, event, legacy, ['diagnosis', 'fix'])
+    validateReport(item, event, format, ['diagnosis', 'fix'])
     const manual = exhausted(counter)
     if (manual) {
       check(event.manualProof !== undefined, 'Repair budget exhausted; provide manualProof after human intervention')
-      validateReport(item, event, legacy, ['manualProof'])
+      validateReport(item, event, format, ['manualProof'])
     } else {
       check(event.manualProof === undefined, 'Unexpected manualProof before budget exhaustion')
       counter.round++
@@ -218,9 +220,9 @@ function reportCounter(run, event, legacy) {
   }
   check(counter.status !== 'failed', 'Repair the failed counterexample before retesting')
   check(['pass', 'fail'].includes(result), 'Invalid counterexample result')
-  validateReport(item, event, legacy, ['actual', 'proof'])
-  if (legacy && counter.missingRepair && result === 'pass') markUnverified(event, counter.missingRepair.format)
-  if (legacy) counter.rejectedAtFormat = event.rejectedAtFormat
+  validateReport(item, event, format, ['actual', 'proof'])
+  if (counter.missingRepair && result === 'pass') markUnverified(event, counter.missingRepair.format)
+  if (format < currentFormat) counter.rejectedAtFormat = event.rejectedAtFormat
   if (result === 'fail') {
     invalidateBranch(run, item)
     delete counter.missingRepair
@@ -236,10 +238,10 @@ function reportCounter(run, event, legacy) {
   return { actual, proof, result, round: counter.round, ...previous }
 }
 
-function counter(run, event, legacy) {
+function counter(run, event, format) {
   const { action, caseId, op, criterion, actor, revision, requestId, at, head } = event
   slug(caseId, 'caseId')
-  const detail = action === 'define' ? defineCounter(run, event) : reportCounter(run, event, legacy)
+  const detail = action === 'define' ? defineCounter(run, event) : reportCounter(run, event, format)
   run.records.push({ op, criterion, ...(actor && { actor }), revision, requestId, at, head,
     ...(event.unverified && { unverified: true }), section: 'counter', entry: { action, caseId, ...detail } })
 }
@@ -416,7 +418,14 @@ function record(run, event, format) {
   const entry = event.entry
   check(entry && typeof entry === 'object' && !Array.isArray(entry), 'Expected a record object')
   check(new TextEncoder().encode(JSON.stringify(entry)).length <= 65536, 'Record exceeds 64 KiB')
-  const item = measuredCriterion(run, event)
+  // Keep prior participation when replaying older reports. Comparisons
+  // always use today's proof gate, independently of the identity check.
+  const item = measuredCriterion(run, event, Math.max(3, format))
+  if (format >= 5 && !item && measuredCriterion(run, event, 4)) {
+    // Keep the trial visible with its missing proof. An older reader would
+    // sign this actor up as a witness and reject a subsequent review.
+    event.rejectedAtFormat = 5
+  }
   if (item) {
     const deferred = format < 4 && !recognizedInFormat3(run, event)
     check(format < 3 || deferred || !signedReview(item, event.actor), 'Trial actor must be independent of signed reviews')
@@ -427,15 +436,15 @@ function record(run, event, format) {
   run.records.push(event)
 }
 
-function applyCriterionEvent(run, event, legacy) {
+function applyCriterionEvent(run, event, format) {
   const { op, head } = event
   if (['progress', 'evidence', 'counter'].includes(op) && run.head !== head) {
     run.criteria.forEach(invalidate)
     run.head = head
   }
   if (op === 'progress') progress(run, event)
-  if (op === 'evidence') evidence(run, event, legacy)
-  if (op === 'counter') counter(run, event, legacy)
+  if (op === 'evidence') evidence(run, event, format)
+  if (op === 'counter') counter(run, event, format)
   if (op === 'revise') revise(run, event)
 }
 
@@ -446,7 +455,7 @@ function restorePlan(run) {
   const [creation, ...events] = run.events
   const plan = prepare(creation, creation.head)
   for (const event of events) {
-    if (!executionReport(event)) applyCriterionEvent(plan, { ...event }, true)
+    if (!executionReport(event)) applyCriterionEvent(plan, { ...event }, 1)
   }
   run.head = plan.head
   run.criteria = plan.criteria
@@ -533,7 +542,7 @@ export function runsFrom(log, currentHead) {
       check(legacy, 'This stage is for planning only')
       markUnverified(event, 3)
     }
-    applyCriterionEvent(run, event, legacy)
+    applyCriterionEvent(run, event, format)
     if (op === 'record') {
       record(run, event, format)
       const { entry, ...reference } = event

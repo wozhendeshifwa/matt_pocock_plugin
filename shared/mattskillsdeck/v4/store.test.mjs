@@ -575,6 +575,31 @@ test('missing-evidence statements cannot complete acceptance, while short observ
   assert.deepEqual(accepted.runs[0].available, ['b'])
 })
 
+test('host and review labels with only a status cannot supply the final approval', async t => {
+  for (const [missing, placeholders, observation] of [
+    ['dsh', ['未验收', '尚未进行原生验收', 'DSH 未实测', 'native acceptance not performed', '原生验收尚未完成',
+      '未验收。尚无证据', 'DSH：未实测', 'DSH', 'DeepSeek Harness native checks pending'], '第 5 帧未见闪现'],
+    ['codex', ['Codex 尚未验证', 'Codex', 'Ｃｏｄｅｘ：原生验收通过'], 'test.log'],
+    ['spec', ['not reviewed', 'review pending', '尚未评审', '验收待定', '规格审查', 'spec review passed'],
+      '原生验收记录第 3 行：待办可见'],
+    ['quality', ['quality: not reviewed', 'quality', '独立代码质量审查通过', 'Quality review complete'], 'quality.log'],
+  ]) {
+    const root = await project(t)
+    await apply(root, create([criterion('ui', [], ['test', 'codex', 'dsh']), criterion('ship', ['ui'])]))
+    await verifyBoundary(root, 'ui')
+    for (const kind of ['test', 'spec', 'quality', 'codex', 'dsh']) {
+      if (kind !== missing) await report(root, 'ui', kind, kind)
+    }
+    const pending = await readFactory(root)
+    for (const proof of placeholders) await assert.rejects(report(root, 'ui', missing, missing, 'pass', proof), /proof/, proof)
+    assert.deepEqual(await readFactory(root), pending)
+    assert.deepEqual(pending.runs[0].criteria[0].missing, [missing])
+    assert.deepEqual(pending.runs[0].criteria[1].blockedBy, ['ui'])
+    const verified = await report(root, 'ui', missing, missing, 'pass', observation)
+    assert.deepEqual(verified.runs[0].available, ['ship'])
+  }
+})
+
 test('passing labels alone and invisible placeholders do not count as evidence', async t => {
   const root = await project(t)
   await apply(root, create())
@@ -716,6 +741,29 @@ test('a missing report from format 2 is rechecked only after replaying dependent
   assert.equal(fixed.runs[0].criteria[1].status, 'waiting')
 })
 
+test('a status-only approval stays in history but cannot authorize dependents after replay through format 4', async t => {
+  for (const format of [1, 2, 3, 4]) {
+    const counter = { op: 'counter', caseId: 'boundary', criterion: 'a' }
+    const actions = [
+      create([criterion('a'), criterion('b', ['a'])]),
+      { ...counter, action: 'define', input: 'load', expected: 'no flash' },
+      { ...counter, action: 'verify', actor: 'tester', result: 'pass', actual: 'No flash', proof: 'clip:1' },
+      ...['test', 'spec', 'quality'].map(kind => ({ op: 'evidence', kind, actor: kind, criterion: 'a',
+        result: 'pass', proof: kind === 'spec' ? 'review pending' : kind + '.log' })),
+    ].map(action => ({ ...action, format }))
+    const root = await historicalProject(t, [...actions, { ...progress('b', 'waiting', 'CI #9'), format: 4 }])
+    const { runs: [run] } = await readFactory(root)
+    assert.equal(run.events[4].unverified, true)
+    assert.equal(run.criteria[0].status, 'stale')
+    assert.deepEqual(run.criteria[1].blockedBy, ['a'])
+    assert.equal(run.criteria[1].note, 'CI #9')
+    await assert.rejects(apply(root, progress('b', 'ready')), /depend/)
+    const fixed = await accept(root, 'a')
+    assert.equal(fixed.runs[0].criteria[1].status, 'waiting')
+    assert.deepEqual(await readFactory(root), fixed)
+  }
+})
+
 test('a previously missed trial conflict revokes only its branch after replaying format 3', async t => {
   const approvals = criterion => [
     { op: 'counter', criterion, caseId: 'boundary', action: 'define', input: 'load', expected: 'no flash' },
@@ -760,8 +808,70 @@ test('a previously missed trial conflict revokes only its branch after replaying
   }
 })
 
+// On-disk compatibility contract with the other host while updating both clients.
+async function storedFormat(root, revision) {
+  const dir = String(revision).padStart(10, '0') + '.rev'
+  const path = join(root, '.scratch', 'mattskillsdeck-v4', dir, 'command.json')
+  return JSON.parse(await readFile(path, 'utf8')).format
+}
+
+test('ordinary reports still round-trip in format 4 while a newly invalid repair needs a durable upgrade', async t => {
+  const root = await project(t)
+  await apply(root, create())
+  const ordinary = await accept(root, 'a')
+  assert.equal(await storedFormat(root, ordinary.revision), 4)
+  assert.deepEqual(await readFactory(root), ordinary)
+
+  const counter = { op: 'counter', caseId: 'boundary', criterion: 'a' }
+  const verify = { ...counter, action: 'verify', actor: 'tester' }
+  const repair = { ...counter, action: 'repair', actor: 'engineer', diagnosis: 'late data', fix: 'delay render' }
+  const broken = await historicalProject(t, [
+    create(), { ...counter, action: 'define', input: 'load', expected: 'no flash' },
+    { ...verify, result: 'fail', actual: 'flash', proof: 'old.webm' },
+    { ...repair, fix: 'DSH 未实测' },
+    { ...verify, result: 'pass', actual: 'no flash', proof: 'after.webm' },
+  ].map(action => ({ ...action, format: 4 })))
+  const { runs: [run] } = await readFactory(broken)
+  assert.equal(run.criteria[0].counters[0].status, 'failed')
+  assert.equal(run.records.at(-1).unverified, true)
+  await writeFile(join(broken, 'fixed.js'), 'renderWhenReady()')
+  const fixed = await apply(broken, { ...repair, head: (await readFactory(broken)).head })
+  assert.equal(fixed.runs[0].criteria[0].counters[0].round, 2)
+  assert.equal(await storedFormat(broken, 5), 4)
+  assert.equal(await storedFormat(broken, 6), 5)
+  assert.deepEqual(await readFactory(broken), fixed)
+  const done = await accept(broken, 'a')
+  assert.equal(done.runs[0].status, 'accepted')
+  assert.equal(await storedFormat(broken, done.revision), 5)
+  assert.deepEqual(await readFactory(broken), done)
+})
+
+test('trial participation is replayed under the reported format without granting a new status-only claim', async t => {
+  const controls = { baseline: 'v1', conditions: 'three loads', metric: 'time', unit: 'ms', direction: 'min' }
+  const record = { op: 'record', section: 'experiment' }
+  const plan = { ...record, requestId: 'plan', entry: { ...controls, type: 'plan', criterion: 'a', goal: '验收 a',
+    repeats: 2, candidates: [{ name: 'fold', isolation: 'A' }, { name: 'check', isolation: 'B' }] } }
+  const trial = { ...record, actor: 'reviewer', entry: { ...controls, type: 'trial', planId: 'plan', candidate: 'fold',
+    source: 'sha-a', attempt: 1, value: 7, result: 'pass', proof: 'DSH 未实测', tradeoffs: 'higher memory' } }
+  const old = await historicalProject(t, [create(), plan, trial].map(action => ({ ...action, format: 4 })))
+  await verifyBoundary(old, 'a')
+  await report(old, 'a', 'test', 'worker')
+  await assert.rejects(report(old, 'a', 'spec', 'reviewer'), /independent/)
+
+  // A new incomplete trial can be kept for diagnosis. Its actor has not
+  // submitted a measurement and that decision must survive a restart.
+  const root = await project(t)
+  await apply(root, create())
+  await apply(root, plan)
+  const incomplete = await apply(root, trial)
+  assert.deepEqual(await readFactory(root), incomplete)
+  const done = await accept(root, 'a')
+  assert.equal(done.runs[0].status, 'accepted')
+  assert.deepEqual(await readFactory(root), done)
+})
+
 test('cannot return to relaxed legacy validation after a new-format command', async t => {
-  for (const format of [2, 3, 4]) {
+  for (const format of [2, 3, 4, 5]) {
     const valid = { ...create(), format }
     assert.equal((await readFactory(await historicalProject(t, [valid]))).revision, 1)
     const downgrade = await historicalProject(t, [valid, { op: 'pause', format: format - 1 }])

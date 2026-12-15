@@ -15,6 +15,16 @@ const placeholders = new Set([
 // reordered, negated and joined statements use the same check. Match longer
 // Chinese terms before particles. Leave domain words, numbers and references
 // for the reviewer. Keep the exact format-2 check above for historical replay.
+const acceptanceLanguage = [
+  // Host, evidence kind and reviewer labels can accompany any status.
+  /\b(?:codex|dsh|deepseek(?:\s*harness)?)\b(?:\s*端)?/gu,
+  /(?:双宿主|宿主|客户端|桌面|本机|双端|两端|原生|实机|独立|规格|质量|代码|进行中|等待|均|与)/gu,
+  /(?:验收|审查|审核|审阅|评审|复核|测试|实测)(?:者|员|中)?/gu,
+  /\b(?:hosts?|desktop|native|independent|spec(?:ification)?s?|quality|code|testers?)\b/gu,
+  /\b(?:in progress|awaiting|waiting|requested|conducted|attempted)\b/gu,
+  /\b(?:acceptance|(?:un)?accepted|reviews?|reviewers?|(?:un)?reviewed|reviewing|approval|approved)\b/gu,
+]
+
 const reportLanguage = [
   // Testing and reporting actions, then their objects and status.
   /(?:开始|进行|完成|执行|运行|开展|做过|提供|补充|取得|得到|获得|拿到|提交|收集|附上|出具|跳过|略过|忽略|省略|取消|推迟|安排)/gu,
@@ -32,7 +42,7 @@ const reportLanguage = [
 const compact = value => value.replace(/[\s\p{P}\p{S}]/gu, '')
 const meaningful = key => /[\p{L}\p{N}]/u.test(key) && !placeholders.has(key)
 
-function hasDetail(clause) {
+function hasDetail(clause, format) {
   const key = compact(clause)
   if (!meaningful(key)) return false
   // Also catch letter-spaced placeholders and common contractions.
@@ -40,11 +50,12 @@ function hasDetail(clause) {
   if (/^no(?:test)?(?:data|info(?:rmation)?|evidence|results?|reports?|logs?)$/u.test(key)) return false
   let detail = clause.replace(/\b(?:did|do|does|has|have|had|is|are|was|were)n['’]t\b/gu, 'not')
     .replace(/[\p{P}\p{S}]/gu, ' ').replace(/(?<=\p{Script=Han})\s+(?=\p{Script=Han})/gu, '')
+  if (format >= 5) for (const terms of acceptanceLanguage) detail = detail.replace(terms, ' ')
   for (const terms of reportLanguage) detail = detail.replace(terms, ' ')
   return meaningful(compact(detail))
 }
 
-export function hasObservation(value, limit = 2048, format = 3) {
+export function hasObservation(value, limit = 2048, format = 5) {
   if (typeof value !== 'string' || value.length > limit || value.includes('\0')) return false
   const normalized = normalizedText(value)
   if (!meaningful(compact(normalized))) return false
@@ -52,5 +63,5 @@ export function hasObservation(value, limit = 2048, format = 3) {
   // A file such as test.log has a concrete locator even if both words
   // individually belong to the vocabulary above.
   if (/[\p{L}\p{N}_-]+\.log\b/u.test(normalized)) return true
-  return normalized.replace(/\bn\s*\/\s*a\b/gu, 'na').split(/[,;:!?.。/|、]+/u).some(hasDetail)
+  return normalized.replace(/\bn\s*\/\s*a\b/gu, 'na').split(/[,;:!?.。/|、]+/u).some(clause => hasDetail(clause, format))
 }
