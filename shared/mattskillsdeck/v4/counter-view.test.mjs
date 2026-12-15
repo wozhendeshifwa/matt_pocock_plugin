@@ -98,6 +98,9 @@ test('preset checks distinguish a loading flash from a blanket collapse that hid
   await f.click('填入反例草稿 flash')
   assert.deepEqual(f.drafts, [expected])
   assert.match(expected, /^\$wayfinder/)
+  assert.equal(expected.match(/head=/g).length, 1)
+  assert.equal(expected.match(/manualProof/g).length, 1)
+  assert.ok(expected.length < 1000)
   for (const token of ['cli.mjs', 'status', 'apply', 'verify', 'repair', 'actual', 'proof', 'flash', before.projectId]) {
     assert.ok(expected.includes(token), token)
   }
