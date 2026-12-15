@@ -1,4 +1,4 @@
-import { realpath } from 'node:fs/promises'
+import { lstat, readdir, realpath } from 'node:fs/promises'
 import path from 'node:path'
 import { createVersionControlAdapter } from './version-control.mjs'
 import { VENDOR_SKILL_NAMES, SUPPLEMENTAL_SKILL_NAMES } from './skill-catalog.mjs'
@@ -70,6 +70,34 @@ function samePath(left, right) {
     return /^[A-Za-z]:/.test(text) ? text.toLowerCase() : text
   }
   return normalize(left) === normalize(right)
+}
+
+// The panel sends a timestamp prefix while the document is being written.
+// Match directory entries, never resolve a client-supplied name as a path.
+async function handoffFile(cwd, name = '') {
+  if (typeof name !== 'string' || name === '*') return null
+  const prefix = name.endsWith('*') ? name.slice(0, -1) : ''
+  const scratch = path.join(cwd, '.scratch')
+  const directory = path.join(scratch, 'handoff')
+  let latest = null
+  try {
+    // Reject symlinks and junctions in either component before listing files.
+    if (!(await lstat(scratch)).isDirectory() || !(await lstat(directory)).isDirectory()) return null
+    for (const file of await readdir(directory)) {
+      if (!/\.md$/i.test(file) || /[\\\x00-\x1f]/.test(file)) continue
+      if (prefix ? !file.startsWith(prefix) : name && file !== name) continue
+      const info = await lstat(path.join(directory, file))
+      if (!info.isFile()) continue
+      if (!latest || info.mtimeMs > latest.mtimeMs ||
+          (info.mtimeMs === latest.mtimeMs && file > latest.file)) {
+        latest = { file, mtimeMs: info.mtimeMs }
+      }
+    }
+    return latest?.file ?? null
+  } catch (error) {
+    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return null
+    throw error
+  }
 }
 
 function backendIdOf(service) {
@@ -222,6 +250,11 @@ export function createReadRpc({ ctx, run, logger, service, lifetime } = {}) {
   }
 
   const versionControl = createVersionControlAdapter({ ctx, logger, target, lifetime })
+
+  async function handoff(payload, name) {
+    const { cwd } = await target(payload.cwd, { github: false })
+    return { ok: true, file: await handoffFile(cwd, name) }
+  }
 
   async function factory(payload, write) {
     const allowed = ['sessionId', 'workspaceId', 'expectedWorkspace', write ? 'command' : 'revisionOnly']
@@ -733,8 +766,8 @@ export function createReadRpc({ ctx, run, logger, service, lifetime } = {}) {
     ['logClear', async () => ({ ok: true })],
     ['namingPlan', async () => ({ ok: true, plans: [] })],
     ['namingResult', async () => ({ ok: true })],
-    ['handoffLatest', async () => ({ ok: false, file: null })],
-    ['handoffResolve', async () => ({ ok: false, file: null })],
+    ['handoffLatest', payload => handoff(payload)],
+    ['handoffResolve', payload => handoff(payload, payload.name)],
     ['focus', async () => ({ ok: true })],
     ['issueDetail', issueDetail],
     ['issueComments', issueComments],

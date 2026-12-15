@@ -44,9 +44,6 @@ export function adaptContextRequests(source) {
     const inspectPrompt = function (st,num,title) { return promptTextFor(st,'mapInspect',{url:issueUrlFor(st,String(num||'')),n:num,title:title}); }
 `+source.slice(mapEnd);
   once("return '/wayfinder ' + url + '\\n\\n' + promptTextFor(st, 'mapExecute', { n: String(t.number || ''), title: (t.title || ''), url: url })", "return promptTextFor(st, 'mapExecute', { n: String(t.number || ''), title: (t.title || ''), url: url })");
-  once("    const handoffPrompt = function (ts) {\n      return renderTemplate('handoff1', { ts: ts })", "    const handoffPrompt = function (ts, st) {\n      return renderTemplate('handoff1', codexRequestParams(st, { ts: ts }), st)");
-  once('const text = handoffPrompt(st.handoffTs)', 'const text = handoffPrompt(st.handoffTs, st)');
-  once("return renderTemplate('handoff2', { path: absHandoffPath(cwd, file), file: file })", "return renderTemplate('handoff2', { project:cwd, path: absHandoffPath(cwd, file), file: file })");
   // Preserve target-supplied placeholders until the existing renderTemplate
   // supplies them, while all direct calls get project data from their store.
   once("inject(s, '$' + sk.name)", "inject(s, codexSkillRequest(s, sk.name))");

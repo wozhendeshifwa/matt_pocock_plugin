@@ -20,24 +20,20 @@ function seek(video, time, signal, t) {
   })
 }
 
-export async function sampleChanges(video, { start, end }, signal, t) {
+export async function sampleChanges(video, { start, end }, signal, t, reader = null) {
   const canvas = video.ownerDocument.createElement('canvas')
-  const scale = Math.min(1, 240 / Math.max(video.videoWidth, video.videoHeight))
-  canvas.width = Math.max(1, Math.round(video.videoWidth * scale))
-  canvas.height = Math.max(1, Math.round(video.videoHeight * scale))
+  const w = reader?.width ?? video.videoWidth, h = reader?.height ?? video.videoHeight
+  const scale = Math.min(1, 240 / Math.max(w, h))
+  canvas.width = Math.max(1, Math.round(w * scale))
+  canvas.height = Math.max(1, Math.round(h * scale))
   const ctx = canvas.getContext('2d', { willReadFrequently: true })
   if (!ctx) throw new Error(t('无法提取视频帧，可播放后手动记录观察。', 'Frame sampling is unavailable. Play the video and enter observations manually.'))
   const count = Math.max(2, Math.min(120, Math.ceil(60 * (end - start))))
   let previous
   const changes = []
-  video.pause()
-  for (let index = 0; index < count; index++) {
-    signal.throwIfAborted()
-    const time = start + (end - start) * (index + 0.5) / count
-    await seek(video, time, signal, t)
-    signal.throwIfAborted()
+  const times = Array.from({ length: count }, (_, i) => start + (end - start) * (i + 0.5) / count)
+  function consume(time) {
     const { width, height } = canvas
-    ctx.drawImage(video, 0, 0, width, height)
     const frame = ctx.getImageData(0, 0, width, height).data
     if (previous) {
       let changed = 0
@@ -48,6 +44,18 @@ export async function sampleChanges(video, { start, end }, signal, t) {
       if (changed) changes.push({ time, changed })
     }
     previous = frame
+  }
+  if (reader) {
+    await reader.sample(times, ctx, consume, signal)
+  } else {
+    video.pause()
+    for (const time of times) {
+      signal.throwIfAborted()
+      await seek(video, time, signal, t)
+      signal.throwIfAborted()
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height)
+      consume(time)
+    }
   }
   const peaks = changes.sort((a, b) => b.changed - a.changed).slice(0, 4).sort((a, b) => a.time - b.time)
   return { count, pixels: canvas.width * canvas.height, peaks }

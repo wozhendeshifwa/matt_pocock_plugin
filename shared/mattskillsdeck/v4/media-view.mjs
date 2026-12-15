@@ -1,6 +1,7 @@
 import { draftReceipt } from './view-actions.mjs'
 import { useDraftVersion } from './draft-version.mjs'
 import { sampleChanges } from './media-frames.mjs'
+import { openFrameReader } from './media-reader.mjs'
 import { draft, interval, isMediaRecord, material, readSegment, sampleReport, seconds, subtitleReport } from './media-record.mjs'
 import { readSubtitles } from './media-subtitles.mjs'
 
@@ -32,7 +33,7 @@ export function createMediaView(React) {
 
   function Editor({ snapshot, run, write, prefill, active, baseline, cancel, t, perform, setFeedback, canPrefill, stale }) {
     const version = useDraftVersion(React, snapshot, run, null, !!baseline)
-    const canRead = typeof globalThis.window?.URL?.createObjectURL === 'function'
+    const canRead = typeof globalThis.window?.URL?.createObjectURL === 'function' || typeof globalThis.VideoDecoder === 'function'
     const [form, setForm] = useState({
       source: '', start: '', end: '', clue: '', observation: '', sameScene: false,
       steps: baseline?.entry.steps || '', goal: baseline?.entry.goal || '',
@@ -46,10 +47,38 @@ export function createMediaView(React) {
     const [scan, setScan] = useState(null)
     const [scanning, setScanning] = useState(false)
     const [unavailable, setUnavailable] = useState(false)
-    const disabled = scanning || reading || !active || stale || run.paused
+    const [frames, setFrames] = useState(false)
+    const [position, setPosition] = useState(0)
+    const [seeking, setSeeking] = useState(false)
+    const reader = useRef(null)
+    const preview = useRef(null)
+    const disabled = scanning || reading || seeking || !active || stale || run.paused
     const video = useRef(null)
     const task = useRef(null)
-    useEffect(() => () => { if (file) window.URL.revokeObjectURL(file.url) }, [file])
+    useEffect(() => () => { if (file?.url) window.URL.revokeObjectURL(file.url) }, [file])
+    useEffect(() => {
+      if (!frames || !file) return
+      const job = new AbortController()
+      const timer = setTimeout(() => { job.abort(); setUnavailable(true) }, 15000)
+      async function open() {
+        try {
+          const handle = await openFrameReader(file.local, job.signal)
+          job.signal.throwIfAborted()
+          const first = await handle.draw(preview.current, 0)
+          job.signal.throwIfAborted()
+          reader.current = handle
+          setPosition(first)
+          const { width, height, duration } = handle
+          const { name, size, lastModified: modified } = file.local
+          setClip({ name, size, modified, width, height, duration })
+          setForm(prev => ({ ...prev, start: prev.start || '0', end: prev.end || String(Math.min(2, duration)) }))
+        } catch {
+          if (!job.signal.aborted) { job.abort(); setUnavailable(true) }
+        } finally { clearTimeout(timer) }
+      }
+      open()
+      return () => { clearTimeout(timer); job.abort(); reader.current = null }
+    }, [file, frames])
     useEffect(() => {
       if (!active) video.current?.pause()
       return () => task.current?.abort()
@@ -81,17 +110,38 @@ export function createMediaView(React) {
       setScan(null)
       setClip(null)
       setForm({ ...form, sameScene: false, observation: '', source: selected.name, start: '', end: '' })
-      try {
-        const url = window.URL.createObjectURL(selected)
-        setFile({ url, name: selected.name, size: selected.size, modified: selected.lastModified })
-      } catch {
-        setFile(null)
-        setUnavailable(true)
+      let url
+      try { url = window.URL.createObjectURL(selected) } catch { /* use selected File directly */ }
+      setFile({ url, local: selected })
+      setFrames(!url)
+    }
+    function switchToFrames() {
+      setClip(null)
+      setScan(null)
+      setFrames(true)
+    }
+    async function locate(time, direction = 0) {
+      if (!Number.isFinite(time) || time < 0 || time >= clip.duration) {
+        return setFeedback({ error: t('定位时间超出视频范围。', 'Time is outside the clip.') })
       }
+      if (!frames) {
+        video.current.pause()
+        video.current.currentTime = time
+        return
+      }
+      setFeedback(null)
+      setSeeking(true)
+      const handle = reader.current
+      try {
+        const next = await handle.draw(preview.current, time, direction)
+        if (handle === reader.current) setPosition(next)
+      } catch {
+        if (handle === reader.current) setFeedback({ error: t('无法定位该帧。', 'Cannot seek to this frame.') })
+      } finally { setSeeking(false) }
     }
     function loaded(el) {
-      if (!Number.isFinite(el.duration) || !el.videoWidth || el.duration < 0.001) return setUnavailable(true)
-      const { name, size, modified } = file
+      if (!Number.isFinite(el.duration) || !el.videoWidth || el.duration < 0.001) return switchToFrames()
+      const { name, size, lastModified: modified } = file.local
       const duration = Math.floor(el.duration * 1000) / 1000
       setClip({ name, size, modified, duration, width: el.videoWidth, height: el.videoHeight })
       setForm(prev => ({ ...prev, start: '0', end: String(Math.min(2, duration)) }))
@@ -105,7 +155,7 @@ export function createMediaView(React) {
       setScanning(true)
       try {
         const range = readSegment(form, clip.duration, t)
-        const result = await sampleChanges(video.current, range, controller.signal, t)
+        const result = await sampleChanges(frames ? preview.current : video.current, range, controller.signal, t, reader.current)
         if (!controller.signal.aborted) setScan(result)
       } catch (e) {
         if (!controller.signal.aborted) setFeedback({ error: e.message })
@@ -152,12 +202,23 @@ export function createMediaView(React) {
       canRead && !file && !unavailable && note(t('尚未读取视频。可先填写素材位置与线索。', 'No video loaded. You can enter a reference and clues first.')),
       (!canRead || unavailable) && note(t('无法读取本地视频，可填写线索。请检查格式与宿主权限。',
         'Cannot read this video. Check the format and host permissions, or enter clues manually.')),
-      file && h('video', {
+      file && !frames && h('video', {
         key: file.url, src: file.url, ref: video, preload: 'auto', controls: !scanning, muted: true, playsInline: true,
         disableRemotePlayback: true, controlsList: 'noremoteplayback',
         style: { width: '100%', maxHeight: 240 }, onLoadedData: e => loaded(e.currentTarget),
-        onError: () => { setUnavailable(true); setClip(null); setScan(null) },
+        onError: switchToFrames,
       }),
+      file && !frames && typeof globalThis.VideoDecoder === 'function' &&
+        button(t('切换逐帧查看', 'Switch to frame view'), switchToFrames, disabled),
+      frames && !unavailable && h('div', { className: 'v4-stack' },
+        !clip && note(t('正在本机解码…', 'Decoding locally…')),
+        h('canvas', { ref: preview, hidden: !clip, 'aria-label': t('录屏画面', 'Recording frame'),
+          style: { width: '100%', maxHeight: 320, objectFit: 'contain', backgroundColor: '#000' } }),
+        clip && note(t('当前帧 ' + seconds(position) + ' 秒', 'Current frame ' + seconds(position) + ' s')),
+        clip && h('div', { className: 'v4-row' },
+          button(t('上一帧', 'Previous frame'), () => locate(position, -1), disabled || position <= 0),
+          button(t('下一帧', 'Next frame'), () => locate(position, 1), disabled),
+          button(t('定位到起点', 'Go to start'), () => locate(+form.start), disabled || !form.start))),
       clip && note(clip.width + ' × ' + clip.height + ' · ' + seconds(clip.duration) + ' s'),
       field('source', t('素材位置', 'Source'), 'text'),
       note(t('填写文件名或项目内相对路径。', 'Use a filename or project-relative path.')),
@@ -169,10 +230,7 @@ export function createMediaView(React) {
         note(sampleReport(scan, t)),
         note(t('画面变化不代表缺陷，抽样可能漏帧。', 'Changes may be expected. Sampling can miss frames.')),
         h('div', { className: 'v4-row' }, scan.peaks.map(peak =>
-          button(t('定位 ' + seconds(peak.time) + ' 秒', 'Seek ' + seconds(peak.time) + ' s'), () => {
-            video.current.pause()
-            video.current.currentTime = peak.time
-          }, disabled)))),
+          button(t('定位 ' + seconds(peak.time) + ' 秒', 'Seek ' + seconds(peak.time) + ' s'), () => locate(peak.time), disabled)))),
       h('label', null, t('本地字幕（可选）', 'Local subtitles (optional)'),
         h('input', { type: 'file', accept: '.vtt,.srt', 'aria-label': t('选择本地字幕', 'Choose local subtitles'),
           disabled, onChange: e => importSubtitles(e.target), style: { width: '100%', boxSizing: 'border-box' } })),

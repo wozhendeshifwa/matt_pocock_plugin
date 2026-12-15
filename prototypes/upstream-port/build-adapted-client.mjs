@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises'
 import { adaptArchitectureAction } from './architecture-action-client.mjs'
 import { adaptCommentPagination } from './comment-pagination-client.mjs'
 import { adaptContextRequests } from './context-request-client.mjs'
+import { adaptHandoff } from './handoff-client.mjs'
 import { adaptDirectIssueActions } from './direct-issue-actions-client.mjs'
 import { adaptIssueActions } from './issue-actions-client.mjs'
 import { adaptNativeVisualSurfaces } from './native-visual-surface-client.mjs'
@@ -59,10 +60,7 @@ export async function buildAdaptedClient() {
   `)
   }
 
-  adapted = adapted.replace('const doHandoff = function (st) {', 'const doHandoff = async function (st) {')
-  const handoffAck = "      inject(st, text)\n      flash(st, tr('toast.injectedHandoff'), 'ok')"
-  if (adapted.split(handoffAck).length !== 2) throw new Error('Handoff acknowledgment boundary changed')
-  adapted = adapted.replace(handoffAck, '      if (await inject(st, text) === false) return;')
+  adapted = adaptHandoff(adapted)
   adapted = adaptSkillPreparation(adapted)
   adapted = adaptVersionControlPaths(adapted)
   adapted = adaptNativeVisualSurfaces(adapted)
