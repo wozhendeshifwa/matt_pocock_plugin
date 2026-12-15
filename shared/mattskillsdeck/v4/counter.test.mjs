@@ -160,7 +160,7 @@ test('a third failure blocks automatic work without consuming an unrelated task 
   assert.match(exhausted.next.join(' '), /预算.*人工/)
   assert.notEqual(exhausted.status, 'accepted')
   await assert.rejects(apply(repair), /budget/i)
-  for (const manualProof of ['OK', '未人工处置', '等待人工处理', 'No manual intervention']) {
+  for (const manualProof of ['OK', '未人工处置', '等待人工处理', '无人工操作', 'No manual intervention', 'No human action taken']) {
     await assert.rejects(apply({ ...manual, manualProof }), /manualProof/)
   }
   await assert.rejects(apply({ op: 'progress', criterion: 'ui', actor: 'bot', state: 'running', note: '再试一次' }), /budget/i)

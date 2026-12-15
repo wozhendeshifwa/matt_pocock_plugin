@@ -203,7 +203,7 @@ test('requires comparable conditions, measured results, evidence and distinct re
     ['unit', 's'], ['proof', '   '], ['proof', 'PASS'], ['proof', 'Ｐ\u200bＡＳＳ'], ['proof', '无证据'],
     ['proof', '没有证据。'], ['proof', ' Ｎｏ　ｅｖｉｄｅｎｃｅ！'], ['proof', '待 验证'], ['proof', '未实测'],
     ['proof', '未测'], ['proof', '尚未实测'], ['proof', 'Not measured.'], ['proof', 'not yet tested'],
-    ['source', 'fold-v1'], ['source', ''],
+    ['source', 'fold-v1'], ['source', ''], ['source', '未提供基准'], ['tradeoffs', '未进行试验'],
     ['attempt', 2], ['attempt', 3], ['result', 'unknown'], ['value', '0'], ['value', null], ['tradeoffs', ''],
   ]) {
     const comparison = replay([...entries, trial('fold', 1, 0, { [field]: value })])
@@ -237,6 +237,7 @@ test('requires a fixed metric, at least two isolated candidates and a bounded re
     { candidates: {} }, { candidates: [a] }, { candidates: [a, null] },
     { candidates: [a, { ...b, isolation: 'Workspace A ' }] }, { candidates: [a, { ...b, name: 'FOLD' }] },
     { direction: 'auto' }, { repeats: 1 }, { repeats: 30000 }, { unit: '' }, { conditions: ' ' }, { baseline: '' },
+    { baseline: '未进行基准测试' }, { conditions: 'no benchmark conditions' },
   ]) assert.equal(replay([{ ...plan, ...change }]), undefined)
   const invalid = trial('other', 2, 0)
   const comparison = replay([plan, invalid, ...['fold', 'check'].flatMap(name => [1, 2].map(n => trial(name, n, 8)))])

@@ -26,6 +26,8 @@ test('persistent waits remain actionable and stale drafts must recheck the selec
   const text = factoryPrompt(snapshot, run, { host: 'codex' })
   assert.match(text, /复查.*CI/)
   assert.match(text, /仅有可复查的等待/)
+  assert.match(text, /先做独立项/)
+  assert.match(text, /wait .*最新 revision/)
   assert.match(text, /mode=interactive.*scope=workflow.*strategy=persistent/)
   assert.match(text, /测试和反例通过后.*独立/)
 })

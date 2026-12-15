@@ -29,9 +29,11 @@ function threadIdFrom(metadata) {
 }
 
 function normalizeCwd(value) {
-  let cwd = String(value ?? "").trim();
+  const raw = String(value ?? "");
+  // POSIX trailing spaces name a different directory.
+  if (process.platform !== "win32") return raw ? path.normalize(raw) : "";
+  let cwd = raw.trim();
   if (!cwd) return "";
-  if (process.platform !== "win32") return path.normalize(cwd);
   if (cwd.startsWith("\\\\?\\")) cwd = cwd.slice(4);
   if (cwd.startsWith("\\??\\")) cwd = cwd.slice(4);
   cwd = cwd.replace(/\//g, "\\");
