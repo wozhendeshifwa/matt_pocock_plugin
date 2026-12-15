@@ -91,7 +91,9 @@ const correction = { op: 'record', section: 'correction', actor: 'reviewer', ent
 test('a human correction must cite a real criterion, method and observation before becoming a suggestion', () => {
   const { add } = project()
   add(define)
-  for (const bad of [{ change: {} }, { proof: '待验证' }, { proof: '没有证据。' }, { proof: ' no   evidence！' }, { criterion: 'missing' }, { method: 'counter:none' }]) {
+  for (const bad of [{ change: {} }, { proof: '待验证' }, { proof: '没有证据。' }, { proof: ' no   evidence！' },
+    { proof: '等待评审' }, { proof: '审查中' }, { proof: 'awaiting spec review' }, { proof: 'review requested' },
+    { criterion: 'missing' }, { method: 'counter:none' }]) {
     assert.deepEqual(add({ ...correction, entry: { ...correction.entry, ...bad } }), [])
   }
   const [first] = add(correction)

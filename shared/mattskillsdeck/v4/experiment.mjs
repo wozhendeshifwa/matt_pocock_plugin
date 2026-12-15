@@ -14,7 +14,7 @@ const controls = ['baseline', 'conditions', 'metric', 'unit', 'direction']
 
 export function validPlan(entry) {
   if (entry?.type !== 'plan' || !text(entry.criterion, 64) || !text(entry.goal, 2000) ||
-      !hasObservation(entry.baseline, 256) || !hasObservation(entry.conditions) ||
+      !hasObservation(entry.baseline, 256, 4) || !hasObservation(entry.conditions, 2048, 4) ||
       !text(entry.metric, 120) || !text(entry.unit, 32) || !['min', 'max'].includes(entry.direction) ||
       !Number.isInteger(entry.repeats) || entry.repeats < 2 || entry.repeats > 50) return false
   const { candidates } = entry
@@ -31,24 +31,24 @@ export function validPlan(entry) {
   return true
 }
 
-function measurementIssues(plan, { entry, actor }) {
+function measurementIssues(plan, { entry, actor }, format) {
   const issues = controls.filter(field => plan[field] !== entry[field])
   if (!text(actor, 120)) issues.push('actor')
-  if (!hasObservation(entry.proof)) issues.push('proof')
-  if (!hasObservation(entry.tradeoffs)) issues.push('tradeoffs')
-  if (!hasObservation(entry.source, 256)) issues.push('source')
+  if (!hasObservation(entry.proof, 2048, format)) issues.push('proof')
+  if (!hasObservation(entry.tradeoffs, 2048, 4)) issues.push('tradeoffs')
+  if (!hasObservation(entry.source, 256, 4)) issues.push('source')
   if (!['pass', 'fail'].includes(entry.result)) issues.push('result')
   if (!(entry.result === 'fail' && entry.value == null) && !Number.isFinite(entry.value)) issues.push('value')
   if (!Number.isInteger(entry.attempt) || entry.attempt < 1 || entry.attempt > plan.repeats) issues.push('attempt')
   return issues
 }
 
-export function trialIssues(plan, trials) {
+export function trialIssues(plan, trials, format) {
   const problems = new Set()
   const attempts = new Set()
   for (const trial of trials) {
     const { entry } = trial
-    const issues = measurementIssues(plan, trial)
+    const issues = measurementIssues(plan, trial, format)
     for (const issue of issues) problems.add(issue)
     if (entry.source !== trials[0].entry.source) problems.add('source')
     if (entry.result === 'fail') problems.add('failed')
@@ -68,13 +68,13 @@ function currentTarget(run, plan, head) {
 
 // Only an actual measurement tied to a current, earlier plan establishes
 // participation. It need not win or complete a series. It never grants a pass.
-export function measuredCriterion(run, trial) {
+export function measuredCriterion(run, trial, format) {
   const { entry, head, revision } = trial
   if (trial.unverified || trial.section !== 'experiment' || entry.type !== 'trial') return
   const plan = run.records.find(r => r.requestId === entry.planId && r.section === 'experiment' && !r.unverified)
   if (!plan || plan.revision >= revision || !validPlan(plan.entry) ||
       !plan.entry.candidates.some(c => c.name === entry.candidate)) return
-  if (measurementIssues(plan.entry, trial).length) return
+  if (measurementIssues(plan.entry, trial, format).length) return
   return currentTarget(run, plan, head)
 }
 
@@ -85,7 +85,7 @@ export function recognizedInFormat3(run, trial) {
   const plan = run.records.find(r => r.requestId === planId)
   const prior = run.records.filter(r => !r.unverified && r.section === 'experiment' && r.entry.type === 'trial' &&
     r.entry.planId === planId && r.entry.candidate === candidate)
-  return trialIssues(plan.entry, [...prior, trial]).every(issue => issue === 'missing' || issue === 'failed')
+  return trialIssues(plan.entry, [...prior, trial], 3).every(issue => issue === 'missing' || issue === 'failed')
 }
 
 export function compareExperiments(run, head) {

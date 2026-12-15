@@ -117,7 +117,7 @@ async function load(root) {
     checkCapacity(log.length + 1, size)
     const { checksum, ...entry } = JSON.parse(raw)
     if (entry.command?.projectId !== projectId) throw new Error('Factory history projectId mismatch')
-    if (Object.keys(entry).length !== 5 || ![1, 2, 3, currentFormat].includes(entry.format) ||
+    if (Object.keys(entry).length !== 5 || ![1, 2, 3, 4, currentFormat].includes(entry.format) ||
         entry.command.revision !== log.length || requests.has(entry.command.requestId) ||
         entry.previous !== previous || typeof entry.version !== 'string' || !/^[a-f0-9]{64}$/.test(entry.version) ||
         typeof entry.at !== 'string' || new Date(entry.at).toISOString() !== entry.at ||
@@ -188,6 +188,13 @@ export async function writeFactory(root, command) {
   checkCapacity(state.log.length + 1, state.size + Buffer.byteLength(JSON.stringify(entry)) + 100)
   state.log.push(entry)
   const result = snapshot(state)
+  // Always validate at the current gate. Keep writing format 4 while both
+  // hosts can replay the same sequence. Once a historical approval or repair
+  // was revoked by format 5, its replacement needs that boundary on disk.
+  if (state.log.at(-2)?.format !== currentFormat &&
+      !result.runs.some(run => run.events.some(event => event.rejectedAtFormat === currentFormat))) {
+    entry.format = 4
+  }
   try {
     await append(state.dir, entry)
   } catch (error) {
