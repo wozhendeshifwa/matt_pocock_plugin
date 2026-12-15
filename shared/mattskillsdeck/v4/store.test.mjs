@@ -567,6 +567,7 @@ test('missing-evidence statements cannot complete acceptance, while short observ
     '尚未得到测试结果', '测试尚未开始', '测试没有做完', '未验证，暂无可核查的证据。', '未执行完测试',
     'Nothing tested', 'Tests have not been performed', 'nothing to report', 'test not started', 'Not yet validated',
     'ok for now', 'not enough data', 'No tests were carried out', '尚未通过测试', '测试尚未通过',
+    '未核实测试', '未核实测试数据', '待核实测量', 'DSH 未核实测试',
   ]) await assert.rejects(report(root, 'a', 'test', 'worker', 'pass', proof), /proof/, proof)
   assert.deepEqual((await readFactory(root)).runs[0].available, ['a'])
   await report(root, 'a', 'test', 'worker', 'pass', '无闪现')
