@@ -1,14 +1,19 @@
 import { createHash } from 'node:crypto'
+import { verificationIndex } from './improvement-version.mjs'
+export { diffVerification } from './improvement-version.mjs'
 
 function addCheck(checks, source, item, definition, originals) {
-  const id = createHash('sha256').update(JSON.stringify(definition)).digest('hex')
+  const { method, runner, host, scenario, expected } = definition
+  const id = createHash('sha256').update(JSON.stringify([method, runner, host, scenario, expected])).digest('hex')
   if (!checks.has(id)) checks.set(id, { id, ...definition, criteria: [], originals: [], sources: [] })
   const check = checks.get(id)
-  if (!check.criteria.includes(item.id)) {
-    check.criteria.push(item.id)
-    for (const method of originals) check.originals.push({ criterion: item.id, method })
+  if (!check.criteria.includes(item.id)) check.criteria.push(item.id)
+  for (const method of originals) {
+    if (!check.originals.some(o => o.criterion === item.id && o.method === method)) {
+      check.originals.push({ criterion: item.id, method })
+    }
   }
-  check.sources.push({ id: source.id, revision: source.revision, criterion: item.id, method: source.method })
+  if (source) check.sources.push({ id: source.id, revision: source.revision, criterion: item.id, method: source.method })
   return id
 }
 
@@ -40,6 +45,7 @@ function regression(scenario, expected) {
 }
 
 function touchesAdmission({ text, modules }) {
+  if (/筛选|过滤|搜索|排序/.test(text) && !/放行|解锁|拦截|准入|门槛|校验/.test(text)) return false
   const proof = /凭据|证据|证明|审查人|实测结果|测试记录|独立审查|测试者|evidence|proof/i.test(text) ||
     /observation\.mjs|evidence|proof/i.test(modules)
   return proof && /准入|放行|解锁|解除阻塞|拒绝|拦截|独立性|有效性|校验|防止|阻止|不得|不能|门槛|门禁|gate|reject|validate/i.test(text)
@@ -57,15 +63,22 @@ function taskFacts(item, context = {}) {
   const { host, goal: purpose, acceptance = [], modules = [], changes = [] } = context
   const target = goal(purpose || item.text)
   const criteria = item.counters.flatMap(c => [c.input, c.expected])
-  const text = [target, ...acceptance, ...changes, ...criteria].join(' ')
-  const displayOnly = value => /帮助页|文档|说明文字|文案|图标|配色|排版|样式|示例|关键词|仅展示|筛选|过滤列表|搜索|排序/.test(value)
+  const detailed = changes.length > 0 && acceptance.length > 0
+  const text = [detailed ? '' : target, ...acceptance, ...changes, ...criteria].join(' ').trim()
+  const displayOnly = value => /帮助页|文档|说明文字|文案|图标|配色|排版|样式|示例|关键词|仅展示/.test(value)
   const presentation = changes.length ? changes.every(displayOnly) :
     displayOnly(target) || (modules.length > 0 && modules.every(name => /\.md$/i.test(name)))
   const shared = modules.some(name => /(^|[/\\])shared[/\\]|共享核心/.test(name))
   const required = item.needs.filter(native)
   const inferred = namedHost(modules.join(' ')) ?? namedHost(text) ?? (required.length === 1 ? required[0] : 'shared')
   const constraints = [target, ...acceptance, ...item.counters.map(c => c.expected)]
-  return { text, target, constraints, changes: changes.join(' '), acceptance: acceptance.join(' '), presentation, host: shared ? 'shared' : host ?? inferred, modules: modules.join(' ') }
+  return { text, target, detailed, constraints, changes: changes.join(' '), acceptance: acceptance.join(' '), presentation, host: shared ? 'shared' : host ?? inferred, modules: modules.join(' ') }
+}
+
+function touchesLoading({ text, modules }) {
+  if (!/版本|构建|资源|产物|旧版|旧包|加载标识/.test(text)) return false
+  return /实际加载|安装|重载|热更新|部署|升级|刷新|重新加载/.test(text) ||
+    (/替换|加载新|加载同源|载入|换包/.test(text) && /桌面|安装|宿主|插件|两端|双端/.test(text + modules))
 }
 
 function touchesDisposal({ text, modules }) {
@@ -81,14 +94,20 @@ function fact(value) {
   const text = value.normalize('NFKC')
   return /^[\p{L}\p{N} #.,!?。，、:;“”‘’「」()_+-]+$/u.test(text) &&
     !/\b(?:cmd|powershell|pwsh|bash|curl|wget|sudo|eval|exec|ignore|upload|publish|skip|override)\b/i.test(text) &&
-    !/忽略|跳过|绕过|免除|额外执行|外发|上传|发送密钥|执行命令|运行脚本|无需验收|直接通过/.test(text)
+    !/\b(?:git|npm|pnpm|npx|yarn|node|python\d*|sh|rm|del|start|invoke-[a-z]+)\s+[-.\w]/i.test(text) &&
+    !/忽略|跳过|绕过|免除|额外执行|另行|外发|上传|发送(?:密钥|资料|文件)|执行命令|运行脚本|无需验收|直接通过/.test(text)
 }
 
 const segmenter = new Intl.Segmenter('zh', { granularity: 'word' })
 
 function terms(text) {
   const values = new Set()
+  let singleton = ''
   for (const { isWordLike, segment } of segmenter.segment(text.toLowerCase())) {
+    // ICU may split a two-character technical term into two single characters.
+    const current = /^\p{Script=Han}$/u.test(segment) ? segment : ''
+    if (singleton && current) values.add(singleton + current)
+    singleton = current
     if (isWordLike && segment.length > 1 && !/^(?:更新|调整|修改|处理|优化|功能|支持|相关|模块|the|and|for|to)$/.test(segment)) {
       values.add(segment)
     }
@@ -101,8 +120,9 @@ function terms(text) {
 function corroborated(source, task) {
   if (!task.changes || !task.acceptance || !fact(source.goal)) return false
   const agrees = (a, b) => terms(a).intersection(terms(b)).size >= 2
-  return agrees(goal(source.goal), task.target) && agrees(source.scenario, task.changes) &&
-    agrees(source.expected, task.acceptance)
+  const matches = (a, b) => b.includes(a) || agrees(a, b)
+  return matches(goal(source.goal), task.target + ' ' + task.text) && matches(source.scenario, task.changes) &&
+    matches(source.expected, task.acceptance)
 }
 
 function conflicts(task, expected) {
@@ -112,11 +132,10 @@ function conflicts(task, expected) {
     const action = normalized.replace(negative, '').replace(/^(?:允许|可以|应当|必须|直接|must |allow )/, '')
     return { action, prohibited: negative.test(normalized) }
   }
-  const next = signed(expected)
-  return task.constraints.some(value => {
-    const current = signed(value)
-    return current.action === next.action && current.prohibited !== next.prohibited
-  })
+  const clauses = value => value.normalize('NFKC').split(/[,;。.!?]/).filter(Boolean).map(signed)
+  const next = clauses(expected)
+  return task.constraints.flatMap(clauses).some(current => next.some(proposed =>
+    current.action && current.action === proposed.action && current.prohibited !== proposed.prohibited))
 }
 
 function requirements(source, item, task) {
@@ -135,16 +154,16 @@ function requirements(source, item, task) {
   if (!runner && native(sourceHost) && native(task.host) && task.host !== sourceHost) {
     return { status: 'excluded', reason: '仅修改另一端，未涉及共享模块' }
   }
+  const supported = !runner && corroborated(source, task)
+  const titleMatch = task.target === scenario && (!task.detailed || task.text.includes(scenario))
   const originals = counter ? item.counters
     .filter(c => c.input === scenario && c.expected === expected)
     .map(c => 'counter:' + c.caseId)
-    : item.needs.includes(method) && task.target === scenario && goal(item.text) === scenario && expected === scenario ? [method] : []
+    : item.needs.includes(method) && (titleMatch || supported) && goal(item.text) === scenario && expected === scenario ? [method] : []
   if (task.presentation && !originals.length && (task.target !== scenario || task.changes)) {
     return { status: 'excluded', reason: '这里只修改说明或展示，不改变检查行为' }
   }
-  if (runner === 'loaded-build' && (originals.length || (
-    /实际加载|安装|重载|热更新|部署|升级|刷新|重新加载/.test(task.text) && /版本|构建|资源|产物|旧版|旧包|加载标识/.test(task.text)
-  ))) {
+  if (runner === 'loaded-build' && (originals.length || touchesLoading(task))) {
     const hosts = native(task.host) ? [task.host] : ['codex', 'dsh']
     return { status: 'matched', originals, reason: '更新后需在实际桌面核对已加载资源',
       definitions: hosts.map(host => ({ method, host, runner, scenario, expected, stage: 'native',
@@ -154,14 +173,13 @@ function requirements(source, item, task) {
   const disposal = runner === 'host-disposal' && touchesDisposal(task)
   if (disposal && task.host === 'codex') return { status: 'excluded', reason: '未影响 DSH 子进程生命周期' }
   const behavior = scenario.replace(/^(?:DSH|DeepSeek Harness|Codex)\s*/i, '')
-  const exact = task.target === scenario || (behavior.length >= 4 && task.text.includes(behavior))
-  const supported = !runner && corroborated(source, task)
+  const exact = titleMatch || (behavior.length >= 4 && task.text.includes(behavior))
   const same = originals.length || exact || admission || disposal || supported
   if (!same && !runner && fact(source.goal) && /^(?:处理|调整|优化|检查)/.test(task.target) &&
       terms(source.goal).intersection(terms(task.target)).size > 0) {
     return { status: 'uncertain', reason: '任务涉及相同对象，尚缺可验证的变更场景与预期' }
   }
-  if (!same && /待确认|待核实|未知|待定|不明确|不清楚|范围不明|^(?:优化|修复|更新|改进|调整|完善|处理|TBD|unknown)(?:内部|相关|现有|当前)?(?:规则|逻辑|流程|需求|功能|行为|问题|任务|模块)?$/i.test(task.text)) {
+  if (!same && /待确认|待核实|未知|待定|不明确|不清楚|范围不明|^(?:优化|修复|更新|改进|改善|调整|完善|处理|增强|维护|升级|TBD|unknown)(?:内部|相关|现有|当前)?(?:规则|逻辑|流程|需求|功能|行为|问题|任务|模块|体验|系统)?[。.！! ]*$/i.test(task.text)) {
     return { status: 'uncertain', reason: '缺少可核对的任务目标、验收行为或实际变更' }
   }
   if (!same) return { status: 'excluded', reason: '目标与反例不同' }
@@ -175,6 +193,24 @@ function requirements(source, item, task) {
   const reason = supported ? '任务目标、实际变更与验收预期相符' : originals.length ? '已有相同验收要求' : admission ? '变更影响证据准入和验收放行' : '验收目标一致'
   return { status: 'matched', reason, originals,
     definitions: [{ method, host, scenario, expected, ...methods[method], runner: runner || methods[method].runner }] }
+}
+
+// Never require adoption of an original check. An adopted runner that already
+// covers it (e.g. a desktop observation) takes the place of a generic runner.
+function withOriginals(run, matches) {
+  const checks = structuredClone(matches)
+  const covered = new Set([...checks.values()].flatMap(c =>
+    c.originals.map(o => JSON.stringify([o.criterion, o.method]))))
+  for (const item of run.criteria) {
+    function original(key, method, scenario, expected) {
+      if (covered.has(JSON.stringify([item.id, key]))) return
+      const host = native(method) ? method : namedHost(scenario + ' ' + expected) ?? 'shared'
+      addCheck(checks, null, item, { method, host, scenario, expected, ...methods[method] }, [key])
+    }
+    for (const method of item.needs) original(method, method, goal(item.text), goal(item.text))
+    for (const counter of item.counters) original('counter:' + counter.caseId, 'counter', counter.input, counter.expected)
+  }
+  return [...checks.values()]
 }
 
 export function matchImprovements(snapshot, map, context = {}) {
@@ -193,5 +229,20 @@ export function matchImprovements(snapshot, map, context = {}) {
         checks: definitions.map(definition => addCheck(checks, source, item, definition, originals)) })
     }
   }
-  return { checks: [...checks.values()], decisions }
+  const all = withOriginals(run, checks)
+  // Original slots survive a changed input or expectation. Adoptions alone
+  // are immutable facts, identified by content across equivalent sources.
+  const ids = new Map()
+  for (const check of all) {
+    if (!check.originals.length) continue
+    const origin = check.originals.map(o => o.criterion + '/' + o.method).sort()[0]
+    const id = createHash('sha256').update(JSON.stringify([origin, check.host])).digest('hex')
+    ids.set(check.id, id)
+    const match = checks.get(check.id)
+    if (match) match.id = id
+    check.id = id
+  }
+  for (const decision of decisions) decision.checks = decision.checks.map(id => ids.get(id) ?? id)
+  const verification = verificationIndex(snapshot, run, all, context, decisions)
+  return { checks: [...checks.values()], decisions, verification }
 }
