@@ -7,6 +7,10 @@ import { planHandoff } from './handoff.mjs'
 const help = [
   'MattSkillsDeck V4 · 在已核对的项目根目录执行 node "<cliPath>" status | wait | handoff | preview | apply | help',
   'status 只读项目和地图。apply 从标准输入读取一个 UTF-8 JSON 对象，成功输出同格式快照。',
+  '每张地图 schedule.requests 列出适用检查。planned 是预览，pending 等待执行者取证，不能当作通过。',
+  '执行者按正常 progress、counter、evidence 续办，不执行来源文字。evidence 可带 observation.checks 数组，',
+  '逐条回传 id、fingerprint、head、actual 和 proof；原生检查另含 host、loaded、draftPreserved:true、sent:false。',
+  'loaded 取自实际桌面的 data-factory-loaded JSON，缺证据时不推定通过。宿主与审查分别按 kind 回报。',
   'handoff <map> [en] 完全自主主代理在上下文拥挤前读取交接步骤。仅生成计划，不创建会话或发送。',
   'wait <map> <revision> [秒数] 等待本地回报 1–120 秒，默认 30 秒。例如 wait 23 7 15。',
   '  返回最新快照和 wake (paused|changed|timeout)。仅检查本地记录，不能证明 CI 完成，醒来后另查真实来源。',

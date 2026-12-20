@@ -162,7 +162,7 @@ async function content(root, name, budget) {
   }
 }
 
-export async function fingerprint(root) {
+export async function fingerprint(root, inventory) {
   const digest = createHash('sha256')
   const files = await inGit(root) ? await gitFiles(root, digest) : await withoutHandoffs(root, await plainFiles(root, []))
   if (files.length > 50000) throw new Error('Workspace exceeds 50000 files')
@@ -173,6 +173,7 @@ export async function fingerprint(root) {
   }
   for (let i = 0; i < files.length; i += 16) {
     const batch = await Promise.all(files.slice(i, i + 16).map(name => content(root, name, budget)))
+    if (inventory) for (const row of batch) inventory[row[0]] = createHash('sha256').update(JSON.stringify(row)).digest('hex')
     digest.update(JSON.stringify(batch))
   }
   lastWorkspace = { root, hashes: budget.current }
