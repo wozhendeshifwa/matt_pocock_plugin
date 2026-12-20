@@ -11037,7 +11037,7 @@ Mediabunny was loaded twice. This will likely cause Mediabunny not to work corre
           }
         }
       };
-      return { component, host, project, port, navigation, buildId: "22d4aa6cae0a" };
+      return { component, host, project, port, navigation, buildId: "b06e8996f51a" };
     }
     return { bind, navigation };
   }
