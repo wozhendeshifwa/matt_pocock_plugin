@@ -531,6 +531,7 @@ export function runsFrom(log, currentHead) {
     if (op === 'evidence' && command.observation !== undefined) {
       const rows = command.observation?.checks
       check(Array.isArray(rows) && rows.length && rows.every(row => typeof row?.id === 'string'), 'Invalid check observation')
+      check(command.result !== 'pass' || rows.every(row => row.result === 'pass'), 'Conflicting observation result')
     }
     if (op === 'create') {
       check(!runs.has(map), 'Map already exists')
