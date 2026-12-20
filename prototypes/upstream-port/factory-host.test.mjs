@@ -52,7 +52,17 @@ test('both host endpoints share a registered project and reject stale identities
     return result.value
   }
   const snapshot = await codex('read')
-  assert.deepEqual(await dsh('factoryRead'), snapshot)
+  const { contextPressure: dshUsage, ...dshProject } = await dsh('factoryRead')
+  const { contextPressure: codexUsage, ...codexProject } = snapshot
+  assert.deepEqual(dshProject, codexProject)
+  for (const [usage,host,source] of [[codexUsage,'codex','token_count'],[dshUsage,'dsh','sessionProjections.contextPressure']]) {
+    assert.equal(usage.host, host)
+    assert.equal(usage.source, source)
+    assert.equal(usage.phase, 'unknown')
+    assert.equal(usage.percent, null)
+    assert.equal(usage.locked, false)
+    assert.equal(usage.autonomous, false)
+  }
   const create = {
     projectId: snapshot.projectId, revision: 0, requestId: 'create-1', head: snapshot.head,
     map: '42', op: 'create', title: 'Review', strategy: 'standard', mode: 'interactive', scope: 'workflow',
@@ -99,7 +109,8 @@ test('both host endpoints share a registered project and reject stale identities
   assert.deepEqual(await codex('read'), snapshot)
   const prepared = await dsh('factoryWrite', { command: create })
   assert.equal(prepared.runs[0].status, 'prepared')
-  assert.deepEqual(await codex('read'), prepared)
+  assert.ok(!Object.hasOwn(prepared,'contextPressure'))
+  assert.deepEqual(await codex('read'), { ...prepared, contextPressure: codexUsage })
   const hint = { projectId: prepared.projectId, revision: 1 }
   assert.deepEqual(await codex('read', { revisionOnly: true }), hint)
   assert.deepEqual(await dsh('factoryRead', { revisionOnly: true }), hint)

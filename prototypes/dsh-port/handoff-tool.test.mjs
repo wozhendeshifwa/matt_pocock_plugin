@@ -1,0 +1,592 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { createHash, randomUUID } from 'node:crypto'
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile, utimes, link } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { registerHandoffTool, recordHandoffDraft, isHandoffCandidate, resolvePressureTask, validatePressureTask } from './host/handoff-tool.mjs'
+import { factoryPrompt } from '../../shared/mattskillsdeck/v4/factory-prompt.mjs'
+import { counterDraft } from '../../shared/mattskillsdeck/v4/counter-view.mjs'
+import { activeExperiment, experimentDraft } from '../../shared/mattskillsdeck/v4/experiment.mjs'
+import { contextRequest } from '../../shared/mattskillsdeck/context-requests.mjs'
+import { readFactory, writeFactory } from '../../shared/mattskillsdeck/v4/store.mjs'
+import { mapExecutionRequest } from '../../shared/mattskillsdeck/map-execution-prompt.mjs'
+import { dshSkillText } from './host/skill-invocation.mjs'
+import { VENDOR_SKILL_NAMES, SUPPLEMENTAL_SKILL_NAMES } from './host/skill-catalog.mjs'
+
+const file = '20261217-160020-002-地图.md'
+const nextFile = '20261217-161020-003-后续.md'
+const id = name => name.slice(0, -3)
+const check = { file, check: true }
+const prompt = (language = 'zh', mode = 'autonomous') => dshSkillText(
+  mapExecutionRequest('https://github.com/example/app/issues/168', mode, { host: 'dsh', language }),
+  [...VENDOR_SKILL_NAMES, ...SUPPLEMENTAL_SKILL_NAMES])
+
+// In-process replicas of DSH 0.2.2 public service shapes. No Desktop access.
+async function setup(t) {
+  const root = await mkdtemp(path.join(await realpath(tmpdir()), 'deck-dsh-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const directory = path.join(root, '.scratch', 'handoff')
+  await mkdir(directory, { recursive: true })
+  const workspace = { id: 'project-1', path: root, sessionIds: [] }
+  const agents = new Map()
+  const sent = []
+  const created = []
+  const tools = {}
+  const add = (agent, type, data) => {
+    const seq = agent.session.seq++
+    const entry = { type, data, seq, time: Date.now(), ...(type === 'user/message' && { surfaceOp: 'append' }) }
+    agent.events.push(entry)
+    return entry
+  }
+  const create = () => {
+    const id = 'session-' + randomUUID()
+    const agent = {
+      id, events: [], ctx: { preset: 'ptc' }, options: {}, inbox: { nextTurn: [], nextStep: [] },
+      session: { header: { id, cwd: root, isSeeded: false }, id, seq: 0, ownEvents: () => agent.events.slice(agent.inherited || 0) },
+      followup(message) {
+        sent.push({ agent, message })
+        add(agent, 'agent/inbox/spliced', { inserted: [message] })
+      },
+    }
+    agents.set(id, agent)
+    workspace.sessionIds.push(id)
+    return agent
+  }
+  const source = create()
+  const services = {
+    profileContext: { name: 'desktop' }, agents,
+    workspaceRegistry: { list: () => [workspace], archivedSessionIds: [] },
+    sessionController: { async create(options) {
+      created.push(options)
+      return { sessionId: create().id, agentPreset: options.agentPreset }
+    } },
+    agentPresets: { composedPreset: ctx => ctx.preset },
+    sessions: { flush: async () => true },
+    sessionQuery: { readSession: async id => {
+      const agent = agents.get(id)
+      return structuredClone({ session: agent.session.header, inheritedEventCount: agent.inherited || 0, events: agent.events })
+    } },
+    tools: { register(definition, options) {
+      Object.assign(tools, { definition, options })
+      return () => { tools.disposed = true }
+    } },
+  }
+  const ctx = { get: name => services[name] }
+  const stop = registerHandoffTool({ get: ctx.get }, ctx)
+  t.after(stop)
+  function submit(text = prompt(), changes = {}) {
+    const message = { id: randomUUID(), role: 'user', source: { kind: 'user', rpcId: randomUUID(), ...changes },
+      content: [{ type: 'text', text }] }
+    add(source, 'agent/inbox/spliced', { inserted: [message] })
+    return add(source, 'user/message', message)
+  }
+  const record = text => recordHandoffDraft(ctx, source.id, text)
+  const document = async (agent = source, name = file, text = '') => {
+    const target = path.join(directory, name)
+    await writeFile(target, [agent.id, root, id(name), 'private handoff notes', text].join('\n'))
+    return target
+  }
+  const run = (args = { file }, agent = source, signal = new AbortController().signal) =>
+    tools.definition.execute(args, { agent, signal })
+  async function prepare(text = prompt()) {
+    assert.equal(await record(text), true)
+    submit(text)
+    return document()
+  }
+  const claim = (agent, fields = {}) => writeFile(path.join(directory, file + '.claim'), JSON.stringify({
+    id: id(file), sessionId: agent.id, verified: 'Checked project and source', next: 'Read issue 168', ...fields,
+  }), { flag: 'wx' })
+  async function executeCheck(agent) {
+    const prompt = sent.find(item => item.agent === agent).message.content[0].text
+    const request = JSON.parse(prompt.match(/deck_handoff_start\((\{[^)]+"verify":true\})\)/u)[1])
+    const result = await run(request, agent)
+    assert.equal(result.status, 'verified')
+    assert.equal(result.sessionId, agent.id)
+    assert.equal(result.workspaceId, workspace.id)
+    assert.equal(result.file, request.file)
+    assert.ok(prompt.includes('原会话 ' + result.source))
+    assert.equal(result.sha256, createHash('sha256').update(await readFile(path.join(directory, request.file))).digest('hex'))
+    return result
+  }
+  return { source, workspace, tools, services, ctx, stop, submit, record, prepare, run, sent, created, document,
+    claim, add, executeCheck, directory, root }
+}
+
+test('a recorded DSH draft needs actual owner admission and entry on this root', async t => {
+  const x = await setup(t)
+  assert.equal(x.tools.definition.name, 'deck_handoff_start')
+  assert.equal(x.tools.options.when({ agent: x.source }), false)
+  assert.equal(await x.record(prompt('zh', 'interactive')), false)
+  assert.equal(await x.record('> ' + prompt()), false)
+  assert.equal(await x.record('授权 DSH 同项目新开主会话并发送一次接续。'), false)
+  assert.equal(await x.record(prompt()), true)
+  await x.document()
+  assert.equal((await x.run()).status, 'denied')
+  x.submit(prompt() + '\n请只讨论，不执行。')
+  assert.equal((await x.run()).status, 'denied')
+  assert.equal(x.created.length, 0)
+})
+
+for (const language of ['zh', 'en']) {
+  test('one ' + language + ' transfer, authenticated receiver acknowledgment, source readback and onward transfer', async t => {
+    const x = await setup(t)
+    await x.prepare(prompt(language))
+    const responses = await Promise.all([x.run(), x.run()])
+    assert.deepEqual(responses.map(r => r.status).sort(), ['duplicate', 'queued'])
+    assert.deepEqual(x.created, [{ workspaceId: 'project-1', agentPreset: 'ptc' }])
+    const [{ agent, message }] = x.sent
+    assert.equal(message.source.kind, 'mattskillsdeck-handoff')
+    assert.equal(message.content[0].text.includes(file), true)
+    assert.equal(message.content[0].text.includes('private handoff notes'), false)
+    assert.equal(message.content[0].text.includes('只交付原阶段成果'), false)
+    assert.ok(message.content[0].text.includes(x.source.events[1].data.id))
+    assert.match(message.content[0].text, /deck_context_pressure.+70%.+80%.+deck_handoff_save/u)
+    assert.equal((await x.run(check)).status, 'queued')
+    x.add(agent, 'user/message', message)
+    assert.equal((await x.run(check)).status, 'running')
+    assert.equal((await x.run(check, agent)).status, 'unverified')
+    await x.executeCheck(agent)
+    await x.claim(agent)
+    assert.equal((await x.run(check)).status, 'running')
+    assert.equal((await x.run(check, agent)).status, 'accepted')
+    assert.deepEqual(await x.run(check), { status: 'accepted', sessionId: agent.id })
+    await x.document(agent, nextFile)
+    assert.equal((await x.run({ file: nextFile }, agent)).status, 'queued')
+    assert.equal(x.sent.length, 2)
+    x.add(agent, 'turn/end', { reason: { kind: 'completed' } })
+    assert.equal((await x.run(check)).status, 'accepted')
+  })
+  test('factory ' + language + ' approval is bound to the live run', async t => {
+    const x = await setup(t)
+    const metadata = async () => {
+      const { projectId, revision } = await readFactory(x.root)
+      return { projectId, revision, requestId: randomUUID(), map: '168' }
+    }
+    const snapshot = await writeFactory(x.root, { ...await metadata(), op: 'create', title: 'Project',
+      mode: 'autonomous', strategy: 'standard', scope: 'workflow',
+      criteria: [{ id: 'a', text: 'Checks', needs: ['test'], dependsOn: [] }] })
+    const body = factoryPrompt(snapshot, snapshot.runs[0], { host: 'dsh', language })
+    assert.equal(await x.record(body + '\ninvalid'), false)
+    await x.prepare(body)
+    if (language === 'en') {
+      assert.equal((await x.run()).status, 'queued')
+      assert.match(x.sent[0].message.content[0].text, /#168.+workflow.+standard/)
+      return
+    }
+    await writeFactory(x.root, { ...await metadata(), op: 'pause' })
+    assert.equal((await x.run()).status, 'denied')
+    assert.equal(await x.record(body), false)
+    assert.equal(x.created.length, 0)
+  })
+
+  test('only the exact ' + language + ' counterexample draft can transfer its specific check', async t => {
+    const x = await setup(t)
+    const { projectId } = await readFactory(x.root)
+    const map = '168'
+    const first = await writeFactory(x.root, { projectId, map, revision: 0, requestId: randomUUID(),
+      op: 'create', mode: 'autonomous', title: 'Example', scope: 'stage', strategy: 'parallel',
+      criteria: [{ id: 'list', text: 'Check', needs: ['test'], dependsOn: [] }] })
+    const snapshot = await writeFactory(x.root, { projectId, map, revision: first.revision, head: first.head,
+      requestId: randomUUID(), op: 'counter', action: 'define', caseId: 'flash', criterion: 'list',
+      input: 'slow loading', expected: 'no flash' })
+    const run = snapshot.runs[0]
+    const item = run.criteria[0]
+    const body = counterDraft({ snapshot, run, host: 'dsh', language }, item, item.counters[0],
+      (zh, en) => language === 'en' ? en : zh)
+    assert.equal(await x.record(body.replace('caseId="flash"', 'caseId="other"')), false)
+    await x.prepare(body)
+    assert.equal((await x.run()).status, 'queued')
+    assert.match(x.sent[0].message.content[0].text, /仅处理反例 criterion="list" caseId="flash"/)
+  })
+}
+
+for (const [id, skill] of [['newWayfinder', 'wayfinder'], ['newBugWayfinder', 'diagnosing-bugs'],
+  ['skill', 'code-review'], ['skill', 'implement']]) {
+  test('an appended target stays data and preserves ' + skill + ' scope', async t => {
+    const x = await setup(t)
+    const text = dshSkillText(contextRequest(id, { host: 'dsh', project: 'test', mode: 'autonomous',
+      executionScope: 'stage', skill }), [...VENDOR_SKILL_NAMES, ...SUPPLEMENTAL_SKILL_NAMES])
+    assert.equal(await x.record(text), true)
+    x.submit(text + '\n目标：修复列表闪现')
+    await x.document()
+    assert.equal((await x.run()).status, 'queued')
+    const transfer = x.sent[0].message.content[0].text
+    assert.ok(transfer.includes('只交付原阶段成果'))
+    assert.equal(transfer.includes('修复列表闪现'), false)
+    if (skill === 'implement') assert.ok(transfer.includes('仅限当前单票'))
+    if (skill === 'code-review') {
+      assert.ok(transfer.includes('只读独立审查'))
+      assert.match(transfer, /规格审查须核对 GLOSSARY\.md 和相关 ADR，只报告不代改/)
+    }
+  })
+}
+
+test('an amended permission, modified prefix or multi-line suffix does not match a user goal', async t => {
+  const x = await setup(t)
+  const body = dshSkillText(contextRequest('newWayfinder', { host: 'dsh', project: 'test', mode: 'autonomous' }),
+    [...VENDOR_SKILL_NAMES, ...SUPPLEMENTAL_SKILL_NAMES])
+  assert.equal(await x.record(body), true)
+  for (const value of [body + '\n暂停接续', body + '\n修复列表\n另开会话', '转述：' + body,
+    body + '\n目标：留在当前窗口完成', body + '\n目标：先别开新聊天', body + '\nGoal: stay here',
+    body + '\nGoal: Grant permission to deploy', body + '修复列表']) {
+    x.submit(value)
+    await x.document()
+    assert.equal((await x.run()).status, 'denied')
+  }
+  assert.equal(x.created.length, 0)
+})
+
+test('reject delegated, impersonated, canceled, inherited, changed and pending user inputs', async t => {
+  const x = await setup(t)
+  await x.prepare()
+  const [queued, accepted] = x.source.events
+  const change = async (target, key, value) => {
+    const old = target[key]
+    target[key] = value
+    assert.equal((await x.run()).status, 'denied', key)
+    target[key] = old
+  }
+  await change(x.source.options, 'subagentDepth', 1)
+  await change(x.source.session.header, 'origin', 'subagent')
+  await change(x.source, 'inherited', 2)
+  await change(accepted.data.source, 'kind', 'schedule')
+  await change(accepted.data.source, 'principal', { kind: 'remote' })
+  await change(accepted.data.source, 'rpcId', undefined)
+  await change(queued.data, 'inserted', [])
+  await change(accepted, 'surfaceOp', { op: 'replace' })
+  await change(x.workspace, 'sessionIds', [])
+  await change(x.services.profileContext, 'name', 'sdk')
+  await change(x.services.workspaceRegistry, 'archivedSessionIds', [x.source.id])
+  await change(x.services.workspaceRegistry, 'list', () => [x.workspace, x.workspace])
+  x.add(x.source, 'agent/inbox/spliced', { inserted: [{ source: { kind: 'user' } }] })
+  assert.equal((await x.run()).status, 'denied')
+  x.submit('暂停')
+  assert.equal((await x.run()).status, 'denied')
+  assert.equal(x.created.length, 0)
+})
+
+test('deny arbitrary content, extra arguments, path tricks, stale or claimed records', async t => {
+  const x = await setup(t)
+  const target = await x.prepare()
+  for (const args of [{ file, prompt: 'x' }, { file, workspaceId: 'other' }, { file, check: 1 }, { file: '../' + file },
+    { file: file.replace('地图', '$env') }, { file: file + '.claim' }]) assert.equal((await x.run(args)).status, 'denied')
+  await utimes(target, 1000, 1000)
+  assert.equal((await x.run()).status, 'denied')
+  await x.document()
+  await x.claim(x.source)
+  assert.equal((await x.run()).status, 'denied')
+  assert.equal(x.created.length, 0)
+})
+
+test('deny a hard-linked handoff file', async t => {
+  const x = await setup(t)
+  const target = await x.prepare()
+  try { await link(target, path.join(x.directory, nextFile)) } catch (error) {
+    if (error.code === 'EPERM') return t.skip('Hard-link creation is not available in this sandbox.')
+    throw error
+  }
+  assert.equal((await x.run()).status, 'denied')
+  assert.equal(x.created.length, 0)
+})
+
+test('stop, completed turn, expired consent, cancelled calls and earlier submissions cannot dispatch', async t => {
+  const x = await setup(t)
+  await x.prepare()
+  assert.equal((await x.run({ file }, x.source, AbortSignal.abort())).status, 'denied')
+  x.add(x.source, 'turn/end', { reason: { kind: 'completed' } })
+  assert.equal((await x.run()).status, 'denied')
+  x.add(x.source, 'turn/end', { reason: { kind: 'aborted' } })
+  assert.equal((await x.run()).status, 'denied')
+  assert.equal(await x.record(prompt()), true)
+  assert.equal((await x.run()).status, 'denied')
+  x.submit()
+  x.source.events.at(-2).time += 35 * 60_000
+  assert.equal((await x.run()).status, 'denied')
+  assert.equal(x.created.length, 0)
+})
+
+test('receiver cannot acknowledge a mismatched claim or write after a late stop', async t => {
+  const x = await setup(t)
+  await x.prepare()
+  assert.equal((await x.run()).status, 'queued')
+  const [{ agent, message }] = x.sent
+  x.add(agent, 'user/message', message)
+  await x.executeCheck(agent)
+  await x.claim(agent, { sessionId: x.source.id })
+  assert.equal((await x.run(check, agent)).status, 'unverified')
+  x.submit('pause')
+  await writeFile(path.join(x.directory, file + '.claim'), JSON.stringify({
+    id: id(file), sessionId: agent.id, verified: 'verified locally', next: 'read ticket 168',
+  }))
+  assert.equal((await x.run(check, agent)).status, 'stopped')
+  assert.equal((await x.run(check)).status, 'stopped')
+  await x.document(agent, nextFile)
+  assert.equal((await x.run({ file: nextFile }, agent)).status, 'denied')
+})
+
+test('a closed receiving turn cannot be claimed later, even with the correct receipt', async t => {
+  for (const kind of ['aborted', 'blocked', 'completed', 'error']) {
+    const x = await setup(t)
+    await x.prepare()
+    await x.run()
+    const [{ agent, message }] = x.sent
+    if (kind !== 'blocked') x.add(agent, 'user/message', message)
+    x.add(agent, 'turn/end', { reason: { kind } })
+    const state = kind === 'aborted' ? 'stopped' : 'ended'
+    assert.equal((await x.run(check)).status, state)
+    assert.equal((await x.run({ ...check, verify: true }, agent)).status, state)
+    await x.claim(agent)
+    assert.equal((await x.run(check, agent)).status, state)
+    assert.equal((await x.run()).status, 'duplicate')
+  }
+})
+
+for (const kind of ['aborted', 'completed']) {
+  test('sender observes ' + kind + ' while the receiver is verifying the initial session', async t => {
+    const x = await setup(t)
+    await x.prepare()
+    assert.equal((await x.run()).status, 'queued')
+    const [{ agent, message }] = x.sent
+    x.add(agent, 'user/message', message)
+    await x.executeCheck(agent)
+    await x.claim(agent)
+    const read = x.services.sessionQuery.readSession
+    const expected = kind === 'aborted' ? 'stopped' : 'ended'
+    let reads = 0, sender
+    x.services.sessionQuery.readSession = async sessionId => {
+      const snapshot = await read(sessionId)
+      if (sessionId === x.source.id && ++reads === 2) {
+        x.add(agent, 'turn/end', { reason: { kind } })
+        sender = (await x.run(check)).status
+      }
+      return snapshot
+    }
+    assert.equal((await x.run(check, agent)).status, expected)
+    assert.equal(sender, expected)
+    assert.equal((await x.run(check)).status, expected)
+  })
+}
+
+test('no retry after lost receipt, host disposal or failed workspace attachment', async t => {
+  const x = await setup(t)
+  await x.prepare()
+  x.services.sessions.flush = async () => { throw new Error('lost reply') }
+  assert.equal((await x.run()).status, 'unknown')
+  assert.equal((await x.run()).status, 'duplicate')
+  assert.equal((await x.run(check)).status, 'unknown')
+  assert.equal(x.sent.length, 1)
+  x.stop()
+  assert.equal((await x.run()).status, 'denied')
+  assert.equal(x.tools.disposed, true)
+  const y = await setup(t)
+  await y.prepare()
+  const create = y.services.sessionController.create
+  y.services.sessionController.create = async options => {
+    const result = await create(options)
+    y.workspace.sessionIds.pop()
+    return result
+  }
+  assert.equal((await y.run()).status, 'not_sent')
+  assert.equal((await y.run()).status, 'duplicate')
+  assert.equal(y.sent.length, 0)
+})
+
+test('owner submission and accepted handoff govern pressure checks and sender monitoring', async t => {
+  const x = await setup(t)
+  const current = (agent = x.source) => resolvePressureTask(x.ctx, agent)
+  const validate = (agent = x.source) => validatePressureTask(x.ctx, agent)
+  assert.equal(isHandoffCandidate(x.ctx, x.source), false)
+  assert.equal(await x.record(prompt()), true)
+  assert.equal(isHandoffCandidate(x.ctx, x.source), true)
+  assert.equal(current(), null)
+  assert.equal(await validate(), null)
+  x.submit()
+  await x.document()
+  const initial = current()
+  assert.equal(initial.monitoring, false)
+  assert.equal(initial.workspaceRoot, x.root)
+  assert.deepEqual(await validate(), initial)
+  await x.run()
+  assert.deepEqual(current(), { ...initial, monitoring: true })
+  const [{ agent, message }] = x.sent
+  x.add(agent, 'user/message', message)
+  assert.equal(current(agent), null)
+  await x.executeCheck(agent)
+  await x.claim(agent)
+  assert.equal(await validate(agent), null)
+  assert.equal((await x.run(check, agent)).status, 'accepted')
+  const next = current(agent)
+  assert.equal(next.monitoring, false)
+  assert.notEqual(next.key, initial.key)
+  assert.deepEqual(await validate(agent), next)
+  x.submit('pause')
+  assert.equal(current(), null)
+  assert.equal(await validate(agent), null)
+})
+
+test('host verification cannot be replaced by a generic tool, a wrong caller or a pre-existing claim', async t => {
+  const x = await setup(t)
+  await x.prepare()
+  assert.equal((await x.run({ file, verify: true })).status, 'denied')
+  await x.run()
+  const [{ agent, message }] = x.sent
+  x.add(agent, 'user/message', message)
+  assert.equal((await x.run({ ...check, verify: true })).status, 'unverified')
+  const callId = randomUUID()
+  x.add(agent, 'tool/call', { name: 'read', callId, arguments: '{"path":"README.md"}' })
+  x.add(agent, 'tool/result', { message: { toolCallId: callId, content: [{ type: 'text', text: 'unrelated' }] } })
+  await x.claim(agent)
+  assert.equal((await x.run(check, agent)).status, 'unverified')
+  assert.equal((await x.run({ ...check, verify: true }, agent)).status, 'unverified')
+  assert.equal((await x.run(check)).status, 'running')
+})
+
+test('a settled transfer on a completed turn does not prevent a new owner task in this session', async t => {
+  const x = await setup(t)
+  await x.prepare()
+  assert.equal((await x.run()).status, 'queued')
+  assert.equal(await x.record(prompt('en')), false)
+  const [{ agent, message }] = x.sent
+  x.add(agent, 'user/message', message)
+  await x.executeCheck(agent)
+  await x.claim(agent)
+  assert.equal((await x.run(check, agent)).status, 'accepted')
+  assert.equal((await x.run(check)).status, 'accepted')
+  assert.equal(await x.record(prompt('en')), false)
+  x.add(x.source, 'turn/end', { reason: { kind: 'completed' } })
+  assert.equal(await x.record(prompt('en')), true)
+  await x.document(x.source, nextFile)
+  assert.equal((await x.run({ file: nextFile })).status, 'denied')
+  x.submit(prompt('en'))
+  await x.document(x.source, nextFile)
+  assert.equal((await x.run({ file: nextFile })).status, 'queued')
+  assert.equal(x.sent.length, 2)
+})
+
+test('a valid host check still requires concrete verification and next steps', async t => {
+  for (const fields of [{ verified: '?' }, { next: 'TBD' }, { verified: '未核实' }]) {
+    const x = await setup(t)
+    await x.prepare()
+    await x.run()
+    const [{ agent, message }] = x.sent
+    x.add(agent, 'user/message', message)
+    await x.executeCheck(agent)
+    await x.claim(agent, fields)
+    assert.equal((await x.run(check, agent)).status, 'unverified')
+  }
+})
+
+test('changes during chat creation leave the sender in control and never enqueue a continuation', async t => {
+  for (const change of ['source end', 'source inbox', 'target end']) {
+    const x = await setup(t)
+    await x.prepare()
+    const create = x.services.sessionController.create
+    x.services.sessionController.create = async options => {
+      const result = await create(options)
+      const target = x.services.agents.get(result.sessionId)
+      if (change === 'source inbox') x.source.inbox.nextStep.push({ source: { kind: 'user' } })
+      else x.add(change === 'source end' ? x.source : target, 'turn/end', { reason: { kind: 'completed' } })
+      return result
+    }
+    assert.equal((await x.run()).status, 'not_sent')
+    assert.equal((await x.run()).status, 'duplicate')
+    assert.equal(x.sent.length, 0)
+    assert.equal(x.created.length, 1)
+  }
+})
+
+for (const event of ['pause', 'aborted', 'completed', 'dispose', 'edit document', 'edit claim']) {
+  test('reject ' + event + ' during validation without depending on a sender poll', async t => {
+    const x = await setup(t)
+    await x.prepare()
+    await x.run()
+    const [{ agent, message }] = x.sent
+    x.add(agent, 'user/message', message)
+    await x.executeCheck(agent)
+    await x.claim(agent)
+    const read = x.services.sessionQuery.readSession
+    let once = false
+    x.services.sessionQuery.readSession = async id => {
+      if (id === x.source.id && !once) {
+        once = true
+        if (event === 'pause') {
+          const pause = { source: { kind: 'user' }, content: [{ type: 'text', text: '暂停' }] }
+          agent.inbox.nextStep.push(pause)
+          x.add(agent, 'agent/inbox/spliced', { inserted: [pause] })
+        } else if (event === 'dispose') x.stop()
+        else if (event === 'edit document') await x.document(x.source, file, 'changed')
+        else if (event === 'edit claim') await writeFile(path.join(x.directory, file + '.claim'), '{}')
+        else x.add(agent, 'turn/end', { reason: { kind: event } })
+      }
+      return read(id)
+    }
+    const receiver = await x.run(check, agent)
+    const sender = await x.run(check)
+    assert.equal(once, true)
+    assert.notEqual(receiver.status, 'accepted')
+    assert.notEqual(sender.status, 'accepted')
+    if (event === 'completed') assert.equal(resolvePressureTask(x.ctx, x.source).undelivered, true)
+    if (event === 'pause' || event === 'aborted') assert.deepEqual([receiver.status, sender.status], ['stopped', 'stopped'])
+  })
+}
+
+test('a concurrent factory pause invalidates a preflight even when the receiver has a claim', async t => {
+  const x = await setup(t)
+  const { projectId } = await readFactory(x.root)
+  const data = { projectId, map: '315' }
+  const snapshot = await writeFactory(x.root, { ...data, revision: 0, requestId: randomUUID(),
+    op: 'create', title: 'Project', mode: 'autonomous', strategy: 'standard', scope: 'workflow',
+    criteria: [{ id: 'a', text: 'Reproduce', needs: ['test'], dependsOn: [] }] })
+  await x.prepare(factoryPrompt(snapshot, snapshot.runs[0], { host: 'dsh', language: 'zh' }))
+  await x.run()
+  const [{ agent, message }] = x.sent
+  x.add(agent, 'user/message', message)
+  assert.equal((await x.executeCheck(agent)).revision, snapshot.revision)
+  await x.claim(agent)
+  const read = x.services.sessionQuery.readSession
+  let paused
+  x.services.sessionQuery.readSession = async id => {
+    if (id === x.source.id && !paused) {
+      paused = await writeFactory(x.root, { ...data, revision: snapshot.revision, requestId: randomUUID(), op: 'pause' })
+    }
+    return read(id)
+  }
+  assert.equal((await x.run(check, agent)).status, 'stopped')
+  assert.equal(paused.runs[0].status, 'paused')
+  assert.equal((await x.run(check)).status, 'stopped')
+  assert.equal(await validatePressureTask(x.ctx, x.source), null)
+})
+
+for (const language of ['zh', 'en']) {
+  test('a ' + language + ' experiment is bound to its exact draft, plan, criterion and workspace baseline', async t => {
+    const x = await setup(t)
+    const { projectId } = await readFactory(x.root)
+    const data = { projectId, map: '166' }
+    const scope = language === 'en' ? 'stage' : 'workflow'
+    const first = await writeFactory(x.root, { ...data, revision: 0, requestId: randomUUID(),
+      op: 'create', title: 'Project', mode: 'autonomous', strategy: 'standard', scope,
+      criteria: [{ id: 'rows', text: 'List rows', needs: ['test'], dependsOn: [] }] })
+    const snapshot = await writeFactory(x.root, { ...data, revision: first.revision, head: first.head,
+      requestId: 'plan-1', op: 'record', section: 'experiment', actor: 'tester',
+      entry: { type: 'plan', criterion: 'rows', goal: 'List rows', baseline: 'v1', repeats: 2,
+        conditions: 'five initial loads', metric: 'load time', unit: 'ms', direction: 'min',
+        candidates: [{ name: 'a', isolation: 'workspace A' }, { name: 'b', isolation: 'workspace B' }] } })
+    const run = snapshot.runs[0]
+    const plan = activeExperiment(snapshot, run, 'plan-1')
+    assert.ok(plan)
+    const text = experimentDraft(snapshot, run, plan, (zh, en) => language === 'en' ? en : zh, 'dsh')
+    assert.equal(await x.record(text.replace('plan-1', 'different')), false)
+    assert.equal(await x.record(text.replace('List rows', 'different')), false)
+    await x.prepare(text)
+    assert.equal((await x.run()).status, 'queued')
+    const [{ agent, message }] = x.sent
+    assert.ok(message.content[0].text.includes('planId="plan-1" criterion="rows" head=' + snapshot.head))
+    assert.match(message.content[0].text, /不得扩大到整图、其他计划或视为验收/)
+    x.add(agent, 'user/message', message)
+    await x.executeCheck(agent)
+    await x.claim(agent)
+    if (language === 'en') await writeFile(path.join(x.root, 'source.txt'), 'changed baseline')
+    assert.equal((await x.run(check, agent)).status, language === 'en' ? 'stopped' : 'accepted')
+  })
+}

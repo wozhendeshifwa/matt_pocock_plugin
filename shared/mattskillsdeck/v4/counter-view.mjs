@@ -39,13 +39,14 @@ function nextAction(counter, t, scope) {
   return [counter.status === 'passed' ? t('实测通过', 'Passed') : t('待实测', 'Pending'), t('填入反例草稿 ', 'Fill check draft ')]
 }
 
-function counterDraft(props, item, counter, t) {
+export function counterDraft(props, item, counter, t) {
   const { snapshot, run, host, language } = props
   const continuation = factoryPrompt(snapshot, run, { host, language })
   if (!continuation) return null
   return [
     continuation,
     'criterion=' + JSON.stringify(item.id) + ' caseId=' + JSON.stringify(counter.caseId),
+    t('仅处理本例，交接也不得扩大到整图。', 'Only this case, including after handoff. Do not take over the map.'),
     nextAction(counter, t, run.scope)[0] + t(' · 已自动返工 ', ' · Automatic repairs ') + counter.round + ' / ' + automaticRepairLimit,
     run.scope === 'stage'
       ? t('仅规划反例。查 counters 和 records，列出错误实现、原输入、预期、缺证和复测建议。只用已有资料。',

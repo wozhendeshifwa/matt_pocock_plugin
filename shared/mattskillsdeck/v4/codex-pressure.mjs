@@ -1,0 +1,335 @@
+import {createHash} from 'node:crypto'
+import {open, lstat, mkdir, realpath, stat, readdir} from 'node:fs/promises'
+import {homedir} from 'node:os'
+import path from 'node:path'
+import {pressureLimits, pressureNotice, pressureState} from '../context-pressure.mjs'
+import {handoffPolicy} from '../factory.mjs'
+
+const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
+const same = (a,b) => typeof a === 'string' && typeof b === 'string' &&
+  path.isAbsolute(a) && path.isAbsolute(b) && path.relative(path.toNamespacedPath(a),path.toNamespacedPath(b)) === ''
+const digest = bytes => createHash('sha256').update(bytes).digest('hex')
+const cache = new Map()
+const latches = new Map()
+const pending = new Map()
+const home = () => process.env.CODEX_HOME || path.join(homedir(), '.codex')
+
+// Keep overlapping reads of an append-only rollout in order. Writers have a
+// separate queue so a retry cannot mistake a partially written file for a copy.
+async function ordered(key, action) {
+  const result = (pending.get(key) ?? Promise.resolve()).then(action, action)
+  pending.set(key, result)
+  try { return await result } finally { if (pending.get(key) === result) pending.delete(key) }
+}
+
+// Resolve only the current session via the host index. No transcript path,
+// identity, mode or usage readings are taken from model-supplied arguments.
+async function indexedFile(id, root, dir) {
+  const {DatabaseSync} = await import('node:sqlite')
+  let db, file
+  try {
+    db = new DatabaseSync(path.join(dir,'state_5.sqlite'),{readOnly:true})
+    const row = db.prepare('SELECT cwd,rollout_path FROM threads WHERE id = ?').get(id)
+    if (!same(root,row?.cwd)) throw Error('Mismatched workspace')
+    file = await realpath(row.rollout_path)
+  } catch(error) {
+    // A read-only sandbox can read the rollout but cannot open SQLite's
+    // shared-memory file. Never fall back on an explicit index mismatch.
+    if (error.code!=='ERR_SQLITE_ERROR' || error.errcode!==14 || id[14]!=='7') throw error
+    const time=parseInt(id.replaceAll('-','').slice(0,12),16)
+    const matches=[]
+    for(const offset of [-1,0,1]) {
+      const day=new Date(time+offset*86400000).toISOString().slice(0,10)
+      const folder=path.join(dir,'sessions',...day.split('-'))
+      const entries=await readdir(folder,{withFileTypes:true}).catch(e=>{if(e.code==='ENOENT')return [];throw e})
+      for(const entry of entries) if(entry.isFile() && entry.name.startsWith('rollout-') && entry.name.endsWith('-'+id+'.jsonl')) {
+        matches.push(path.join(folder,entry.name))
+      }
+    }
+    if(matches.length!==1 || !same(matches[0],await realpath(matches[0]))) throw error
+    file=matches[0]
+    const reader=await open(file,'r')
+    try {
+      const buf=Buffer.alloc(65536)
+      const {bytesRead}=await reader.read(buf)
+      const end=buf.subarray(0,bytesRead).indexOf(10)
+      if(end<0) throw error
+      const meta=JSON.parse(buf.toString('utf8',0,end))
+      if(meta.type!=='session_meta' || meta.payload.id!==id || !same(meta.payload.cwd,root)) throw error
+    } finally {await reader.close()}
+  } finally {db?.close()}
+  const base = await realpath(path.join(dir,'sessions'))
+  const rel = path.relative(path.toNamespacedPath(base),path.toNamespacedPath(file))
+  if (path.isAbsolute(rel) || rel.startsWith('..') || !file.endsWith('-'+id+'.jsonl')) throw Error('Invalid rollout')
+  return file
+}
+
+// Only recognize the leading Deck request and its own policy. Titles,
+// experiment data, quoted tool names and later steering do not opt a chat in.
+const policies = ['zh','en'].map(language => handoffPolicy({host:'codex',language}))
+function managed(text) {
+  if (!text.includes('deck_context_pressure')) return false
+  if (/^\$wayfinder #[1-9]\d* · /.test(text)) {
+    return /^projectId=".*" mode=autonomous scope=(?:stage|workflow) strategy=(?:standard|persistent|parallel)$/m.test(text) &&
+      /CLI handoff [1-9]\d*/.test(text)
+  }
+  if (/^(?:完全自主，仅主代理交接本试验。|Autonomous lead only\. Before starting read the policy from CLI handoff )/.test(text)) {
+    const data = text.split('\n').find(line => line.startsWith('{"projectId":'))
+    try { return JSON.parse(data).mode === 'autonomous' && text.includes('deck_handoff_save') }
+    catch { return false }
+  }
+  return /^\$[\w-]+\r?\n/.test(text) && /^(?:完全自主、静默输入：|Autonomous: decide routine matters)/m.test(text) &&
+    !/^(?:按需交互：|Interactive: investigate)/m.test(text) && policies.some(policy => text.includes(policy))
+}
+
+// Desktop represents create_thread as a native tool result, never as a
+// composer message. This identifies a transfer for metering only. Neither the
+// receipt nor the note grants permission to dispatch or to change task scope.
+function transferFrom(p, frame) {
+  if (!frame.lead || !frame.delegated || p.namespace !== 'codex_app' || typeof p.output !== 'string') return
+  const parsed = /^<codex_delegation>\s*<source_thread_id>([^<]+)<\/source_thread_id>\s*<input>([\s\S]+)<\/input>\s*<\/codex_delegation>\s*$/.exec(p.output)
+  if (!parsed) return
+  const [,source,input] = parsed
+  if (!uuid.test(source) || source === frame.id || !input.includes(source) ||
+      !/仅完全自主主代理|Autonomous lead only/.test(input) ||
+      !['deck_context_pressure','create_thread','read_thread','.claim'].every(s => input.includes(s))) return
+  const id = /\.scratch[\\/]handoff[\\/](\d{8}-\d{6}-\d{3}-[^<>:"/\\|?*\x00-\x1f]{1,160}?)\.md/.exec(input)?.[1]
+  const hashes = input.match(/\b[a-f0-9]{64}\b/ig)
+  if (id && hashes) return {source,id,hashes:hashes.map(s => s.toLowerCase())}
+}
+
+async function readRecord(file, maxBytes) {
+  const info = await lstat(file)
+  if (!info.isFile() || info.nlink !== 1 || info.size > maxBytes || !same(file,await realpath(file))) {
+    throw Error('Invalid handoff record')
+  }
+  const reader = await open(file,'r')
+  try { return await reader.readFile() } finally { await reader.close() }
+}
+
+async function claimed(frame, dir) {
+  const {source,id,hashes} = frame.transfer
+  try {
+    await indexedFile(source,frame.root,dir)
+    const file = path.join(frame.root,'.scratch','handoff',id+'.md')
+    const receipt = JSON.parse(await readRecord(file+'.claim',16384))
+    if (receipt.cancelled || receipt.id !== id || receipt.sessionId !== frame.id ||
+        ![receipt.verified,receipt.next].every(s => typeof s === 'string' && /[\p{L}\p{N}].+[\p{L}\p{N}]/u.test(s))) return false
+    const note = await readRecord(file,128*1024)
+    return hashes.includes(digest(note)) && note.includes(source) && note.includes(id)
+  } catch { return false }
+}
+
+function consume(frame, row) {
+  const p = row.payload
+  if (row.type === 'session_meta') {
+    if (frame.meta || p.id !== frame.id || !same(p.cwd,frame.root)) throw Error('Session mismatch')
+    frame.meta = true
+    frame.lead = !p.parent_thread_id && !p.source?.subagent && !p.agent_role && !p.agent_nickname &&
+      !p.agent_path && p.thread_source !== 'subagent'
+    // A fork can contain its parent's session_meta and task history verbatim.
+    if (!frame.lead && Number.isSafeInteger(p.subagent_history_start_ordinal)) {
+      frame.history = p.subagent_history_start_ordinal
+    }
+  }
+  if (!frame.meta) throw Error('Missing session header')
+  if (p.thread_id && p.thread_id !== frame.id) return
+  if (row.type === 'event_msg' && p.type === 'task_started') {
+    if (!uuid.test(p.turn_id)) throw Error('Invalid turn')
+    if (frame.turn !== p.turn_id) {
+      frame.retry = p.turn_attribution?.turn_trigger === 'composer' && frame.quotaFailure
+        ? {auto:frame.auto,transfer:frame.transfer,key:frame.key,state:frame.state,
+          task:frame.task,monitoring:frame.monitoring} : undefined
+      frame.quotaFailure = false
+      frame.monitoring = false
+      frame.task = p.turn_id
+      frame.turn = p.turn_id
+      frame.key = digest(JSON.stringify(['codex',frame.id,frame.root,p.turn_id]))
+      frame.state = undefined
+      frame.sample = undefined
+      frame.model = undefined
+      frame.started = row.timestamp
+      frame.delegated = p.turn_attribution?.turn_trigger === 'app_tool_create_thread' &&
+        !p.turn_attribution.initiating_agent_path && uuid.test(p.turn_attribution.parent_turn_id)
+      frame.transfer = undefined
+      frame.auto = false
+      frame.first = true
+    }
+    frame.active = true
+  }
+  if (!frame.turn) return
+  if (row.type === 'event_msg' && ['task_complete','turn_aborted'].includes(p.type) &&
+      (!p.turn_id || p.turn_id === frame.turn)) {
+    frame.quotaFailure = frame.active && p.type==='task_complete' && !p.last_agent_message &&
+      p.error?.codex_error_info==='usage_limit_exceeded' && !!(frame.auto || frame.transfer)
+    frame.active = false
+  }
+  if (row.type==='event_msg' && ['item_started','item_completed'].includes(p.type) &&
+      p.turn_id===frame.turn && p.item?.type==='McpToolCall' && p.item.server==='codex_app' &&
+      p.item.tool==='create_thread') frame.monitoring=true
+  if (row.type === 'response_item' && p.type === 'function_call_output' && p.name === 'create_thread' && frame.first) {
+    frame.transfer = transferFrom(p,frame)
+    frame.first = false
+  }
+  if (row.type === 'response_item' && p.type === 'message' && p.role === 'user') {
+    const text = p.content?.map(x=>x.text ?? '').join('\n') ?? ''
+    if (!text.startsWith('<environment_context>') && !text.startsWith('# AGENTS.md instructions')) {
+      if (frame.first) {
+        if (frame.lead && frame.retry && /^(?:继续|continue)[。.!！]?$/i.test(text.trim())) Object.assign(frame,frame.retry)
+        else frame.auto = frame.lead && !frame.delegated && managed(text)
+        frame.retry=undefined
+      }
+      else if (/^\s*(?:请|先|立即)?(?:停止|暂停|取消|改成按需交互|切换到交互|stop\b|pause\b|cancel\b)/i.test(text)) {
+        frame.auto = false
+        frame.transfer = undefined
+      }
+      frame.first = false
+    }
+  }
+  if (row.type === 'compacted' || (row.type === 'event_msg' && p.type === 'context_compacted')) frame.sample = undefined
+  if (row.type === 'turn_context' && (!p.turn_id || p.turn_id === frame.turn)) {
+    if (frame.model !== p.model) frame.sample = undefined
+    frame.model = p.model
+  }
+  if (row.type === 'event_msg' && p.type === 'token_count') {
+    const info = p.info
+    const sample = {model:frame.model,sequence:frame.seq,used:info?.last_token_usage?.total_tokens,
+      window:info?.model_context_window,at:Date.parse(row.timestamp)}
+    if (!frame.active || (p.turn_id && p.turn_id !== frame.turn)) return
+    frame.sample = sample
+    // Replay all token events in this turn, even if compaction already
+    // lowered the most recent sample before the next business operation.
+    frame.state = pressureState(frame.state,{key:frame.key,autonomous:frame.auto || !!frame.transfer,limits:frame.limits,
+      ...sample,valid:sample.at >= Date.parse(frame.started) && sample.at <= frame.now+5000 &&
+        (!info?.model || info.model===frame.model) && (!p.model || p.model===frame.model)})
+  }
+}
+
+// Parse only relevant rollout rows. Cache counters and identity, never conversation content.
+async function sampleFile(file, id, root, env, now) {
+  const meta = await stat(file)
+  if (!meta.isFile()) throw Error('Not a transcript')
+  const old = cache.get(file)
+  const limits = pressureLimits(env,old?.limits)
+  const frame = old && old.id===id && same(old.root,root) && old.ino===meta.ino && old.offset<=meta.size &&
+    (old.size!==meta.size || old.mtime===meta.mtimeMs) ? {...old,limits,now} :
+    {id,root,seq:0,offset:0,ino:meta.ino,limits,now}
+  if (meta.size>frame.offset) {
+    const f = await open(file,'r')
+    try {
+      const stream = f.createReadStream({start:frame.offset,end:meta.size-1,autoClose:false})
+      let tail = Buffer.alloc(0)
+      for await (const buf of stream) {
+        const chunk = tail.length ? Buffer.concat([tail,buf]) : buf
+        let start=0, end
+        while ((end=chunk.indexOf(10,start))!==-1) {
+          const line=chunk.subarray(start,end)
+          frame.offset+=line.length+1
+          frame.seq++
+          start=end+1
+          if (!line.length || frame.seq <= frame.history) continue
+          const header=line.toString('utf8',0,260)
+          if (/^\s*\{/.test(header) && (/"(session_meta|turn_context|task_started|task_complete|turn_aborted|token_count|compacted|context_compacted)"/.test(header) ||
+            /"role":\s*"user"/.test(header) || (frame.first && /"name":\s*"create_thread"/.test(header)) ||
+            (/"item_(started|completed)"/.test(header) && line.toString('utf8',0,600).includes('"create_thread"')))) {
+            consume(frame, JSON.parse(line.toString('utf8')))
+          }
+        }
+        tail=chunk.subarray(start)
+        if (tail.length>32*1024*1024) throw Error('Oversize transcript row')
+      }
+    } finally {await f.close()}
+  }
+  frame.size=meta.size
+  frame.mtime=meta.mtimeMs
+  if (cache.size>=16) cache.delete(cache.keys().next().value)
+  cache.set(file,frame)
+  return frame
+}
+
+export async function codexPressure(root,id,options={}) {
+  const identity=JSON.stringify([typeof root === 'string' ? path.toNamespacedPath(root) : root,id])
+  return ordered(identity,() => samplePressure(root,id,identity,options))
+}
+
+async function samplePressure(root,id,identity,options) {
+  const now=options.now ?? Date.now()
+  const env=options.env || process.env
+  const dir=options.home ?? home()
+  let frame, autonomous=false
+  try {
+    if (!uuid.test(id) || !path.isAbsolute(root)) throw Error('Unknown identity')
+    frame=await sampleFile(await indexedFile(id,root,dir),id,root,env,now)
+    autonomous=!!(frame.active && (frame.auto || (frame.transfer && await claimed(frame,dir))))
+  } catch (error) { if (options.strict) throw error } // No guessed pressure on missing evidence.
+  const lock=latches.get(identity)
+  const limits=frame?.limits ?? pressureLimits(env,lock?.limits)
+  const key=frame?.key ?? lock?.key ?? 'unknown'
+  const s=frame?.sample
+  const valid=!!(frame?.active && s && s.model===frame.model && s.at>=Date.parse(frame.started) &&
+    frame.state?.percent!=null && now-s.at>=-5000 && now-s.at<=120_000)
+  // A previously observed lock survives any missing, stale or low sample.
+  // On a cold read do not manufacture a lock from an expired reading alone.
+  const prev=lock?.key===key ? lock : autonomous && valid ? frame.state : undefined
+  const state=pressureState(prev,{key,limits,...s,valid,predicted:options.predicted,autonomous})
+  const monitoring=!!(frame?.monitoring && autonomous)
+  if(monitoring) {state.locked=true;state.phase='handoff'}
+  if (state.locked) latches.set(identity,state)
+  else if (frame?.turn) latches.delete(identity)
+  return {host:'codex',source:'token_count',guard:true,phase:state.phase,locked:state.locked,
+    limits,percent:state.percent,used:valid?s.used:null,window:valid?s.window:null,sequence:state.sequence,
+    autonomous,estimated:false,turn:frame?.turn,task:frame?.task,monitoring,
+    notice:monitoring ? (options.language==='en' ? 'Dispatch observed. Monitor the original transfer only. Never resend.' :
+      '已检测到派发。只核对原投递，不重发、不并写。') : pressureNotice(state,options.language)}
+}
+
+export async function requireBusiness(root,id,options) {
+  const state=await codexPressure(root,id,options)
+  if (state.locked || (state.autonomous && state.phase === 'unknown')) {
+    throw Error(state.notice+' deck_context_pressure / deck_handoff_save')
+  }
+  return state
+}
+
+// No dispatch, no user path, no overwrite. Replayed or concurrent calls read
+// the very same immutable document. A conflicting payload never replaces it.
+export async function saveCodexHandoff(root,id,summary,options={}) {
+  if (typeof summary!=='string'||summary.trim().length<16||Buffer.byteLength(summary)>60000 ||
+    summary.includes('\0')) throw Error('Supply a concise task summary with scope, evidence and next step.')
+  const state=await codexPressure(root,id,options)
+  if (!state.autonomous || !state.locked || !state.turn || state.monitoring) throw Error('No active autonomous handoff')
+  return ordered('save:'+id+':'+state.task,()=>saveRecord(root,id,summary,options,state))
+}
+
+async function saveRecord(root,id,summary,options,state) {
+  const stamp=new Date(parseInt(state.task.replaceAll('-','').slice(0,12),16))
+    .toISOString().replace(/[-:]/g,'').replace('T','-').replace('.','-').slice(0,19)
+  const stem=stamp+'-codex-'+state.task
+  const name=stem+'.md'
+  const doc=['# '+stem,'Codex Desktop · '+root,'source='+id,'turn='+state.task,summary.trim(),''].join('\n')
+  let dir=await realpath(root)
+  if (!same(dir,root)) throw Error('Invalid project path')
+  for (const part of ['.scratch','handoff']) {
+    dir=path.join(dir,part)
+    await mkdir(dir).catch(e=>{if(e.code!=='EEXIST')throw e})
+    if (!(await lstat(dir)).isDirectory()||!same(dir,await realpath(dir))) throw Error('Invalid handoff directory')
+  }
+  const file=path.join(dir,name)
+  const check=async()=>{
+    const live=await codexPressure(root,id,options)
+    if (!live.autonomous || !live.locked || live.monitoring || live.turn!==state.turn) throw Error('Handoff authorization changed')
+    const already=await lstat(file+'.claim').then(()=>true,e=>{if(e.code!=='ENOENT')throw e;return false})
+    if (already) throw Error('Already claimed or cancelled. Reconcile existing transfer.')
+  }
+  await check()
+  let created=false
+  try {
+    const writer=await open(file,'wx',0o600)
+    try {await writer.writeFile(doc);await writer.sync();created=true} finally {await writer.close()}
+  } catch(e){if(e.code!=='EEXIST')throw e}
+  const actual=await readRecord(file,Buffer.byteLength(doc))
+  if (digest(actual)!==digest(doc)) throw Error('Handoff differs. Do not dispatch.')
+  await check()
+  return {file:name,id:stem,sha256:digest(actual),created,
+    notice:created?'核实原授权、暂停和在途操作后只投递一次。':'已存在。先核对原投递，不得重发。'}
+}

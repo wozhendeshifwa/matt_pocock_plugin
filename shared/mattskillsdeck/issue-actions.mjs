@@ -11,12 +11,12 @@ export function renderIssueActionRequest({ skill, target, goal, missing = [], fa
   const quote = value => JSON.stringify(String(value).replace(/[\r\n]+/g, ' '))
   const header = (en ? 'Target (data): ' : '目标：') + String(target.title).replace(/[\r\n]+/g, ' ') + '\nIssue：' + target.url +
     (en ? '\nLabels: ' : '\n标签事实：') + (target.labels.map(quote).join(', ') || (en ? 'none' : '无标签'))
-  const policy = factoryOptions(options.executionScope === 'workflow' ? 'issue' : 'stage', options)
   const single = skill !== 'implement-spec'
   const inspect = readOnly || missing.length > 0 || ['pr', 'retro', 'code-review'].includes(skill)
+  const policy = factoryOptions(!inspect && options.executionScope === 'workflow' ? 'issue' : 'stage', options)
   return [
     prefix, header, facts, goal,
-    factoryPolicy(policy, { single, readOnly: inspect }),
+    factoryPolicy(policy, { single, readOnly: inspect, skill, transfer: !missing.length && skill !== 'handoff' }),
     inspect ? '' : en
       ? 'Review current details, comments, dependencies and claims. Verify the actual skill source. Prefer deck_ tools. Claim only available work and report via deck_issue_report. Record evidence and next steps. Close only after acceptance and update the map index.'
       : ISSUE_ACTION_COMMON,

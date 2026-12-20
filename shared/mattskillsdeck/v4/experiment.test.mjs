@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { compareExperiments, experimentDraft } from './experiment.mjs'
+import { activeExperiment, compareExperiments, experimentDraft } from './experiment.mjs'
 import { runsFrom } from './run.mjs'
 
 const criteria = [{ id: 'list', text: 'Keep independent rows visible', needs: ['test'], dependsOn: [] }]
@@ -50,6 +50,35 @@ function reviewScenario() {
   })), 'current')[0]
   return { required, review, reports, read }
 }
+
+test('handoff requires the precise current incomplete plan with no blocked or invalid observations', () => {
+  const { read, reports } = reviewScenario()
+  const state = (run, head = 'current') => ({
+    head, projectId: 'fixture', cliPath: '/artifact/cli.mjs', runs: [run], revision: run.events.length,
+  })
+  const selected = (run, head) => activeExperiment(state(run, head), run, 'r1')
+  const fresh = read([])
+  const record = selected(fresh)
+  assert.equal(record, fresh.records[0])
+  assert.ok(selected(read([reports[0]])))
+  assert.equal(selected(read(reports)), undefined)
+  assert.equal(selected(read([reports[0], reports[0]])), undefined)
+  assert.equal(selected(read([{ ...reports[0], entry: { ...reports[0].entry, unit: 'seconds' } }])), undefined)
+  assert.equal(selected(fresh, 'other-head'), undefined)
+  for (const status of ['paused', 'blocked', 'waiting', 'accepted', 'stale', 'unknown']) {
+    assert.equal(selected({ ...fresh, status }), undefined)
+    assert.equal(selected({ ...fresh, criteria: [{ ...fresh.criteria[0], status }] }), undefined)
+  }
+  assert.equal(selected({ ...fresh, paused: true }), undefined)
+  assert.equal(selected({ ...fresh, mode: 'interactive' }), undefined)
+  assert.equal(selected({ ...fresh, records: [{ ...record, unverified: true }] }), undefined)
+  assert.equal(activeExperiment(state(fresh), fresh, 'not-selected'), undefined)
+  assert.equal(activeExperiment(state(fresh), read([]), 'r1'), undefined)
+  const t = (zh, en) => en
+  assert.equal(experimentDraft(state(fresh), fresh, { ...record, requestId: 'r2' }, t, 'dsh'), null)
+  assert.equal(experimentDraft(state(fresh), fresh, record, t, 'unknown'), null)
+  assert.match(experimentDraft(state(fresh), fresh, record, t, 'dsh'), /^\/wayfinder #11 · experiment r1\n/)
+})
 
 test('a measured trial excludes its actor from signing the same criterion in either order', () => {
   const { required, review, reports, read } = reviewScenario()

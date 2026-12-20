@@ -30,9 +30,12 @@ export function RequirementChoiceDialog({ st, selection }) {
   const confirm = () => {
     if (!['newArchitectureReview', 'newBugWayfinder', 'newWayfinder', 'newRequirementDiscussion'].includes(choice) || operations.pending) return;
     if (selection.scope !== actionDraftKey(st, '', '')) { close(); return; }
+    const host = ctx.get('codexActions')?.host || 'codex';
+    // DSH verifies the original template before accepting one appended goal.
+    const goalLine = host === 'dsh' && mode === 'autonomous';
     const text = promptTextFor(st, choice, {
-      related: '', mode, executionScope, language: promptLang(), host: ctx.get('codexActions')?.host || 'codex',
-    }) + (architecture ? '' : bug ? (en ? NEW_BUG_FIELDS_BODY_EN() : NEW_BUG_FIELDS_BODY()) : en ? '\n\nRequirement: ' : '\n\n需求描述：');
+      related: '', mode, executionScope, language: promptLang(), host,
+    }) + (architecture || goalLine ? '' : bug ? (en ? NEW_BUG_FIELDS_BODY_EN() : NEW_BUG_FIELDS_BODY()) : en ? '\n\nRequirement: ' : '\n\n需求描述：');
     close();
     openTextInNewSession(st, text, architecture ? (en ? '[New] Architecture improvement' : '[New] 架构优化') : newSessionTitleNew(bug ? 'bug' : 'requirement'), { expectedIdentity: selection.identity });
   };

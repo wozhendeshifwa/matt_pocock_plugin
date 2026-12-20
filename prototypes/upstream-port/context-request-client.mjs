@@ -22,10 +22,10 @@ export function adaptContextRequests(source) {
       return Object.assign({ project: st && (st.cwd || st.snapshot && st.snapshot.workspaceRoot) || '', repo: st && st.repo || '', related:related }, params || {});
     }
     const promptTextFor = function (st, id, params) { return promptText(id, backendParamsFor(st, codexRequestParams(st, params))) }
-    const codexSkillRequest = function (st, name) {
+    const codexSkillRequest = function (st, name, mode = 'interactive') {
       const nav = typeof peekNav === 'function' ? peekNav(st) : null;
       const related = nav && typeof issueUrlFor === 'function' ? issueUrlFor(st, nav.n, nav.effortId) : '';
-      return promptTextFor(st, 'skill', {skill:name, related:related});
+      return promptTextFor(st, 'skill', {skill:name, related, mode, executionScope:'stage'});
     };`);
   once("    const tplText = (id, st) => templates[id] || (TPL_DEFAULT[id] ? TPL_DEFAULT[id](st) : '')", "    const tplText = (id, st) => TPL_DEFAULT[id] ? TPL_DEFAULT[id](st) : ''");
   // Keep configuration bytes intact as recovery material. Do not migrate old
@@ -47,7 +47,22 @@ export function adaptContextRequests(source) {
   // Preserve target-supplied placeholders until the existing renderTemplate
   // supplies them, while all direct calls get project data from their store.
   once("inject(s, '$' + sk.name)", "inject(s, codexSkillRequest(s, sk.name))");
-  once('inject(st, "$" + name);', 'inject(st, codexSkillRequest(st, name));');
+  once('onLoad: function(name) {\n      inject(st, "$" + name);',
+    'onLoad: function(name, mode) {\n      inject(st, codexSkillRequest(st, name, mode));');
+  // The new button affects only this draft. Load and the shortcut menu keep
+  // their interactive default, even immediately after an autonomous draft.
+  const load = '    }, tr("act.load")) : null,';
+  once(load, load + `
+    p.onLoad && ['wayfinder','implement-spec','implement','diagnosing-bugs','code-review'].includes(p.name)
+      ? h(Tip, {
+          key: "auto",
+          content: promptLang() === 'en' ? 'Fill an autonomous single-stage draft without sending.' : '仅填入完全自主的单阶段草稿，不发送。'
+        }, h("button", {
+          type: "button", className: "pixel-btn", "data-skill-auto": p.name,
+          "aria-label": (promptLang() === 'en' ? 'Auto ' : '自主 ') + p.name,
+          onClick: () => p.onLoad(p.name, 'autonomous')
+        }, promptLang() === 'en' ? 'Auto' : '自主'))
+      : null,`);
   // Backend-provided setup descriptions are context, not an alternate active
   // instruction catalog. Route all helper entry points through the same one.
   const helperStart=source.indexOf('const promptFor = function (st, key) {');

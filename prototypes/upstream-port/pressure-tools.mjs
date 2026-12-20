@@ -1,0 +1,23 @@
+import {codexPressure,requireBusiness,saveCodexHandoff} from '../../shared/mattskillsdeck/v4/codex-pressure.mjs'
+
+const read = 'deck_context_pressure'
+const save = 'deck_handoff_save'
+const schema = (properties,required=[]) => ({type:'object',additionalProperties:false,properties,required})
+export const pressureTools = [
+  {name:read,description:'查看本项目当前会话上下文占用与预警，predicted 是下一批预计新增 token 数。只读，不创建或发送任务。',
+    inputSchema:schema({predicted:{type:'integer',minimum:0},language:{enum:['zh','en'],type:'string'}})},
+  {name:save,description:'仅在完全自主主会话强制交接时，写入并回读当前项目唯一的交接记录。summary 写明原授权、范围、在途操作、证据和下一步。不派发。',
+    inputSchema:schema({summary:{type:'string',minLength:16,maxLength:60000}},['summary'])},
+].map(tool=>({...tool,annotations:{readOnlyHint:tool.name===read,destructiveHint:false,openWorldHint:false},
+  _meta:{ui:{visibility:['model']}}}))
+
+export async function pressureAction(name,root,id,args={}) {
+  const tool=pressureTools.find(t=>t.name===name)
+  if(!tool || !args || Object.keys(args).some(k=>!Object.hasOwn(tool.inputSchema.properties,k)) ||
+    (args.predicted!==undefined && (!Number.isSafeInteger(args.predicted)||args.predicted<0)) ||
+    (args.language!==undefined && !['zh','en'].includes(args.language))) throw Error('Invalid context arguments')
+  if(name===save) return saveCodexHandoff(root,id,args.summary)
+  return codexPressure(root,id,{predicted:args.predicted,language:args.language})
+}
+
+export {codexPressure,requireBusiness}

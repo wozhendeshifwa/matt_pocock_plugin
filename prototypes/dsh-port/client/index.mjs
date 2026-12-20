@@ -310,6 +310,16 @@ function createDshPlugin(React, upstreamPlugin, PACKAGE_ID) {
             error.code = 'draft-result-unknown'
             throw error
           }
+          // The host forgets this candidate on shutdown. Registration is not
+          // a send operation and must never cause a second prefill on failure.
+          const rendered = formatted && target !== 'new' ? text : dshSkillText(text, DSH_SKILL_NAMES)
+          if (/^(?:授权 DSH 同项目新开主会话并发送一次接续。|Allow DSH one new root chat and one continuation here\.)$/m.test(rendered)) {
+            try {
+              await ctx.get('connection').rpc.call('/api', 'dsws', { method: 'handoffDraft',
+                payload: { sessionId: result.sessionId, workspaceId: project.workspaceId,
+                  expectedWorkspace: project.workspacePath, text: rendered } })
+            } catch { /* An absent tool keeps execution with the original lead. */ }
+          }
           return {
             ...result,
             status: 'filled',

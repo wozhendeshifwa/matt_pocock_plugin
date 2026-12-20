@@ -56,6 +56,48 @@ test('concurrent maps cannot overwrite each other and an identical retry is a re
   assert.deepEqual(await readFactory(root), both)
 })
 
+for (const git of [false, true]) test('handoffs preserve the factory head without hiding other files in ' +
+  (git ? 'a Git project' : 'a plain folder'), async t => {
+  const root = await project(t)
+  const run = (...args) => execFileSync('git', ['-C', root, ...args], { windowsHide: true })
+  if (git) run('init', '-q')
+  const head = async () => (await readFactory(root)).head
+  const initial = await head()
+  const id = '20261217-110010-482-map73-01234567-890'
+  const folder = join(root, '.scratch', 'handoff')
+  await mkdir(folder, { recursive: true })
+  const file = join(folder, id + '.md')
+  const claim = file + '.claim'
+  const doc = [root, id, 'source-task-01'].join('\n')
+  await writeFile(file, doc)
+  assert.equal(await head(), initial, 'saving the document must not invalidate the plan')
+  await writeFile(claim, JSON.stringify({ id, sessionId: 'next', verified: 'active', next: 'check' }))
+  assert.equal(await head(), initial, 'accepting the transfer must not invalidate the plan')
+  await writeFile(claim, JSON.stringify({ cancelled: true }))
+  assert.equal(await head(), initial)
+  await writeFile(claim, JSON.stringify({ id: 'wrong' }))
+  assert.notEqual(await head(), initial)
+  await unlink(claim)
+  await writeFile(file, 'user notes')
+  assert.notEqual(await head(), initial)
+  await writeFile(file, doc)
+  assert.equal(await head(), initial)
+  const notes = join(folder, 'notes.md')
+  await writeFile(notes, doc)
+  assert.notEqual(await head(), initial)
+  await unlink(notes)
+  await writeFile(file + '.js', doc)
+  assert.notEqual(await head(), initial)
+  await unlink(file + '.js')
+  if (git) {
+    run('add', '-f', '--', '.scratch/handoff')
+    const tracked = await head()
+    assert.notEqual(tracked, initial)
+    await writeFile(file, doc + '\nchanged')
+    assert.notEqual(await head(), tracked)
+  }
+})
+
 test('version covers HEAD, tracked and untracked bytes even when Git status stays dirty', async t => {
   const root = await project(t)
   const git = (...args) => execFileSync('git', ['-c', 'user.name=local', '-c', 'user.email=local@example.invalid',

@@ -44,7 +44,7 @@ async function gitFiles(root, digest) {
     git(root, 'ls-files', '--others', '--exclude-standard', '-z', '--', '.'),
   ])
   digest.update(head)
-  const paths = extra.split('\0').filter(Boolean)
+  const paths = await withoutHandoffs(root, extra.split('\0').filter(Boolean))
   for (const row of index.split('\0').filter(Boolean)) {
     const path = row.slice(row.indexOf('\t') + 1)
     if (!internal(path)) {
@@ -79,6 +79,46 @@ async function checkParents(root, path, checked) {
   const stat = await inspect(path)
   if (stat && !stat.isDirectory()) throw new Error('Unsafe workspace directory or link: ' + path)
   checked.add(path)
+}
+
+// Saving or claiming a handoff must not stale its own experiment. Filter only
+// untracked, project-bound documents and their receipts. Index entries, links,
+// malformed records and unrelated files under .scratch still count.
+async function withoutHandoffs(root, paths) {
+  const skipped = new Set()
+  const checked = new Set()
+  const names = new Set(paths)
+  async function read(name, limit) {
+    const file = join(root, name)
+    await checkParents(root, dirname(file), checked)
+    const stat = await inspect(file)
+    if (!stat?.isFile() || stat.nlink !== 1 || stat.size > limit) return
+    const handle = await open(file, 'r')
+    try {
+      const bytes = Buffer.alloc(stat.size)
+      const result = await handle.read(bytes)
+      if (result.bytesRead === stat.size) return bytes.toString('utf8')
+    } finally { await handle.close() }
+  }
+  for (const name of paths) {
+    const id = /^\.scratch\/handoff\/(\d{8}-\d{6}-\d{3}-[\p{L}\p{N}_-]{1,64})\.md$/u.exec(name)?.[1]
+    if (!id) continue
+    const doc = await read(name, 65536)
+    if (!doc?.includes(root) || !doc.includes(id)) continue
+    skipped.add(name)
+    const receipt = name + '.claim'
+    if (!names.has(receipt)) continue
+    const body = await read(receipt, 4096)
+    if (!body) continue
+    let claim
+    try { claim = JSON.parse(body) } catch { continue }
+    if (claim?.cancelled === true && Object.keys(claim).length === 1 ||
+        claim?.id === id && Object.keys(claim).length === 4 &&
+        [claim.sessionId, claim.verified, claim.next].every(value => typeof value === 'string' && value.trim())) {
+      skipped.add(receipt)
+    }
+  }
+  return paths.filter(name => !skipped.has(name))
 }
 
 // Keep only hashes, never file contents. A fresh process always starts cold.
@@ -124,7 +164,7 @@ async function content(root, name, budget) {
 
 export async function fingerprint(root) {
   const digest = createHash('sha256')
-  const files = await inGit(root) ? await gitFiles(root, digest) : await plainFiles(root, [])
+  const files = await inGit(root) ? await gitFiles(root, digest) : await withoutHandoffs(root, await plainFiles(root, []))
   if (files.length > 50000) throw new Error('Workspace exceeds 50000 files')
   files.sort()
   const budget = {

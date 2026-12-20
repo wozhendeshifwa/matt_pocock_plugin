@@ -3,6 +3,8 @@ import path from 'node:path'
 import { createVersionControlAdapter } from './version-control.mjs'
 import { VENDOR_SKILL_NAMES, SUPPLEMENTAL_SKILL_NAMES } from './skill-catalog.mjs'
 import { dshSkillText } from './skill-invocation.mjs'
+import { recordHandoffDraft } from './handoff-tool.mjs'
+import { readContextPressure } from './context-pressure.mjs'
 
 export const READ_RPC_ROUTE = '/api/dsws'
 const DSH_SKILLS = [...VENDOR_SKILL_NAMES, ...SUPPLEMENTAL_SKILL_NAMES]
@@ -24,7 +26,7 @@ function promptOptions(payload) {
 }
 
 const RPC_ID = /^[A-Za-z0-9_-]{1,128}$/
-const ENDPOINT = /^(snapshot|refresh|detect|chain|selection|bindings|registry|cwd|probe|issuesPage|mapTickets|listLabels|setupLayout|openFolder|openPath|logExport|logClear|namingPlan|namingResult|handoffLatest|handoffResolve|focus|issueDetail|issueComments|issueAction|contextRequest|gitRead|gitStatus|gitDiff|gitLog|skillsList|skillsGet|status|settingsGet|settingsUpdate|writeRequest|writeConfirm|refreshSkills|factoryRead|factoryWrite)$/
+const ENDPOINT = /^(snapshot|refresh|detect|chain|selection|bindings|registry|cwd|probe|issuesPage|mapTickets|listLabels|setupLayout|openFolder|openPath|logExport|logClear|namingPlan|namingResult|handoffLatest|handoffResolve|focus|issueDetail|issueComments|issueAction|contextRequest|gitRead|gitStatus|gitDiff|gitLog|skillsList|skillsGet|status|settingsGet|settingsUpdate|writeRequest|writeConfirm|refreshSkills|factoryRead|factoryWrite|handoffDraft)$/
 
 function failure(message) {
   return { ok: false, error: { code: 'internal', message: String(message), details: {} } }
@@ -261,13 +263,21 @@ export function createReadRpc({ ctx, run, logger, service, lifetime } = {}) {
   }
 
   async function factory(payload, write) {
-    const allowed = ['sessionId', 'workspaceId', 'expectedWorkspace', write ? 'command' : 'revisionOnly']
+    const allowed = ['sessionId', 'workspaceId', 'expectedWorkspace', ...(write ? ['command'] : ['revisionOnly'])]
     if (Object.keys(payload).some(key => !allowed.includes(key))) {
       throw new Error('Unexpected factory argument')
     }
     const { sessionId, workspaceId, expectedWorkspace, command } = payload
     const { factoryOperation } = await sharedModule('v4/host.mjs')
     const registered = ctx.get('workspaceRegistry')?.list?.()
+    const root = await verifyBinding(sessionId, workspaceId, expectedWorkspace, registered)
+    const snapshot = await factoryOperation(root, write, command, payload.revisionOnly)
+    if (write || payload.revisionOnly) return snapshot
+    // This is session telemetry, never part of the persisted factory document.
+    return { ...snapshot, contextPressure: await readContextPressure(ctx, sessionId) }
+  }
+
+  async function verifyBinding(sessionId, workspaceId, expectedWorkspace, registered) {
     // The client checks the active tab. The registry independently supplies
     // Session membership and the only path eligible for project storage.
     if (!Array.isArray(registered) || typeof sessionId !== 'string' || !sessionId.trim() ||
@@ -282,7 +292,17 @@ export function createReadRpc({ ctx, run, logger, service, lifetime } = {}) {
     const owners = registered.filter(item => Array.isArray(item?.sessionIds) && item.sessionIds.includes(sessionId))
     if (matches.length !== 1 || paths.length !== 1 || owners.length !== 1 ||
         matches[0] !== paths[0] || matches[0] !== owners[0]) throw new Error('Session or Workspace unavailable or changed')
-    return factoryOperation(matches[0].path, write, command, payload.revisionOnly)
+    return matches[0].path
+  }
+
+  // Record a candidate digest only. The server tool must independently check
+  // a subsequent owner submission, identity and the exact message contents.
+  async function handoffDraft(payload) {
+    const { sessionId, workspaceId, expectedWorkspace, text } = payload
+    if (Object.keys(payload).some(k => !['sessionId', 'workspaceId', 'expectedWorkspace', 'text'].includes(k)) ||
+        typeof text !== 'string' || Buffer.byteLength(text) > 65536) throw new Error('Unexpected handoff draft')
+    await verifyBinding(sessionId, workspaceId, expectedWorkspace, ctx.get('workspaceRegistry')?.list?.())
+    return recordHandoffDraft(ctx, sessionId, text)
   }
 
   async function snapshot(payload) {
@@ -778,6 +798,7 @@ export function createReadRpc({ ctx, run, logger, service, lifetime } = {}) {
     ['issueComments', issueComments],
     ['issueAction', issueAction],
     ['contextRequest', contextRequest],
+    ['handoffDraft', handoffDraft],
     ['factoryRead', payload => factory(payload, false)],
     ['factoryWrite', payload => factory(payload, true)],
     ['gitRead', gitRead],
