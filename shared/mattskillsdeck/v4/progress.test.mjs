@@ -89,3 +89,79 @@ test('incremental rechecks match independent full verification on identical fina
     assert.deepEqual(receipts(run),[...ids,...ids.slice(1)])
   }
 })
+
+for(const [scenario,recheck] of [
+  ['shared fault',['shared']],['unknown',['shared','consumer','free']],
+  ['unmapped',['shared','consumer','free']],['expired',['free']],['other task',['shared','consumer','free']]
+]) test('same-version full control agrees with factory revalidation: '+scenario,async t=>{
+  const {writeFactory}=await import('./store.mjs')
+  const {randomUUID}=await import('node:crypto')
+  const {readFile}=await import('node:fs/promises')
+  const root=await mkdtemp(join(tmpdir(),'control-'))
+  t.after(()=>rm(root,{recursive:true,force:true}))
+  const ids=['shared','consumer','free']
+  for(const id of ids)await writeFile(join(root,id+'.txt'),'2')
+  let state=await readFactory(root)
+  const run=map=>state.runs.find(r=>r.map===map)
+  const add=async(map,action)=>{
+    const {head,revision,projectId}=state
+    state=await writeFactory(root,{map,head,revision,projectId,requestId:randomUUID(),...action})
+  }
+  async function create(map){
+    await add(map,{op:'create',title:'隔离算术',strategy:'parallel',scope:'workflow',mode:'interactive',
+      criteria:ids.map(id=>({id,text:'计算 '+id,needs:['test'],dependsOn:id==='consumer'?['shared']:[]}))})
+    for(const criterion of ids)await add(map,{op:'counter',criterion,caseId:'arithmetic',action:'define',
+      input:'读取当前操作数',expected:'计算结果 4'})
+  }
+  const executions=[]
+  async function measure(map){
+    for(const id of ids){
+      const item=run(map).criteria.find(c=>c.id===id)
+      if(item.status==='accepted'||item.blockedBy.length)continue
+      const command={criterion:id,caseId:'arithmetic',op:'counter'}
+      if(!run(map).events.some(e=>e.op==='progress'&&e.criterion===id)||item.status==='stale'){
+        const inputs={modules:[id+'.txt'],dependencies:item.dependsOn}
+        await add(map,{op:'progress',actor:'author',criterion:id,note:'已实现 '+id,state:'ready',
+          ...(scenario==='unmapped'&&id==='free'?{}:{inputs})})
+      }
+      const read=async name=>Number(await readFile(join(root,name+'.txt'),'utf8'))
+      const value=await read(id)*(id==='consumer'?await read('shared'):2)
+      const result=value===4?'pass':'fail'
+      const path='.scratch/mattskillsdeck-v4/'+String(run(map).events[0].revision).padStart(10,'0')+'.rev/'+id+state.revision+'.md'
+      const actual='计算结果 '+value
+      executions.push(id)
+      await writeFile(join(root,path),actual)
+      const proof=path+':1'
+      await add(map,{...command,action:'verify',actor:'tester',actual,result,proof})
+      if(result==='fail')continue
+      for(const kind of ['test','spec','quality'])await add(map,{op:'evidence',criterion:id,kind,result,actor:'fixture-'+kind,proof})
+    }
+  }
+  await create('31')
+  await measure('31')
+  assert.equal(run('31').status,'accepted')
+  if(scenario==='shared fault')await writeFile(join(root,'shared.txt'),'3')
+  if(scenario==='unknown')await writeFile(join(root,'new.txt'),'new')
+  if(scenario==='unmapped')await writeFile(join(root,'free.txt'),'02')
+  if(scenario==='expired'){
+    const proof=run('31').criteria[2].evidence[0].proof.split(':')[0]
+    await writeFile(join(root,proof),'changed')
+  }
+  state=await readFactory(root)
+  const map=scenario==='other task'?'32':'31'
+  if(map==='32')await create(map)
+  const head=state.head
+  executions.length=0
+  await measure(map)
+  assert.deepEqual(executions,recheck)
+  const verdict=map=>[run(map).status,run(map).criteria.map(c=>[c.id,c.status,c.blockedBy,c.counters.map(k=>k.status)])]
+  const incremental=verdict(map)
+  assert.equal(incremental[0],scenario==='shared fault'?'rework':'accepted')
+  if(scenario==='shared fault')assert.deepEqual(incremental[1].map(c=>c[1]),['rework','blocked','accepted'])
+  executions.length=0
+  await create('33')
+  await measure('33')
+  assert.equal(state.head,head)
+  assert.deepEqual(executions,scenario==='shared fault'?['shared','free']:ids)
+  assert.deepEqual(verdict('33'),incremental)
+})

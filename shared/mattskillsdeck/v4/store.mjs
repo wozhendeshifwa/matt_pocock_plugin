@@ -258,6 +258,7 @@ async function scheduled(state, command) {
     const baseline = join(folder, 'baseline.json')
     const original = await inspect(baseline) ? JSON.parse(await readLocal(baseline, 64 * 1024 ** 2)) : null
     const selected = command?.map === run.map ? command : null
+    const entry = selected && state.log.at(-1)
     let skip
     if (selected?.op==='resume') {
       run.schedule=await schedule(result,run,{root:state.root,folder,hosts,original,inventory:state.inventory,current})
@@ -269,6 +270,7 @@ async function scheduled(state, command) {
     run.schedule = await schedule(result, run, {
       root:state.root, folder, hosts, original, inventory:state.inventory, current,
       command:selected, skip,
+      sealed:!!entry?.measurement && entry.command.requestId===selected.requestId && entry.measurement===entry.currentDigest,
     })
     const records = await applicationRecords(folder)
     applyGate(run, records)

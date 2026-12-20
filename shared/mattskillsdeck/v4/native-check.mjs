@@ -87,7 +87,7 @@ function agrees(expected, {field, value, before}) {
 }
 // Only the active executor reports an observation. The panel and read-only
 // preview cannot submit evidence. The coordinator owns persistence and retries.
-export async function executeNative(request, { snapshot, command }) {
+export async function executeNative(request, { snapshot, command, sealed=false }) {
   const { id, projectId, map, head, criterion, check, fingerprint, version } = request
   const native = check.stage === 'native'
   const kind = native ? check.host : check.runner
@@ -126,7 +126,12 @@ export async function executeNative(request, { snapshot, command }) {
     const gap = native && nativeGap(check, row, task)
     if (gap) return blocked(gap)
     const trace = row.trace
-    if (!locator(command.proof,kind) || !locator(row.proof,kind) || !trace ||
+    // The store already checked the map-specific revision, file and line.
+    // Keep an adopted review tied to that same sealed document.
+    const localReview = !native && sealed && command.proof===row.proof &&
+      /^\.scratch\/mattskillsdeck-v4\/\d{10}\.rev\/[\w-]+\.md:[1-9]\d*$/.test(row.proof) &&
+      locator(row.proof.split('/').at(-1).replace(':','#L'),kind)
+    if ((!localReview && (!locator(command.proof,kind) || !locator(row.proof,kind))) || !trace ||
         trace.location !== row.proof || trace.actor !== actor || trace.kind !== kind ||
         trace.id !== id || trace.fingerprint !== fingerprint || trace.head !== head ||
         trace.input !== check.scenario || row.input !== trace.input || row.observed !== trace.value ||
