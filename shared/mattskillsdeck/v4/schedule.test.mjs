@@ -276,12 +276,20 @@ test('missing adopted observation blocks completion and only dependent work acro
 })
 test('impact follows inputs rather than queue order and keeps original evidence for unaffected checks',async t=>{
   const {add,root,read}=await fixture(t)
-  for(const name of ['model.js','other.css'])await writeFile(join(root,name),'original')
+  for(const name of ['model.js','other.css','readme.txt'])await writeFile(join(root,name),'original')
   await add({...create,criteria:[...create.criteria,{id:'style',text:'导出账单',needs:['test'],dependsOn:[]}]})
   await add({...progress,criterion:'style',note:'导出账单颜色',inputs:{modules:['other.css'],dependencies:[]}})
   await add({...defineHere,input:'空列表'})
-  const [check]=requests(await add({...progress,inputs:{modules:['model.js'],dependencies:[]}}))
+  const inputs={modules:['model.js'],dependencies:[],unrelated:['readme.txt']}
+  const [check]=requests(await add({...progress,inputs}))
   const original=await add({...submission,observation:{checks:[row(check)]}})
+  await writeFile(join(root,'readme.txt'),'copy edit')
+  const noChange=await add({...progress,inputs})
+  const [retained]=requests(noChange)
+  assert.equal(retained.fingerprint,check.fingerprint)
+  assert.equal(retained.impact.type,'unaffected')
+  assert.equal(retained.reuse.head,original.head)
+  assert.equal(noChange.applications.history.length,original.applications.history.length)
   await writeFile(join(root,'other.css'),'changed')
   const [same]=requests(await read())
   assert.equal(same.status,'passed')
@@ -415,4 +423,108 @@ test('legacy history survives an unrelated prior adoption and a changed head',as
   const {counts}= (await read()).runs.at(-1).progressSummary
   assert.equal(counts.current,0)
   assert.equal(counts.historical,8)
+})
+
+test('only sealed intermediate adopted reviews survive unrelated changes, never across tasks', async t=>{
+  const {bindObservation}=await import('./native-check.mjs')
+  const {root,add,read}=await fixture(t)
+  const bill={...create,criteria:[{...create.criteria[0],text:'导出账单'}]}
+  await add(bill,'13')
+  for (const method of ['spec','quality']){
+    const state=await add({op:'record',section:'correction',entry:{
+      criterion:'list',method,change:'金额保留两位小数',proof:'金额精度纠正记录第 3 行'}},'13')
+    const suggestion=reviewImprovements(state).find(c=>c.id.endsWith('/13/'+state.revision)).id
+    await add({op:'record',section:'retro',entry:{type:'adopt',suggestion}},'13')
+  }
+  await writeFile(join(root,'amount.txt'),'3.10')
+  await writeFile(join(root,'readme.txt'),'original')
+  const initial=await add({...bill,criteria:[...bill.criteria,
+    {id:'help',text:'文档排版',needs:['test'],dependsOn:[]}]})
+  const base='.scratch/mattskillsdeck-v4/'+String(initial.revision).padStart(10,'0')+'.rev/'
+  const inputs={modules:['amount.txt'],unrelated:['readme.txt'],dependencies:[]}
+  await writeFile(join(root,'help.txt'),'help')
+  await add({...progress,criterion:'help',inputs:{modules:['help.txt'],dependencies:[]},note:'文档排版'})
+  await add({...defineHere,criterion:'help',input:'查看帮助',expected:'显示排版'})
+  await add({...progress,inputs,note:'导出账单'})
+  await add({...defineHere,input:'金额为 3.1',expected:'金额保留两位小数'})
+  const proof=async kind=>{
+    const path=base+kind+'.md'
+    await writeFile(join(root,path),kind+' amount = 3.10')
+    return path+':1'
+  }
+  await add({...report,criterion:'help',op:'counter',action:'verify',caseId:'here',actual:'显示排版',result:'pass',proof:await proof('help')})
+  for(const kind of ['test','spec','quality'])await add({...submission,criterion:'help',kind,actor:kind,proof:await proof('help-'+kind)})
+  await add({...report,op:'counter',action:'verify',caseId:'here',actual:'金额为 3.10',result:'pass',proof:await proof('amount')})
+  let state=await add({...submission,proof:await proof('test')})
+  for (const kind of ['spec','quality']){
+    const req=requests(state).find(r=>r.check.runner===kind)
+    const location=await proof(kind)
+    const {id,head,fingerprint}=req
+    const observed=bindObservation(req,{id,head,fingerprint,result:'pass'},
+      {actor:kind,location,field:'amount',value:'3.10'})
+    state=await add({...submission,kind,actor:kind,proof:location,observation:{checks:[observed]}})
+    const saved=requests(state).find(r=>r.id===id)
+    assert.equal(saved.status,'passed',saved.receipt?.actual)
+  }
+  assert.equal(state.runs.at(-1).criteria[0].status,'accepted')
+  await writeFile(join(root,'readme.txt'),'edited')
+  const retained=await read()
+  assert.deepEqual(requests(retained).map(r=>[r.check.runner,r.status,r.reuse?.head]).sort(),
+    [['quality','passed',state.head],['spec','passed',state.head]])
+  assert.equal(retained.applications.history.length,state.applications.history.length)
+  assert.deepEqual(retained.applications.rows.filter(r=>r.map==='12').map(r=>[r.runner,r.status,r.reuse?.head]).sort(),
+    [['quality','passed',state.head],['spec','passed',state.head]])
+  assert.equal(retained.runs.at(-1).criteria[0].status,'accepted')
+  assert.ok(retained.runs.at(-1).criteria[0].evidence.every(e=>e.head===state.head&&e.head!==retained.head))
+  const fresh=await add(bill,'14')
+  assert.equal(requests(fresh).length,2)
+  assert.ok(requests(fresh).every(r=>!r.reuse&&r.status==='planned'))
+  // A fresh integration task must collect its own reviews in either order.
+  for(const [map,kind,missing] of [['14','spec','quality'],['15','quality','spec']]){
+    if(map==='15')await add(bill,map)
+    await add({...defineHere,input:'金额为 3.1',expected:'金额保留两位小数'},map)
+    await add({...report,op:'counter',action:'verify',caseId:'here',actual:'金额为 3.10',result:'pass',proof:'sample.md#L2'},map)
+    const current=await add(submission,map)
+    const req=requests(current).find(r=>r.check.runner===kind)
+    const {id,head,fingerprint}=req
+    const location='review.md#L2'
+    const observed=bindObservation(req,{id,head,fingerprint,result:'pass'},
+      {actor:kind,location,field:'amount',value:'3.10'})
+    const reviewed=await add({...submission,kind,actor:kind,proof:location,observation:{checks:[observed]}},map)
+    assert.equal(requests(reviewed).find(r=>r.id===id).status,'passed')
+    assert.deepEqual(reviewed.runs.at(-1).criteria[0].missing,[missing])
+    assert.notEqual(reviewed.runs.at(-1).status,'accepted')
+    await assert.rejects(add({...submission,kind:missing,actor:kind},map),/independent/)
+  }
+  await writeFile(join(root,base+'quality.md'),'corrupted')
+  const expired=(await read()).runs.find(r=>r.map==='12')
+  assert.notEqual(expired.criteria[0].status,'accepted')
+  assert.ok(expired.schedule.requests.every(r=>!r.reuse))
+  await writeFile(join(root,base+'quality.md'),'quality amount = 3.10')
+  // Keep intermediate reuse visible, but it cannot sign off this integration.
+  const currentRun=state=>state.runs.find(r=>r.map==='12')
+  assert.notEqual(currentRun(await read()).status,'accepted')
+  for(const kind of ['spec','quality']){
+    const peer=currentRun(await add({...submission,criterion:'help',kind,actor:kind,proof:await proof('peer-'+kind)}))
+    assert.notEqual(peer.status,'accepted')
+    assert.match(peer.next.join(' '),/list.*最新集成版本.*spec, quality/)
+  }
+  for(const kind of ['spec','quality']){
+    const req=currentRun(await read()).schedule.requests.find(r=>r.check.runner===kind)
+    const {id,head,fingerprint}=req
+    const location=await proof('current-'+kind)
+    const observed=bindObservation(req,{id,head,fingerprint,result:'pass'},
+      {actor:kind,location,field:'amount',value:'3.10'})
+    const updated=currentRun(await add({...submission,kind,actor:kind,proof:location,observation:{checks:[observed]}}))
+    if(kind==='spec'){
+      assert.notEqual(updated.status,'accepted')
+      assert.equal(updated.progressSummary.counts.current,2)
+      assert.match(updated.next.join(' '),/list.*最新集成版本.*quality/)
+    }
+    else assert.equal(updated.status,'accepted')
+  }
+  await writeFile(join(root,'amount.txt'),'3.1')
+  const changed=(await read()).runs.find(r=>r.map==='12')
+  assert.deepEqual(changed.schedule.requests.map(r=>[r.check.runner,r.impact.type,r.status]).sort(),
+    [['quality','direct','planned'],['spec','direct','planned']])
 })

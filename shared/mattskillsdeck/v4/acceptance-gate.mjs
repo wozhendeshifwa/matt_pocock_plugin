@@ -102,7 +102,24 @@ export function applyGate(run, history) {
       run.nextEn.push(item.id+' · '+issue.status+' · '+issue.id)
     }
   }
-  if (!gate.some(g=>g.issues.length)) return
+  if (!gate.some(g=>g.issues.length)) {
+    // A carried intermediate review still counts for the criterion. When
+    // both reviews are required by adoptions on that same item, neither a
+    // different item nor the previous integration can sign off this run.
+    if (run.status!=='accepted') return
+    for (const item of run.criteria) {
+      const roles=['spec','quality']
+      const reviews=requests.filter(r=>review(r)&&r.criterion===item.id&&r.check.sources.length)
+      if (!roles.every(kind=>reviews.some(r=>r.check.runner===kind))) continue
+      const missing=roles.filter(kind=>reviews.some(r=>r.check.runner===kind&&r.reuse) ||
+        !item.evidence.some(e=>e.kind===kind&&e.head===run.head&&e.result==='pass'&&!e.unverified))
+      if (!missing.length) continue
+      run.status='ready'
+      run.next.push(item.id+' · 最新集成版本仍需独立审查 · '+missing.join(', '))
+      run.nextEn.push(item.id+' · Independent reviews required on the current integration · '+missing.join(', '))
+    }
+    return
+  }
   // Propagate in dependency order even when criteria were entered in reverse.
   const visited=new Set()
   const visit=item=>{
@@ -143,10 +160,22 @@ export async function assess(request, previous, run, folder) {
       a.taskId!==taskId || a.map!==request.map || a.projectId!==request.projectId ||
       a.criterion!==criterion || a.fingerprint!==request.fingerprint ||
       !isDeepStrictEqual(before,check) || !receipt.actual || !receipt.proof ||
-      ['native','review'].includes(check.stage)) return
+      check.stage==='native') return
   const event=run.events.find(e=>e.revision===revision && e.requestId===a.commandId && e.head===a.head)
   if (!event || event.unverified || event.criterion!==criterion) return
-  if (receipt.evidence) {
+  if (review(request)) {
+    // Only carry the matching intermediate review already retained by the
+    // input tracker after rechecking every sealed proof. Never manufacture
+    // a new reviewer signature or a current-head integration report.
+    const item=run.criteria.find(i=>i.id===criterion)
+    const row=event.observation?.checks.find(r=>r.id===previous.id)
+    if (item?.status!=='accepted' || !item.evidence.some(e=>e.revision===revision) ||
+        event.op!=='evidence' || event.kind!==check.runner || event.actor!==actor ||
+        event.result!=='pass' || event.proof!==receipt.proof || receipt.actor!==actor ||
+        row?.result!=='pass' || row.head!==a.head || row.fingerprint!==request.fingerprint ||
+        row.actual!==receipt.actual || row.proof!==receipt.proof ||
+        !isDeepStrictEqual(row.trace,receipt.trace) || receipt.task?.id!==previous.id) return
+  } else if (receipt.evidence) {
     const {readRegression}=await import('./regression-check.mjs')
     const report=await readRegression(receipt.evidence,{directory:join(folder,'checks')}).catch(()=>null)
     if (report?.outcome!=='passed' || report.binding?.id!==previous.id || report.binding.task!==taskId ||

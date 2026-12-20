@@ -32,7 +32,7 @@ function facts(run, { inventory, original, hosts }) {
       else mappings.delete(event.criterion)
     }
   }
-  const known = new Set([...mappings.values()].flatMap(event=>event.inputs.modules))
+  const known = new Set([...mappings.values()].flatMap(event=>[...event.inputs.modules,...event.inputs.unrelated??[]]))
   const complete = original && mappings.size===run.criteria.length && modules.every(name=>known.has(name))
   return Object.fromEntries(run.criteria.map(item => {
     const mapped=complete && mappings.get(item.id)
@@ -104,7 +104,7 @@ function ordinaryReceipt(request, command, rows, exactCounter) {
   }
 }
 
-async function dispatch(request, snapshot, {command, folder, root, current}) {
+async function dispatch(request, snapshot, {command, folder, root, current, sealed}) {
   const directory = join(folder,'checks')
   const info = await inspect(directory)
   if (info && !info.isDirectory()) throw new Error('Unsafe check directory')
@@ -136,7 +136,7 @@ async function dispatch(request, snapshot, {command, folder, root, current}) {
   if (!info) await mkdir(directory, {mode:0o700,recursive:true})
   if (!(await inspect(directory))?.isDirectory()) throw new Error('Unsafe check directory')
   const actor = command.actor ?? request.actor
-  const options = { root, snapshot, command, directory }
+  const options = { root, snapshot, command, directory, sealed }
   let receipt
   try {
     if (ordinary) receipt = ordinaryReceipt(request,command,rows,exactCounter)
