@@ -124,6 +124,21 @@ const loadingResult = /^(?:(?:两端|Codex|DSH)显示与同源构建一致的标
 const disposalInput = /^(?:完成一次普通读取后(?:立即)?销毁宿主上下文|再?对比有命令执行中的情况|测试只放在隔离进程|不再(?:次)?干扰用户任务)$/
 const disposalResult = /^(?:命令完成后计时器(?:全部)?回收|销毁不会产生未处理的拒绝或启动新命令|运行中的操作可终止)$/
 
+// A filter change has two independently observable effects: the active
+// page and the membership of rows on it. Consume the whole outcome.
+function pagination(scenario, expected) {
+  const input = /^(?:在(?:列表|表格)?(?:第[一二三四五六七八九十百0-9]+页|最后一页|末页))?(?:切换|修改|更改)(分类|类别|标签|状态)?(?:筛选条件|筛选|过滤条件)?$/.exec(scenario)
+  if (!input) return false
+  const result = expected.replace(/。$/, '')
+  const change = /^(?:(?:切换|修改|更改)(分类|类别|标签|状态)?(?:筛选条件|筛选)?|(分类|类别|标签|状态)(?:切换|改变))后[，,]?/.exec(result)
+  const field = change?.[1] ?? change?.[2]
+  if (field && field !== input[1]) return false
+  const state = result.slice(change?.[0].length ?? 0)
+  if (/^(?:分页|页码|列表)?(?:回到|返回|重置到|重置为)(?:第一页|首页|第1页)$/.test(state)) return true
+  const rows = /^(?:第一页|首页|第1页)(?:不能出现|不应包含|不显示|不得出现)原(分类|类别|标签|状态)的(?:条目|记录|数据)$/.exec(state)
+  return !!rows && rows[1] === input[1]
+}
+
 function observable(scenario, expected, task, counter, runner) {
   const fits = (text, pattern) => text.replace(/。$/, '').split(/[，,。]/).every(part => pattern.test(part.trim()))
   if (runner?.startsWith('proof-')) return fits(scenario, admissionInput) && fits(expected, admissionResult)
@@ -141,6 +156,7 @@ function observable(scenario, expected, task, counter, runner) {
     return /^(?:(?:两端|Codex |DSH )(?:专属)?)?(?:草稿与构建(?:保持)?一致|构建同源并保留草稿)$/.test(expected)
   }
   if (/^销毁 (?:Codex|DSH) 宿主$/.test(scenario)) return /^(?:Codex|DSH) 计时器与命令全部回收$/.test(expected)
+  if (pagination(context, expected)) return true
   if (!current.includes(scenario) && !task.originalInputs.includes(scenario) &&
       !/^(?:导出(?:(?:带小数的|空)?账单|含税金额)|按(?:时间|价格)排序已选订单|恢复会话草稿)$/.test(context)) return false
   return expected.split(/[，,]/).every(part => {

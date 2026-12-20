@@ -816,3 +816,18 @@ test('repeating an operation in a title or adding it to a recognized regression 
     assert.equal(result.checks.length, 0)
   }
 })
+
+test('page observations distinguish inputs and results without inheriting additional operations', () => {
+  const goal = '筛选分类后重置分页'
+  const current = { changes: ['在列表第三页切换分类筛选条件，重置分页并显示第一页数据。'],
+    acceptance: ['分类切换后分页回到第一页。'] }
+  const outcomes = ['分类切换后分页回到第一页', '切换分类筛选后，第一页不能出现原分类的条目。']
+  for (const page of ['第三页', '最后一页', '第8页']) {
+    const input = '在列表' + page + '切换分类筛选条件'
+    const sources = [...outcomes, '分类切换后分页回到第一页并自动下单', '回到第一页，重启计算机']
+      .map(result => adoption('counter:page', input, result, { goal }))
+    const result = plan(sources, [criterion('a', goal)], { a: current })
+    assert.deepEqual(result.decisions.map(d => d.status), ['matched', 'matched', 'uncertain', 'uncertain'])
+    assert.deepEqual(result.checks.map(c => c.expected), outcomes)
+  }
+})
