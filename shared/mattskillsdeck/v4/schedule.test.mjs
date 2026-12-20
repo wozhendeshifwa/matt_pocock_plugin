@@ -313,3 +313,45 @@ test('actual input dependencies invalidate indirectly and execution reports stay
   const changed=requests(await read()).find(r=>r.criterion==='list')
   assert.equal(changed.impact.type,'indirect')
 })
+test('a withdrawn failed counter can be repaired only through a matching current counter',async t=>{
+  const {add,decision,read}=await fixture(t)
+  await add(create)
+  await add(defineHere)
+  const verify={...report,op:'counter',action:'verify',caseId:'here',actual:'第八帧闪现子票',proof:'frames-7.log 08',result:'fail'}
+  await add(verify)
+  const withdrawn=(await decision('revoke')).runs.at(-1)
+  assert.equal(withdrawn.schedule.gate[0].status,'rework')
+  await add({...report,op:'counter',action:'repair',caseId:'here',diagnosis:'显示前未过滤重复子票',fix:'首帧合并前校验子票编号'})
+  await add({...verify,result:'pass',actual:'连续 32 帧未闪现',proof:'record-12.webm 0-1s'})
+  const run=(await read()).runs.at(-1)
+  assert.equal(run.schedule.gate[0].status,'passed')
+  assert.notEqual(run.status,'accepted')
+  const {applyGate}=await import('./acceptance-gate.mjs')
+  const check=run.schedule.verification.checks.find(c=>c.runner==='counter')
+  const revision=run.records.find(r=>r.entry.result==='fail').revision
+  const attempt={revision,status:'failed',application:{taskId:run.schedule.taskId,check}}
+  for(const delta of [{runner:'proof-base'},{host:'dsh'},{method:'test'}]){
+    const copy=structuredClone(run)
+    applyGate(copy,[{...attempt,application:{...attempt.application,check:{...check,...delta}}}])
+    assert.equal(copy.schedule.gate[0].status,'rework')
+  }
+})
+
+test('a revoked check retains the failure when later proof is damaged or from another method',async t=>{
+  const {add,decision}=await fixture(t)
+  await add(create)
+  await add(defineHere)
+  const [request]=requests(await add(progress))
+  const run=(await decision('revoke')).runs.at(-1)
+  const {applyGate}=await import('./acceptance-gate.mjs')
+  const {taskId,check}=request
+  const failure={revision:1,status:'failed',application:{taskId,check}}
+  const pass={revision:2,status:'passed',confirmed:true,application:{taskId,check},
+    receipt:{status:'passed',actual:'连续 32 帧未闪现',proof:'record-12.webm 0-1s',evidence:{key:'test'}}}
+  for(const [delta,expected] of [[{},'passed'],[{confirmed:false},'rework'],
+      [{application:{taskId,check:{...check,method:'test'}}},'rework']]){
+    const copy=structuredClone(run)
+    applyGate(copy,[failure,{...pass,...delta}])
+    assert.equal(copy.schedule.gate[0].status,expected)
+  }
+})

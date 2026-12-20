@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from 'node:util'
 
 const who = actor => normalizedText(actor || '').replace(/\s+/gu,'')
 const review = request => request.check.stage === 'review'
-const sameMethod = (a,b) => ['runner','scenario','expected','host','stage'].every(key => a[key] === b[key])
+const sameMethod = (a,b) => ['method','runner','scenario','expected','host','stage'].every(key => a[key] === b[key])
 
 // An execution may be shared by several requirements, but cannot certify
 // another criterion unless it is an identical built-in regression.
@@ -31,17 +31,35 @@ function problem(item, request, related) {
 
 // Match historical failures by measured behavior, not by a mutable decision
 // revision. Withdrawing the decision cannot convert a defect into a pass.
-function unresolved(item, records, related) {
+function counterRepair(run,item,check,revision) {
+  // A pass clears the live counter's failureRevision. The recorded repair
+  // and verification retain the original failure link across restarts.
+  if (check.runner!=='counter' || check.host==='unknown') return false
+  return item.counters.some(counter=>{
+    if (counter.status!=='passed' || !run.schedule.verification.checks.some(current=>
+      sameMethod(current,check) && current.originals.some(ref=>
+        ref.criterion===item.id && ref.method==='counter:'+counter.caseId))) return false
+    const entries=run.records.filter(r=>r.op==='counter' && r.criterion===item.id &&
+      r.entry.caseId===counter.caseId && !r.unverified)
+    const repair=entries.findLast(r=>r.entry.action==='repair' && r.entry.failureRevision>=revision)
+    return repair && entries.some(r=>r.revision>repair.revision && r.head===run.head &&
+      r.entry.action==='verify' && r.entry.result==='pass' && r.entry.failureRevision===repair.entry.failureRevision)
+  })
+}
+
+function unresolved(run, item, records, related) {
   const issues=[]
   const seen=[]
   for (const record of records) {
     const check=record.application.check
     if (!check.criteria.includes(item.id) || !['failed','passed'].includes(record.status) ||
         seen.some(other=>sameMethod(other,check))) continue
+    if (record.status==='passed' && (record.confirmed===false ||
+        (record.receipt?.evidence && record.confirmed!==true) ||
+        record.receipt?.status!=='passed' || !record.receipt.actual || !record.receipt.proof)) continue
     seen.push(check)
     if (record.status !== 'failed' || related.some(r=>sameMethod(r.check,check) && r.status==='failed')) continue
-    const repaired=item.counters.some(c=>c.input===check.scenario && c.expected===check.expected &&
-      c.status==='passed' && c.failureRevision>=record.revision)
+    const repaired=counterRepair(run,item,check,record.revision)
     if (!repaired) issues.push({id:record.id,status:'rework',reason:'尚有缺陷，按原方法复测 · '+check.scenario})
   }
   return issues
@@ -59,7 +77,7 @@ export function applyGate(run, history) {
     for (const d of decisions) if (d.criterion===item.id && d.status==='uncertain') {
       issues.push({id:d.id,status:'blocked',reason:d.reason})
     }
-    issues.push(...unresolved(item,records,related))
+    issues.push(...unresolved(run,item,records,related))
     const status=['rework','blocked','pending'].find(s=>issues.some(i=>i.status===s)) ?? 'passed'
     gate.push({criterion:item.id,issues,status})
     if (!issues.length) continue
