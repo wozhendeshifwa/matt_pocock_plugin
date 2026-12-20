@@ -59,7 +59,7 @@ function checkResources(check, id, facts) {
   // runner manifest additionally describes the installed implementation.
   if (text(version)) check.inputs[id + '/method:' + runner] = digest(version)
   else if (facts.methods !== undefined) check.gaps.push(id + ' 缺少检查方法版本 ' + runner)
-  if (host === 'shared') return
+  if (host === 'unknown' || host === 'shared') return
   const resources = facts.hosts?.[host]
   if (!dictionary(resources) || !Object.keys(resources).length) check.gaps.push(id + ' 缺少宿主资源 ' + host)
   else for (const [name, value] of Object.entries(resources)) {
@@ -111,6 +111,9 @@ export function verificationIndex({ projectId, head }, run, checks, context, dec
     check.gaps = []
     for (const id of check.criteria) {
       const feature = byId.get(id)
+      if (check.host === 'unknown' && !feature.gaps.includes(id + ' 原验收宿主范围缺失或冲突')) {
+        feature.gaps.push(id + ' 原验收宿主范围缺失或冲突')
+      }
       feature.checks.push(check.id)
       checkResources(check, id, context[id] ?? {})
       for (const [key, value] of Object.entries(feature.inputs)) check.inputs[id + '/' + key] = value

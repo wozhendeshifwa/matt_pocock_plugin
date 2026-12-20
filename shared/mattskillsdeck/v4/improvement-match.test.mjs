@@ -716,3 +716,60 @@ test('a valid criterion id can resemble a source label without introducing a pha
   const index = verify([criterion('source:archive', '归档'), criterion('original:files', '预览')], context)
   assert.deepEqual(diffVerification(index, structuredClone(index)), { features: [], checks: [], gaps: [] })
 })
+
+for (const host of ['codex', 'shared']) {
+  test('Codex disposal must not select the DSH runner on ' + host, () => {
+    const source = adoption('counter:close', '销毁 Codex 宿主', 'Codex 计时器与命令全部回收')
+    const title = host === 'shared' ? '销毁宿主时清理子进程计时器' : '销毁 Codex 宿主并清理子进程计时器'
+    const a = host === 'shared' ? mapping({ host, modules: ['shared/lifetime.mjs'] }) : adapter(host)
+    const result = plan([source], [criterion('a', title)], { a })
+    assert.equal(result.decisions[0].status, 'uncertain')
+    assert.equal(result.checks.length, 0)
+    assert.ok(result.verification.gaps.some(g => g.includes('Codex')))
+  })
+}
+
+for (const [source, target, host] of [
+  [adoption('counter:install', '安装后加载旧版本', '草稿与构建一致', { goal: '仅在 DSH 更新安装包' }), '仅在 Codex 重装插件并核对实际加载版本', 'codex'],
+  [adoption('counter:amount', '导出账单', '金额保留两位小数', { goal: '仅在 DSH 导出账单' }), '仅在 Codex 导出账单', 'codex'],
+  [adoption('dsh', '仅在 DSH 导出账单', '导出账单后自动发送给客服'), '仅 Codex 修改登录页面图标', 'codex'],
+  [adoption('codex', '打开设置', '打开设置后自动发送邮件给客户'), '仅统计商品金额', 'dsh'],
+]) {
+  test('host exclusion precedes evaluating unrelated content for ' + target, () => {
+    const result = plan([source], [criterion('a', target)], { a: adapter(host) })
+    assert.equal(result.decisions[0].status, 'excluded')
+    assert.equal(result.checks.length, 0)
+    assert.deepEqual(result.verification.gaps, [])
+  })
+}
+
+test('supplemental goals preserve explicit exclusions from the original criterion', () => {
+  const source = adoption('counter:amount', '导出账单', '保留两位小数')
+  const result = plan([source], [criterion('a', '仅改登录图标，不涉及导出账单')], {
+    a: { ...adapter('codex'), goal: '导出账单' },
+  })
+  assert.equal(result.decisions[0].status, 'uncertain')
+  assert.equal(result.checks.length, 0)
+})
+
+for (const expected of ['导出账单后自动推送给客服', '导出后清空本地历史记录', '导出账单后自动删除本地备份', '自动删除本地备份']) {
+  test('reject additional action ' + expected, () => {
+    const input = '导出账单'
+    const counter = expected === '自动删除本地备份'
+    const task = criterion('a', input)
+    if (counter) task.counters = [{ caseId: 'keep', input, expected: '禁止删除本地备份' }]
+    const result = plan([adoption(counter ? 'counter:backup' : 'test', input, expected)], [task])
+    assert.equal(result.decisions[0].status, 'uncertain')
+    assert.equal(result.checks.length, 0)
+  })
+}
+
+for (const host of ['unknown', 'codex']) {
+  test('flag unresolved original host without adoptions for ' + host, () => {
+    const a = host === 'unknown' ? mapping({ host }) : { ...adapter('dsh'), host }
+    const result = plan([], [criterion('a', '导出账单', 'spec', 'quality')], { a })
+    assert.equal(result.verification.checks.length, 3)
+    assert.ok(result.verification.features[0].gaps.some(g => g.includes('宿主范围')))
+    assert.ok(result.verification.checks.every(c => c.host === 'unknown' && c.gaps.some(g => g.includes('宿主范围'))))
+  })
+}

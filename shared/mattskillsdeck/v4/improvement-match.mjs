@@ -86,10 +86,10 @@ function taskFacts(item, context = {}) {
   const inferred = moduleHost ?? namedHost(text) ?? (required.length === 1 ? required[0] : 'shared')
   const ambiguous = (host !== undefined && host !== 'shared' && !native(host)) ||
     (!shared && native(host) && native(moduleHost) && host !== moduleHost)
-  const excluded = [purpose ?? item.text, ...acceptance, ...changes].flatMap(value => value.match(exclusion) ?? [])
+  const excluded = [item.text, purpose ?? '', ...acceptance, ...changes].flatMap(value => value.match(exclusion) ?? [])
   const constraints = [goal(item.text), target, ...acceptance, ...changes]
   return {
-    text, target, detailed, excluded, constraints, presentation, ambiguous,
+    text, target, detailed, excluded, supplement: purpose && target, constraints, presentation, ambiguous,
     changes: changes.map(inScope).join('\n'), acceptance: acceptance.map(inScope).join('\n'),
     host: shared ? 'shared' : host ?? inferred, modules: modules.join('\n'),
   }
@@ -111,10 +111,10 @@ function touchesDisposal({ text, modules }) {
 // or upload to the task. Check both the scenario and the observed outcome.
 function extraOperation(text) {
   const clauses = text.replace(/(?<=\p{Script=Han})\s+(?=\p{Script=Han})/gu, '')
-    .replace(/(?:不得|禁止|不允许|不能|不会|不可|无需|避免|不|未|没有|并无)(?:自动|主动|再)?(?:发送|转发|送出|外发|上传|发邮件|发布|推送)/g, '')
-    .replace(/\b(?:never|do not|must not)\s+(?:send|email|upload|publish|push)\b/gi, '')
-  return /发送|转发|送出|外发|上传|发邮件|发给|发布到|推送到|调用接口|另行|额外执行|(?:执行|运行|启动)\s*(?:脚本|命令|程序|[a-z])/i.test(clauses) ||
-    /\b(?:send|forward|email|upload|publish|deploy|push|execute|invoke|run|skip|override|ignore)\b/i.test(clauses)
+    .replace(/(?:不得|禁止|不允许|不能|不会|不可|无需|避免|不|未|没有|并无)(?:自动|主动|再)?(?:发送|转发|送出|外发|上传|发邮件|发布|推送|删除|清空|移除|擦除)/g, '')
+    .replace(/\b(?:never|do not|must not)\s+(?:send|email|upload|publish|push|delete|erase|wipe)\b/gi, '')
+  return /发送|转发|送出|外发|上传|发邮件|发给|发布到|推送|删除|清空(?!选择|选中|输入框|筛选)|擦除|移除.*(?:备份|记录|文件|数据)|销毁数据|调用接口|另行|额外执行|(?:执行|运行|启动)\s*(?:脚本|命令|程序|[a-z])/i.test(clauses) ||
+    /\b(?:send|forward|email|upload|publish|delete|erase|wipe|deploy|push|execute|invoke|run|skip|override|ignore)\b/i.test(clauses)
 }
 
 // The only executable choice is a runner from this module. Scenario and
@@ -190,6 +190,16 @@ function requirements(source, item, task) {
   if (!counter && (typeof source.method !== 'string' || !Object.hasOwn(methods, source.method) || source.method === 'counter')) {
     return { status: 'uncertain', reason: '找不到受信的工厂检查方法，需要核实来源方法' }
   }
+  // Scope can rule out another adapter even for an unusable observation.
+  const scopes = new Set([source.method, namedHost(source.goal),
+    namedHost(source.scenario), namedHost(source.expected)].filter(native))
+  if (task.ambiguous || scopes.size > 1) {
+    return { status: 'uncertain', reason: '宿主范围缺失或冲突，需要核实适用端' }
+  }
+  const [sourceHost] = scopes
+  if (native(sourceHost) && native(task.host) && task.host !== sourceHost) {
+    return { status: 'excluded', reason: '仅修改另一端，未涉及共享模块' }
+  }
   if (!fact(source.scenario) || !fact(source.expected)) {
     return { status: 'uncertain', reason: '来源含不可核对的场景、预期或额外操作，需核实是否与原验收冲突' }
   }
@@ -197,16 +207,11 @@ function requirements(source, item, task) {
   const scenario = counter ? source.scenario : goal(source.scenario)
   const expected = !counter && source.expected === source.scenario ? scenario : source.expected
   const runner = counter ? regression(scenario, expected) : undefined
-  const named = namedHost(scenario + '\n' + expected)
-  if (task.ambiguous || (native(method) && native(named) && named !== method)) {
-    return { status: 'uncertain', reason: '宿主范围缺失或冲突，需要核实适用端' }
-  }
-  const sourceHost = native(method) ? method : named
-  if (native(sourceHost) && native(task.host) && task.host !== sourceHost) {
-    return { status: 'excluded', reason: '仅修改另一端，未涉及共享模块' }
-  }
   const behavior = scenario.replace(/^(?:DSH|DeepSeek Harness|Codex)\s*/i, '')
   if (behavior && task.excluded.some(value => value.includes(behavior))) {
+    if (task.supplement?.includes(behavior)) {
+      return { status: 'uncertain', reason: '补充目标与明确排除的场景冲突，保留原验收' }
+    }
     return { status: 'excluded', reason: '当前任务明确排除此场景，保留原验收' }
   }
   const supported = !runner && corroborated(source, task)
@@ -221,7 +226,6 @@ function requirements(source, item, task) {
   const loading = runner === 'loaded-build' && touchesLoading(task)
   const admission = runner?.startsWith('proof-') && touchesAdmission(task)
   const disposal = runner === 'host-disposal' && touchesDisposal(task)
-  if (disposal && task.host === 'codex') return { status: 'excluded', reason: '未影响 DSH 子进程生命周期' }
   const exact = titleMatch || (behavior.length >= 4 && task.text.includes(behavior))
   const same = originals.length || exact || loading || admission || disposal || supported
   if (!same && !runner && fact(source.goal) && /^(?:处理|调整|优化|检查)/.test(task.target) &&
@@ -234,6 +238,12 @@ function requirements(source, item, task) {
   if (!same) return { status: 'excluded', reason: '目标与反例不同' }
   if (conflicts(task, item.counters, scenario, expected)) {
     return { status: 'uncertain', reason: '预期与原验收约束冲突，保留原要求并核对操作边界' }
+  }
+  if (runner === 'host-disposal') {
+    if (sourceHost === 'codex') {
+      return { status: 'uncertain', reason: '当前隔离回收检查只支持 DSH，缺少 Codex 宿主的命令与计时器回收验证' }
+    }
+    if (task.host === 'codex') return { status: 'excluded', reason: '未影响 DSH 子进程生命周期' }
   }
   if (runner === 'loaded-build') {
     const target = effectiveHost(sourceHost, task.host)
@@ -261,7 +271,8 @@ function withOriginals(run, matches, tasks) {
     function original(key, method, scenario, expected) {
       if (covered.has(JSON.stringify([item.id, key]))) return
       const named = native(method) ? method : namedHost(scenario + ' ' + expected)
-      const host = effectiveHost(named, tasks.get(item.id).host)
+      const task = tasks.get(item.id)
+      const host = task.ambiguous ? 'unknown' : effectiveHost(named, task.host)
       addCheck(checks, null, item, { method, host, scenario, expected, ...methods[method] }, [key])
     }
     for (const method of item.needs) original(method, method, goal(item.text), goal(item.text))
