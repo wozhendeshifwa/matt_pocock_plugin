@@ -3,7 +3,7 @@ import {open, lstat, mkdir, realpath, stat, readdir} from 'node:fs/promises'
 import {homedir} from 'node:os'
 import path from 'node:path'
 import {pressureLimits, pressureNotice, pressureState} from '../context-pressure.mjs'
-import {handoffPolicy} from '../factory.mjs'
+import {codexContinuation,handoffPolicy} from '../factory.mjs'
 
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 const same = (a,b) => typeof a === 'string' && typeof b === 'string' &&
@@ -331,5 +331,6 @@ async function saveRecord(root,id,summary,options,state) {
   if (digest(actual)!==digest(doc)) throw Error('Handoff differs. Do not dispatch.')
   await check()
   return {file:name,id:stem,sha256:digest(actual),created,
+    ...(created ? {prompt:codexContinuation(id,name,digest(actual),options.language)} : {}),
     notice:created?'核实原授权、暂停和在途操作后只投递一次。':'已存在。先核对原投递，不得重发。'}
 }

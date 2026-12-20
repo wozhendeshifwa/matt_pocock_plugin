@@ -7,6 +7,21 @@ import { test } from 'node:test'
 import { factoryOperation } from './host.mjs'
 import { planHandoff } from './handoff.mjs'
 import { factoryPrompt } from './factory-prompt.mjs'
+import { codexContinuation } from '../factory.mjs'
+
+test('Chinese continuation keeps the approved four lines without a policy or draft', () => {
+  const source = '11111111-2222-4333-8444-555555555555'
+  const file = '20260101-000000-000-测试双端原生验收.md'
+  const digest = 'a'.repeat(64)
+  const prompt = codexContinuation(source, file, digest)
+  assert.equal(prompt.length, 357)
+  assert.equal(prompt, [
+    `仅完全自主主代理接续。用 read_thread 回查 ${source} 的 create_thread、用户授权和暂停状态。只读核对项目、现场及交接文档，存疑、暂停或已完成即停。`,
+    '.scratch/handoff/' + file,
+    'SHA-256 ' + digest,
+    '核验通过后独占新建同名 .md.claim（wx，UTF-8 JSON：id、sessionId、verified、next），冲突即停。回报编号、核验结果和下一步，按原范围继续。每批查 deck_context_pressure。',
+  ].join('\n'))
+})
 
 const codex = { CODEX_THREAD_ID: 'source-1' }
 const desktop = { DSH_SESSION_ID: 'source-2', DSH_PROFILE: 'desktop' }
@@ -36,11 +51,13 @@ test('plans are unique and host-specific and retain planning-only restrictions',
   assert.match(b.sender, /deck_handoff_save.*Never write a second/)
   assert.match(a.file, /^\d{8}-\d{6}-\d{3}-map42-[a-f0-9-]+\.md$/)
   assert.ok(a.prompt.includes('.scratch/handoff/' + a.file))
-  assert.match(a.prompt, /source=source-1.*id=/)
-  assert.match(a.prompt, /SHA-256.*用户边界/)
-  assert.match(a.prompt, /scope=stage.*strategy=parallel/)
-  assert.match(a.prompt, /仅规划/)
-  assert.match(a.prompt, /create_thread.*read_thread.*wx.*cancelled=true/s)
+  assert.match(a.prompt, /read_thread 回查 source-1 的 create_thread/)
+  assert.match(a.prompt, /SHA-256 <SHA-256>\n核验通过后.*wx.*deck_context_pressure/)
+  assert.equal(a.prompt.split('\n').length, 4)
+  assert.equal(a.scope, 'stage')
+  assert.equal(a.strategy, 'parallel')
+  assert.match(a.policy, /create_thread.*read_thread.*wx.*cancelled=true/s)
+  assert.doesNotMatch(a.prompt, /scope=|strategy=|cancelled=true|工厂/)
   assert.doesNotMatch(a.prompt, /implement-spec|deck_handoff_start/)
   assert.equal(b.prompt, undefined)
   assert.match(b.policy, /deck_handoff_start.*check:true.*accepted/)
@@ -62,7 +79,10 @@ test('the installed CLI plans a continuation without writing a record, claim or 
   const before = cli('status')
   const files = await readdir(cwd, { recursive: true })
   const result = cli('handoff', '42', 'en')
-  assert.match(result.prompt, /scope=workflow.*strategy=persistent/)
+  assert.equal(result.scope, 'workflow')
+  assert.equal(result.strategy, 'persistent')
+  assert.match(result.prompt, /^Autonomous lead only.*read_thread.*source-1/)
+  assert.equal(result.prompt.split('\n').length, 4)
   assert.doesNotMatch(JSON.stringify(result), /untrusted-/)
   assert.deepEqual(await readdir(cwd, { recursive: true }), files)
   assert.deepEqual(cli('status'), before)
