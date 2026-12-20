@@ -9,6 +9,7 @@ import { rpcManifest, WRITE_ENDPOINTS } from "./rpc-endpoints.mjs";
 import { ENABLED_WRITE_ENDPOINTS } from "./write-policy.mjs";
 import { createDeckToolsForHost } from "../../vendor/mattskills-1.8.0-rc.7/lib/platform/deckToolsAssembly.js";
 
+import { pressureTools, pressureAction, codexPressure, requireBusiness } from './pressure-tools.mjs';
 import { promptTool, getPrompt } from './prompt-tool.mjs';
 import { sandboxTools, dispatchSandbox } from '../sandbox-tasks/adapter.mjs';
 import { factoryOperation } from '../../shared/mattskillsdeck/v4/host.mjs';
@@ -98,6 +99,7 @@ async function handle(request) {
     case "tools/list": return { tools: [
       ...sandboxTools,
       ...factoryTools,
+      ...pressureTools,
       promptTool,
       { name: "deck_current_project", description: "Resolve this UI request's host-provided thread identity to its local project.", inputSchema: { type: "object", additionalProperties: false }, annotations: { readOnlyHint: true }, _meta: { ui: { visibility: ["app"] } } },
       { name: "open_deck_sidebar_probe", title: "MattSkillsDeck", description: "Open the original MattSkills sidebar. Each panel follows the active chat's project when the host supplies a trustworthy thread identity.", inputSchema: { type: "object", additionalProperties: false }, annotations: { readOnlyHint: true }, _meta: { ui: { resourceUri: uri }, "openai/ui": { entrypoints: [{ type: "thread" }] } } },
@@ -120,6 +122,13 @@ async function handle(request) {
       if (!uris.has(request.params.uri)) throw new Error("Sidebar resource not found");
       return { contents: [{ uri: request.params.uri, mimeType, text: html, _meta: resourceMeta }] };
     case "tools/call": {
+      if (pressureTools.some(tool => tool.name === request.params.name)) {
+        try {
+          const project = await resolveProject(request.params._meta);
+          const value = await pressureAction(request.params.name, projectKey(project), project.threadId, request.params.arguments);
+          return { content: [{ type: 'text', text: JSON.stringify(value) }], structuredContent: value };
+        } catch (error) { return { isError: true, content: [{ type: 'text', text: error.message }] }; }
+      }
       const factoryTool = factoryTools.find(tool => tool.name === request.params.name);
       if (factoryTool) {
         try {
@@ -129,13 +138,22 @@ async function handle(request) {
           if (Object.keys(args).some(key => !Object.hasOwn(factoryTool.inputSchema.properties, key))) {
             throw new Error('Unexpected factory argument');
           }
+          if (factoryTool.name === 'deck_factory_write' && args.command?.op !== 'pause') {
+            await requireBusiness(projectKey(project), project.threadId);
+          }
           const value = await factoryOperation(projectKey(project), factoryTool.name === 'deck_factory_write', args.command, args.revisionOnly);
+          if (factoryTool.name === 'deck_factory_read' && !args.revisionOnly) {
+            value.contextPressure = await codexPressure(projectKey(project), project.threadId);
+          }
           return { content: [{ type: 'text', text: 'Factory revision ' + value.revision }], structuredContent: value };
         } catch (error) { return { isError: true, content: [{ type: 'text', text: error.message }] }; }
       }
       if (sandboxTools.some(tool => tool.name === request.params.name)) {
         try {
           const project = await resolveProject(request.params._meta);
+          if (!sandboxTools.find(t => t.name === request.params.name)?.annotations?.readOnlyHint) {
+            await requireBusiness(projectKey(project), project.threadId);
+          }
           const value = await dispatchSandbox(request.params.name, request.params.arguments ?? {}, project);
           return { content: [{ type: 'text', text: JSON.stringify(value) }], structuredContent: value };
         } catch (error) { return { isError: true, content: [{ type: 'text', text: error.message }] }; }
@@ -154,6 +172,9 @@ async function handle(request) {
         try {
           const project = await resolveProject(request.params._meta);
           const cwd = projectKey(project);
+          if (deckTool && !['deck_context', 'deck_issue_get', 'deck_issue_list', 'deck_map_snapshot'].includes(deckTool.name)) {
+            await requireBusiness(cwd, project.threadId);
+          }
           const callDeck = (name, args) => projectHosts.call(cwd, "__deck_tool_call__", {
             name,
             arguments: args,
@@ -194,6 +215,7 @@ async function handle(request) {
           throw new Error("Endpoint is not a write and must use deck_upstream_read: " + method);
         }
         if (payload?.expectedThreadId !== project.threadId) throw new Error("聊天已切换，请等待项目重新加载。");
+        if (writeMethod && method !== 'cancelNewSessionWatcher') await requireBusiness(cwd, project.threadId);
         const scopedPayload = ["namingPlan", "cancelNewSessionWatcher"].includes(method)
           ? { ...payload, sessionId: project.threadId }
           : payload;

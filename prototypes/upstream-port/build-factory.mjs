@@ -11,7 +11,7 @@ export async function factoryBuildId() {
     name.endsWith('.mjs') && !name.endsWith('.test.mjs') && !name.startsWith('verify-'))
   const digest = createHash('sha256')
   for (const file of [
-    ...files, '../factory.mjs', '../map-execution-prompt.mjs', '../panel-shell.mjs',
+    ...files, '../factory.mjs', '../context-pressure.mjs', '../map-execution-prompt.mjs', '../panel-shell.mjs',
     '../../../prototypes/upstream-port/theme.css',
   ].sort()) {
     const source = await readFile(new URL(file, root), 'utf8')

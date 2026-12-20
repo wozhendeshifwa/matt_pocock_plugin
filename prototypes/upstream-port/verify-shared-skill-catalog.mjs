@@ -2,13 +2,47 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { buildSync } from 'esbuild';
 import { JSDOM, VirtualConsole } from 'jsdom';
+import { renderDshClient } from '../dsh-port/build.mjs';
+import { fixtureContext } from '../dsh-port/verify-ui.mjs';
 import { MANAGED_SKILL_NAMES, ADDITIONAL_SKILLS } from './managed-skill-catalog.mjs';
 import { createSkillsService } from './skills-service.mjs';
 import { createSharedSkillHost } from './shared-skills.mjs';
 
-const temp=await fs.mkdtemp(path.join(os.tmpdir(),'deck-shared-catalog-'));
 const client=await fs.readFile(new URL('dist/client.js',import.meta.url),'utf8');
+const dshClient=await renderDshClient();
+const react=buildSync({ write:false, bundle:true, platform:'browser', define:{'process.env.NODE_ENV':'"production"'},
+  stdin:{ resolveDir:fileURLToPath(new URL('.',import.meta.url)),
+    contents:'window.React=require("react"); window.createRoot=require("react-dom/client").createRoot;' },
+}).outputFiles[0].text;
+
+function mountDsh(window, services, props) {
+  const f=fixtureContext();
+  f.workspace.path=props.session.cwd;
+  f.binding.sessionId=props.session.id;
+  Object.assign(f.services.sessions, services.sessions);
+  const workspace={items:[f.workspace]};
+  f.services.workspaces.list.getSnapshot=()=>workspace;
+  f.services.locale=services.locale;
+  f.services.connection=services.connection;
+  f.services.conversation.input={requestDraftInitialization(binding,{prompt,whenDraftExists}){
+    assert.equal(binding.sessionId,props.session.id);
+    assert.equal(whenDraftExists,'append');
+    services.codexActions.prefill('active',prompt);
+    return 'applied';
+  }};
+  window.eval(react);
+  window.__ModuleLoader__={load:registration=>registration.factory(()=>window.React).apply(f.ctx)};
+  window.eval(dshClient);
+  const panel=f.registered.find(slot=>slot.name==='sidebar.right.pane.tab');
+  const root=window.createRoot(window.document.getElementById('root'));
+  root.render(window.React.createElement(panel.component,props));
+  return ()=>{root.unmount();f.effects.reverse().forEach(dispose=>dispose());};
+}
+
+const temp=await fs.mkdtemp(path.join(os.tmpdir(),'deck-shared-catalog-'));
 try {
   for(const name of MANAGED_SKILL_NAMES) {
     const directory=path.join(temp,'skills',name);await fs.mkdir(directory,{recursive:true});
@@ -17,7 +51,7 @@ try {
   const host=createSharedSkillHost({workspaceRoot:temp,codexHome:temp});
   const service=createSkillsService({workspaceRoot:temp,bundledDir:temp,resolveHostSkill:host.resolveSkill});
   assert.equal((await service.list()).length,31,'service exposes every installed official skill');
-  for(const language of ['zh','en']) {
+  for(const platform of ['codex','dsh']) for(const language of ['zh','en']) {
     const errors=[],calls=[],drafts=[];
     const console=new VirtualConsole();console.on('jsdomError',error=>errors.push(error.message));
     const dom=new JSDOM('<div id="root"></div>',{url:'https://fixture.invalid',runScripts:'outside-only',pretendToBeVisual:true,virtualConsole:console});
@@ -25,13 +59,14 @@ try {
     try {
       const {window}=dom, document=window.document;
       window.ResizeObserver=class {observe(){} unobserve(){} disconnect(){}};
-      window.eval(client);
+      if(platform==='codex')window.eval(client);
       const dictionaries=new Map();
-      const locale={getSnapshot:()=>({active:language}),subscribe:()=>()=>{},register(name,value){dictionaries.set(name,value);return()=>{};},
+      const snapshot={active:language};
+      const locale={getSnapshot:()=>snapshot,subscribe:()=>()=>{},register(name,value){dictionaries.set(name,value);return()=>{};},
         bind:name=>(key,params={})=>String(dictionaries.get(name)?.[language]?.[key]??key).replace(/\{(\w+)\}/g,(match,key)=>params[key]??match)};
       const session={id:'catalog',cwd:temp},state={current:session.id,byId:{[session.id]:session},items:[session]};
       const envelope=value=>({ok:true,value});
-      unmount=window.MattSkillsCodex.mount(document.getElementById('root'),{
+      const services={
         locale,sessions:{list:{getSnapshot:()=>state,subscribe:()=>()=>{}},get:()=>session},
         codexActions:{capabilities:{active:true,new:true,nativeDraftRequest:true},async prefill(target,text){drafts.push({target,text});return {status:'requested'};}},
         skillPreparation:{async prepare(){return {status:'checked',latest:true,bindings:[]};}},
@@ -42,7 +77,9 @@ try {
           if(request.method==='cwd')return envelope({ok:true,cwd:temp,workspaceRoot:temp});
           return envelope({ok:true});
         }}},
-      },{sessionId:session.id,session,useSessions:selector=>typeof selector==='function'?selector(state):state});
+      };
+      const props={sessionId:session.id,session,useSessions:selector=>typeof selector==='function'?selector(state):state};
+      unmount=platform==='dsh'?mountDsh(window,services,props):window.MattSkillsCodex.mount(document.getElementById('root'),services,props);
       const wait=async predicate=>{for(let i=0;i<200;i++){if(predicate())return;await new Promise(resolve=>setTimeout(resolve,20));}assert.fail(document.body.textContent.slice(-2000));};
       const button=text=>[...document.querySelectorAll('button')].find(element=>element.textContent.trim()===text);
       await wait(()=>button(language==='zh'?'技能':'Skills'));
@@ -50,12 +87,41 @@ try {
       await wait(()=>document.querySelectorAll('.pixel-skillrow').length===31);
       const rowFor=name=>[...document.querySelectorAll('.pixel-skillrow')].find(row=>row.querySelector('.pixel-sname').firstChild.textContent.trim()==='$'+name);
       for(const name of MANAGED_SKILL_NAMES)assert.ok(rowFor(name),'listed exactly once: '+name);
+      const production = ['wayfinder','implement-spec','implement','diagnosing-bugs','code-review'];
+      const prefix = platform === 'dsh' ? '/' : '$';
+      const zh = language === 'zh';
+      const route = platform === 'dsh' ? /deck_handoff_start/ : /create_thread/;
+      assert.equal(document.querySelectorAll('[data-skill-auto]').length, production.length);
+      for (const name of production) {
+        const row = rowFor(name);
+        const [load, auto, details] = row.querySelectorAll('button');
+        assert.equal(auto, row.querySelector('[data-skill-auto]'));
+        assert.deepEqual([load,auto,details].map(button=>button.textContent.trim()),
+          zh ? ['加载','自主','详情'] : ['Load','Auto','Details']);
+        const before = drafts.length;
+        auto.click();
+        await wait(()=>drafts.length > before);
+        assert.equal(drafts.length,before+1);
+        const {target,text} = drafts.at(-1);
+        assert.equal(target,'active');
+        assert.ok(text.startsWith(prefix+name+'\n'));
+        assert.ok(text.includes(temp));
+        assert.match(text, zh ? /完全自主/ : /Autonomous/);
+        assert.match(text, zh ? /单阶段执行/ : /Single stage/);
+        assert.match(text, route);
+        if (name === 'code-review') assert.doesNotMatch(text, /deck_issue_report/);
+        load.click();
+        await wait(()=>drafts.length > before+1);
+        assert.equal(drafts.length,before+2);
+        assert.match(drafts.at(-1).text, zh ? /按需交互/ : /Interactive/);
+        assert.doesNotMatch(drafts.at(-1).text, /deck_handoff_start|create_thread/);
+      }
       for(const skill of ADDITIONAL_SKILLS) {
         let row=rowFor(skill.name);
         assert.equal(row.querySelector('.pixel-suse').textContent,skill[language]);
         const load=[...row.querySelectorAll('button')].find(element=>element.textContent.trim()===(language==='zh'?'加载':'Load'));
         assert.ok(load,'load action for '+skill.name);load.click();
-        await wait(()=>drafts.some(draft=>draft.text.startsWith('$'+skill.name)));
+        await wait(()=>drafts.some(draft=>draft.text.startsWith(prefix+skill.name)));
         assert.equal(drafts.at(-1).target,'active');
         row=rowFor(skill.name);
         [...row.querySelectorAll('button')].find(element=>element.textContent.trim()===(language==='zh'?'详情':'Details')).click();
@@ -70,5 +136,5 @@ try {
       assert.deepEqual(errors,[]);
     } finally {unmount?.();dom.window.close();}
   }
-  console.log('PASS 31 shared skills in Chinese/English; all four additional skills have translated descriptions, shared-file details and $skill draft actions');
+  console.log('PASS 31 shared skills, translated details and independent Auto/Load drafts for both host policies in Chinese and English');
 } finally {await fs.rm(temp,{recursive:true,force:true});}

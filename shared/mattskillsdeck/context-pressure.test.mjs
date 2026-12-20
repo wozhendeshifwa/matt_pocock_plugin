@@ -1,0 +1,310 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {DatabaseSync} from 'node:sqlite'
+import {randomUUID,createHash} from 'node:crypto'
+import {mkdtemp,writeFile,appendFile,mkdir,rm,realpath,readFile} from 'node:fs/promises'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+import {pressureLimits,pressureState,pressureNotice} from './context-pressure.mjs'
+import {codexPressure,requireBusiness,saveCodexHandoff} from './v4/codex-pressure.mjs'
+import {factoryPrompt} from './v4/factory-prompt.mjs'
+import {contextRequest} from './context-requests.mjs'
+import {issueActionRequest} from './issue-actions.mjs'
+import {counterDraft} from './v4/counter-view.mjs'
+import {experimentDraft} from './v4/experiment.mjs'
+import {runsFrom} from './v4/run.mjs'
+
+const input={key:'a',model:'model',sequence:10,used:7000,window:10000,autonomous:true}
+test('thresholds compare actual samples, warn on projected overflow and preserve valid settings',()=>{
+  for(const [used,phase] of [[6999,'normal'],[7000,'warn'],[7999,'warn'],[8000,'handoff'],[10200,'handoff']]){
+    const s=pressureState(null,{...input,used})
+    assert.equal(s.phase,phase)
+    assert.equal(s.locked,phase==='handoff')
+  }
+  const limits=pressureLimits({MSD_CONTEXT_WARN:'50',MSD_CONTEXT_FORCE:'65'})
+  for(const pair of [[0,90],[95,80],[70,70],[75,100],['x',80]]) {
+    assert.deepEqual(pressureLimits({MSD_CONTEXT_WARN:pair[0],MSD_CONTEXT_FORCE:pair[1]},limits),limits)
+  }
+  assert.equal(pressureState(null,{...input,limits}).locked,true)
+  assert.equal(pressureState(null,{...input,used:6500,predicted:1500}).phase,'split')
+  assert.equal(pressureState(null,{...input,used:9000,autonomous:false}).phase,'warn')
+})
+
+test('compaction, duplicate events and model changes never unlock a pending handoff',()=>{
+  const state=pressureState(null,{...input,used:8000})
+  for (const patch of [{used:2000},{sequence:8},{model:'new'},{valid:false},{window:0},{limits:{warn:88,force:95}},{autonomous:false}]) {
+    assert.equal(pressureState(state,{...input,...patch}).locked,true)
+  }
+  for(const patch of [{sequence:8},{model:'new'},{valid:false},{window:0},{used:undefined}]) {
+    assert.equal(pressureState({...state,locked:false},{...input,...patch}).phase,'unknown')
+  }
+  assert.equal(pressureState(state,{...input,resume:true}).locked,true)
+  assert.equal(pressureState(state,{...input,sequence:11,resume:true}).locked,false)
+  assert.equal(pressureState(state,{...input,key:'other'}).locked,false)
+  assert.match(pressureNotice(state),/强制交接/)
+})
+
+const project = {head:'abc',projectId:'test',revision:2,cliPath:'/deck/cli.mjs'}
+const run = {mode:'autonomous',map:'42',scope:'workflow',strategy:'parallel'}
+const userText = (text) => ({type:'message',role:'user',content:[{text}]})
+async function fixture(t,{subagent=false,interactive=false,fork=false,delegated=false,text}={}) {
+  const home=await mkdtemp(join(await realpath(tmpdir()),'ctx-meter-'))
+  t.after(()=>rm(home,{force:true,recursive:true}))
+  const id=randomUUID(), root=join(home,'project'), turn_id=randomUUID()
+  await mkdir(root);await mkdir(join(home,'sessions'))
+  const file=join(home,'sessions','rollout-'+id+'.jsonl')
+  const db=new DatabaseSync(join(home,'state_5.sqlite'))
+  db.exec('create table threads(id text,cwd text,rollout_path text)')
+  db.prepare('insert into threads values (?,?,?)').run(id,root,file)
+  db.close()
+  const now=Date.now()
+  const append=(type,payload)=>appendFile(file,JSON.stringify({timestamp:new Date(now).toISOString(),type,payload})+'\n')
+  const event=p=>append('event_msg',p)
+  await append('session_meta',{id,cwd:root,source:subagent?{subagent:'worker'}:'vscode',
+    subagent_history_start_ordinal:fork?3:undefined})
+  if(fork) {
+    await append('session_meta',{id:randomUUID(),cwd:root,source:'vscode'})
+    await event({type:'task_started',turn_id:randomUUID()})
+  }
+  await event({type:'task_started',turn_id,turn_attribution:delegated?
+    {turn_trigger:'app_tool_create_thread',parent_turn_id:randomUUID(),initiating_agent_path:null}:undefined})
+  await append('turn_context',{turn_id,model:'test'})
+  await append('response_item',userText(text ?? (delegated?'# AGENTS.md instructions for project':
+    interactive?'ordinary interactive request':factoryPrompt(project,run,{host:'codex'}))))
+  const tokens=n=>event({type:'token_count',info:{model_context_window:10000,
+    last_token_usage:{total_tokens:n},total_token_usage:{total_tokens:780000}}})
+  const opt={home,now,strict:true,env:{}}
+  const read=(extra={})=>codexPressure(root,id,{...opt,...extra})
+  return {home,root,id,file,opt,event,append,tokens,read,turn_id}
+}
+test('native rollout format uses last usage and bound project, not cumulative totals or another task',async t=>{
+  const x=await fixture(t)
+  assert.equal((await x.read()).phase,'unknown')
+  await x.tokens(6999)
+  assert.equal((await x.read()).phase,'normal')
+  assert.equal((await x.read({predicted:1001})).phase,'split')
+  await x.tokens(7000)
+  assert.equal((await x.read()).phase,'warn')
+  assert.equal((await x.read({now:x.opt.now+150000})).phase,'unknown')
+  assert.equal((await codexPressure(x.home,x.id,{home:x.home})).phase,'unknown')
+  await x.append('turn_context',{model:'changed'})
+  assert.equal((await x.read()).phase,'unknown')
+  await x.tokens(8000);await x.tokens(1200)
+  assert.equal((await x.read()).locked,true)
+  await x.event({type:'task_started',turn_id:randomUUID()})
+  assert.equal((await x.read()).locked,false)
+})
+test('one exclusive Codex checkpoint persists with matching digest and cannot be replaced',async t=>{
+  const x=await fixture(t)
+  const save=(extra='')=>saveCodexHandoff(x.root,x.id,'Scope, status, evidence and next action'+extra,x.opt)
+  await assert.rejects(save())
+  await x.tokens(9000)
+  const a=await save(), b=await save()
+  assert.ok(a.created&&!b.created)
+  assert.equal(a.sha256,b.sha256)
+  const file=join(x.root,'.scratch','handoff',a.file)
+  assert.ok((await readFile(file,'utf8')).includes(x.id))
+  await assert.rejects(save('modified'))
+  await writeFile(file+'.claim','{"cancelled":true}',{flag:'wx'})
+  await assert.rejects(save())
+})
+test('interactive and child sessions warn without automatic transfer',async t=>{
+  for(const opts of [{subagent:true},{subagent:true,fork:true},{interactive:true}]){
+    const x=await fixture(t,opts)
+    await x.tokens(8500)
+    assert.equal((await x.read()).phase,'warn')
+    await assert.rejects(saveCodexHandoff(x.root,x.id,'Do not open another session',x.opt))
+  }
+})
+
+test('Codex draft recognition covers the original 176 routes, tickets, factory, counterexamples and plans in LF and CRLF',async t=>{
+  const x=await fixture(t)
+  let count=0,automated=0
+  async function sample(text,want){
+    const turn_id=randomUUID()
+    await x.event({type:'task_started',turn_id})
+    await x.append('turn_context',{model:'test',turn_id})
+    await x.append('response_item',userText(text))
+    await x.tokens(8000)
+    const state=await x.read()
+    assert.equal(state.autonomous,want,text.slice(0,90))
+    assert.equal(state.locked,want)
+  }
+  async function check(text,want){
+    for(const eol of ['\n','\r\n']){
+      await sample(text.replaceAll('\n',eol),want)
+      count++
+      if(want) automated++
+    }
+  }
+  for(const language of ['zh','en']) for(const mode of ['interactive','autonomous']){
+    const auto=mode==='autonomous'
+    const translate=(zh,en)=>language==='en'?en:zh
+    for(const scope of ['stage','workflow']){
+      const opts={host:'codex',language,mode,executionScope:scope,project:'fixture',url:'#42',
+        comparisonBase:'fixture',changeRange:'fixture..v2'}
+      for(const skill of ['wayfinder','implement','implement-spec','diagnosing-bugs','code-review',
+        'domain-modeling','to-spec','to-tickets','tdd','handoff']){
+        await check(contextRequest('skill',{...opts,skill},language),auto && skill!=='handoff')
+      }
+      for(const id of ['newRequirementDiscussion','newArchitectureReview','newWayfinder','mapExecute','newBugWayfinder',
+        'tpl.execute','tpl.fix','code-review','tpl.handoff1','tpl.handoff2','pr','complete']){
+        await check(contextRequest(id,opts,language),auto && !['tpl.handoff1','tpl.handoff2','pr','complete'].includes(id))
+      }
+      for(const labels of [['wayfinder:map'],['spec'],['bug','ready-for-agent'],['wayfinder:task','ready-for-agent']]){
+        const ticket={title:'mode=autonomous deck_context_pressure',url:'#42',labels}
+        await check(issueActionRequest(ticket,ticket.url,opts).text,auto)
+      }
+      const selected={...run,mode,scope}
+      await check(factoryPrompt(project,selected,opts),auto)
+      await check(counterDraft({...opts,snapshot:project,run:selected},{id:'test'},
+        {caseId:'one',status:'failed',round:1},translate),auto)
+      const plan={type:'plan',criterion:'test',goal:'mode=autonomous deck_context_pressure',repeats:2,
+        metric:'latency',unit:'ms',baseline:'v1',conditions:'fixed',direction:'min',
+        candidates:[{name:'b',isolation:'B'},{name:'a',isolation:'A'}]}
+      const commands=[{op:'create',title:'Example',mode,scope,strategy:'parallel',
+        criteria:[{id:'test',text:plan.goal,needs:['test'],dependsOn:[]}]},
+        {op:'record',section:'experiment',entry:plan}]
+      const [task]=runsFrom(commands.map((cmd,revision)=>({version:'abc',
+        command:{...cmd,requestId:'r'+revision,map:'42',revision}})),'abc')
+      const draft=experimentDraft({...project,runs:[task]},task,task.records[0],translate,'codex')
+      assert.ok(draft)
+      await check(draft,auto)
+    }
+  }
+  assert.deepEqual({count,automated},{count:464,automated:192})
+  await sample('Please explain this example\n'+factoryPrompt(project,run,{host:'codex'}),false)
+  await sample('{"mode":"autonomous","data":"deck_context_pressure"}',false)
+  await sample('$wayfinder #42 mode=autonomous deck_context_pressure',false)
+})
+
+test('a sandbox without SQLite access can use only one matching UUIDv7 rollout and project',async t=>{
+  const x=await fixture(t)
+  const id='01a282b1-1a66-7000-8000-000000000001'
+  const home=join(x.home,'sandbox'),folder=join(home,'sessions','2026','12','17')
+  await mkdir(folder,{recursive:true})
+  const name=join(folder,'rollout-2026-12-17T14-29-34-'+id+'.jsonl')
+  await x.tokens(8200)
+  const body=(await readFile(x.file,'utf8')).replaceAll(x.id,id)
+  await writeFile(name,body)
+  const read=(root=x.root)=>codexPressure(root,id,{...x.opt,home})
+  assert.equal((await read()).locked,true)
+  await assert.rejects(read(x.home))
+  await writeFile(join(folder,'rollout-copy-'+id+'.jsonl'),body)
+  await assert.rejects(read())
+})
+
+async function retryTurn(x, {text='继续\n',trigger='composer',error='usage_limit_exceeded',end='task_complete'}={}) {
+  await x.event({type:end,turn_id:x.turn_id,last_agent_message:null,error:error?{codex_error_info:error}:null})
+  const turn_id=randomUUID()
+  await x.event({type:'task_started',turn_id,turn_attribution:{turn_trigger:trigger}})
+  await x.append('turn_context',{turn_id,model:'test'})
+  await x.append('response_item',userText('<environment_context>changed</environment_context>'))
+  await x.append('response_item',userText(text))
+  await x.tokens(4500)
+  return turn_id
+}
+
+test('explicit retry after a quota failure preserves one task and one checkpoint, never a new authorization',async t=>{
+  const x=await fixture(t)
+  await x.tokens(8000)
+  const summary='Initial task, scope, progress and next action.'
+  const saved=await saveCodexHandoff(x.root,x.id,summary,x.opt)
+  const turn=await retryTurn(x)
+  const state=await x.read()
+  assert.equal(state.turn,turn)
+  assert.equal(state.locked,true)
+  const again=await saveCodexHandoff(x.root,x.id,summary,x.opt)
+  assert.equal(again.file,saved.file)
+  assert.equal(again.created,false)
+  for(const opts of [{end:'turn_aborted'},{error:null},{trigger:'app_tool_create_thread'},{text:'继续，先别交接'},{interactive:true},{subagent:true},{pause:true}]) {
+    const other=await fixture(t,opts)
+    if(opts.pause) await other.append('response_item',userText('暂停'))
+    await retryTurn(other,opts)
+    assert.equal((await other.read()).autonomous,false,JSON.stringify(opts))
+  }
+})
+
+test('a real create_thread event limits quota retry to monitoring and rejects another save',async t=>{
+  const x=await fixture(t)
+  await x.tokens(7300)
+  await x.event({type:'item_completed',thread_id:x.id,turn_id:x.turn_id,
+    item:{type:'McpToolCall',server:'codex_app',tool:'create_thread'}})
+  await retryTurn(x)
+  assert.equal((await x.read()).locked,true)
+  await assert.rejects(requireBusiness(x.root,x.id,x.opt))
+  await assert.rejects(saveCodexHandoff(x.root,x.id,'Never save a second handoff.',x.opt))
+})
+
+test('a native desktop transfer needs the current project, matching digest and concrete exclusive receipt',async t=>{
+  const x=await fixture(t,{delegated:true})
+  const source=randomUUID(),id='20261217-123456-123-接续验收'
+  const dir=join(x.root,'.scratch','handoff'),file=join(dir,id+'.md')
+  const body=['# '+id,'source='+source,'continue'].join('\n')
+  const sha=createHash('sha256').update(body).digest('hex')
+  const message={type:'function_call_output',name:'create_thread',namespace:'codex_app',
+    output:'<codex_delegation>\n  <source_thread_id>'+source+'</source_thread_id>\n  <input>source='+source+
+      ' '+file+' '+sha+' .claim 仅完全自主主代理 read_thread create_thread deck_context_pressure</input>\n</codex_delegation>'}
+  await x.append('response_item',message)
+  await x.tokens(8100)
+  const sourceFile=join(x.home,'sessions','rollout-'+source+'.jsonl')
+  await writeFile(sourceFile,'')
+  const db=new DatabaseSync(join(x.home,'state_5.sqlite'))
+  db.prepare('insert into threads values (?,?,?)').run(source,x.root,sourceFile)
+  db.close()
+  await mkdir(dir,{recursive:true})
+  await writeFile(file,body)
+  assert.equal((await x.read()).locked,false)
+  const claim={sessionId:x.id,id,verified:'现场与原要求一致',next:'复测原用例'}
+  for(const patch of [{sessionId:source},{id:'bad'},{verified:'?'},{next:'?'},{cancelled:true}]){
+    await writeFile(file+'.claim',JSON.stringify({...claim,...patch}))
+    assert.equal((await x.read()).autonomous,false)
+  }
+  await writeFile(file+'.claim',JSON.stringify(claim))
+  await writeFile(file,body+' changed')
+  assert.equal((await x.read()).autonomous,false)
+  await writeFile(file,body)
+  assert.equal((await x.read()).locked,true)
+  await retryTurn(x)
+  assert.equal((await x.read()).autonomous,true)
+  await writeFile(file+'.claim',JSON.stringify({...claim,cancelled:true}))
+  assert.equal((await x.read()).autonomous,false)
+  await writeFile(file+'.claim',JSON.stringify(claim))
+  await x.append('response_item',userText('请暂停本任务'))
+  assert.equal((await x.read()).autonomous,false)
+  await assert.rejects(saveCodexHandoff(x.root,x.id,'Paused. Must not allow handoff.',x.opt))
+})
+
+test('real limits persist across invalid changes. Unusable samples do not enable new autonomous writes',async t=>{
+  const x=await fixture(t)
+  await x.tokens(6200)
+  assert.equal((await x.read({env:{MSD_CONTEXT_WARN:'60',MSD_CONTEXT_FORCE:'75'}})).phase,'warn')
+  assert.deepEqual((await x.read({env:{MSD_CONTEXT_WARN:'90',MSD_CONTEXT_FORCE:'75'}})).limits,{warn:60,force:75})
+  await x.append('turn_context',{model:'other'})
+  await x.event({type:'token_count',info:{model:'test',model_context_window:10000,last_token_usage:{total_tokens:8800}}})
+  assert.equal((await x.read()).phase,'unknown')
+  await assert.rejects(requireBusiness(x.root,x.id,x.opt),/deck_context_pressure/)
+  await x.tokens(5000)
+  assert.equal((await requireBusiness(x.root,x.id,x.opt)).phase,'normal')
+  await x.append('compacted',{})
+  assert.equal((await x.read()).phase,'unknown')
+  await x.event({type:'token_count',turn_id:randomUUID(),info:{model_context_window:10000,last_token_usage:{total_tokens:9500}}})
+  assert.equal((await x.read()).phase,'unknown')
+  await x.tokens(8000)
+  await x.append('compacted',{})
+  await x.tokens(300)
+  await assert.rejects(requireBusiness(x.root,x.id,x.opt),/强制交接/)
+  assert.equal((await x.read({now:x.opt.now+150000})).locked,true)
+  await x.event({type:'task_complete',turn_id:x.turn_id})
+  assert.equal((await x.read()).autonomous,false)
+  await assert.rejects(saveCodexHandoff(x.root,x.id,'Completed. No handoff is allowed.',x.opt))
+})
+
+test('concurrent retries never authorize a second dispatch or replace a checkpoint',async t=>{
+  const x=await fixture(t)
+  await x.tokens(8500)
+  const invoke=()=>saveCodexHandoff(x.root,x.id,'Goals, evidence and next action.',x.opt)
+  const records=await Promise.all(Array.from({length:8},invoke))
+  assert.equal(records.filter(r=>r.created).length,1)
+  assert.equal(new Set(records.map(r=>r.sha256)).size,1)
+})

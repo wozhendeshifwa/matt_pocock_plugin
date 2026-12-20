@@ -35,11 +35,11 @@ for (const directory of [path.join(root, 'scripts'), shared, sandbox, sidebar, d
 console.log(`[check] PASS syntax (${syntaxFiles} files)`);
 run('same-chat MCP refresh recovery', root, ['--test', 'scripts/mcp-refresh-recovery.test.mjs']);
 run('same-chat connector recovery handoff', root, ['--test', 'scripts/mcp-refresh-connector-recovery.test.mjs']);
-run('shared MattSkillsDeck logic', root, ['--test', 'shared/mattskillsdeck/shared.test.mjs']);
+run('shared MattSkillsDeck logic', root, ['--test', 'shared/mattskillsdeck/shared.test.mjs', 'shared/mattskillsdeck/context-management.test.mjs', 'shared/mattskillsdeck/context-pressure.test.mjs']);
 const tests = fs.readdirSync(sandbox).filter(name => name.endsWith('.test.mjs')).sort();
 if (!tests.length) throw new Error('沙箱测试清单为空。');
 run('sandbox regressions', sandbox, ['--test', ...tests]);
-run('DSH factory and subprocess lifecycle', root, ['--test', 'prototypes/dsh-port/factory.test.mjs', 'prototypes/dsh-port/subprocess-runner.test.mjs']);
+run('DSH factory and subprocess lifecycle', root, ['--test', 'prototypes/dsh-port/factory.test.mjs', 'prototypes/dsh-port/subprocess-runner.test.mjs', 'prototypes/dsh-port/handoff-tool.test.mjs', 'prototypes/dsh-port/context-pressure.test.mjs']);
 run('sidebar build', sidebar, ['build.mjs']);
 const v4 = path.join(shared, 'mattskillsdeck', 'v4');
 const factoryTests = fs.readdirSync(v4).filter(name => name.endsWith('.test.mjs')).sort();
