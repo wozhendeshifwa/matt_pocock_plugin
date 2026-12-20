@@ -146,7 +146,9 @@ test('both host endpoints share a registered project and reject stale identities
     ...adopt, revision: 5, requestId: 'hold', entry: { type: 'pause', suggestion },
   } })
   assert.equal(paused.improvements.entries[0].status, 'paused')
-  assert.deepEqual(await codex('read'), paused)
+  assert.ok(!Object.hasOwn(paused, 'contextPressure'))
+  assert.deepEqual(await codex('read'), { ...paused, contextPressure: codexUsage })
+  assert.deepEqual(await dsh('factoryRead'), { ...paused, contextPressure: dshUsage })
   project.projectRoot = other
   await assert.rejects(codex('write', { command: create }), /project/i)
   assert.equal((await codex('read')).runs.length, 0)
