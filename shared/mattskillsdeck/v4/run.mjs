@@ -2,7 +2,7 @@ import { hasObservation, normalizedText } from './observation.mjs'
 import { measuredCriterion, recognizedInFormat3 } from './experiment.mjs'
 
 const kinds = ['test', 'codex', 'dsh', 'spec', 'quality']
-export const currentFormat = 6
+export const currentFormat = 7
 export const automaticRepairLimit = 2
 const exhausted = counter => counter.status === 'failed' && counter.round >= automaticRepairLimit
 
@@ -111,6 +111,15 @@ function progress(run, command) {
   check(!item.counters.some(exhausted), 'Repair budget exhausted; record manual resolution first')
   const { actor, state, note } = command
   text(note, 'note', 4096)
+  if (command.inputs !== undefined) {
+    fields(command.inputs,['modules','dependencies'])
+    const {modules,dependencies}=command.inputs
+    check(['ready','running'].includes(state) && Array.isArray(modules) && modules.length &&
+      modules.every(name=>typeof name==='string' && name.trim() && !name.includes('\\') &&
+        !name.split('/').some(part=>['..','.',''].includes(part))), 'Invalid input modules')
+    check(Array.isArray(dependencies) && dependencies.every(id=>id!==item.id && run.criteria.some(i=>i.id===id)),
+      'Invalid input dependencies')
+  }
   check(['running', 'waiting', 'blocked', 'ready'].includes(state), 'Invalid progress state')
   if (item.evidence.length || item.counters.some(c => c.status === 'passed')) invalidateBranch(run, item)
   if (!item.contributors.includes(actor)) item.contributors.push(actor)
@@ -405,7 +414,7 @@ const operations = {
   pause: [],
   resume: [],
   promote: ['confirmed'],
-  progress: ['criterion', 'state', 'note'],
+  progress: ['criterion', 'state', 'note', 'inputs'],
   evidence: ['criterion', 'kind', 'proof', 'result', 'observation'],
   revise: ['criteria', 'counterChanges', 'confirmed'],
   record: ['section', 'entry'],
@@ -528,6 +537,7 @@ export function runsFrom(log, currentHead) {
     slug(command.requestId, 'requestId', 128)
     if (command.actor !== undefined) text(command.actor, 'actor', 120)
     if (command.head !== undefined || op === 'evidence' || op === 'counter') check(command.head === version, 'Missing or stale head; recheck the workspace')
+    if (command.inputs !== undefined) check(format>=7 && command.head===version,'Missing or stale input mapping')
     if (op === 'evidence' && command.observation !== undefined) {
       const rows = command.observation?.checks
       check(Array.isArray(rows) && rows.length && rows.every(row => typeof row?.id === 'string'), 'Invalid check observation')

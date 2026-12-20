@@ -171,7 +171,7 @@ function intactRequirement(row) {
     Object.entries(inputs).every(([name, value]) => row.inputs[name] === value)
 }
 
-function comparable(index) {
+export function comparable(index) {
   if (!index || !text(index.version) || !names(index.gaps)) return false
   for (const [key, links] of [['features', 'checks'], ['checks', 'criteria']]) {
     if (!Array.isArray(index[key]) || !index[key].length ||

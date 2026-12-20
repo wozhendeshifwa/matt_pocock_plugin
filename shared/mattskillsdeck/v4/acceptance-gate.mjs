@@ -1,0 +1,172 @@
+import { comparable, diffVerification } from './improvement-version.mjs'
+import { normalizedText } from './observation.mjs'
+import { join } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
+
+const who = actor => normalizedText(actor || '').replace(/\s+/gu,'')
+const review = request => request.check.stage === 'review'
+const sameMethod = (a,b) => ['runner','scenario','expected','host','stage'].every(key => a[key] === b[key])
+
+// An execution may be shared by several requirements, but cannot certify
+// another criterion unless it is an identical built-in regression.
+function problem(item, request, related) {
+  const {status,receipt,check,actor,id} = request
+  const issue = (status,reason) => ({id,status,reason})
+  if (status === 'failed') return issue('rework','定位并修复后按原场景复测 · '+receipt.actual)
+  if (status === 'blocked') return issue('blocked','先解除执行障碍或补齐凭据 · '+receipt.actual)
+  if (status !== 'passed') return issue('pending','缺少本轮实测 · '+check.scenario)
+  if (!receipt?.actual || !receipt.proof || receipt.status !== 'passed' || !who(actor)) {
+    return issue('blocked','缺少原始观察或执行身份')
+  }
+  if (review(request)) {
+    if (!item.evidence.some(e=>e.kind===check.runner && e.result==='pass' && who(e.actor)===who(actor))) {
+      return issue('pending','当前审查者需重新核实本项')
+    }
+    const peers = [...item.contributors,...item.trialActors ?? [],
+      ...item.evidence.filter(e=>e.kind!==check.runner).map(e=>e.actor),
+      ...related.filter(r=>r.status==='passed' && r.check.runner!==check.runner).map(r=>r.actor)]
+    if (peers.some(peer=>who(peer)===who(actor))) return issue('blocked','需要独立审查者重新审查')
+  }
+}
+
+// Match historical failures by measured behavior, not by a mutable decision
+// revision. Withdrawing the decision cannot convert a defect into a pass.
+function unresolved(item, records, related) {
+  const issues=[]
+  const seen=[]
+  for (const record of records) {
+    const check=record.application.check
+    if (!check.criteria.includes(item.id) || !['failed','passed'].includes(record.status) ||
+        seen.some(other=>sameMethod(other,check))) continue
+    seen.push(check)
+    if (record.status !== 'failed' || related.some(r=>sameMethod(r.check,check) && r.status==='failed')) continue
+    const repaired=item.counters.some(c=>c.input===check.scenario && c.expected===check.expected &&
+      c.status==='passed' && c.failureRevision>=record.revision)
+    if (!repaired) issues.push({id:record.id,status:'rework',reason:'尚有缺陷，按原方法复测 · '+check.scenario})
+  }
+  return issues
+}
+
+export function applyGate(run, history) {
+  if (run.scope!=='workflow') return
+  const {requests,decisions,taskId}=run.schedule
+  const records=history.flatMap(r=>[r,...r.history??[]]).filter(r=>r.application?.taskId===taskId)
+    .sort((a,b)=>b.revision-a.revision)
+  const gate=run.schedule.gate=[]
+  for (const item of run.criteria) {
+    const related=requests.filter(r=>r.check.criteria.includes(item.id))
+    const issues=related.map(r=>problem(item,r,related)).filter(Boolean)
+    for (const d of decisions) if (d.criterion===item.id && d.status==='uncertain') {
+      issues.push({id:d.id,status:'blocked',reason:d.reason})
+    }
+    issues.push(...unresolved(item,records,related))
+    const status=['rework','blocked','pending'].find(s=>issues.some(i=>i.status===s)) ?? 'passed'
+    gate.push({criterion:item.id,issues,status})
+    if (!issues.length) continue
+    if (!['blocked','waiting'].includes(item.status)) {
+      if (status==='rework') item.status='rework'
+      else if (item.status==='accepted') item.status='ready'
+    }
+    if (!run.paused) for (const issue of issues) {
+      run.next.push(item.id+' · '+issue.reason)
+      run.nextEn.push(item.id+' · '+issue.status+' · '+issue.id)
+    }
+  }
+  if (!gate.some(g=>g.issues.length)) return
+  // Propagate in dependency order even when criteria were entered in reverse.
+  const visited=new Set()
+  const visit=item=>{
+    if (visited.has(item.id)) return
+    visited.add(item.id)
+    const parents=item.dependsOn.map(id=>run.criteria.find(i=>i.id===id))
+    parents.forEach(visit)
+    item.blockedBy=parents.filter(i=>i.status!=='accepted').map(i=>i.id)
+    if (item.blockedBy.length && item.status!=='waiting') item.status='blocked'
+  }
+  run.criteria.forEach(visit)
+  if (run.paused) return
+  run.available=run.criteria.filter(i=>!['accepted','waiting','blocked','running'].includes(i.status)).map(i=>i.id)
+  run.next=run.next.filter(line=>!run.criteria.some(i=>i.blockedBy.length && line.startsWith(i.id+' · ')))
+  run.nextEn=run.nextEn.filter(line=>!run.criteria.some(i=>i.blockedBy.length && line.startsWith(i.id+' · ')))
+  for (const item of run.criteria.filter(i=>i.blockedBy.length)) {
+    run.next.push(item.id+' · 先验收 '+item.blockedBy.join(', '))
+    run.nextEn.push(item.id+' · Accept '+item.blockedBy.join(', ')+' first')
+  }
+  if (run.criteria.some(i=>i.status==='rework')) run.status='rework'
+  else if (run.status==='accepted') run.status='ready'
+}
+
+// Compare the verified check projection, including dependency fingerprints.
+// New or missing input boundaries require a fresh execution.
+export async function assess(request, previous, run, folder) {
+  const {check,head,taskId,criterion}=request
+  const {application:a,receipt,revision,status,actor}=previous
+  const before=a.check
+  const changed=[...new Set([...Object.keys(before.inputs),...Object.keys(check.inputs)])]
+    .filter(key=>before.inputs[key]!==check.inputs[key])
+  const gaps=[...before.gaps,...check.gaps]
+  const paths=changed.filter(k=>k.includes('/dependency:')).map(k=>k.split('/dependency:').reverse())
+  const type=gaps.length?'unknown':changed.length ? paths.length===changed.length?'indirect':'direct':'unaffected'
+  request.impact={type,changed,paths,gaps,previous:a.head,current:head}
+  if (previous.id===request.id || type!=='unaffected' || status!=='passed' || receipt?.status!=='passed' ||
+      a.taskId!==taskId || a.map!==request.map || a.projectId!==request.projectId ||
+      a.criterion!==criterion || a.fingerprint!==request.fingerprint ||
+      !isDeepStrictEqual(before,check) || !receipt.actual || !receipt.proof ||
+      ['native','review'].includes(check.stage)) return
+  const event=run.events.find(e=>e.revision===revision && e.requestId===a.commandId && e.head===a.head)
+  if (!event || event.unverified || event.criterion!==criterion) return
+  if (receipt.evidence) {
+    const {readRegression}=await import('./regression-check.mjs')
+    const report=await readRegression(receipt.evidence,{directory:join(folder,'checks')}).catch(()=>null)
+    if (report?.outcome!=='passed' || report.binding?.id!==previous.id || report.binding.task!==taskId ||
+        report.binding.fingerprint!==request.fingerprint) return
+  } else {
+    const row=event.observation?.checks.find(r=>r.id===previous.id) ??
+      (event.op==='counter' && event.action==='verify' && event)
+    if (!row || row.result!=='pass' || row.proof!==receipt.proof || row.actual!==receipt.actual ||
+        event.actor!==actor || receipt.requestId!==a.commandId || receipt.head!==a.head ||
+        receipt.fingerprint!==request.fingerprint) return
+  }
+  request.reuse={id:previous.id,head:a.head,current:head,revision,proof:receipt.proof,
+    reason:'同任务检查、输入、宿主、适用条件及依赖一致，已回读原始证据',
+    expires:'任一输入或证据变化、原始证据失效或出现新的检查结果'}
+  Object.assign(request,{status,actor,receipt,revision})
+}
+
+// A plan describes input impact only. It never grants acceptance. The gate
+// separately checks task identity, evidence and independent reviewers.
+export function verificationPlan(previous,current) {
+  const delta=diffVerification(previous,current)
+  const valid=comparable(previous) && comparable(current) &&
+    previous.projectId===current.projectId && previous.map===current.map
+  const changes=new Map(delta.checks.map(({id,changed})=>[id,changed]))
+  const inputs=new Map(delta.features.map(({id,changed})=>[id,changed]))
+  const features=new Map(current.features.map(f=>[f.id,f]))
+  const levels=new Map()
+  function depth(id) {
+    if (levels.has(id)) return levels.get(id)
+    levels.set(id,0)
+    const n=1+Math.max(0,...(features.get(id)?.dependsOn??[]).map(depth))
+    levels.set(id,n)
+    return n
+  }
+  function paths(id,seen=new Set()) {
+    if (seen.has(id)) return []
+    seen.add(id)
+    const links=(inputs.get(id)??[]).filter(k=>k.startsWith('dependency:'))
+    if (!links.length) return [[id]]
+    return links.flatMap(k=>paths(k.slice(11),seen).map(p=>[...p,id]))
+  }
+  return current.checks.map(check=>{
+    const changed=changes.get(check.id)??[]
+    const prior=valid && previous.checks.find(c=>c.id===check.id)
+    const gaps=valid?[...check.gaps,...prior?.gaps??[]]:delta.gaps
+    const indirect=changed.filter(key=>key.includes('/dependency:'))
+    const type=!valid || gaps.length?'unknown':!changed.length?'unaffected':
+      changed.length===indirect.length?'indirect':'direct'
+    return {id:check.id,type,changed,gaps,runner:check.runner,stage:check.stage,host:check.host,
+      evidence:check.evidence,criteria:check.criteria,previous:previous?.head,current:current.head,
+      level:Math.max(...check.criteria.map(depth)),
+      paths:indirect.flatMap(key=>paths(key.split('/')[0]))}
+  }).sort((a,b)=>a.level-b.level || (a.type==='direct'?-1:0)-(b.type==='direct'?-1:0))
+}
