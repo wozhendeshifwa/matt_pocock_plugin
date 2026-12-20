@@ -1,3 +1,4 @@
+import { applyGate } from './acceptance-gate.mjs'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, open, readFile, readdir, realpath, rename, rmdir, unlink, writeFile } from 'node:fs/promises'
 import { fingerprint, inspect, storage } from './workspace.mjs'
@@ -120,7 +121,7 @@ async function load(root) {
     checkCapacity(log.length + 1, size)
     const { checksum, ...entry } = JSON.parse(raw)
     if (entry.command?.projectId !== projectId) throw new Error('Factory history projectId mismatch')
-    if (Object.keys(entry).length !== 5 || ![1, 2, 3, 4, 5, currentFormat].includes(entry.format) ||
+    if (Object.keys(entry).length !== 5 || ![1, 2, 3, 4, 5, 6, currentFormat].includes(entry.format) ||
         entry.command.revision !== log.length || requests.has(entry.command.requestId) ||
         entry.previous !== previous || typeof entry.version !== 'string' || !/^[a-f0-9]{64}$/.test(entry.version) ||
         typeof entry.at !== 'string' || new Date(entry.at).toISOString() !== entry.at ||
@@ -185,11 +186,22 @@ async function scheduled(state, command) {
     const folder = join(state.dir, revisionName(start.command.revision + 1))
     const baseline = join(folder, 'baseline.json')
     const original = await inspect(baseline) ? JSON.parse(await readLocal(baseline, 64 * 1024 ** 2)) : null
+    const selected = command?.map === run.map ? command : null
+    let skip
+    if (selected?.op==='resume') {
+      run.schedule=await schedule(result,run,{root:state.root,folder,hosts,original,inventory:state.inventory,current})
+      applyGate(run,await applicationRecords(folder))
+      skip=new Set(run.criteria.filter(i=>i.blockedBy.length).map(i=>i.id))
+      const fresh=snapshot(state).runs.find(r=>r.map===run.map)
+      Object.assign(run,fresh)
+    }
     run.schedule = await schedule(result, run, {
       root:state.root, folder, hosts, original, inventory:state.inventory, current,
-      command:command?.map === run.map ? command : null,
+      command:selected, skip,
     })
-    attempts.push(...await applicationRecords(folder))
+    const records = await applicationRecords(folder)
+    applyGate(run, records)
+    attempts.push(...records)
   }
   result.applications = applicationReport(result,attempts,state.log)
   return result
@@ -209,6 +221,19 @@ export async function writeFactory(root, command) {
     return scheduled(state, command.revision + 1 === state.log.length && previous.version === state.head ? command : null)
   }
   if (command.revision !== state.log.length) throw new Error('revision conflict; read status before retrying')
+  if (command.op==='progress' && command.inputs?.modules?.some?.(name=>!Object.hasOwn(state.inventory,name))) {
+    throw new Error('Unknown input module')
+  }
+  // Replay remains immutable. Recheck live receipts before allowing a
+  // downstream action, even when the caller bypassed the panel.
+  if (command.criterion && !(command.op==='counter' && command.action==='define') &&
+      !(command.op==='progress' && ['waiting','blocked'].includes(command.state))) {
+    const run=snapshot(state).runs.find(r=>r.map===command.map)
+    if (run?.criteria.find(i=>i.id===command.criterion)?.dependsOn.length) {
+      const current=(await scheduled(state)).runs.find(r=>r.map===command.map)
+      if (current.criteria.find(i=>i.id===command.criterion).blockedBy.length) throw new Error('Resolve dependencies first')
+    }
+  }
   // Enforce confirmation on new writes without invalidating older history.
   if (command.op === 'revise') {
     if (command.head !== state.head) throw new Error('Missing or stale head; preview again')
@@ -225,7 +250,7 @@ export async function writeFactory(root, command) {
     throw new Error('Map is paused. Expected a valid project decision on an existing adoption')
   }
   const needsProofGate = result.runs.some(run => run.events.some(event => event.rejectedAtFormat === 5))
-  entry.format = Math.max(state.log.at(-2)?.format ?? 1, pausedControl ? 6 : needsProofGate ? 5 : 4)
+  entry.format = Math.max(state.log.at(-2)?.format ?? 1, command.inputs ? 7 : pausedControl ? 6 : needsProofGate ? 5 : 4)
   try {
     await append(state.dir, entry, state.inventory)
   } catch (error) {

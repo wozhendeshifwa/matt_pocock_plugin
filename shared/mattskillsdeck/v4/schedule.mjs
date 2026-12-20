@@ -2,7 +2,8 @@ import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { hasObservation, normalizedText } from './observation.mjs'
-import { readRecord } from './application.mjs'
+import { assess } from './acceptance-gate.mjs'
+import { readRecord, applicationRecords } from './application.mjs'
 import { inspect } from './workspace.mjs'
 import { matchImprovements } from './improvement-match.mjs'
 
@@ -21,7 +22,24 @@ function facts(run, { inventory, original, hosts }) {
     .filter(name => inventory[name] !== original[name]).sort() : []
   const resources = Object.fromEntries(modules.map(name => [name, inventory[name] ?? 'deleted']))
 
+  // Resolve executor-reported names only against our own inventory.
+  const mappings = new Map()
+  for (const event of run.events) {
+    if (event.op==='revise') for (const id of event.affected) mappings.delete(id)
+    if (event.op==='progress' && ['ready','running'].includes(event.state)) {
+      if (event.inputs) mappings.set(event.criterion,event)
+      else mappings.delete(event.criterion)
+    }
+  }
+  const known = new Set([...mappings.values()].flatMap(event=>event.inputs.modules))
+  const complete = original && mappings.size===run.criteria.length && modules.every(name=>known.has(name))
   return Object.fromEntries(run.criteria.map(item => {
+    const mapped=complete && mappings.get(item.id)
+    if (mapped) {
+      const { modules, dependencies }=mapped.inputs
+      return [item.id,{modules,resources:inventory,hosts,inputDependencies:dependencies,
+        config:{mode:run.mode,strategy:run.strategy},changes:[mapped.note]}]
+    }
     const progress = run.events.findLast(event => event.op === 'progress' && event.criterion === item.id &&
       event.head === run.head && ['ready','running'].includes(event.state))
     return [item.id, {
@@ -91,6 +109,7 @@ async function dispatch(request, snapshot, {command, folder, root, current}) {
   if (info && !info.isDirectory()) throw new Error('Unsafe check directory')
   const path = join(directory, request.id+'.json')
   const previous = info && await restore(path,request,directory)
+  if (previous?.application && previous.application.taskId!==request.taskId) throw new Error('Invalid receipt task')
   const run = snapshot.runs.find(r => r.map === request.map)
   if (!due(run,request,command)) return
   const { stage, runner, host } = request.check
@@ -102,6 +121,10 @@ async function dispatch(request, snapshot, {command, folder, root, current}) {
   const rows = command.op === 'evidence' && command.kind === kind ?
     command.observation?.checks.filter(row => row.id === request.id) ?? [] : []
   const reporting = exactCounter || rows.length > 0
+  if (request.receipt && request.status!=='pending' && rows.some(row=>row.head!==request.head || row.fingerprint!==request.fingerprint)) return
+  if (['failed','blocked'].includes(request.status) && !reporting && command.op!=='progress') return
+  if (['failed','blocked'].includes(request.status) && !reporting && previous?.application &&
+      run.events.find(e=>e.revision===previous.revision)?.note===command.note) return
   if (command.op === 'evidence' && !reporting && request.receipt) return
   if (request.status === 'passed' && !reporting) return
   if (request.revision === snapshot.revision && request.status !== 'pending') return
@@ -124,6 +147,7 @@ async function dispatch(request, snapshot, {command, folder, root, current}) {
   } catch {
     receipt = { status:'blocked', actual:'检查执行器不可用或回执无效' }
   }
+  delete request.reuse
   const record = { id:request.id, status:receipt.status, actor, receipt, revision:snapshot.revision }
   const {map,projectId,taskId,criterion,head,check,fingerprint} = request
   record.application = {map,projectId,taskId,criterion,head,check,fingerprint,commandId:command.requestId,op:command.op}
@@ -140,23 +164,43 @@ async function dispatch(request, snapshot, {command, folder, root, current}) {
   Object.assign(request,data)
 }
 
+function scopeCheck(shared,id) {
+  const criteria=[id]
+  const sources=shared.sources.filter(s=>s.criterion===id)
+  const originals=shared.originals.filter(o=>o.criterion===id)
+  const inputs=Object.fromEntries(Object.entries(shared.inputs).filter(([key])=>
+    key.startsWith(id+'/') || !key.includes('/') ||
+    key.startsWith('original:'+id+'/') || key.startsWith('source:') && key.endsWith(':'+id)))
+  return {...shared,criteria,sources,originals,inputs,fingerprint:digest([id,inputs])}
+}
+
 export async function schedule(snapshot, run, state) {
   const { projectId, head } = snapshot
   const { map } = run
   const taskId = digest([projectId,map,run.events[0].requestId])
   const context = facts(run,state)
   const { decisions, verification } = matchImprovements(snapshot,map,context)
+  const records = (await applicationRecords(state.folder)).sort((a,b)=>b.revision-a.revision)
   const requests = []
   const paired = new Set(verification.checks.filter(c => c.runner === 'loaded-build').flatMap(c => c.criteria))
-  for (const check of verification.checks) {
-    if (!check.sources.length && !(check.stage === 'native' && check.criteria.some(id => paired.has(id)))) continue
-    const { fingerprint } = check
-    const id = digest([taskId,head,check.id,fingerprint])
-    const criterion = check.criteria.includes(state.command?.criterion) ? state.command.criterion :
-      check.criteria.find(id => run.criteria.some(item => item.id === id && item.contributors.length && !item.blockedBy.length)) ?? check.criteria[0]
-    const request = { id, taskId, projectId, map, head, criterion, check, fingerprint, version:fingerprint, status:'planned' }
-    requests.push(request)
-    await dispatch(request,snapshot,state)
+  for (const shared of verification.checks) {
+    // Only the fixed regression runner produces a reusable measurement
+    // across criteria. Executor observations bind to one criterion.
+    const fixed=['proof-base','proof-variants','host-disposal'].includes(shared.runner)
+    const scopes=fixed || shared.criteria.length===1 ? [shared] : shared.criteria.map(id=>scopeCheck(shared,id))
+    for (const check of scopes) {
+      if (!check.sources.length && !(check.stage === 'native' && check.criteria.some(id => paired.has(id)))) continue
+      const { fingerprint } = check
+      const id = digest([taskId,head,check.id,fingerprint])
+      const criterion = check.criteria.includes(state.command?.criterion) ? state.command.criterion :
+        check.criteria.find(id => run.criteria.some(item => item.id === id && item.contributors.length && !item.blockedBy.length)) ?? check.criteria[0]
+      const request = { id, taskId, projectId, map, head, criterion, check, fingerprint, version:fingerprint, status:'planned' }
+      const previous=records.find(r=>r.application.taskId===taskId && r.application.check.id===check.id &&
+        r.application.criterion===criterion)
+      if (previous) await assess(request,previous,run,state.folder)
+      requests.push(request)
+      await dispatch(request,snapshot,state.skip?.has(criterion) ? {...state,command:null} : state)
+    }
   }
   return {taskId, decisions, verification, requests}
 }

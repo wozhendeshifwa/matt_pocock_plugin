@@ -32,6 +32,8 @@ const help = [
   '  [{"id":"ui","text":"展开时无闪烁","needs":["test","codex","dsh"],"dependsOn":[]}]。',
   '  每项必需 test，自动加 spec、quality。仅按要求指定 codex、dsh。创建只表示已准备。',
   '  stage 仅规划，可登记反例定义和试验计划，不得实测、返工或提交验收。仅用户可在面板核对并确认转入 workflow。',
+  '执行者在 ready 或 running 核实有效输入时，随 progress 传当前 head 及 inputs，例如 {"modules":["shared/model.mjs"],"dependencies":["model"]}。',
+  'modules 是本项全部直接输入，dependencies 只列真实输入依赖。映射不全或出现未知变更时扩大复验。',
   'progress 另带 criterion、actor、state (running|waiting|blocked|ready) 和 note，写清下一步及解除条件。',
   '  已开始的工作先核实，局部等待时按 available 和 next 接续独立项。解除等待先报 ready。',
   '  已开工任务遇到依赖失效仍可报 waiting 或 blocked，依赖重新验收前不能继续。',

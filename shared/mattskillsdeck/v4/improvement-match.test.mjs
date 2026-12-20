@@ -926,3 +926,25 @@ test('each precision predicate binds its own field and polarity regardless of se
     }
   }
 })
+test('impact identifies dependency paths and rechecks independent roles separately',async()=>{
+  const {verificationPlan}=await import('./acceptance-gate.mjs')
+  const rows=[criterion('last','复核金额','spec','quality'),criterion('mid','汇总金额'),criterion('base','导出金额'),
+    {...criterion('separate','调整颜色'),dependsOn:['base']}]
+  const context={base:mapping(),mid:mapping({modules:['sum.js'],resources:{'sum.js':'v1'},inputDependencies:['base']}),
+    last:mapping({modules:['review.js'],resources:{'review.js':'v1'},inputDependencies:['mid']}),
+    separate:mapping({modules:['color.css'],resources:{'color.css':'red'}})}
+  const before=verify(rows,context)
+  context.base.resources['shared/model.mjs']='v2'
+  const current=verify(rows,context,[],'workspace-2')
+  const changes=verificationPlan(before,current)
+  assert.deepEqual(changes.filter(r=>r.criteria.includes('last')).map(r=>r.runner).sort(),['quality','spec','test'])
+  assert.deepEqual(changes.find(r=>r.criteria.includes('last')).paths,[['base','mid','last']])
+  assert.equal(changes.find(r=>r.criteria.includes('separate')).type,'unaffected')
+  assert.equal(changes.find(r=>r.criteria.includes('mid')).type,'indirect')
+  assert.equal(changes[0].type,'direct')
+  const extra=verify(rows.map(r=>r.id!=='base'?r:{...r,counters:[{caseId:'new',input:'错位',expected:'金额一致'}]}),context)
+  const plan=verificationPlan(current,extra)
+  assert.equal(plan.find(r=>r.runner==='counter').type,'direct')
+  assert.equal(plan.find(r=>r.criteria.includes('last')).type,'indirect')
+  assert.ok(verificationPlan({...before,version:'tampered'},current).every(r=>r.type==='unknown'))
+})

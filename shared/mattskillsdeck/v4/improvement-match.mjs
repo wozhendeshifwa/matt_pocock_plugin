@@ -419,6 +419,8 @@ export function matchImprovements(snapshot, map, context = {}) {
     const ref = /^([^/]+)\/([1-9]\d*)\/([1-9]\d*)$/.exec(source.id)
     if (!ref || ref[1] !== snapshot.projectId || ref[2] !== source.map) continue
     for (const item of run.criteria) {
+      // The adopting task is the origin, not its own successor.
+      if (source.map===run.map && source.criterion===item.id) continue
       pending.push({ source, item, ...requirements(source, item, tasks.get(item.id)) })
     }
   }
