@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { readFactory, writeFactory } from './store.mjs'
-import { matchImprovements } from './improvement-match.mjs'
+import { diffVerification, matchImprovements } from './improvement-match.mjs'
 
 const criterion = (id, text, ...hosts) => ({ id, text, needs: ['test', ...hosts], dependsOn: [] })
 const create = (...criteria) => ({
@@ -402,8 +402,7 @@ test('effective inputs are order independent and ignore unrelated workspace chan
   }
 })
 
-test('changing a single original counter explains the delta without changing its identity or a sibling input', async () => {
-  const { diffVerification } = await import('./improvement-match.mjs')
+test('changing a single original counter explains the delta without changing its identity or a sibling input', () => {
   const task = { ...criterion('bill', '导出账单'), counters: [
     { caseId: 'tax', input: '含税导出', expected: '保留三位' },
     { caseId: 'empty', input: '空行导出', expected: '仅有表头' },
@@ -419,13 +418,15 @@ test('changing a single original counter explains the delta without changing its
   assert.notEqual(after.features[0].fingerprint, before.features[0].fingerprint)
 })
 
-test('implementation changes follow direct and transitive inputs, never scheduling alone', async () => {
-  const { diffVerification } = await import('./improvement-match.mjs')
+test('implementation changes follow direct and transitive inputs, never scheduling alone', () => {
   const tasks = ['core', 'adapter', 'panel', 'other'].map(id => criterion(id, id + ' behavior'))
   tasks[3].dependsOn = ['core']
+  const local = (name, inputDependencies) => mapping({
+    modules: [name], resources: { [name]: 'unchanged' }, inputDependencies,
+  })
   const facts = {
-    core: mapping(), adapter: mapping({ inputDependencies: ['core'] }),
-    panel: mapping({ inputDependencies: ['adapter'] }), other: mapping(),
+    core: mapping(), adapter: local('bridge', ['core']),
+    panel: local('panel', ['adapter']), other: local('independent', []),
   }
   const before = verify(tasks, facts)
   facts.core.resources['shared/model.mjs'] = 'implementation-b'
@@ -438,8 +439,7 @@ test('implementation changes follow direct and transitive inputs, never scheduli
   assert.deepEqual(delta.gaps, [])
 })
 
-test('each desktop and runner depends only on its effective resources or method version', async () => {
-  const { diffVerification } = await import('./improvement-match.mjs')
+test('each desktop and runner depends only on its effective resources or method version', () => {
   const task = criterion('load', '核对加载版本', 'codex', 'dsh', 'quality')
   const facts = { load: mapping({
     hosts: { codex: { panel: 'codex-bundle-1' }, dsh: { panel: 'dsh-bundle-1' } },
@@ -459,8 +459,7 @@ test('each desktop and runner depends only on its effective resources or method 
   assert.doesNotMatch(JSON.stringify(latest), /bundle-2|review-2/)
 })
 
-test('missing legacy mappings, cycles, incomplete methods and missing resources stay explicit', async () => {
-  const { diffVerification } = await import('./improvement-match.mjs')
+test('missing legacy mappings, cycles, incomplete methods and missing resources stay explicit', () => {
   const legacy = criterion('old', '归档')
   delete legacy.dependsOn
   const tasks = [legacy, criterion('native', '打开面板', 'dsh'), criterion('child', '校验归档'), criterion('cycle', '关联')]
@@ -480,7 +479,7 @@ test('missing legacy mappings, cycles, incomplete methods and missing resources 
   assert.ok(diffVerification({ ...complete, map: '19' }, complete).gaps.length)
 })
 
-test('a namesake title cannot contradict specific, unrelated behavior or waive a stronger acceptance requirement', () => {
+test('a namesake title cannot override specific, unrelated behavior', () => {
   const name = '导出账单保留小数位'
   const { decisions, checks } = plan([adoption('test', name)], [criterion('same', name)], {
     same: { changes: ['改用带签名的下载链接'], acceptance: ['链接过期时拒绝访问'] },
@@ -500,4 +499,26 @@ test('a plain text command or extra action disguised as a fact never enters a re
   assert.ok(decisions.every(d => d.status === 'uncertain'))
   assert.ok(verification.gaps.some(reason => reason.includes('bill')))
   assert.doesNotMatch(JSON.stringify(verification), /git push|npm run|发送资料/)
+})
+
+test('a partial legacy index cannot silently lose dependencies or check associations', () => {
+  const baseline = verify([criterion('bill', '账单'), criterion('tax', '税务')], {
+    bill: mapping(), tax: mapping({ inputDependencies: ['bill'] }),
+  })
+  const lostDependency = structuredClone(baseline)
+  lostDependency.features[1].dependsOn = []
+  const lostCheck = structuredClone(baseline)
+  lostCheck.checks.pop()
+  for (const broken of [lostCheck, lostDependency]) {
+    const delta = diffVerification(broken, baseline)
+    assert.ok(delta.gaps.length)
+    assert.equal(delta.checks.length, baseline.checks.length)
+  }
+})
+
+test('desktop checks cannot bypass a conflict with the current task', () => {
+  const { decisions, checks } = plan([installation], [criterion('reload', '两端安装并核对加载版本')],
+    { reload: { acceptance: ['禁止保留已有草稿'] } })
+  assert.deepEqual(decisions.map(d => d.status), ['uncertain'])
+  assert.deepEqual(checks, [])
 })

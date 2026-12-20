@@ -90,6 +90,16 @@ function linkDependencies(byId) {
   for (const id of ordered(byId.keys())) visit(byId.get(id))
 }
 
+function verificationVersion({ projectId, head, map, features, checks, gaps }) {
+  const versions = rows => Object.fromEntries(rows.map(row => [row.id, {
+    fingerprint: row.fingerprint,
+    links: ordered(row.checks ?? row.criteria),
+    dependencies: ordered(row.dependsOn ?? []),
+    gaps: ordered(row.gaps),
+  }]))
+  return digest({ projectId, head, map, features: versions(features), checks: versions(checks), gaps })
+}
+
 export function verificationIndex({ projectId, head }, run, checks, context, decisions) {
   const features = run.criteria.map(item => featureInputs(item, context[item.id] ?? {}))
   const byId = new Map(features.map(feature => [feature.id, feature]))
@@ -124,11 +134,9 @@ export function verificationIndex({ projectId, head }, run, checks, context, dec
     }
     check.fingerprint = digest(check.inputs)
   }
-  const map = run.map
-  const versions = rows => Object.fromEntries(rows.map(row => [row.id, row.fingerprint]))
   const gaps = ordered([...features, ...checks].flatMap(row => row.gaps))
-  const version = digest({ projectId, head, map, features: versions(features), checks: versions(checks), gaps })
-  return { projectId, head, map, version, features, checks, gaps }
+  const index = { projectId, head, map: run.map, features, checks, gaps }
+  return { ...index, version: verificationVersion(index) }
 }
 
 function differences(previous, current) {
@@ -149,16 +157,15 @@ function comparable(index) {
       !row || !text(row.id) || !dictionary(row.inputs) || !names(row[links]) || !row[links].length ||
       !names(row.gaps) || row.fingerprint !== digest(row.inputs))) return false
   }
-  return index.features.every(feature => names(feature.dependsOn))
+  return index.features.every(feature => names(feature.dependsOn)) && index.version === verificationVersion(index)
 }
 
 // Lists changed inputs, not reusable results. Evidence and task identity are
 // checked separately by the acceptance gate.
 export function diffVerification(previous, current) {
-  const same = comparable(previous) && comparable(current) &&
-    previous.projectId === current.projectId && previous.map === current.map
-  const prior = same ? previous : { features: [], checks: [], gaps: ['缺少同项目同任务的完整版本与输入映射'] }
   if (!comparable(current)) return { features: [], checks: [], gaps: ['当前检查缺少输入映射'] }
+  const same = comparable(previous) && previous.projectId === current.projectId && previous.map === current.map
+  const prior = same ? previous : { features: [], checks: [], gaps: ['缺少同项目同任务的完整版本与输入映射'] }
   return {
     features: differences(prior.features, current.features),
     checks: differences(prior.checks, current.checks),

@@ -163,18 +163,13 @@ function requirements(source, item, task) {
   if (task.presentation && !originals.length && (task.target !== scenario || task.changes)) {
     return { status: 'excluded', reason: '这里只修改说明或展示，不改变检查行为' }
   }
-  if (runner === 'loaded-build' && (originals.length || touchesLoading(task))) {
-    const hosts = native(task.host) ? [task.host] : ['codex', 'dsh']
-    return { status: 'matched', originals, reason: '更新后需在实际桌面核对已加载资源',
-      definitions: hosts.map(host => ({ method, host, runner, scenario, expected, stage: 'native',
-        evidence: ['实际加载标识与同源构建摘要', '目标项目与地图进度', '草稿保留且未发送的原生观察'] })) }
-  }
+  const loading = runner === 'loaded-build' && touchesLoading(task)
   const admission = runner?.startsWith('proof-') && touchesAdmission(task)
   const disposal = runner === 'host-disposal' && touchesDisposal(task)
   if (disposal && task.host === 'codex') return { status: 'excluded', reason: '未影响 DSH 子进程生命周期' }
   const behavior = scenario.replace(/^(?:DSH|DeepSeek Harness|Codex)\s*/i, '')
   const exact = titleMatch || (behavior.length >= 4 && task.text.includes(behavior))
-  const same = originals.length || exact || admission || disposal || supported
+  const same = originals.length || exact || loading || admission || disposal || supported
   if (!same && !runner && fact(source.goal) && /^(?:处理|调整|优化|检查)/.test(task.target) &&
       terms(source.goal).intersection(terms(task.target)).size > 0) {
     return { status: 'uncertain', reason: '任务涉及相同对象，尚缺可验证的变更场景与预期' }
@@ -185,6 +180,12 @@ function requirements(source, item, task) {
   if (!same) return { status: 'excluded', reason: '目标与反例不同' }
   if (conflicts(task, expected)) {
     return { status: 'uncertain', reason: '预期与原验收约束冲突，保留原要求并核对操作边界' }
+  }
+  if (runner === 'loaded-build') {
+    const hosts = native(task.host) ? [task.host] : ['codex', 'dsh']
+    return { status: 'matched', originals, reason: '更新后需在实际桌面核对已加载资源',
+      definitions: hosts.map(host => ({ method, host, runner, scenario, expected, stage: 'native',
+        evidence: ['实际加载标识与同源构建摘要', '目标项目与地图进度', '草稿保留且未发送的原生观察'] })) }
   }
   const host = disposal ? 'dsh' : admission ? 'shared' : sourceHost ?? 'shared'
   if (disposal) return { status: 'matched', originals, reason: '宿主释放会影响 DSH 进程与超时资源',
@@ -213,6 +214,14 @@ function withOriginals(run, matches) {
   return [...checks.values()]
 }
 
+// A trusted caller supplies current facts by criterion id. The matcher never
+// opens files, runs checks, or interprets the adoption as authorization.
+// checks/decisions describe applicability. verification also covers originals.
+// Context extends goal/acceptance/changes/modules/host with:
+//   resources[module] and hosts[host][name] — observed content digests
+//   config[name] and methods[runner] — effective settings and runner versions
+//   inputDependencies — actual criterion inputs ([] if known independent)
+// A gap in this mapping precludes assuming an unchanged result.
 export function matchImprovements(snapshot, map, context = {}) {
   const run = snapshot.runs.find(run => run.map === map)
   if (!run) throw new Error('Unknown target map')
