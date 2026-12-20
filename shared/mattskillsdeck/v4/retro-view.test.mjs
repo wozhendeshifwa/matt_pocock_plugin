@@ -339,7 +339,7 @@ test('the current check explains source, execution, proof and recurrence in a na
       requests:[{id:'q',receipt:{proof:'local.txt:23',actual:'闪烁'}}],
       gate:[{criterion:'list',issues:[{status:'rework',reason:'未符合预期'}]}]}
     data.applications={history:[{projectId:'project',sources:[{id}],revision:5,runner:'test',criterion:'list',map:'22',measured:true,status:'failed',receipt:{proof:'local.txt:23'}}],
-      rows:[{sourceId:id,id:'q',map:'22',criterion:'list',runner:'test',status:'failed',scheduled:true,recurred:true,invalidated:true}]}
+      rows:[{sourceId:id,id:'q',map:'22',criterion:'list',runner:'test',scenario:'Slow load',status:'failed',scheduled:true,recurred:true,invalidated:true}]}
   }
   await ui.click('刷新')
   ui.change('选择运行','22')
@@ -349,4 +349,55 @@ test('the current check explains source, execution, proof and recurrence in a na
   ui.port.decorate=data=>{data.applications={history:[null]}}
   await ui.click('刷新')
   assert.match(document.body.textContent,/采纳记录待核实/)
+})
+
+test('invalid rendered data in a local adoption disables controls until a valid reread',async t=>{
+  const ui=await mount(t)
+  await ui.add({op:'counter',criterion:'list',caseId:'flash',action:'define',input:'Slow load',expected:'No flash'})
+  await ui.add(failure)
+  await ui.click('刷新')
+  await ui.click('采纳')
+  const count=ui.log.length
+  for(const field of ['action','title','criterion','method','scenario','expected','status','revision','at']){
+    ui.port.decorate=data=>{
+      const item=data.improvements.entries[0]
+      if(field==='at') item.history[0].at={bad:true}
+      else item[field]={bad:true}
+    }
+    await ui.click('刷新')
+    assert.match(document.body.textContent,/采纳记录待核实/)
+    assert.equal(ui.button('暂停改进'),undefined)
+  }
+  ui.port.decorate=undefined
+  await ui.click('刷新')
+  assert.ok(ui.button('暂停改进'))
+  assert.equal(ui.log.length,count)
+})
+
+test('renders a verified project snapshot with a pending adopted check after a restart',async t=>{
+  const {mkdtemp,rm}=await import('node:fs/promises')
+  const {tmpdir}=await import('node:os')
+  const {join}=await import('node:path')
+  const {readFactory,writeFactory}=await import('./store.mjs')
+  const root=await mkdtemp(join(tmpdir(),'adoption-panel-'))
+  t.after(()=>rm(root,{recursive:true,force:true}))
+  const add=async (map,action)=>{
+    const {head,projectId,revision}=await readFactory(root)
+    return writeFactory(root,{map,head,projectId,revision,requestId:'panel-'+revision,...action})
+  }
+  const task={...create,criteria:[{id:'list',text:'慢加载子票',needs:['test'],dependsOn:[]}]}
+  await add('11',task)
+  const counter={op:'counter',criterion:'list',caseId:'flash',actor:'tester'}
+  await add('11',{...counter,action:'define',input:'慢加载子票',expected:'首帧至末帧都不闪现'})
+  const failed=await add('11',{...counter,action:'verify',actual:'首帧闪现',result:'fail',proof:'before.webm 100ms'})
+  await add('11',{op:'record',section:'retro',entry:{type:'adopt',suggestion:failed.projectId+'/11/3'}})
+  await add('22',task)
+  await add('22',{op:'progress',criterion:'list',actor:'tester',state:'running',note:'正在检查加载'})
+  const data=await readFactory(root)
+  const {createAdoptions}=await import('./adoptions-view.mjs')
+  const panel=require('react-dom/server').renderToStaticMarkup(React.createElement(createAdoptions(React),{
+    t:zh=>zh,snapshot:data,run:data.runs.at(-1)}))
+  assert.match(panel,/暂停改进/)
+  assert.match(panel,/匹配/)
+  assert.match(panel,/正在检查加载|缺证|核实/)
 })

@@ -7,6 +7,13 @@ const terms = {
   passed:['通过','Passed'], failed:['实测失败','Failed'], blocked:['受阻','Blocked'], rework:['返工','Rework'],
 }
 
+const record = value=>value!==null && typeof value==='object' && !Array.isArray(value)
+const texts = (...values)=>values.every(value=>typeof value==='string')
+const flags = (...values)=>values.every(value=>value===undefined || typeof value==='boolean')
+const revision = value=>Number.isSafeInteger(value) && value>0
+const receipt = value=>value===undefined || record(value) &&
+  [value.actual,value.proof].every(field=>field===undefined || typeof field==='string')
+
 export function createAdoptions(React) {
   const h = React.createElement
   const line = (...children) => h('div',null,...children)
@@ -40,25 +47,33 @@ export function createAdoptions(React) {
     const {projectId,improvements,applications}=snapshot
     const warning = h('div',{role:'alert'},t('采纳记录待核实，请刷新核对项目和来源。','Check adoption data. Refresh and verify project and source.'))
     if (stale) return warning
-    if (!improvements) return null
+    if (improvements===undefined) return null
+    if (!record(improvements) || applications!==undefined && !record(applications) ||
+      run.schedule!==undefined && !record(run.schedule) || !texts(projectId,run.map)) return warning
     const {entries,issues}=improvements
     const local = id=>typeof id==='string' && id.startsWith(projectId+'/')
     if (!Array.isArray(entries) || !Array.isArray(issues) || entries.some(e=>
-      !e || e.scope!=='project' || !local(e.id) || !e.id.startsWith(projectId+'/'+e.map+'/') ||
+      !record(e) || !texts(e.map,e.criterion,e.title,e.action,e.method,e.scenario,e.expected,e.status) ||
+      !revision(e.revision) || e.scope!=='project' || !local(e.id) || !e.id.startsWith(projectId+'/'+e.map+'/') ||
       !snapshot.runs.some(r=>r.map===e.map) || !Array.isArray(e.history) ||
-      e.history.some(event=>!event || event.replacement && !local(event.replacement)))) return warning
+      e.history.some(event=>!record(event) || !texts(event.type,event.at) || !revision(event.revision) ||
+        event.replacement!==undefined && !local(event.replacement)))) return warning
     const items = entries.filter(e=>e.status!=='rejected')
     const {decisions=[],requests=[],gate=[]}=run.schedule??{}
     const history=applications?.history??[]
     const rows=applications?.rows??[]
     if (![decisions,requests,gate,history,rows].every(Array.isArray) ||
-      history.some(a=>a?.projectId!==projectId || !Array.isArray(a.sources) || a.sources.some(s=>!local(s?.id))) ||
-      rows.some(r=>!local(r?.sourceId)) || decisions.some(d=>!local(d?.id)) ||
-      gate.some(g=>!Array.isArray(g?.issues) || g.issues.some(i=>!i)) ||
-      requests.some(q=>!q || q.projectId && q.projectId!==projectId)) return warning
+      history.some(a=>a?.projectId!==projectId || !texts(a.map,a.criterion,a.runner,a.status) ||
+        !revision(a.revision) || !flags(a.measured) || !receipt(a.receipt) ||
+        !Array.isArray(a.sources) || a.sources.some(s=>!local(s?.id))) ||
+      rows.some(r=>!local(r?.sourceId) || !texts(r.id,r.map,r.criterion,r.runner,r.scenario,r.status) ||
+        !flags(r.scheduled,r.recurred,r.invalidated) || r.reuse!==undefined && !record(r.reuse)) ||
+      decisions.some(d=>!local(d?.id) || !texts(d.criterion,d.status,d.reason)) ||
+      gate.some(g=>!texts(g?.criterion) || !Array.isArray(g.issues) || g.issues.some(i=>!texts(i?.status,i?.reason))) ||
+      requests.some(q=>!texts(q?.id) || !receipt(q.receipt) || q.projectId!==undefined && q.projectId!==projectId)) return warning
     const when = (map,revision)=>{
-      const event=snapshot.runs.find(r=>r.map===map)?.events.find(e=>e.revision===revision)
-      return 'r'+revision+(event?.at?' · '+event.at:'')
+      const event=snapshot.runs.find(r=>r.map===map)?.events?.find(e=>e?.revision===revision)
+      return 'r'+revision+(texts(event?.at)?' · '+event.at:'')
     }
     function result(a) {
       return line('#',a.map,' · ',a.criterion,' · ',when(a.map,a.revision),' · ',a.runner,' · ',
