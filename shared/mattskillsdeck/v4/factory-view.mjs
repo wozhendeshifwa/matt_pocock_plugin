@@ -181,7 +181,7 @@ export function createFactoryView(React, extensions = {}) {
         h('summary', null, t('运行历史', 'Run history') + ' (' + run.events.length + ')'),
         [...run.events].reverse().map(entry => report(t, entry, entry.revision))))
   }
-  return function FactoryView({ port, host, active, buildId, selection, language = 'zh' }) {
+  return function FactoryView({ port, host, active, buildId, selection, openKnowledge, language = 'zh' }) {
     const t = wording(language)
     const [snapshot, setSnapshot] = React.useState(null)
     const [map, setMap] = React.useState(null)
@@ -341,6 +341,8 @@ export function createFactoryView(React, extensions = {}) {
       }),
       run && h('section', { className: 'v4-stack' },
         h('strong', null, '#' + run.map + ' · ' + run.title),
+        openKnowledge && h('button', { type: 'button', onClick: () => openKnowledge(run.map) },
+          t('领域文档审查', 'Domain document review')),
         h('div', null, [stale ? t('待核对', 'Unverified') : t.term(run.status), ...[run.strategy, run.mode, run.scope].map(t.term)].join(' · ')),
         run.scope === 'stage' && !paused && !stale && h(ConfirmWorkflow, {
           key: [run.map, snapshot.revision, snapshot.head].join('/'), t, run, snapshot, save, disabled,

@@ -1,8 +1,10 @@
 import { createFactoryView } from './factory-view.mjs'
+import { createKnowledgeView } from './knowledge-view.mjs'
 import { extensions } from './extensions.mjs'
 
 export function createFactoryPanel(React) {
   const component = createFactoryView(React, extensions)
+  const Knowledge = createKnowledgeView(React)
   const listeners = new Set()
   const navigation = {
     subscribe(callback) {
@@ -32,7 +34,7 @@ export function createFactoryPanel(React) {
         } finally { operations.end(operationToken) }
       },
     }
-    return { component, host, project, port, navigation, buildId: MSD_FACTORY_BUILD_ID }
+    return { component, Knowledge, host, project, port, navigation, buildId: MSD_FACTORY_BUILD_ID }
   }
   return { bind, navigation }
 }

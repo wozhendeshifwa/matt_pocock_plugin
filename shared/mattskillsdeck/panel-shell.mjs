@@ -19,6 +19,7 @@ export const PANEL_SHELL_CSS = `
 
 .mattskills-tabs {
   display: flex;
+  flex-wrap: wrap;
   flex: 0 0 auto;
   gap: 4px;
   padding: 6px 8px;
@@ -104,6 +105,8 @@ export function createPanelShell(React) {
     )
     const tabs = [{ id: 'board', label: labels.board, component: Panel }]
     if (factory) tabs.push({ id: 'factory', label: language === 'en' ? 'Factory' : '工厂', component: factory.component })
+    const hasKnowledge = !!factory?.Knowledge && typeof factory.port?.knowledge === 'function'
+    if (hasKnowledge) tabs.push({ id: 'knowledge', label: language === 'en' ? 'Knowledge' : '项目知识', component: factory.Knowledge })
     if (panelProps.sandboxTasks) {
       tabs.push({
         id: 'sandbox',
@@ -116,6 +119,12 @@ export function createPanelShell(React) {
     if (Run) tabs.push({ id: 'run', label: labels.run, component: Run })
     const [active, setActive] = React.useState('board')
     const [selection, setSelection] = React.useState(null)
+    const [knowledgeRequest, setKnowledgeRequest] = React.useState(null)
+    const session = panelProps.sessionId || panelProps.session?.id
+    function openKnowledge(map) {
+      setKnowledgeRequest({ page: 'reviews', map, project: factory.project, session })
+      setActive('knowledge')
+    }
     React.useEffect(() => factory?.navigation.subscribe(target => {
       const path = value => String(value || '').replace(/\\/g, '/').replace(/\/+$/, '')
         .replace(/^[A-Za-z]:.*/, text => text.toLowerCase())
@@ -145,10 +154,16 @@ export function createPanelShell(React) {
         typeof renderTabExtras === 'function'
           ? React.createElement(React.Fragment, { key: `${tab.id}-extras` }, renderTabExtras(tab.id, language))
           : null,
-        tab.id === 'factory'
+        tab.id === 'knowledge'
+          ? React.createElement(tab.component, {
+              key: JSON.stringify([factory.project, session]), factory, language, active: active === tab.id,
+              request: knowledgeRequest && knowledgeRequest.project === factory.project && knowledgeRequest.session === session ? knowledgeRequest : null,
+            })
+          : tab.id === 'factory'
           ? React.createElement(tab.component, {
               key: factory.project || 'unbound', host: factory.host, port: factory.port,
               buildId: factory.buildId, active: active === tab.id, language,
+              openKnowledge: hasKnowledge ? openKnowledge : undefined,
               selection: selection?.project === factory.project ? selection : null,
             })
           : React.createElement(tab.component, { key: 'panel', ...panelProps }),

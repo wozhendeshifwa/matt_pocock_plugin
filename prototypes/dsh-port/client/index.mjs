@@ -383,6 +383,7 @@ function createDshPlugin(React, upstreamPlugin, PACKAGE_ID) {
           }
           return factoryPanel.bind('dsh', identity?.workspacePath, {
             read: () => call('factoryRead'),
+            knowledge: knowledge => call('factoryRead', { knowledge }),
             revision: () => call('factoryRead', { revisionOnly: true }),
             write: command => call('factoryWrite', { command }),
           }, {

@@ -19,7 +19,9 @@ const factoryTools = [false, true].map(write => ({
   inputSchema: {
     type: 'object', additionalProperties: false,
     required: write ? ['expectedThreadId', 'command'] : ['expectedThreadId'],
-    properties: { expectedThreadId: { type: 'string' }, ...(write ? { command: { type: 'object' } } : { revisionOnly: { type: 'boolean' } }) },
+    properties: { expectedThreadId: { type: 'string' }, ...(write ? { command: { type: 'object' } } : {
+      revisionOnly: { type: 'boolean' }, knowledge: { type: 'string', enum: ['documents', 'changes', 'reviews'] },
+    }) },
   },
   annotations: { readOnlyHint: !write, destructiveHint: false, openWorldHint: false },
   _meta: { ui: { visibility: ['app'] } },
@@ -43,7 +45,8 @@ const [themeCss, ...scripts] = await Promise.all(["theme.css", "dist/client.js",
 // Host-side resource caches must not reuse an older client after deployment.
 const resourceRevision = createHash('sha256').update([themeCss, ...scripts, JSON.stringify(resourceMeta)].join('\n')).digest('hex').slice(0,16);
 const uri = 'ui://deck-sidebar/board-' + resourceRevision + '.html';
-const uris = new Set([uri, 'ui://deck-sidebar/board.html', 'ui://deck-sidebar/board-v3.html', 'ui://deck-sidebar/board-v4.html']);
+const uris = new Set([uri, 'ui://deck-sidebar/board-306acbfff9c3076c.html',
+  'ui://deck-sidebar/board.html', 'ui://deck-sidebar/board-v3.html', 'ui://deck-sidebar/board-v4.html']);
 const html = '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="media-src blob:"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>MattSkillsDeck</title><style>' +
   themeCss.replace(/<\/style/gi, '<\\/style') + '</style></head><body><main id="root"></main>' +
   // The write-method list is injected by the server so the bridge never keeps a
@@ -129,7 +132,7 @@ async function handle(request) {
           if (Object.keys(args).some(key => !Object.hasOwn(factoryTool.inputSchema.properties, key))) {
             throw new Error('Unexpected factory argument');
           }
-          const value = await factoryOperation(projectKey(project), factoryTool.name === 'deck_factory_write', args.command, args.revisionOnly);
+          const value = await factoryOperation(projectKey(project), factoryTool.name === 'deck_factory_write', args.command, args.revisionOnly, args.knowledge);
           return { content: [{ type: 'text', text: 'Factory revision ' + value.revision }], structuredContent: value };
         } catch (error) { return { isError: true, content: [{ type: 'text', text: error.message }] }; }
       }

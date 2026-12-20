@@ -53,6 +53,20 @@ test('both host endpoints share a registered project and reject stale identities
   }
   const snapshot = await codex('read')
   assert.deepEqual(await dsh('factoryRead'), snapshot)
+  for (const knowledge of ['documents', 'changes', 'reviews']) {
+    const result = await codex('read', { knowledge })
+    assert.deepEqual(await dsh('factoryRead', { knowledge }), result)
+    assert.deepEqual(result[({ documents: 'terms', changes: 'changes', reviews: 'reviews' })[knowledge]], [])
+    assert.equal(Object.hasOwn(result, 'contextPressure'), false)
+    for (const invalid of [{ knowledge, revisionOnly: true }, { knowledge, path: other }, { knowledge: {} }]) {
+      await assert.rejects(codex('read', invalid))
+      await assert.rejects(dsh('factoryRead', invalid))
+    }
+    await assert.rejects(codex('read', { knowledge, expectedThreadId: 'another' }))
+    await assert.rejects(dsh('factoryRead', { knowledge, sessionId: 'session-b' }))
+    await assert.rejects(codex('write', { knowledge }))
+    await assert.rejects(dsh('factoryWrite', { knowledge }))
+  }
   const create = {
     projectId: snapshot.projectId, revision: 0, requestId: 'create-1', head: snapshot.head,
     map: '42', op: 'create', title: 'Review', strategy: 'standard', mode: 'interactive', scope: 'workflow',

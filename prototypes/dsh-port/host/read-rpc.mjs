@@ -261,7 +261,7 @@ export function createReadRpc({ ctx, run, logger, service, lifetime } = {}) {
   }
 
   async function factory(payload, write) {
-    const allowed = ['sessionId', 'workspaceId', 'expectedWorkspace', write ? 'command' : 'revisionOnly']
+    const allowed = ['sessionId', 'workspaceId', 'expectedWorkspace', ...(write ? ['command'] : ['revisionOnly', 'knowledge'])]
     if (Object.keys(payload).some(key => !allowed.includes(key))) {
       throw new Error('Unexpected factory argument')
     }
@@ -282,7 +282,7 @@ export function createReadRpc({ ctx, run, logger, service, lifetime } = {}) {
     const owners = registered.filter(item => Array.isArray(item?.sessionIds) && item.sessionIds.includes(sessionId))
     if (matches.length !== 1 || paths.length !== 1 || owners.length !== 1 ||
         matches[0] !== paths[0] || matches[0] !== owners[0]) throw new Error('Session or Workspace unavailable or changed')
-    return factoryOperation(matches[0].path, write, command, payload.revisionOnly)
+    return factoryOperation(matches[0].path, write, command, payload.revisionOnly, payload.knowledge)
   }
 
   async function snapshot(payload) {
