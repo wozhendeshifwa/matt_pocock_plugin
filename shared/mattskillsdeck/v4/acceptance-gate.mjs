@@ -137,7 +137,8 @@ export async function assess(request, previous, run, folder) {
   const gaps=[...before.gaps,...check.gaps]
   const paths=changed.filter(k=>k.includes('/dependency:')).map(k=>k.split('/dependency:').reverse())
   const type=gaps.length?'unknown':changed.length ? paths.length===changed.length?'indirect':'direct':'unaffected'
-  request.impact={type,changed,paths,gaps,previous:a.head,current:head}
+  request.impact={type,changed,paths,gaps,previous:a.head,current:head,
+    inputs:changed.map(k=>[k,before.inputs[k]??null,check.inputs[k]??null])}
   if (previous.id===request.id || type!=='unaffected' || status!=='passed' || receipt?.status!=='passed' ||
       a.taskId!==taskId || a.map!==request.map || a.projectId!==request.projectId ||
       a.criterion!==criterion || a.fingerprint!==request.fingerprint ||

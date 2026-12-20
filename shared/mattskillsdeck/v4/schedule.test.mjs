@@ -265,6 +265,7 @@ test('missing adopted observation blocks completion and only dependent work acro
   const result=await read()
   const [check]=requests(result)
   assert.notEqual(result.runs.at(-1).criteria[0].status,'accepted')
+  assert.equal(result.runs.at(-1).progressSummary.rows[0].prior,undefined)
   await assert.rejects(add({...progress,criterion:'child'}),/dependenc/i)
   await add({...progress,criterion:'free',note:'导出账单'})
   assert.deepEqual((await read()).runs.at(-1).criteria[1].blockedBy,['list'])

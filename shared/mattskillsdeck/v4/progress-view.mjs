@@ -29,6 +29,8 @@ export function progressView(h,t,run,stale){
       r.prior&&r.prior.head!==r.head&&r.status==='accepted'&&line(t('沿用 · 原检查、输入与依赖未变','Reused · unchanged check, inputs and dependencies')),
       original(r.prior),
       ...run.schedule.requests.filter(q=>q.check.criteria.includes(r.id)).map(q=>line(q.check.method,' · ',q.status,
-        q.impact?.type&&impact[q.impact.type],q.reuse&&line(q.reuse.head,' → ',q.reuse.current,' · ',q.reuse.proof))))),
+        q.impact?.type&&line(impact[q.impact.type],q.impact.previous,' → ',q.impact.current,
+          ...q.impact.paths.map(p=>line(p.join(' → '))),...q.impact.gaps.map(g=>line(g)),
+          ...(q.impact.inputs??[]).map(([key,before,after])=>line(key,' · ',before,' → ',after))),q.reuse&&line(q.reuse.head,' → ',q.reuse.current,' · ',q.reuse.proof))))),
     ...removed.map(r=>line(t('已移除 ','Removed '),r.id,original(r))))
 }

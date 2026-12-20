@@ -35,7 +35,12 @@ function index(run,basis,head){
   return verificationIndex({projectId:run.events[0].requestId,head},run,checks,context,[])
 }
 
-export function progressTracker(inventory){
+function remember(run,item,entry){
+  run.acceptanceHistory.set(item.id,{id:item.id,text:item.text,head:entry.version,
+    revision:entry.command.revision+1,proofs:item.evidence.map(e=>({kind:e.kind,proof:e.proof,actor:e.actor}))})
+}
+
+export function progressTracker(inventory,verified){
   const bases=new Map()
   const results=new Map()
   function transition(run,head,basis){
@@ -49,7 +54,12 @@ export function progressTracker(inventory){
       const item=run.criteria.find(i=>i.id===row.id)
       row.inputs=row.changed.map(key=>[key,before?.checks.find(c=>c.id===row.id)?.inputs[key],after.checks.find(c=>c.id===row.id)?.inputs[key]])
       row.previous=run.head
-      if(row.type==='unaffected'&&item.status==='accepted'&&
+      const approved=basis?.approved?.includes(item.id)
+      if(!approved&&item.status==='accepted'){
+        row.type='unknown'
+        row.gaps.push('缺少可核验原始证据，重新取证')
+      }
+      if(approved&&row.type==='unaffected'&&item.status==='accepted'&&
         item.needs.every(k=>!['codex','dsh'].includes(k)&&item.evidence.some(e=>e.kind===k&&e.result==='pass'&&!e.unverified&&e.proof))&&
         item.counters.length&&item.counters.every(c=>c.status==='passed'))carry.add(item.id)
     }
@@ -73,15 +83,25 @@ export function progressTracker(inventory){
       else if(controls.has(entry.command.op)&&entry.format<8)bases.delete(run)
       if(!run.acceptanceHistory)run.acceptanceHistory=new Map()
       const item=run.criteria.find(i=>i.id===entry.command.criterion)
-      if(entry.command.op==='evidence'&&item?.status==='accepted'&&entry.format>=3&&
+      if(entry.acceptance&&entry.command.op==='evidence'&&item?.status==='accepted'&&entry.format>=3&&
         item.evidence.every(e=>!e.unverified)&&item.counters.every(c=>c.status==='passed')){
-        run.acceptanceHistory.set(item.id,{id:item.id,text:item.text,head:entry.version,
-          revision:entry.command.revision+1,proofs:item.evidence.map(e=>({kind:e.kind,proof:e.proof,actor:e.actor}))})
+        remember(run,item,entry)
         results.get(run).delete(item.id)
       }
     },
     finish(run,head){
-      const carry=run.head===head?null:transition(run,head,capture(run,inventory))
+      const approved=verified(run)
+      const carry=run.head===head?null:transition(run,head,{...capture(run,inventory),approved})
+      if(!carry){
+        for(const item of run.criteria){
+          if(item.status==='accepted'&&item.evidence.some(e=>e.head!==head)&&!approved.includes(item.id)){
+            item.status='stale'
+            item.evidence=[]
+            item.missing=[...item.needs]
+            for(const c of item.counters)if(c.status==='passed')c.status='pending'
+          }
+        }
+      }
       run.impacts=results.get(run)
       return carry
     }
@@ -89,6 +109,11 @@ export function progressTracker(inventory){
 }
 
 export function summarize(run,head){
+  for(const item of run.criteria)if(item.status==='accepted'&&item.evidence.every(e=>e.head===head)){
+    const revision=Math.max(...item.evidence.map(e=>e.revision))
+    run.impacts.delete(item.id)
+    remember(run,item,{version:head,command:{revision:revision-1}})
+  }
   const {acceptanceHistory:history,impacts}=run
   delete run.acceptanceHistory
   delete run.impacts
@@ -103,8 +128,9 @@ export function summarize(run,head){
   for(const i of run.criteria){
     const id=i.id, prior=history.get(id), impact=impacts.get(id)
     const implementation=run.events.findLast(e=>e.criterion===id&&e.op==='progress'&&e.state==='ready'&&!e.unverified)
-    const task=implementation?.task??id
-    if(!tasks.has(task))tasks.set(task,{id:task,criteria:[],proof:implementation?.note})
+    const task=run.events.findLast(e=>e.criterion===id&&e.op==='progress'&&e.task)?.task??id
+    if(!tasks.has(task))tasks.set(task,{id:task,criteria:[],proof:!implementation?.task||implementation.task===task?implementation?.note:undefined})
+    if(implementation&&(!implementation.task||implementation.task===task))tasks.get(task).proof=implementation.note
     tasks.get(task).criteria.push(id)
     const gated=run.schedule.gate?.find(g=>g.criterion===id)
     const row={id,task,status:i.status,prior,impact,head,blocked:i.blockedBy,issues:gated?.issues??[],
