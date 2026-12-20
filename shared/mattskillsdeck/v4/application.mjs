@@ -12,6 +12,14 @@ export async function readRecord(path,id) {
   if (record.id !== id || createHash('sha256').update(JSON.stringify(record)).digest('hex') !== checksum) {
     throw new Error('Invalid check receipt')
   }
+  // Old runners marked incomplete executions failed. Normalize only
+  // after verifying the stored checksum, without rewriting history.
+  for (const attempt of [record,...record.history??[]]) {
+    const receipt=attempt.receipt
+    if (attempt.status==='failed' && receipt?.evidence && receipt.outcome!=='mismatch') {
+      attempt.status=receipt.status='blocked'
+    }
+  }
   return record
 }
 

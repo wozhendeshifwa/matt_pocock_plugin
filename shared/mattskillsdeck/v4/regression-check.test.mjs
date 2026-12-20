@@ -81,6 +81,7 @@ test('deadline is recorded separately from mismatch',async t=>{
   const options = await setup(t)
   const result = await executeRegression(request('proof-base'),{...options,timeoutMs:1})
   assert.equal(result.outcome,'timeout')
+  assert.equal(result.status,'blocked')
   assert.equal((await readRegression(result.evidence,options)).outcome,'timeout')
 })
 
@@ -167,4 +168,31 @@ test('verified resource and counter changes drive actual incremental worker invo
   await compare('shared',2,['measured','measured'])
   await rm(join(root,'regressions',previous[1].evidence.key+'.json'))
   await compare('missing',2,['reused','measured'])
+})
+
+test('legacy incomplete regressions block execution but only mismatch survives withdrawal as a defect',async t=>{
+  const {directory}=await setup(t)
+  const {readRecord}=await import('./application.mjs')
+  const {applyGate}=await import('./acceptance-gate.mjs')
+  const check={...request('proof-base').check,criteria:['c1']}
+  for (const outcome of ['timeout','crash','partial','mismatch']) {
+    const file=join(directory,outcome+'.json')
+    const attempt={id:outcome,revision:1,status:'failed',application:{taskId:'task',check},
+      receipt:{outcome,status:'failed',actual:outcome,evidence:{key:outcome}}}
+    const record={...attempt,revision:2,history:[attempt]}
+    const checksum=createHash('sha256').update(JSON.stringify(record)).digest('hex')
+    const sealed=JSON.stringify({record,checksum})
+    await writeFile(file,sealed)
+    const restored=await readRecord(file,outcome)
+    const mismatch=outcome==='mismatch'
+    assert.equal(restored.history[0].receipt.status,mismatch?'failed':'blocked')
+    const run={scope:'workflow',next:[],nextEn:[],criteria:[{id:'c1',dependsOn:[]}],
+      schedule:{taskId:'task',decisions:[],requests:[{...restored,check}]}}
+    applyGate(run,[restored])
+    assert.equal(run.schedule.gate[0].status,mismatch?'rework':'blocked')
+    run.schedule.requests=[]
+    applyGate(run,[restored])
+    assert.equal(run.schedule.gate[0].status,mismatch?'rework':'passed')
+    assert.equal(await readFile(file,'utf8'),sealed)
+  }
 })

@@ -64,7 +64,7 @@ function summarize(report,key,hash) {
   const total = groups[report.binding.runner].length
   const passed = results.filter(r=>r.passed).length
   const evidence = {key,digest:hash}
-  return {status:outcome==='passed'?'passed':'failed',outcome,evidence,
+  return {status:outcome==='passed'?'passed':outcome==='mismatch'?'failed':'blocked',outcome,evidence,
     actual:report.binding.runner+' '+outcome+' '+passed+'/'+total,
     proof:'regressions/'+key+'.json sha256 '+hash,
     measured:results.length,passed,total,missing:total-results.length}

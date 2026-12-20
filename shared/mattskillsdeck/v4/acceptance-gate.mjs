@@ -54,15 +54,27 @@ function unresolved(run, item, records, related) {
     const check=record.application.check
     if (!check.criteria.includes(item.id) || !['failed','passed'].includes(record.status) ||
         seen.some(other=>sameMethod(other,check))) continue
+    if (record.status==='failed' && record.receipt?.evidence && record.receipt.outcome!=='mismatch') continue
     if (record.status==='passed' && (record.confirmed===false ||
         (record.receipt?.evidence && record.confirmed!==true) ||
         record.receipt?.status!=='passed' || !record.receipt.actual || !record.receipt.proof)) continue
     seen.push(check)
     if (record.status !== 'failed' || related.some(r=>sameMethod(r.check,check) && r.status==='failed')) continue
     const repaired=counterRepair(run,item,check,record.revision)
-    if (!repaired) issues.push({id:record.id,status:'rework',reason:'尚有缺陷，按原方法复测 · '+check.scenario})
+    if (!repaired) issues.push({record,id:record.id,status:'rework',reason:'尚有缺陷，按原方法复测 · '+check.scenario})
   }
   return issues
+}
+
+export function outstandingRepairs(run,taskId,history,requests,verification) {
+  const records=history.flatMap(r=>[r,...r.history??[]]).filter(r=>r.application?.taskId===taskId)
+    .sort((a,b)=>b.revision-a.revision)
+  return run.criteria.flatMap(item=>{
+    const related=requests.filter(r=>r.check.criteria.includes(item.id))
+    return unresolved({...run,schedule:{verification}},item,records,related)
+      .filter(({record})=>!related.some(r=>sameMethod(r.check,record.application.check)))
+      .map(({record})=>({criterion:item.id,record}))
+  })
 }
 
 export function applyGate(run, history) {
@@ -77,7 +89,7 @@ export function applyGate(run, history) {
     for (const d of decisions) if (d.criterion===item.id && d.status==='uncertain') {
       issues.push({id:d.id,status:'blocked',reason:d.reason})
     }
-    issues.push(...unresolved(run,item,records,related))
+    issues.push(...unresolved(run,item,records,related).map(({record,...issue})=>issue))
     const status=['rework','blocked','pending'].find(s=>issues.some(i=>i.status===s)) ?? 'passed'
     gate.push({criterion:item.id,issues,status})
     if (!issues.length) continue

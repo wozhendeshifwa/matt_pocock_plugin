@@ -2,7 +2,8 @@ import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { hasObservation, normalizedText } from './observation.mjs'
-import { assess } from './acceptance-gate.mjs'
+import { verificationIndex } from './improvement-version.mjs'
+import { assess, outstandingRepairs } from './acceptance-gate.mjs'
 import { readRecord, applicationRecords } from './application.mjs'
 import { inspect } from './workspace.mjs'
 import { matchImprovements } from './improvement-match.mjs'
@@ -201,6 +202,21 @@ export async function schedule(snapshot, run, state) {
       requests.push(request)
       await dispatch(request,snapshot,state.skip?.has(criterion) ? {...state,command:null} : state)
     }
+  }
+  // A withdrawn rule cannot apply to another target. A defect already
+  // witnessed here retains only its exact method and observed scenario.
+  for (const {criterion,record} of outstandingRepairs(run,taskId,records,requests,verification)) {
+    const prior=record.application.check
+    const repairOf=prior.repairOf ?? record.id
+    const check={...prior,repairOf,criteria:[criterion],sources:[],originals:[]}
+    verificationIndex(snapshot,run,[check],context,decisions)
+    const fingerprint=digest([criterion,repairOf,check.fingerprint])
+    check.fingerprint=fingerprint
+    const id=digest([taskId,head,check.id,fingerprint])
+    const request={id,taskId,projectId,map,head,criterion,check,fingerprint,version:fingerprint,
+      repairOf,status:'planned'}
+    requests.push(request)
+    await dispatch(request,snapshot,state.skip?.has(criterion) ? {...state,command:null} : state)
   }
   return {taskId, decisions, verification, requests}
 }
