@@ -226,13 +226,29 @@ function decimalPlaces(value) {
   if (tens) return (tens[1] ? digits.indexOf(tens[1]) : 1) * 10 + digits.indexOf(tens[2])
 }
 
+const precisionPredicate = /(?:保留|精确到|精度为)(?:([零一二三四五六七八九十百两0-9 ]+)位小数|小数点后([零一二三四五六七八九十百两0-9 ]+)位)|小数精度为([零一二三四五六七八九十百两0-9 ]+)位/g
+
+// Bound each subject and its negation by the preceding numeric predicate,
+// independently of how clauses are joined.
+function precisionClauses(text) {
+  let start = 0
+  const parts = []
+  for (const match of text.matchAll(precisionPredicate)) {
+    const end = match.index + match[0].length
+    parts.push(text.slice(start, end))
+    start = end
+  }
+  if (start < text.length) parts.push(text.slice(start))
+  return parts
+}
+
 function fixedPrecision(action) {
   const text = action.normalize('NFKC').replace(/。$/, '')
-  if (/\d\s+\d/.test(text)) return
-  const match = /(?:保留|精确到|精度为)(?:([^，。]{1,8}?)位小数|小数点后([^，。]{1,8}?)位)|小数精度为([^，。]{1,8}?)位/.exec(text)
+  const match = text.matchAll(precisionPredicate).next().value
   if (!match) return
   const prefix = text.slice(0, match.index)
-  const field = /(金额|汇率|单价|税额|总价|数量|价格)(?:必须|应当|应|需|需要|要|须)?$/.exec(prefix)?.[1]
+  const fields = prefix.match(/金额|汇率|单价|税额|总价|数量|价格/g)
+  const field = fields?.length === 1 ? /(金额|汇率|单价|税额|总价|数量|价格)(?:必须|应当|应|需|需要|要|须)?$/.exec(prefix)?.[1] : undefined
   const places = decimalPlaces(match[1] ?? match[2] ?? match[3])
   const complete = places !== undefined && prefix === (field ?? '') && match.index + match[0].length === text.length
   return { field, places, complete }
@@ -245,7 +261,7 @@ function conflicts(task, counters, scenario, expected) {
     const action = normalized.replace(negative, '').replace(/^(?:允许|可以|应当|必须|直接|must |allow )/, '')
     return { action, prohibited: negative.test(normalized), precision: fixedPrecision(action) }
   }
-  const clauses = value => value.normalize('NFKC').split(/[,;。.!?、]|并且|并需|且|同时/).filter(Boolean).map(signed)
+  const clauses = value => value.normalize('NFKC').split(/[,;。.!?、]|并且|并需|且|同时/).flatMap(precisionClauses).map(signed)
   const next = clauses(expected)
   const applicable = counters.filter(c => c.input === scenario).map(c => c.expected)
   return [...task.constraints, ...applicable].flatMap(clauses).some(current => next.some(proposed => {

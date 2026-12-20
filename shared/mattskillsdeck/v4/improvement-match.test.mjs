@@ -912,3 +912,17 @@ test('context cannot hide a prohibition or two different precisions in a single 
   const result = plan([currency], [criterion('a', '导出账单时禁止显示币种')])
   assert.equal(result.decisions[0].status, 'uncertain')
 })
+
+test('each precision predicate binds its own field and polarity regardless of separator', () => {
+  const source = adoption('test', '导出账单', '金额保留两位小数')
+  for (const join of ['和', '与', '，', '以及', '']) {
+    for (const [suffix, status] of [
+      ['金额保留三位小数', 'uncertain'], ['金额不得保留两位小数', 'uncertain'],
+      ['汇率保留三位小数', 'matched'], ['金额保留两位小数', 'matched'],
+      ['汇率保留三位小数再将金额精确到4位小数', 'uncertain'],
+    ]) {
+      const item = criterion('a', '导出账单，单价保留两位小数' + join + suffix)
+      assert.equal(plan([source], [item]).decisions[0].status, status, item.text)
+    }
+  }
+})
