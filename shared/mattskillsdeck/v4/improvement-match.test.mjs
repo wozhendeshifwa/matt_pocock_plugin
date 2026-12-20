@@ -868,3 +868,47 @@ test('a proof check cannot require two incompatible counts for the same result',
   assert.equal(result.decisions[0].status, 'uncertain')
   assert.equal(result.checks.length, 0)
 })
+
+for (const prefix of ['只允许', '只支持', '限定', '仅在', '范围锁定为']) {
+  test('a single named adapter takes priority over an unsubstantiated shared hint: ' + prefix, () => {
+    const source = adoption('test', '导出账单', '金额保留两位小数', { goal: '仅在 DSH 导出账单' })
+    const a = mapping({ host: 'shared', modules: ['core/report.mjs'] })
+    const result = plan([source], [criterion('a', prefix + ' Codex 导出账单')], { a })
+    assert.equal(result.decisions[0].status, 'excluded')
+    assert.equal(result.checks.length, 0)
+  })
+}
+
+for (const numeral of ['两两', '1十2', '十二三', '十十', '02', '0一']) {
+  test('reject non-canonical precision ' + numeral, () => {
+    const source = adoption('test', '导出账单', '金额保留' + numeral + '位小数')
+    const result = plan([source], [criterion('a', '导出账单')])
+    assert.equal(result.decisions[0].status, 'uncertain')
+  })
+}
+
+test('precision is a property of the field, independent of surrounding instructions', () => {
+  const source = adoption('test', '导出账单', '金额保留两位小数')
+  for (const clause of ['时金额保留三位小数', '，金额保留三位小数', '后金额应精确到小数点后3位', '价格未定，金额精度为十二位小数', '时金额必须保留2位小数', '汇率保留三位小数']) {
+    const result = plan([source], [criterion('a', '导出账单' + clause)])
+    assert.equal(result.decisions[0].status, clause.includes('2位') || clause.includes('汇率') ? 'matched' : 'uncertain', clause)
+  }
+})
+
+test('keep both conflicting adoption references and report the unresolved field', () => {
+  const sources = ['两', '三'].map((n, i) => adoption('counter:r' + i, '导出账单', '金额保留' + n + '位小数'))
+  const result = plan(sources, [criterion('a', '导出账单')])
+  assert.equal(result.decisions.length, 2)
+  assert.ok(result.verification.gaps.some(g => g.includes('冲突')))
+})
+
+test('context cannot hide a prohibition or two different precisions in a single clause', () => {
+  const source = adoption('test', '导出账单', '金额保留两位小数')
+  for (const text of ['导出账单后金额不得保留2位小数', '导出账单时汇率保留四位小数且金额保留三位小数']) {
+    const result = plan([source], [criterion('a', text)])
+    assert.equal(result.decisions[0].status, 'uncertain')
+  }
+  const currency = adoption('test', '导出账单', '显示币种')
+  const result = plan([currency], [criterion('a', '导出账单时禁止显示币种')])
+  assert.equal(result.decisions[0].status, 'uncertain')
+})

@@ -83,11 +83,13 @@ function taskFacts(item, context = {}) {
   const shared = modules.some(name => /(^|[/\\])shared[/\\]|共享核心/.test(name))
   const required = item.needs.filter(native)
   const moduleHost = namedHost(modules.join('\n'))
-  // Mentioning a host in a shared test input does not restrict the
-  // implementation. Explicit single-host qualifications do restrict it.
-  const restrictions = [item.text, purpose ?? '', ...acceptance, ...changes]
-    .map(inScope).filter(value => host !== 'shared' || /仅|只在|只改|专属|only/i.test(value))
-    .map(namedHost).filter(native)
+  // A named adapter narrows a generic shared hint regardless of wording.
+  // For a two-adapter requirement, the examples under acceptance alone
+  // cannot narrow the actual target and changed modules.
+  const scope = [item.text, purpose ?? '', ...changes]
+  const dual = required.length === 2 && host === 'shared' && !native(moduleHost) &&
+    !scope.some(value => native(namedHost(inScope(value))))
+  const restrictions = (dual ? scope : [...scope, ...acceptance]).map(inScope).map(namedHost).filter(native)
   const adapters = new Set([host, moduleHost, ...restrictions, required.length === 1 && required[0]].filter(native))
   const inferred = adapters.size === 1 ? [...adapters][0] : host ?? namedHost(text) ?? 'shared'
   const ambiguous = (host !== undefined && host !== 'shared' && !native(host)) ||
@@ -171,8 +173,7 @@ function observable(scenario, expected, task, counter, runner) {
   const result = expected.replace(/。$/, '')
   const noDelivery = /^(?:禁止|不得|未|没有|不会)(?:自动)?(?:发送(?:测试任务|邮件)?|转发给其他人)$/
   if (/^(?:导出(?:(?:带小数的)?账单(?:保留小数位)?|含税金额|订单|报表)|(?:订单|账单|报表)导出)$/.test(context)) {
-    return /^(?:金额|汇率|单价|税额|总价|数量|价格)?(?:保留|精确到|精度为)(?:[零一二三四五六七八九十两0-9]{1,3}位小数|小数点后[零一二三四五六七八九十两0-9]{1,3}位)$/.test(result) ||
-      /^(?:保留|显示)币种$/.test(result) || noDelivery.test(result)
+    return fixedPrecision(result)?.complete || /^(?:保留|显示)币种$/.test(result) || noDelivery.test(result)
   }
   if (/^导出空(?:账单|订单|报表)$/.test(context)) return result === '只包含表头'
   if (/^按(?:时间|价格)排序已选订单$/.test(context)) return result === '清空选择'
@@ -216,12 +217,25 @@ function corroborated(source, task) {
 
 // Compare fixed decimal places for the same subject. Ranges and different
 // fields remain separate requirements.
+function decimalPlaces(value) {
+  if (/^(?:0|[1-9]\d{0,2})$/.test(value)) return Number(value)
+  const digits = '零一二三四五六七八九'
+  if (value === '两') return 2
+  if (value.length === 1 && digits.includes(value)) return digits.indexOf(value)
+  const tens = /^([二三四五六七八九]?)十([一二三四五六七八九]?)$/.exec(value)
+  if (tens) return (tens[1] ? digits.indexOf(tens[1]) : 1) * 10 + digits.indexOf(tens[2])
+}
+
 function fixedPrecision(action) {
-  const normalized = action.replace(/\s+/g, '').replace(/两/g, '二')
-    .replace(/[零一二三四五六七八九]/g, digit => '零一二三四五六七八九'.indexOf(digit))
-    .replace(/(\d?)十(\d?)/g, (_, tens, ones) => (tens || '1') + (ones || '0'))
-  const match = /^(.*?)(?:保留|精确到|精度为)(?:(\d+)位小数|小数点后(\d+)位)$/.exec(normalized)
-  if (match) return { field: match[1], places: Number(match[2] ?? match[3]) }
+  const text = action.normalize('NFKC').replace(/。$/, '')
+  if (/\d\s+\d/.test(text)) return
+  const match = /(?:保留|精确到|精度为)(?:([^，。]{1,8}?)位小数|小数点后([^，。]{1,8}?)位)|小数精度为([^，。]{1,8}?)位/.exec(text)
+  if (!match) return
+  const prefix = text.slice(0, match.index)
+  const field = /(金额|汇率|单价|税额|总价|数量|价格)(?:必须|应当|应|需|需要|要|须)?$/.exec(prefix)?.[1]
+  const places = decimalPlaces(match[1] ?? match[2] ?? match[3])
+  const complete = places !== undefined && prefix === (field ?? '') && match.index + match[0].length === text.length
+  return { field, places, complete }
 }
 
 function conflicts(task, counters, scenario, expected) {
@@ -231,14 +245,17 @@ function conflicts(task, counters, scenario, expected) {
     const action = normalized.replace(negative, '').replace(/^(?:允许|可以|应当|必须|直接|must |allow )/, '')
     return { action, prohibited: negative.test(normalized), precision: fixedPrecision(action) }
   }
-  const clauses = value => value.normalize('NFKC').split(/[,;。.!?]/).filter(Boolean).map(signed)
+  const clauses = value => value.normalize('NFKC').split(/[,;。.!?、]|并且|并需|且|同时/).filter(Boolean).map(signed)
   const next = clauses(expected)
   const applicable = counters.filter(c => c.input === scenario).map(c => c.expected)
   return [...task.constraints, ...applicable].flatMap(clauses).some(current => next.some(proposed => {
-    if (current.action && current.action === proposed.action) return current.prohibited !== proposed.prohibited
+    if (proposed.action && current.action.endsWith(proposed.action) && current.prohibited !== proposed.prohibited) return true
+    if (current.prohibited !== proposed.prohibited && /(?:显示|保留)币种$/.test(current.action) &&
+        /(?:显示|保留)币种$/.test(proposed.action)) return true
     const a = current.precision
     const b = proposed.precision
     if (!a || !b || (a.field && b.field && a.field !== b.field)) return false
+    if (a.places === undefined || b.places === undefined) return true
     return a.places === b.places ? current.prohibited !== proposed.prohibited :
       !current.prohibited && !proposed.prohibited
   }))
@@ -343,6 +360,30 @@ function withOriginals(run, matches, tasks) {
   return [...checks.values()]
 }
 
+// Preserve each source in the decisions, but resolve competing observations
+// before constructing any check or claiming an existing requirement.
+function reconcilePrecision(pending) {
+  const precision = new Map()
+  for (const entry of pending) {
+    for (const { scenario, expected, host } of entry.definitions ?? []) {
+      const value = fixedPrecision(expected)
+      if (!value?.complete) continue
+      const key = JSON.stringify([entry.item.id, scenario, host])
+      if (!precision.has(key)) precision.set(key, [])
+      precision.get(key).push({ entry, value })
+    }
+  }
+  for (const group of precision.values()) {
+    for (const { entry, value } of group) {
+      if (!group.some(({ value: other }) => other.places !== value.places &&
+          (!other.field || !value.field || value.field === other.field))) continue
+      entry.status = 'uncertain'
+      entry.reason = '多条采纳对同一输入的精度要求冲突'
+      entry.definitions = []
+    }
+  }
+}
+
 // A trusted caller supplies current facts by criterion id. The matcher never
 // opens files, runs checks, or interprets the adoption as authorization.
 // checks/decisions describe applicability. verification also covers originals.
@@ -356,18 +397,20 @@ export function matchImprovements(snapshot, map, context = {}) {
   if (!run) throw new Error('Unknown target map')
   const tasks = new Map(run.criteria.map(item => [item.id, taskFacts(item, context[item.id])]))
   const checks = new Map()
-  const decisions = []
+  const pending = []
   for (const source of snapshot.improvements.entries) {
     if (source?.status !== 'active' || source.scope !== 'project' || typeof source.id !== 'string') continue
     const ref = /^([^/]+)\/([1-9]\d*)\/([1-9]\d*)$/.exec(source.id)
     if (!ref || ref[1] !== snapshot.projectId || ref[2] !== source.map) continue
     for (const item of run.criteria) {
-      const { id, revision } = source
-      const { status, reason, definitions = [], originals } = requirements(source, item, tasks.get(item.id))
-      decisions.push({ id, revision, criterion: item.id, status, reason,
-        checks: definitions.map(definition => addCheck(checks, source, item, definition, originals)) })
+      pending.push({ source, item, ...requirements(source, item, tasks.get(item.id)) })
     }
   }
+  reconcilePrecision(pending)
+  const decisions = pending.map(({ source, item, status, reason, definitions = [], originals }) => ({
+    id: source.id, revision: source.revision, criterion: item.id, status, reason,
+    checks: definitions.map(definition => addCheck(checks, source, item, definition, originals)),
+  }))
   const all = withOriginals(run, checks, tasks)
   // Original slots survive a changed input or expectation. Adoptions alone
   // are immutable facts, identified by content across equivalent sources.
