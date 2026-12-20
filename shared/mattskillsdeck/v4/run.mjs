@@ -147,7 +147,8 @@ function validateReport(item, event, format, fields) {
 function evidence(run, event, format) {
   const item = activeItem(run, event)
   const { kind, actor, result } = event
-  check(item.needs.includes(kind), 'Unexpected evidence kind')
+  const supplemental = event.observation && ['codex', 'dsh'].includes(kind) && !item.needs.includes(kind)
+  check(supplemental || item.needs.includes(kind), 'Unexpected evidence kind')
   check(['pass', 'fail'].includes(result), 'Invalid evidence result')
   check(result !== 'pass' || !item.counters.some(c => c.status === 'failed'), 'Repair failed counterexamples first')
   check(!['waiting', 'blocked'].includes(item.status), 'Report progress to clear a wait or block first')
@@ -156,6 +157,10 @@ function evidence(run, event, format) {
     check(item.counters.every(c => c.status === 'passed'), 'Verify counterexamples before approval')
   }
   validateReport(item, event, format, ['proof'])
+  if (supplemental) {
+    if (!item.contributors.includes(actor)) item.contributors.push(actor)
+    return
+  }
   check(format < 3 || result === 'fail' || item.counters.length, 'Define a counterexample for this criterion before reporting a pass')
   if (!review(kind) && !item.contributors.includes(actor)) item.contributors.push(actor)
   if (result === 'fail' || (kind === 'test' && item.evidence.some(e => e.kind === kind))) {
@@ -401,7 +406,7 @@ const operations = {
   resume: [],
   promote: ['confirmed'],
   progress: ['criterion', 'state', 'note'],
-  evidence: ['criterion', 'kind', 'proof', 'result'],
+  evidence: ['criterion', 'kind', 'proof', 'result', 'observation'],
   revise: ['criteria', 'counterChanges', 'confirmed'],
   record: ['section', 'entry'],
   counter: ['action', 'criterion', 'caseId'],
@@ -523,6 +528,10 @@ export function runsFrom(log, currentHead) {
     slug(command.requestId, 'requestId', 128)
     if (command.actor !== undefined) text(command.actor, 'actor', 120)
     if (command.head !== undefined || op === 'evidence' || op === 'counter') check(command.head === version, 'Missing or stale head; recheck the workspace')
+    if (op === 'evidence' && command.observation !== undefined) {
+      const rows = command.observation?.checks
+      check(Array.isArray(rows) && rows.length && rows.every(row => typeof row?.id === 'string'), 'Invalid check observation')
+    }
     if (op === 'create') {
       check(!runs.has(map), 'Map already exists')
       runs.set(map, prepare(command, version))

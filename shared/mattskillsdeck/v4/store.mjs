@@ -5,6 +5,7 @@ import { currentFormat, runsFrom } from './run.mjs'
 import { improvementLibrary } from './retro.mjs'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { schedule, expectedHosts } from './schedule.mjs'
 import { isDeepStrictEqual } from 'node:util'
 
 const cliPath = fileURLToPath(new URL('./cli.mjs', import.meta.url))
@@ -128,7 +129,8 @@ async function load(root) {
     requests.add(entry.command.requestId)
     log.push(entry)
   }
-  return { ...state, head: await fingerprint(state.root), log, previous, size }
+  const inventory = Object.create(null)
+  return { ...state, head: await fingerprint(state.root, inventory), inventory, log, previous, size }
 }
 
 function snapshot({ projectId, head, log }) {
@@ -139,7 +141,7 @@ function snapshot({ projectId, head, log }) {
 
 // Publish complete bytes with create-if-absent semantics across host processes.
 // Interrupted writes leave only unreferenced temp files, never a lock to break.
-async function append(dir, entry) {
+async function append(dir, entry, inventory) {
   if (!await exists(dir, true)) throw new Error('Missing storage directory')
   await writeFile(join(dir, '.gitignore'), '*\n', { flag: 'wx' }).catch(error => {
     if (error.code !== 'EEXIST') throw error
@@ -157,18 +159,40 @@ async function append(dir, entry) {
     } finally {
       await file.close()
     }
+    if (entry.command.op === 'create') {
+      await writeFile(join(temp, 'baseline.json'), JSON.stringify(inventory), { flag:'wx', mode:0o600 })
+    }
     // Nonempty revision directories cannot be replaced by rename.
     if (!await exists(dir)) throw new Error('Missing storage directory')
     await rename(temp, target)
   } catch (error) {
+    await unlink(join(temp, 'baseline.json')).catch(e => { if (e.code !== 'ENOENT') throw e })
     await unlink(path)
     await rmdir(temp)
     throw error
   }
 }
 
+async function scheduled(state, command) {
+  const result = snapshot(state)
+  const current = async () => (await revisionsIn(state.dir)).length === result.revision &&
+    await fingerprint(state.root) === state.head
+  const hosts = result.runs.length ? await expectedHosts(state.root) : {}
+  for (const run of result.runs) {
+    const start = state.log.find(e => e.command.op === 'create' && e.command.map === run.map)
+    const folder = join(state.dir, revisionName(start.command.revision + 1))
+    const baseline = join(folder, 'baseline.json')
+    const original = await inspect(baseline) ? JSON.parse(await readLocal(baseline, 64 * 1024 ** 2)) : null
+    run.schedule = await schedule(result, run, {
+      root:state.root, folder, hosts, original, inventory:state.inventory, current,
+      command:command?.map === run.map ? command : null,
+    })
+  }
+  return result
+}
+
 export async function readFactory(root) {
-  return snapshot(await load(root))
+  return scheduled(await load(root))
 }
 
 export async function writeFactory(root, command) {
@@ -178,7 +202,7 @@ export async function writeFactory(root, command) {
   const previous = state.log.find(e => e.command.requestId === command.requestId)
   if (previous) {
     if (!isDeepStrictEqual(previous.command, command)) throw new Error('requestId was used for another command')
-    return snapshot(state)
+    return scheduled(state, command.revision + 1 === state.log.length && previous.version === state.head ? command : null)
   }
   if (command.revision !== state.log.length) throw new Error('revision conflict; read status before retrying')
   // Enforce confirmation on new writes without invalidating older history.
@@ -199,7 +223,7 @@ export async function writeFactory(root, command) {
   const needsProofGate = result.runs.some(run => run.events.some(event => event.rejectedAtFormat === 5))
   entry.format = Math.max(state.log.at(-2)?.format ?? 1, pausedControl ? 6 : needsProofGate ? 5 : 4)
   try {
-    await append(state.dir, entry)
+    await append(state.dir, entry, state.inventory)
   } catch (error) {
     if (!['EEXIST', 'EPERM', 'ENOTEMPTY'].includes(error.code) ||
         (await load(root)).log.length <= command.revision) throw error
@@ -207,7 +231,7 @@ export async function writeFactory(root, command) {
   }
   if (['evidence', 'counter', 'revise', 'promote'].includes(command.op)) {
     const now = await fingerprint(state.root)
-    if (now !== state.head) return snapshot({ ...state, head: now })
+    if (now !== state.head) return readFactory(root)
   }
-  return result
+  return scheduled(state, command)
 }
