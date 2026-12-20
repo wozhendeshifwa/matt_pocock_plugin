@@ -14,6 +14,7 @@ const labels = {
   observedFail: ['实测失败', 'Observed failure'], unadopted: ['尚未采纳', 'Not adopted'],
   rejected: ['已拒绝', 'Rejected'], pending: ['已采纳，效果待核实', 'Adopted, awaiting follow-up'],
   stale: ['原核实结果已过期', 'Previous review expired'],
+  paused: ['改进已暂停', 'Improvement paused'], replaced: ['改进已被替代', 'Improvement replaced'],
 }
 
 function draft(snapshot, card, t) {
@@ -146,7 +147,8 @@ export function createRetroView(React) {
       !active || stale || run.paused)
     const card = cards.find(c => c.id === chosen) || cards.find(c => c.map === run.map) || cards[0]
     const local = card && card.map === run.map && !card.retired
-    const adopted = card?.decision?.entry.type === 'adopt'
+    const adopted = card?.status === 'active'
+    const locked = card?.status === 'paused' || card?.status === 'replaced'
     const workflow = run.scope === 'workflow'
     const preview = workflow && local && adopted && !stale && !run.paused && draft(snapshot, card, t)
     function selectSaved(next) {
@@ -177,8 +179,8 @@ export function createRetroView(React) {
           !local ? note(card.retired ? t('目标已修订，仅供回看。', 'Criterion revised. History only.') :
             t('请切换到来源运行再操作。', 'Select the source run to take action.')) :
             h('div', { className: 'v4-row' },
-              button(t('采纳', 'Adopt'), () => decide('adopt'), disabled || adopted, true),
-              button(t('拒绝', 'Reject'), () => decide('reject'), disabled || card.effect === 'rejected')),
+              button(t('采纳', 'Adopt'), () => decide('adopt'), disabled || locked || adopted, true),
+              button(t('拒绝', 'Reject'), () => decide('reject'), disabled || locked || card.effect === 'rejected')),
           workflow && local && adopted && card.candidate && h(FollowUp, {
             key: JSON.stringify([card.id, card.decision.requestId, card.candidate.requestId]),
             t, card, perform, disabled, write, stale,

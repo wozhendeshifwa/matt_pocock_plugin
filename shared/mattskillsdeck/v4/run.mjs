@@ -2,7 +2,7 @@ import { hasObservation, normalizedText } from './observation.mjs'
 import { measuredCriterion, recognizedInFormat3 } from './experiment.mjs'
 
 const kinds = ['test', 'codex', 'dsh', 'spec', 'quality']
-export const currentFormat = 5
+export const currentFormat = 6
 export const automaticRepairLimit = 2
 const exhausted = counter => counter.status === 'failed' && counter.round >= automaticRepairLimit
 
@@ -222,7 +222,7 @@ function reportCounter(run, event, format) {
   check(['pass', 'fail'].includes(result), 'Invalid counterexample result')
   validateReport(item, event, format, ['actual', 'proof'])
   if (counter.missingRepair && result === 'pass') markUnverified(event, counter.missingRepair.format)
-  if (format < currentFormat) counter.rejectedAtFormat = event.rejectedAtFormat
+  if (format < 5) counter.rejectedAtFormat = event.rejectedAtFormat
   if (result === 'fail') {
     invalidateBranch(run, item)
     delete counter.missingRepair
@@ -497,12 +497,20 @@ function executionReport({ op, action, section, entry }) {
       (section === 'retro' && entry?.type === 'verify')))
 }
 
+// A paused run accepts no new material. Format 6 permits a narrowly
+// shaped project decision, never an adoption or an execution report.
+function projectControl({ op, section, entry }) {
+  if (op !== 'record' || section !== 'retro' || typeof entry?.suggestion !== 'string') return false
+  if (entry.type === 'replace') return typeof entry.replacement === 'string' && Object.keys(entry).length === 3
+  return ['pause', 'resume', 'revoke'].includes(entry.type) && Object.keys(entry).length === 2
+}
+
 export function runsFrom(log, currentHead) {
   const runs = new Map()
   let previous = 1
   for (const { command, version, at, format = currentFormat } of log) {
     check(Number.isInteger(format) && format >= previous && format <= currentFormat, 'Invalid factory history format or downgrade')
-    if (format > previous) reassessLegacy(runs, format)
+    if (previous < 5 && format > previous) reassessLegacy(runs, format)
     previous = format
     // Format 3 introduced promotion and enforced planning, pause and proof rules.
     const legacy = format < 3
@@ -527,8 +535,8 @@ export function runsFrom(log, currentHead) {
     }
     const event = { ...rest, op, head: version, at, revision: command.revision + 1 }
     if (run.paused && op !== 'pause' && op !== 'revise') {
-      check(legacy && op === 'record', 'Map is paused')
-      markUnverified(event, 3)
+      if (legacy && op === 'record') markUnverified(event, 3)
+      else check(format >= 6 && projectControl(event), 'Map is paused')
     }
     if (op === 'promote') {
       check(run.scope === 'stage' && !legacy, 'Expected a planning stage')
@@ -549,6 +557,6 @@ export function runsFrom(log, currentHead) {
       run.events.push(reference)
     } else run.events.push(event)
   }
-  if (previous < currentFormat) reassessLegacy(runs)
+  if (previous < 5) reassessLegacy(runs)
   return [...runs.values()].map(run => describe(run, currentHead))
 }
