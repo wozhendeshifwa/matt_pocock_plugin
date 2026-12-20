@@ -5,6 +5,7 @@ import { currentFormat, runsFrom } from './run.mjs'
 import { improvementLibrary } from './retro.mjs'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { applicationRecords, applicationReport } from './application.mjs'
 import { schedule, expectedHosts } from './schedule.mjs'
 import { isDeepStrictEqual } from 'node:util'
 
@@ -178,6 +179,7 @@ async function scheduled(state, command) {
   const current = async () => (await revisionsIn(state.dir)).length === result.revision &&
     await fingerprint(state.root) === state.head
   const hosts = result.runs.length ? await expectedHosts(state.root) : {}
+  const attempts = []
   for (const run of result.runs) {
     const start = state.log.find(e => e.command.op === 'create' && e.command.map === run.map)
     const folder = join(state.dir, revisionName(start.command.revision + 1))
@@ -187,7 +189,9 @@ async function scheduled(state, command) {
       root:state.root, folder, hosts, original, inventory:state.inventory, current,
       command:command?.map === run.map ? command : null,
     })
+    attempts.push(...await applicationRecords(folder))
   }
+  result.applications = applicationReport(result,attempts,state.log)
   return result
 }
 

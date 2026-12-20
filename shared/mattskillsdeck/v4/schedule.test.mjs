@@ -147,3 +147,98 @@ test('a same-host partial submission does not invalidate previously supplied row
   assert.equal(after.find(r=>r.id===a.id).revision,first.revision)
   assert.ok(after.every(r=>r.status==='passed'))
 })
+test('automatic application counts target tasks once and keeps recurrence after repair',async t=>{
+  const {read,add,prepare,root}=await fixture(t)
+  for(const map of ['12','13','14']) await add(create,map)
+  await add({...create,criteria:[{...create.criteria[0],text:'生成月报'}]},'15')
+  const measure=async(map,result)=>{
+    const target=(await read()).runs.find(r=>r.map===map).schedule.requests[0]
+    const observed={...row(target),result}
+    if(result==='fail') Object.assign(observed,{actual:'第八帧闪现子票',proof:'frames-7.log 08'})
+    const cmd=await prepare({...submission,result,observation:{checks:[observed]}},map)
+    await writeFactory(root,cmd)
+    await writeFactory(root,cmd)
+  }
+  await add(defineHere,'12')
+  await add(defineHere,'13')
+  await add(progress,'12')
+  await measure('12','pass')
+  await add(progress,'13')
+  await measure('13','fail')
+  await measure('13','pass')
+  const {applications}=await read()
+  const {metrics}=applications
+  assert.deepEqual(['applicable','executed','passed','recurred','unexecuted'].map(k=>metrics[k].count),[3,2,2,1,1])
+  assert.equal(metrics.recurred.denominator,2)
+  assert.equal(metrics.repaired.count,1)
+  assert.deepEqual(applications,(await read()).applications)
+})
+
+test('application distinguishes dispatch from observation and never revives old evidence',async t=>{
+  const {root,add,read,decision}=await fixture(t)
+  const preview=await add(create)
+  assert.equal(preview.applications.metrics.recurred.notice,'尚无数据')
+  await add(defineHere)
+  const verify={...report,op:'counter',action:'verify',caseId:'here',result:'pass',
+    actual:'连续 32 帧未闪现',proof:'record-12.webm 0-1s'}
+  const direct=await add(verify)
+  assert.equal(direct.applications.metrics.automatic.count,0)
+  assert.equal(direct.applications.metrics.passed.count,1)
+  await writeFile(join(root,'list.js'),'changed')
+  const changed=(await read()).applications
+  assert.equal(changed.metrics.passed.count,0)
+  assert.equal(changed.metrics.invalidated.count,1)
+  assert.equal(changed.metrics.recurred.denominator,0)
+  assert.equal(changed.history[0].origin,'observation')
+  assert.equal(changed.rows[0].sourceMap,'11')
+  assert.equal(changed.rows[0].map,'12')
+  assert.equal(changed.bySource[0].tasks[0].map,'12')
+  const paused=(await decision('pause')).applications
+  assert.equal(paused.rows.length,0)
+  assert.equal(paused.history.length,1)
+  assert.equal((await decision('resume')).applications.metrics.passed.count,0)
+})
+test('base and extension runs retain separate evidence on one applicable task',async t=>{
+  const {add,read}=await fixture(t)
+  for(const [map,input,expected] of [
+    ['31','以占位文字充当 DSH 凭据，或将测试者、两名审查人重复登记。另设一条有效对照。',
+      '10 条无效记录均不能解锁下游。证据齐备且审查独立的有效对照可以解锁。'],
+    ['32','DSH 凭据改成未测、尚未实测、not measured、not yet tested，保留其余无效项和有效对照。',
+      '14 条无效输入全部被拦住。有效对照可放行。'],
+  ]) {
+    await add(create,map)
+    await add({...defineHere,input,expected},map)
+    const result=await add({...report,op:'counter',action:'verify',caseId:'here',result:'fail',
+      actual:'无效凭据通过验收',proof:'failed-check.log line 24'},map)
+    const card=reviewImprovements(result).find(c=>c.id.includes('/'+map+'/'))
+    await add({op:'record',section:'retro',entry:{type:'adopt',suggestion:card.id}},map)
+  }
+  await add({...create,criteria:[{...create.criteria[0],text:'拒绝用缺少实测的验收证明放行后续任务'}]})
+  await add(progress)
+  const {groups,history,rows}= (await read()).applications
+  for(const [runner,map,total] of [['proof-base','31',11],['proof-variants','32',4]]) {
+    const target=rows.find(r=>r.map==='12' && r.runner===runner)
+    assert.equal(target.sourceMap,map)
+    assert.ok(groups[runner].tasks.find(r=>r.map==='12').passed)
+    assert.equal(history.find(a=>a.id===target.id).receipt.measured,total)
+  }
+})
+test('gate reuse retains the measured revision and requires identical proof',async()=>{
+  const {applicationReport}=await import('./application.mjs')
+  const origin={id:'p/1/1',criterion:'list',revision:2,method:'counter:slow'}
+  const source={...origin,map:'1',history:[{revision:2}]}
+  const check={id:'check',method:'counter',runner:'counter',host:'shared',scenario:'慢加载',expected:'不闪现',sources:[origin],originals:[]}
+  const application={map:'2',projectId:'p',criterion:'list',op:'counter',commandId:'command',taskId:'run',head:'before',fingerprint:'same',check}
+  const receipt={status:'passed',actual:'没有闪现',proof:'frames.log'}
+  const record={application,receipt,id:'old',status:'passed',revision:3}
+  const command={...application,requestId:'command',result:'pass',...receipt}
+  const reuse={head:'before',id:'old',current:'after',revision:3,proof:'frames.log'}
+  const request={...application,id:'new',head:'after',status:'passed',reuse}
+  const snapshot={improvements:{entries:[source]},runs:[{schedule:{requests:[request]}}]}
+  const report=()=>applicationReport(snapshot,[record],[null,null,{command,version:'before'}])
+  assert.equal(report().metrics.passed.count,1)
+  assert.equal(report().rows[0].revision,3)
+  assert.equal(report().history.length,1)
+  reuse.proof='unknown'
+  assert.equal(report().metrics.passed.count,0)
+})
