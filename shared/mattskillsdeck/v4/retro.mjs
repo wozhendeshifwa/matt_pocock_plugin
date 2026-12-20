@@ -157,7 +157,7 @@ function failureSummary(history) {
 
 // A decision is not evidence. Accept a follow-up only for a new report from
 // the same timeline, linked explicitly to the then-active adoption.
-function followUp(records, series, sources, stale) {
+function followUp(records, series, sources, stale, isolate) {
   const decisions = []
   const checks = []
   const inspected = new Set()
@@ -181,11 +181,14 @@ function followUp(records, series, sources, stale) {
     if (type !== 'verify') {
       decision = record
       decisions.push(decision)
-    } else if (['adopt', 'resume'].includes(decision?.entry.type) &&
-        decisionId === decision.requestId && hasObservation(application)) {
+    } else if (!['adopt', 'resume'].includes(decision?.entry.type) || decisionId !== decision.requestId) {
+      isolate(record, 'missing-decision')
+    } else {
       const evidence = advance(record.revision)
-      if (evidence && evidence.requestId === evidenceId && evidence.head === record.head &&
-          evidence.revision > decision.revision && checks.at(-1)?.evidence !== evidence) {
+      if (!evidence || evidence.requestId !== evidenceId || evidence.head !== record.head ||
+          evidence.revision <= decision.revision) {
+        isolate(record, 'missing-evidence')
+      } else if (checks.at(-1)?.evidence !== evidence) {
         const entry = { type, suggestion: record.entry.suggestion, decisionId, evidenceId, application }
         checks.push({ record: { ...record, entry }, evidence })
       }
@@ -219,7 +222,7 @@ function reviewProject(snapshot, language) {
         suggestions.push({
           id, retired: Boolean(retiredBy), retiredBy, source: sources[0], definition,
           map: run.map, title: run.title, criterion, method, goal, history: events,
-          action, ...summary, stale, audit: records => followUp(records, series, sources, stale),
+          action, ...summary, stale, audit: (records, isolate) => followUp(records, series, sources, stale, isolate),
         })
       }
       const segment = series.history.slice(series.start, series.end)
@@ -247,8 +250,8 @@ function reviewProject(snapshot, language) {
 
 export function reviewImprovements(snapshot, language = 'zh') {
   const { decisions } = reviewProject(snapshot, language)
-  return Array.from(decisions.values(), ({ card: { audit, ...card }, records, status }) => ({
-    ...card, status: card.retired ? 'retired' : status, ...audit(records),
+  return Array.from(decisions.values(), ({ card: { audit, ...card }, records, status, review }) => ({
+    ...card, status: card.retired ? 'retired' : status, ...(review ?? audit(records)),
   }))
 }
 

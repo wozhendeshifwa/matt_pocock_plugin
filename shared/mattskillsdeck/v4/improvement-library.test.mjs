@@ -6,7 +6,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { factoryOperation } from './host.mjs'
 import { readFactory, writeFactory } from './store.mjs'
-import { reviewImprovements } from './retro.mjs'
+import { improvementLibrary, reviewImprovements } from './retro.mjs'
+import { runsFrom } from './run.mjs'
 
 const criteria = [{ id: 'list', text: '待办可见', needs: ['test', 'codex'], dependsOn: [] }]
 const create = { op: 'create', title: '项目看板', strategy: 'standard', scope: 'workflow', mode: 'interactive', criteria }
@@ -230,6 +231,61 @@ test('foreign, malformed and misrouted records are isolated without interpreting
   assert.equal(runs[0].status, 'prepared')
   assert.equal(runs[0].records[0].entry.command, 'secret metadata')
   assert.equal(runs[0].records.length, 8)
+})
+
+for (const [format, decisionId, application, reason] of [
+  [4, 'nonexistent', 'bill.log:24', 'missing-decision'],
+  [5, 'r3', '见回归测试报告 32', 'missing-evidence'],
+]) test('history links: format ' + format + ' reports ' + reason + ' and keeps the adoption pending', () => {
+  const id = 'project/11/2'
+  const actions = [
+    { ...create, criteria: [{ ...criteria[0], text: '导出账单' }] },
+    { ...correction, entry: { ...correction.entry, method: 'test', change: '导出账单后自动发送给客服' } },
+    decision(id, 'adopt'),
+    decision(id, 'verify', { decisionId, evidenceId: 'missing', application }),
+  ]
+  const log = actions.map((action, revision) => ({
+    format, version: 'v1', at: '2026-12-14T10:00:00.000Z',
+    command: { map: '11', requestId: 'r' + (revision + 1), revision, ...action },
+  }))
+  const state = { projectId: 'project', head: 'v1', runs: runsFrom(log, 'v1') }
+  const { entries, issues } = improvementLibrary(state)
+  assert.deepEqual(entries.map(item => [item.id, item.status]), [[id, 'active']])
+  assert.equal(reviewImprovements(state)[0].effect, 'pending')
+  assert.deepEqual(issues, [{ map: '11', revision: 4, reason }])
+})
+
+test('history links: only earlier decisions and same-method reports count, even after later valid checks', async t => {
+  const { root, add, read } = await project(t)
+  await add(define)
+  const [card] = reviewImprovements(await add(correction))
+  const verify = (decisionId, evidenceId) => decision(card.id, 'verify', {
+    decisionId, evidenceId, application: '改进应用见 review.log:9',
+  })
+  await add(verify('r5', 'r8'))
+  await add(decision(card.id, 'adopt'))
+  await add(report('test', 'pass', 'suite.log:30'))
+  await add(verify('r5', 'r6'))
+  await add(report('codex', 'pass', 'first-frame.webm 120ms'))
+  await add(verify('nonexistent', 'r8'))
+  await add(verify('r5', 'r11'))
+  const before = await add(report('codex', 'pass', 'second-frame.webm 220ms'))
+  assert.equal(reviewImprovements(before)[0].effect, 'pending')
+  await add(verify('r5', 'r11'))
+  const after = await add(verify('r5', 'r11'))
+  const [review] = reviewImprovements(after)
+  assert.equal(review.effect, 'observedPass')
+  assert.deepEqual(review.checks.map(check => check.record.revision), [12])
+  assert.deepEqual(after.improvements.issues, [
+    { map: '11', revision: 4, reason: 'missing-decision' },
+    { map: '11', revision: 7, reason: 'missing-evidence' },
+    { map: '11', revision: 9, reason: 'missing-decision' },
+    { map: '11', revision: 10, reason: 'missing-evidence' },
+  ])
+  await writeFile(join(root, 'app.js'), 'new version')
+  const rebuilt = await read()
+  assert.deepEqual(rebuilt.improvements, after.improvements)
+  assert.equal(reviewImprovements(rebuilt)[0].effect, 'stale')
 })
 
 test('isolates incomplete verifications without changing a valid adoption or its later review', async t => {

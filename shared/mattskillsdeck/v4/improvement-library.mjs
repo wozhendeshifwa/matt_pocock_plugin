@@ -72,6 +72,14 @@ export function projectDecisions(snapshot, suggestions, issues) {
     const entry = { type, suggestion, ...(type === 'replace' && { replacement }) }
     state.records.push({ ...record, entry })
   }
+  // Resolve links against the same historical timeline used by the review.
+  // A later report cannot repair an earlier dangling reference.
+  for (const state of states.values()) {
+    const { card, records } = state
+    if (records.some(record => record.entry.type === 'verify')) {
+      state.review = card.audit(records, ({ revision }, reason) => issues.push({ map: card.map, revision, reason }))
+    }
+  }
   return states
 }
 
