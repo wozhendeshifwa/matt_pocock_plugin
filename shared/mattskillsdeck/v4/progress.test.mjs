@@ -60,3 +60,32 @@ test('running assignments share one task without claiming implementation',async 
   assert.deepEqual(summary.tasks,[{id:'same',criteria:['a','b']}])
   assert.equal(summary.counts.implemented,0)
 })
+
+test('incremental rechecks match independent full verification on identical final inputs',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'full-control-'))
+  t.after(()=>rm(dir,{recursive:true,force:true}))
+  const root=join(dir,'incremental')
+  const ids=['167','168','169','170','171','172','173','174']
+  const retained=[ids,['167','170'],['167','170'],['167'],ids]
+  let run
+  for(const [phase,expected] of retained.entries()){
+    run=await step(root,phase)
+    const {rows,plan,tasks}=run.progressSummary
+    assert.deepEqual(rows.filter(r=>r.status==='accepted').map(r=>r.id),expected)
+    assert.deepEqual(tasks.map(task=>task.proof),ids.map(id=>'已实现隔离功能 '+id))
+    for(const method of ['spec','quality','test']){
+      assert.deepEqual(plan.filter(p=>p.method===method).flatMap(p=>p.criteria).sort(),ids.filter(id=>!expected.includes(id)))
+    }
+    if(phase===3) assert.ok(rows.find(r=>r.id==='174').impact.paths.some(path=>path.includes('170')))
+  }
+  const full=await step(join(dir,'full'),0,{full:true})
+  const verdict=r=>r.criteria.map(i=>[i.id,i.status,i.missing,i.counters.map(c=>[c.caseId,c.status])])
+  assert.deepEqual(verdict(run),verdict(full))
+  assert.equal(full.progressSummary.counts.current,8)
+  assert.equal(run.progressSummary.rows[0].head,full.progressSummary.rows[0].head)
+  for(const kind of ['test','spec','quality']){
+    const receipts=r=>r.events.filter(e=>e.op==='evidence'&&e.kind===kind).map(e=>e.criterion)
+    assert.deepEqual(receipts(full),ids)
+    assert.deepEqual(receipts(run),[...ids,...ids.slice(1)])
+  }
+})

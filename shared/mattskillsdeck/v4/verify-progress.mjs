@@ -6,12 +6,16 @@ import {randomUUID} from 'node:crypto'
 import {pathToFileURL} from 'node:url'
 
 const dependencies=[[],[167],[168],[167],[169,170],[171],[172],[173]]
-export async function step(root,phase) {
+export async function step(root,phase,{full=false}={}) {
   const criteria=dependencies.map((list,i)=>({id:String(167+i),text:'隔离验证 #'+(167+i),needs:['test'],dependsOn:list.map(String)}))
   if(phase===0){
     await mkdir(root)
     await writeFile(join(root,'readme.txt'),'isolated fixture')
     for(const c of criteria) await writeFile(join(root,c.id+'.txt'),'initial')
+  }
+  if(full){
+    assert.equal(phase,0)
+    for(const path of ['readme.txt','170.txt']) await writeFile(join(root,path),'updated')
   }
   const read=()=>readFactory(root)
   let state=await read()
@@ -29,10 +33,11 @@ export async function step(root,phase) {
     if(!phase){
       await add({op:'progress',criterion,state:'ready',note:'已实现隔离功能 '+criterion,actor:'author',inputs:{unrelated:['readme.txt'],modules:[criterion+'.txt'],dependencies:dependsOn}})
       await define(criterion,'boundary')
+      if(full&&criterion==='168')await define(criterion,'added')
     }
     const path='.scratch/mattskillsdeck-v4/0000000001.rev/fixture-'+criterion+'-'+phase+'.log'
     const content=await readFile(join(root,criterion+'.txt'),'utf8')
-    assert.equal(content,phase===4&&criterion==='170'?'updated':'initial')
+    assert.equal(content,(full||phase===4)&&criterion==='170'?'updated':'initial')
     const result='隔离夹具模拟角色 · '+criterion+' · '+content+' · '+state.head
     await writeFile(join(root,path),result+'\n',{flag:'wx'})
     const proof=path+':1 · '+result
