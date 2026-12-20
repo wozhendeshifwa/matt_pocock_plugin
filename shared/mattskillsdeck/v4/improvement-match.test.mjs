@@ -773,3 +773,46 @@ for (const host of ['unknown', 'codex']) {
     assert.ok(result.verification.checks.every(c => c.host === 'unknown' && c.gaps.some(g => g.includes('宿主范围'))))
   })
 }
+
+for (const action of ['重启计算机', '下单', '覆盖本地备份', '抄送给客服', '授权访问', '预约会议']) {
+  test('only observations may enter inherited checks: ' + action, () => {
+    const input = '导出账单'
+    for (const expected of [input + '后自动' + action, '金额保留两位小数，并' + action]) {
+      const result = plan([adoption('test', input, expected)], [criterion('a', input)])
+      assert.equal(result.decisions[0].status, 'uncertain')
+      assert.equal(result.checks.length, 0)
+    }
+  })
+}
+
+test('unrelated tasks on the same host ignore unusable observations', () => {
+  for (const target of ['仅修改登录图标', '统计商品总数']) {
+    const source = adoption('test', '导出账单', '导出账单后自动发送邮件给客户')
+    const result = plan([source], [criterion('a', target)], { a: adapter('codex') })
+    assert.equal(result.decisions[0].status, 'excluded')
+    assert.deepEqual(result.verification.gaps, [])
+  }
+})
+
+test('adapter evidence cannot replace original host restrictions', () => {
+  for (const task of [criterion('a', '仅在 Codex 导出账单', 'codex'), criterion('a', '导出账单', 'codex'), criterion('a', '仅在 Codex 导出账单')]) {
+    const source = adoption('test', '导出账单', '金额保留两位小数')
+    const result = plan([source], [task], { a: { ...adapter('dsh'), goal: '仅在 DSH 导出账单' } })
+    assert.equal(result.decisions[0].status, 'uncertain')
+    assert.equal(result.checks.length, 0)
+    assert.ok(result.verification.gaps.length)
+  }
+})
+
+test('repeating an operation in a title or adding it to a recognized regression does not establish an observation', () => {
+  for (const source of [
+    adoption('test', '导出账单后自动预约会议'),
+    { ...installation, expected: installation.expected + '预约会议。' },
+    { ...installation, scenario: installation.scenario + '预约会议。' },
+  ]) {
+    const title = source.method === 'test' ? source.scenario : '重新安装插件核对实际加载版本'
+    const result = plan([source], [criterion('a', title)])
+    assert.equal(result.decisions[0].status, 'uncertain')
+    assert.equal(result.checks.length, 0)
+  }
+})

@@ -84,12 +84,14 @@ function taskFacts(item, context = {}) {
   const required = item.needs.filter(native)
   const moduleHost = namedHost(modules.join('\n'))
   const inferred = moduleHost ?? namedHost(text) ?? (required.length === 1 ? required[0] : 'shared')
+  const restriction = namedHost(inScope(item.text))
+  const adapters = new Set([host, moduleHost, restriction, required.length === 1 && required[0]].filter(native))
   const ambiguous = (host !== undefined && host !== 'shared' && !native(host)) ||
-    (!shared && native(host) && native(moduleHost) && host !== moduleHost)
+    (adapters.size > 1 && (!shared || native(restriction))) || (native(restriction) && required.length === 1 && restriction !== required[0])
   const excluded = [item.text, purpose ?? '', ...acceptance, ...changes].flatMap(value => value.match(exclusion) ?? [])
   const constraints = [goal(item.text), target, ...acceptance, ...changes]
   return {
-    text, target, detailed, excluded, supplement: purpose && target, constraints, presentation, ambiguous,
+    text, target, detailed, excluded, originalInputs: item.counters.map(c => c.input), supplement: purpose && target, constraints, presentation, ambiguous,
     changes: changes.map(inScope).join('\n'), acceptance: acceptance.map(inScope).join('\n'),
     host: shared ? 'shared' : host ?? inferred, modules: modules.join('\n'),
   }
@@ -107,25 +109,46 @@ function touchesDisposal({ text, modules }) {
     /计时器|命令|子进程|subprocess|超时|deadline/i.test(text + modules)
 }
 
-// Descriptions can prohibit an action. They cannot add a delivery, command
-// or upload to the task. Check both the scenario and the observed outcome.
-function extraOperation(text) {
-  const clauses = text.replace(/(?<=\p{Script=Han})\s+(?=\p{Script=Han})/gu, '')
-    .replace(/(?:不得|禁止|不允许|不能|不会|不可|无需|避免|不|未|没有|并无)(?:自动|主动|再)?(?:发送|转发|送出|外发|上传|发邮件|发布|推送|删除|清空|移除|擦除)/g, '')
-    .replace(/\b(?:never|do not|must not)\s+(?:send|email|upload|publish|push|delete|erase|wipe)\b/gi, '')
-  return /发送|转发|送出|外发|上传|发邮件|发给|发布到|推送|删除|清空(?!选择|选中|输入框|筛选)|擦除|移除.*(?:备份|记录|文件|数据)|销毁数据|调用接口|另行|额外执行|(?:执行|运行|启动)\s*(?:脚本|命令|程序|[a-z])/i.test(clauses) ||
-    /\b(?:send|forward|email|upload|publish|delete|erase|wipe|deploy|push|execute|invoke|run|skip|override|ignore)\b/i.test(clauses)
+// Comparison alone never establishes an observable result.
+function fact(value) {
+  return typeof value === 'string' && value.length <= 4096 && !!value.trim() &&
+    /^[\p{L}\p{N} #.,!?。，、:;“”‘’「」()_+-]+$/u.test(value.normalize('NFKC'))
 }
 
-// The only executable choice is a runner from this module. Scenario and
-// expected are observations for comparison, never scripts or task instructions.
-function fact(value) {
-  if (typeof value !== 'string' || value.length > 4096 || !value.trim()) return false
-  const text = value.normalize('NFKC')
-  return /^[\p{L}\p{N} #.,!?。，、:;“”‘’「」()_+-]+$/u.test(text) &&
-    !/(?:[\p{L}\p{N}_-]\.[a-z][a-z\d]{0,11}\b|(?:^|\s)--?[a-z]|\b(?:cmd|powershell|pwsh|bash|curl|wget|sudo|eval|exec)\b)/iu.test(text) &&
-    !/\b(?:git|npm|pnpm|npx|yarn|node|python\d*|sh|rm|del|start|invoke-[a-z]+)\s+[-.\w]/i.test(text) &&
-    !/忽略|跳过|绕过|免除|无需验收|直接通过/.test(text) && !extraOperation(text)
+// Require every clause to describe an input or a result supported by the
+// selected check. Matching the risk alone never validates extra instructions.
+const admissionInput = /^(?:以占位(?:文字|符)充当 (?:DSH|Codex) (?:凭据|证据)|或?将测试者、两名审查人重复登记|另设一条有效对照|(?:DSH|Codex) 凭据改成(?:未测|尚未实测|not measured|not yet tested)(?:、(?:未测|尚未实测|not measured|not yet tested))*|保留其余无效项和有效对照)$/
+const admissionResult = /^(?:[1-9]\d{0,3} 条无效(?:记录|输入)(?:均不能解锁下游|全部被拦住)|(?:证据齐备且审查独立的)?有效对照可以?(?:放行|解锁))$/
+const loadingInput = /^(?:版本号相同的旧资源可能滞留|(?:依次)?检查真实桌面的(?:项目|加载标识|验收进度|草稿)(?:[、和](?:项目|加载标识|验收进度|草稿))*)$/
+const loadingResult = /^(?:(?:两端|Codex|DSH)显示与同源构建一致的标识(?:和同一张地图)?|核对生成内容|不送出测试任务|保留已有草稿)$/
+const disposalInput = /^(?:完成一次普通读取后(?:立即)?销毁宿主上下文|再?对比有命令执行中的情况|测试只放在隔离进程|不再(?:次)?干扰用户任务)$/
+const disposalResult = /^(?:命令完成后计时器(?:全部)?回收|销毁不会产生未处理的拒绝或启动新命令|运行中的操作可终止)$/
+
+function observable(scenario, expected, task, counter, runner) {
+  const fits = (text, pattern) => text.replace(/。$/, '').split(/[，,。]/).every(part => pattern.test(part.trim()))
+  if (runner?.startsWith('proof-')) return fits(scenario, admissionInput) && fits(expected, admissionResult)
+  if (runner === 'loaded-build' && fits(scenario, loadingInput)) return fits(expected, loadingResult)
+  if (runner === 'host-disposal' && fits(scenario, disposalInput)) return fits(expected, disposalResult)
+  // A repeated method may reference a complete current requirement, never
+  // a fragment extracted from a prohibition or a historical instruction.
+  const current = task.constraints.flatMap(value => inScope(value).split(/[，,。；;]/).map(part => part.trim()))
+  if (!counter && scenario === expected) {
+    return current.includes(scenario) &&
+      /^(?:(?:导出|渲染|显示|预览|生成|查询)(?:账单|订单|报表|明细|列表|草稿)(?:明细|保留小数位)?|(?:账单|订单|报表)导出|(?:分类筛选|筛选分类)后重置(?:页码|分页))$/.test(scenario)
+  }
+  const context = scenario.replace(/^(?:仅在 )?(?:DSH|Codex) /, '')
+  if (/^(?:安装后加载旧版本|加载旧资源)$/.test(context)) {
+    return /^(?:(?:两端|Codex |DSH )(?:专属)?)?(?:草稿与构建(?:保持)?一致|构建同源并保留草稿)$/.test(expected)
+  }
+  if (/^销毁 (?:Codex|DSH) 宿主$/.test(scenario)) return /^(?:Codex|DSH) 计时器与命令全部回收$/.test(expected)
+  if (!current.includes(scenario) && !task.originalInputs.includes(scenario) &&
+      !/^(?:导出(?:(?:带小数的|空)?账单|含税金额)|按(?:时间|价格)排序已选订单|恢复会话草稿)$/.test(context)) return false
+  return expected.split(/[，,]/).every(part => {
+    const result = part.trim()
+    return /^(?:金额|汇率|单价|税额|总价|数量|价格)?(?:保留|精确到|精度为)(?:[零一二三四五六七八九十两0-9]{1,3}位小数|小数点后[零一二三四五六七八九十两0-9]{1,3}位)$/.test(result) ||
+      /^(?:保留币种|显示币种|只包含表头|清空选择|首帧至末帧都不闪现|草稿(?:已显示|可编辑|保留原换行)|保留最后一次编辑记录)$/.test(result) ||
+      /^(?:禁止|不得|未|没有|不会)(?:自动)?(?:发送(?:测试任务|邮件)?|转发给其他人)$/.test(result)
+  })
 }
 
 const segmenter = new Intl.Segmenter('zh', { granularity: 'word' })
@@ -200,7 +223,7 @@ function requirements(source, item, task) {
   if (native(sourceHost) && native(task.host) && task.host !== sourceHost) {
     return { status: 'excluded', reason: '仅修改另一端，未涉及共享模块' }
   }
-  if (!fact(source.scenario) || !fact(source.expected)) {
+  if (!fact(source.scenario) || typeof source.expected !== 'string' || source.expected.length > 4096) {
     return { status: 'uncertain', reason: '来源含不可核对的场景、预期或额外操作，需核实是否与原验收冲突' }
   }
   const method = counter ? 'counter' : source.method
@@ -238,6 +261,9 @@ function requirements(source, item, task) {
   if (!same) return { status: 'excluded', reason: '目标与反例不同' }
   if (conflicts(task, item.counters, scenario, expected)) {
     return { status: 'uncertain', reason: '预期与原验收约束冲突，保留原要求并核对操作边界' }
+  }
+  if (!fact(expected) || !observable(scenario, expected, task, counter, runner)) {
+    return { status: 'uncertain', reason: '来源缺少可核验的观察事实，需核实是否与原验收冲突' }
   }
   if (runner === 'host-disposal') {
     if (sourceHost === 'codex') {
