@@ -1,3 +1,4 @@
+import {matchImprovements} from './improvement-match.mjs'
 import {progressTracker,capture,summarize} from './progress-summary.mjs'
 import { applyGate } from './acceptance-gate.mjs'
 import { createHash, randomUUID } from 'node:crypto'
@@ -123,12 +124,39 @@ async function proofDigest(dir,start,proof){
   }catch{return null}
 }
 
+function reports(run,item){
+  const checks=item.counters.map(c=>run.events.findLast(e=>e.criterion===item.id&&e.caseId===c.caseId&&e.action==='verify'))
+  return [...checks,...item.evidence]
+}
+
+function damaged(log,run,item){
+  return reports(run,item).some(e=>{
+    const entry=e&&log[e.revision-1]
+    return entry?.measurement&&entry.measurement!==entry.currentDigest
+  })
+}
+
+// Replay the prefix that existed when this criterion passed. A later
+// adoption or a withdrawn rule must not rewrite earlier applicability.
+function legacyEligible(prefix,entry){
+  const {projectId,map,criterion}=entry.command
+  const head=entry.version
+  const runs=runsFrom([...prefix,entry],head)
+  const run=runs.find(r=>r.map===map)
+  if(run.criteria.find(i=>i.id===criterion)?.status!=='accepted')return false
+  const snapshot={projectId,head,runs}
+  snapshot.improvements=improvementLibrary(snapshot)
+  const report=run.events.findLast(e=>e.op==='progress'&&e.criterion===criterion&&e.head===head&&['running','ready'].includes(e.state))
+  const context=report?{[criterion]:{changes:[report.note],modules:report.inputs?.modules??[]}}:{}
+  const {decisions}=matchImprovements(snapshot,map,context)
+  return decisions.every(d=>d.criterion!==criterion||d.status==='excluded')
+}
+
 function verified(log,run){
   return run.criteria.filter(item=>{
     const latest=run.acceptanceHistory.get(item.id)
     if(!latest||!log[latest.revision-1]?.acceptance)return false
-    const checks=item.counters.map(c=>run.events.findLast(e=>e.criterion===item.id&&e.caseId===c.caseId&&e.action==='verify'))
-    return item.evidence.some(e=>e.revision===latest.revision)&&[...checks,...item.evidence].every(e=>{
+    return item.evidence.some(e=>e.revision===latest.revision)&&reports(run,item).every(e=>{
       const entry=e&&log[e.revision-1]
       return entry?.measurement&&entry.measurement===entry.currentDigest&&e.result==='pass'
     })
@@ -164,8 +192,11 @@ async function load(root) {
     if(entry.command.op==='evidence'){
       const path=join(dirPath,'accepted.log')
       const sealed=await readLocal(path,128).catch(()=>null)
-      const legacy=entry.format<8&&!log.some(e=>e.command.section==='retro'&&e.command.entry?.type==='adopt')
-      Object.defineProperty(entry,'acceptance',{value:sealed===hash('accepted:'+checksum)||legacy})
+      let accepted=sealed===hash('accepted:'+checksum)?true:entry.format>=8?false:undefined
+      const length=log.length
+      Object.defineProperty(entry,'acceptance',{get(){
+        return accepted??=legacyEligible(log.slice(0,length),entry)
+      }})
     }
     previous = checksum
     requests.add(entry.command.requestId)
@@ -176,7 +207,7 @@ async function load(root) {
 }
 
 function snapshot({ projectId, head, log, inventory }) {
-  const runs = runsFrom(log, head, progressTracker(inventory,run=>verified(log,run)))
+  const runs = runsFrom(log, head, progressTracker(inventory,run=>verified(log,run),(run,item)=>damaged(log,run,item)))
   const improvements = improvementLibrary({ projectId, head, runs })
   return { projectId, revision: log.length, head, cliPath, runs, improvements }
 }

@@ -396,3 +396,23 @@ test('withdrawal leaves one scoped retest for a witnessed test failure, never a 
   assert.equal(result.applications.history.at(-1).status,'passed')
   assert.equal(requests(await add(bill,'14')).length,0)
 })
+test('legacy history survives an unrelated prior adoption and a changed head',async t=>{
+  const {root,add,read}=await fixture(t)
+  const criteria=Array.from({length:8},(_,n)=>({id:'goal'+n,text:'导出账单内容 '+n,needs:['test'],dependsOn:[]}))
+  await add({...create,criteria,title:'账单明细'})
+  for(const {id:criterion} of criteria){
+    await add({...defineHere,criterion,input:'导出当月明细',expected:'账单金额相符'})
+    await add({...report,criterion,op:'counter',action:'verify',caseId:'here',result:'pass',actual:'账单金额相符',proof:'result.log:11'})
+    for(const kind of ['test','spec','quality']){
+      const {revision}=await add({...submission,criterion,kind,actor:kind+'-reviewer'})
+      if(kind==='quality'){
+        const folder=join(root,'.scratch','mattskillsdeck-v4',String(revision).padStart(10,'0')+'.rev')
+        await rm(join(folder,'accepted.log'))
+      }
+    }
+  }
+  await writeFile(join(root,'other.js'),'other')
+  const {counts}= (await read()).runs.at(-1).progressSummary
+  assert.equal(counts.current,0)
+  assert.equal(counts.historical,8)
+})

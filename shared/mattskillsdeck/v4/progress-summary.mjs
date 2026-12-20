@@ -40,7 +40,7 @@ function remember(run,item,entry){
     revision:entry.command.revision+1,proofs:item.evidence.map(e=>({kind:e.kind,proof:e.proof,actor:e.actor}))})
 }
 
-export function progressTracker(inventory,verified){
+export function progressTracker(inventory,verified,damaged){
   const bases=new Map()
   const results=new Map()
   function transition(run,head,basis){
@@ -83,7 +83,7 @@ export function progressTracker(inventory,verified){
       else if(controls.has(entry.command.op)&&entry.format<8)bases.delete(run)
       if(!run.acceptanceHistory)run.acceptanceHistory=new Map()
       const item=run.criteria.find(i=>i.id===entry.command.criterion)
-      if(entry.acceptance&&entry.command.op==='evidence'&&item?.status==='accepted'&&entry.format>=3&&
+      if(entry.command.op==='evidence'&&item?.status==='accepted'&&entry.format>=3&&entry.acceptance&&
         item.evidence.every(e=>!e.unverified)&&item.counters.every(c=>c.status==='passed')){
         remember(run,item,entry)
         results.get(run).delete(item.id)
@@ -93,13 +93,23 @@ export function progressTracker(inventory,verified){
       const approved=verified(run)
       const carry=run.head===head?null:transition(run,head,{...capture(run,inventory),approved})
       if(!carry){
+        const invalid=new Set()
         for(const item of run.criteria){
-          if(item.status==='accepted'&&item.evidence.some(e=>e.head!==head)&&!approved.includes(item.id)){
+          const broken=damaged(run,item)
+          if(item.status==='accepted'&&(broken||item.evidence.some(e=>e.head!==head)&&!approved.includes(item.id))){
+            results.get(run).set(item.id,{type:'unknown',inputs:[],paths:[],gaps:['原始凭据缺失或内容变化，按原方法复测']})
+            invalid.add(item.id)
             item.status='stale'
             item.evidence=[]
             item.missing=[...item.needs]
             for(const c of item.counters)if(c.status==='passed')c.status='pending'
           }
+        }
+        // Traverse descendants even when display order is not topological.
+        for(const id of invalid)for(const item of run.criteria){
+          if(!item.dependsOn.includes(id))continue
+          invalid.add(item.id)
+          if(item.status==='accepted')item.status='blocked'
         }
       }
       run.impacts=results.get(run)
