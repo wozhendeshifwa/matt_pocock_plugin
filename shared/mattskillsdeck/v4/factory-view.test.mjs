@@ -382,3 +382,20 @@ test('active factory exposes the loaded client and selected project without writ
   assert.deepEqual(f.writes,[])
   assert.deepEqual(f.drafts,[])
 })
+
+test('only an explicit refresh captures an outstanding native request on its actual adapter',async t=>{
+  const task = { id:'req',head:base.head,fingerprint:'fp',status:'pending',
+    check:{stage:'native',host:'codex',runner:'loaded-build',scenario:'重载桌面',expected:'项目与草稿保持一致'} }
+  const f=await mount(t,{ ...base,runs:[{...run,schedule:{requests:[task,{...task,id:'other',check:{...task.check,host:'dsh'}}]}}] })
+  const marker=()=>f.doc.querySelector('[data-factory-observations]')
+  assert.equal(marker(),null)
+  await f.click('刷新')
+  const rows=JSON.parse(marker().dataset.factoryObservations)
+  assert.deepEqual(rows.map(row=>row.id),['req'])
+  assert.equal(rows[0].loaded.build,'test-build')
+  assert.equal(rows[0].loaded.projectId,base.projectId)
+  assert.equal(rows[0].result,undefined)
+  await f.render({active:false})
+  assert.equal(marker(),null)
+  assert.deepEqual(f.writes,[])
+})
