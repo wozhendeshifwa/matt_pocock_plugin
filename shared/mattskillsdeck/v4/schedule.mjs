@@ -109,7 +109,7 @@ async function dispatch(request, snapshot, {command, folder, root, current}) {
   const info = await inspect(directory)
   if (info && !info.isDirectory()) throw new Error('Unsafe check directory')
   const path = join(directory, request.id+'.json')
-  const previous = info && await restore(path,request,directory)
+  let previous = info && await restore(path,request,directory)
   if (previous?.application && previous.application.taskId!==request.taskId) throw new Error('Invalid receipt task')
   const run = snapshot.runs.find(r => r.map === request.map)
   if (!due(run,request,command)) return
@@ -128,7 +128,7 @@ async function dispatch(request, snapshot, {command, folder, root, current}) {
       run.events.find(e=>e.revision===previous.revision)?.note===command.note) return
   if (command.op === 'evidence' && !reporting && request.receipt) return
   if (request.status === 'passed' && !reporting) return
-  if (request.revision === snapshot.revision && request.status !== 'pending') return
+  if (request.revision === snapshot.revision && (request.status !== 'pending' || stage !== 'regression')) return
   if (request.status === 'pending' && !reporting && !['proof-base','proof-variants','host-disposal'].includes(runner)) return
   // The panel cannot issue any of these commands. Only the executor who
   // already owns this step receives the request; never create a session.
@@ -148,21 +148,36 @@ async function dispatch(request, snapshot, {command, folder, root, current}) {
   } catch {
     receipt = { status:'blocked', actual:'检查执行器不可用或回执无效' }
   }
-  delete request.reuse
-  const record = { id:request.id, status:receipt.status, actor, receipt, revision:snapshot.revision }
-  const {map,projectId,taskId,criterion,head,check,fingerprint} = request
-  record.application = {map,projectId,taskId,criterion,head,check,fingerprint,commandId:command.requestId,op:command.op}
-  // Replace the verdict atomically without losing the first observed failure.
-  if (previous?.application) {
-    const {history = [], ...attempt} = previous
-    record.history = [...history,attempt]
+  // A concurrent reader of the runner lock has no observation to publish.
+  // Only the owner may seal the result, otherwise a late pending response
+  // can overwrite that result or collide with the owner on Windows.
+  if (stage === 'regression' && receipt.status === 'pending' && receipt.actual === 'running') {
+    request.status = 'pending'
+    return
   }
-  const temp = join(directory,randomUUID()+'.tmp')
-  const data = JSON.parse(JSON.stringify(record))
-  if (!await current()) return
-  await writeFile(temp, JSON.stringify({record:data,checksum:digest(data)}), {flag:'wx',mode:0o600})
-  await rename(temp,path)
-  Object.assign(request,data)
+  const {publishCheck} = await regress()
+  await publishCheck(directory, request.id, async()=>{
+    previous = await restore(path,request,directory)
+    if (previous && previous.revision >= snapshot.revision) return
+    await publish()
+  })
+  async function publish() {
+    delete request.reuse
+    const record = { id:request.id, status:receipt.status, actor, receipt, revision:snapshot.revision }
+    const {map,projectId,taskId,criterion,head,check,fingerprint} = request
+    record.application = {map,projectId,taskId,criterion,head,check,fingerprint,commandId:command.requestId,op:command.op}
+    // Replace the verdict atomically without losing the first observed failure.
+    if (previous?.application) {
+      const {history = [], ...attempt} = previous
+      record.history = [...history,attempt]
+    }
+    const temp = join(directory,randomUUID()+'.tmp')
+    const data = JSON.parse(JSON.stringify(record))
+    if (!await current()) return
+    await writeFile(temp, JSON.stringify({record:data,checksum:digest(data)}), {flag:'wx',mode:0o600})
+    await rename(temp,path)
+    Object.assign(request,data)
+  }
 }
 
 function scopeCheck(shared,id) {

@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readFile, realpath, rename, unlink, writeFile, rm } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import { Worker } from 'node:worker_threads'
 import { isDeepStrictEqual } from 'node:util'
 import { groups } from './regression-cases.mjs'
@@ -208,4 +209,33 @@ export async function runRegressionPlan(requests, options) {
     results.push({...result,executionId,origin:result.recovered?'recovered':result.evidence?'measured':result.status})
   }
   return results
+}
+
+// Serialize publication separately from measurement. Identical callers may
+// share a worker promise, but only one may replace the application record.
+export async function publishCheck(directory,id,publish) {
+  if (!/^[a-f0-9]{64}$/.test(id)) throw new Error('Invalid request id')
+  const dir = await realpath(directory)
+  const deadline = Date.now()+5000
+  for (let generation=0; ; generation++) {
+    const claim = join(dir,id+'.publish'+generation)
+    try { await snapshot(claim,{pid:process.pid},true) }
+    catch (error) {
+      if (!['EPERM','EEXIST','ENOTEMPTY'].includes(error.code)) throw error
+      // Never discard a newer command because an earlier writer is still
+      // committing. Wait only for publication, never for the worker.
+      for (;;) {
+        const owner = await load(join(claim,'pid'))
+        if (await load(join(claim,'released'))) break
+        if (!Number.isSafeInteger(owner?.pid) || owner.pid<=0) throw error
+        try { process.kill(owner.pid,0) }
+        catch (e) { if (e.code==='ESRCH') break; throw e }
+        if (Date.now()>=deadline) throw new Error('Regression publication busy; read status before retrying')
+        await delay(10)
+      }
+      continue
+    }
+    try { return await publish() }
+    finally { await snapshot(join(claim,'released'),true) }
+  }
 }
