@@ -161,7 +161,8 @@ export function createRetroView(React) {
     }
     return h('div', { className: 'v4-stack', style: { overflowWrap: 'anywhere', minWidth: 0 } },
       note(t('项目 ', 'Project '), snapshot.projectId.slice(0, 12), ' · ', t(
-        '采纳只记录本项目决定，不修改规则、技能或配置。', 'Adoption records a local decision only. Rules, skills and settings stay unchanged.')),
+        '采纳仅在本项目生效。下一次相关任务执行前按场景和方法自动匹配，无需填草稿，不修改规则、技能或配置。',
+        'Project only. Matching scenario and method checks apply automatically before the next relevant task. No draft or configuration changes.')),
       h(Correction, { t, run, snapshot, perform, disabled, write, selectSaved }),
       !card ? note(t('暂无改进建议。请先记录失败或人工纠正。', 'No suggestions yet. Record a failure or a human correction.')) :
         h('article', { className: 'v4-card' },

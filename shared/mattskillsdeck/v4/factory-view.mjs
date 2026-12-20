@@ -125,8 +125,10 @@ function createPreparation(React) {
   }
 }
 
+import { createAdoptions } from './adoptions-view.mjs'
 export function createFactoryView(React, extensions = {}) {
   const h = React.createElement
+  const Adoptions = createAdoptions(React)
   const Preparation = createPreparation(React)
   const sections = Object.entries(extensions).map(([key, create]) => [key, create(React)])
   function RunSections({ t, ...props }) {
@@ -322,10 +324,11 @@ export function createFactoryView(React, extensions = {}) {
         document.removeEventListener('visibilitychange', check)
       }
     }, [active, port, snapshot, stale, language])
-    function write(action) {
+    function write(action) { return writeTo(action, null) }
+    function writeTo(action, sourceMap) {
       return perform(async verify => {
         const { projectId, revision } = snapshot
-        const target = run ? run.map : action.map
+        const target = sourceMap ?? (run ? run.map : action.map)
         const command = { ...action, projectId, revision, requestId: newRequestId(), map: target, head: snapshot.head }
         // The user can pause a moving workspace. The project and run revision
         // still have to match, and resuming requires a fresh workspace check.
@@ -334,7 +337,7 @@ export function createFactoryView(React, extensions = {}) {
         verify()
         if (command.op === 'create') drafts.current.delete(draft?.map || '')
         setSnapshot(next)
-        setMap(target)
+        if (!sourceMap) setMap(target)
         return next
       })
     }
@@ -389,6 +392,8 @@ export function createFactoryView(React, extensions = {}) {
           key: [run.map, snapshot.revision, snapshot.head].join('/'), t, run, snapshot, save, disabled,
         }),
         !stale && h(Progress, { t, run, language }),
+        h(Adoptions, { t, snapshot, run, disabled, stale,
+          control: (source, entry) => handled(writeTo({ op:'record', section:'retro', entry }, source)) }),
         unavailable && h('div', { role: 'alert' }, unavailable),
         mayDraft && !canPrefill &&
           h('div', { className: 'v4-meta' }, t('草稿接口不可用，可在下方查看并手动复制。', 'Draft transport unavailable. Preview and copy the text below.')),
