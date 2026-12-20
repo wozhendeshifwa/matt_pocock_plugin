@@ -1,3 +1,4 @@
+import {progressView} from './progress-view.mjs'
 import { capturedChecks } from './native-observation.mjs'
 import { useDraftVersion } from './draft-version.mjs'
 import { createSelect, draftReceipt } from './view-actions.mjs'
@@ -191,6 +192,7 @@ export function createFactoryView(React, extensions = {}) {
   function Evidence({ t, run, snapshot, stale }) {
     return h('div', { className: 'v4-stack' },
       h('strong', null, t('验收中心', 'Acceptance center')),
+      progressView(h,t,run,stale),
       h('details', { className: 'v4-meta' },
         h('summary', null, t('基线与版本', 'Baseline and version'), ' · r', snapshot.revision),
         t('基线 ', 'Baseline '), run.baseline, h('br'),

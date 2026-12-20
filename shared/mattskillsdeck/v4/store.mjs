@@ -1,3 +1,4 @@
+import {progressTracker,capture,summarize} from './progress-summary.mjs'
 import { applyGate } from './acceptance-gate.mjs'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, open, readFile, readdir, realpath, rename, rmdir, unlink, writeFile } from 'node:fs/promises'
@@ -121,7 +122,7 @@ async function load(root) {
     checkCapacity(log.length + 1, size)
     const { checksum, ...entry } = JSON.parse(raw)
     if (entry.command?.projectId !== projectId) throw new Error('Factory history projectId mismatch')
-    if (Object.keys(entry).length !== 5 || ![1, 2, 3, 4, 5, 6, currentFormat].includes(entry.format) ||
+    if (Object.keys(entry).length !== (entry.format>=8&&entry.basis?6:5) || ![1, 2, 3, 4, 5, 6, 7, currentFormat].includes(entry.format) ||
         entry.command.revision !== log.length || requests.has(entry.command.requestId) ||
         entry.previous !== previous || typeof entry.version !== 'string' || !/^[a-f0-9]{64}$/.test(entry.version) ||
         typeof entry.at !== 'string' || new Date(entry.at).toISOString() !== entry.at ||
@@ -135,8 +136,8 @@ async function load(root) {
   return { ...state, head: await fingerprint(state.root, inventory), inventory, log, previous, size }
 }
 
-function snapshot({ projectId, head, log }) {
-  const runs = runsFrom(log, head)
+function snapshot({ projectId, head, log, inventory }) {
+  const runs = runsFrom(log, head, progressTracker(inventory))
   const improvements = improvementLibrary({ projectId, head, runs })
   return { projectId, revision: log.length, head, cliPath, runs, improvements }
 }
@@ -201,6 +202,7 @@ async function scheduled(state, command) {
     })
     const records = await applicationRecords(folder)
     applyGate(run, records)
+    summarize(run,state.head)
     attempts.push(...records)
   }
   result.applications = applicationReport(result,attempts,state.log)
@@ -221,7 +223,7 @@ export async function writeFactory(root, command) {
     return scheduled(state, command.revision + 1 === state.log.length && previous.version === state.head ? command : null)
   }
   if (command.revision !== state.log.length) throw new Error('revision conflict; read status before retrying')
-  if (command.op==='progress' && command.inputs?.modules?.some?.(name=>!Object.hasOwn(state.inventory,name))) {
+  if (command.op==='progress' && [command.inputs?.modules,command.inputs?.unrelated].some(paths=>paths?.some?.(name=>!Object.hasOwn(state.inventory,name)))) {
     throw new Error('Unknown input module')
   }
   // Replay remains immutable. Recheck live receipts before allowing a
@@ -239,10 +241,19 @@ export async function writeFactory(root, command) {
     if (command.head !== state.head) throw new Error('Missing or stale head; preview again')
     if (command.confirmed !== true) throw new Error('Preview and explicitly confirm changes first (confirmed: true)')
   }
+  const prior=snapshot(state).runs.find(r=>r.map===command.map)
   const entry = { format: currentFormat, previous: state.previous, command, version: state.head, at: new Date().toISOString() }
   checkCapacity(state.log.length + 1, state.size + Buffer.byteLength(JSON.stringify(entry)) + 100)
+  const moved=prior&&prior.head!==state.head&&['progress','counter','evidence'].includes(command.op)&&prior.events.some(e=>e.inputs)
+  if(moved)entry.basis=capture(prior,state.inventory)
   state.log.push(entry)
   const result = snapshot(state)
+  if(command.inputs || moved){
+    if(!moved)entry.basis=capture(result.runs.find(r=>r.map===command.map),state.inventory)
+    const bytes=Buffer.byteLength(JSON.stringify(entry))
+    if(bytes>maxCommandBytes)throw Error('Input mapping too large')
+    checkCapacity(state.log.length,state.size+bytes+100)
+  }
   // Keep the earliest compatible on-disk format. Older hosts cannot replay
   // project controls on paused runs, so require a format boundary for them.
   const pausedControl = command.op === 'record' && result.runs.find(run => run.map === command.map).paused
@@ -250,7 +261,7 @@ export async function writeFactory(root, command) {
     throw new Error('Map is paused. Expected a valid project decision on an existing adoption')
   }
   const needsProofGate = result.runs.some(run => run.events.some(event => event.rejectedAtFormat === 5))
-  entry.format = Math.max(state.log.at(-2)?.format ?? 1, command.inputs ? 7 : pausedControl ? 6 : needsProofGate ? 5 : 4)
+  entry.format = Math.max(state.log.at(-2)?.format ?? 1, entry.basis||command.task ? 8 : pausedControl ? 6 : needsProofGate ? 5 : 4)
   try {
     await append(state.dir, entry, state.inventory)
   } catch (error) {

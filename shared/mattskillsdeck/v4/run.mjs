@@ -2,7 +2,7 @@ import { hasObservation, normalizedText } from './observation.mjs'
 import { measuredCriterion, recognizedInFormat3 } from './experiment.mjs'
 
 const kinds = ['test', 'codex', 'dsh', 'spec', 'quality']
-export const currentFormat = 7
+export const currentFormat = 8
 export const automaticRepairLimit = 2
 const exhausted = counter => counter.status === 'failed' && counter.round >= automaticRepairLimit
 
@@ -111,8 +111,11 @@ function progress(run, command) {
   check(!item.counters.some(exhausted), 'Repair budget exhausted; record manual resolution first')
   const { actor, state, note } = command
   text(note, 'note', 4096)
+  if(command.task!==undefined)slug(command.task,'task')
   if (command.inputs !== undefined) {
-    fields(command.inputs,['modules','dependencies'])
+    fields(command.inputs,['modules','dependencies','unrelated'])
+    const unrelated=command.inputs.unrelated??[]
+    check(Array.isArray(unrelated)&&unrelated.every(p=>typeof p==='string'&&p.trim()),'Invalid unrelated input')
     const {modules,dependencies}=command.inputs
     check(['ready','running'].includes(state) && Array.isArray(modules) && modules.length &&
       modules.every(name=>typeof name==='string' && name.trim() && !name.includes('\\') &&
@@ -344,8 +347,8 @@ function invalidate(item) {
   if (!['waiting', 'blocked', 'running'].includes(item.status)) item.status = 'stale'
 }
 
-function describe(run, currentHead) {
-  if (run.head !== currentHead) run.criteria.forEach(invalidate)
+function describe(run, currentHead, carry) {
+  if (run.head !== currentHead) run.criteria.filter(i=>!carry?.has(i.id)).forEach(invalidate)
   run.available = []
   run.next = []
   run.nextEn = []
@@ -414,7 +417,7 @@ const operations = {
   pause: [],
   resume: [],
   promote: ['confirmed'],
-  progress: ['criterion', 'state', 'note', 'inputs'],
+  progress: ['criterion', 'state', 'note', 'inputs','task'],
   evidence: ['criterion', 'kind', 'proof', 'result', 'observation'],
   revise: ['criteria', 'counterChanges', 'confirmed'],
   record: ['section', 'entry'],
@@ -450,10 +453,10 @@ function record(run, event, format) {
   run.records.push(event)
 }
 
-function applyCriterionEvent(run, event, format) {
+function applyCriterionEvent(run, event, format, carry) {
   const { op, head } = event
   if (['progress', 'evidence', 'counter'].includes(op) && run.head !== head) {
-    run.criteria.forEach(invalidate)
+    run.criteria.filter(i=>!carry?.has(i.id)).forEach(invalidate)
     run.head = head
   }
   if (op === 'progress') progress(run, event)
@@ -519,10 +522,11 @@ function projectControl({ op, section, entry }) {
   return ['pause', 'resume', 'revoke'].includes(entry.type) && Object.keys(entry).length === 2
 }
 
-export function runsFrom(log, currentHead) {
+export function runsFrom(log, currentHead, tracker) {
   const runs = new Map()
   let previous = 1
-  for (const { command, version, at, format = currentFormat } of log) {
+  for (const entry of log) {
+    const { command, version, at, format = currentFormat } = entry
     check(Number.isInteger(format) && format >= previous && format <= currentFormat, 'Invalid factory history format or downgrade')
     if (previous < 5 && format > previous) reassessLegacy(runs, format)
     previous = format
@@ -570,13 +574,14 @@ export function runsFrom(log, currentHead) {
       check(legacy, 'This stage is for planning only')
       markUnverified(event, 3)
     }
-    applyCriterionEvent(run, event, format)
+    applyCriterionEvent(run, event, format, tracker?.before(run,entry))
     if (op === 'record') {
       record(run, event, format)
       const { entry, ...reference } = event
       run.events.push(reference)
     } else run.events.push(event)
+    tracker?.after(run,entry)
   }
   if (previous < 5) reassessLegacy(runs)
-  return [...runs.values()].map(run => describe(run, currentHead))
+  return [...runs.values()].map(run => describe(run, currentHead,tracker?.finish(run,currentHead)))
 }
