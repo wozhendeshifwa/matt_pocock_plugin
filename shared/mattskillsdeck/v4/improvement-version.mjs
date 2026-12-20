@@ -150,14 +150,34 @@ function differences(previous, current) {
   })
 }
 
+// The public fields are consumed by runners as well as by the comparison.
+// Reconstruct their digests from the recorded definition, including every
+// origin. A partial row must not be trusted merely because its inputs survived.
+function intactRequirement(row) {
+  if (![row.method, row.host, row.runner, row.stage, row.scenario, row.expected].every(text) ||
+      !names(row.evidence) || !row.evidence.length ||
+      !Array.isArray(row.originals) || !Array.isArray(row.sources)) return false
+  const origins = [...row.originals, ...row.sources]
+  if (!origins.length || !origins.every(o => o && text(o.method) && row.criteria.includes(o.criterion)) ||
+      !row.sources.every(s => text(s.id) && Number.isSafeInteger(s.revision))) return false
+  const inputs = requirementInputs(row)
+  // A criterion id itself may start with "original:" or "source:".
+  const origin = /^source:[^/]+\/\d+\/\d+:|^original:[^/]+\/(?:test|spec|quality|codex|dsh|counter:.+)$/
+  const references = keys => Object.keys(keys).filter(key => origin.test(key)).length
+  return references(inputs) === origins.length && references(row.inputs) === origins.length &&
+    Object.entries(inputs).every(([name, value]) => row.inputs[name] === value)
+}
+
 function comparable(index) {
   if (!index || !text(index.version) || !names(index.gaps)) return false
   for (const [key, links] of [['features', 'checks'], ['checks', 'criteria']]) {
-    if (!Array.isArray(index[key]) || !index[key].length || index[key].some(row =>
+    if (!Array.isArray(index[key]) || !index[key].length ||
+        new Set(index[key].map(row => row?.id)).size !== index[key].length || index[key].some(row =>
       !row || !text(row.id) || !dictionary(row.inputs) || !names(row[links]) || !row[links].length ||
       !names(row.gaps) || row.fingerprint !== digest(row.inputs))) return false
   }
-  return index.features.every(feature => names(feature.dependsOn)) && index.version === verificationVersion(index)
+  return index.features.every(feature => names(feature.dependsOn)) &&
+    index.checks.every(intactRequirement) && index.version === verificationVersion(index)
 }
 
 // Lists changed inputs, not reusable results. Evidence and task identity are

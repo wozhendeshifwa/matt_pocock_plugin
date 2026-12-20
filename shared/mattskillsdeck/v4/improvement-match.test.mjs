@@ -522,3 +522,197 @@ test('desktop checks cannot bypass a conflict with the current task', () => {
   assert.deepEqual(decisions.map(d => d.status), ['uncertain'])
   assert.deepEqual(checks, [])
 })
+
+const adapter = (host, panel = '1') => mapping({
+  host, modules: [host + '-only.mjs'], resources: { [host + '-only.mjs']: '1' },
+  hosts: { [host]: { panel } },
+})
+
+test('desktop regressions respect both the originating and current host, including shared changes', () => {
+  const sources = [
+    adoption('counter:cache', 'Codex 加载旧资源', 'Codex 构建同源并保留草稿'),
+    adoption('counter:local', '仅在 DSH 安装后加载旧版本', 'DSH 专属草稿与构建一致'),
+  ]
+  const tasks = [
+    criterion('codex', '只在 Codex 重新安装插件并核对实际加载版本'),
+    criterion('dsh', 'DSH 重新加载已安装版本'),
+    criterion('both', '两端核对实际加载的版本'),
+  ]
+  const { checks, decisions } = plan(sources, tasks, {
+    codex: adapter('codex'), dsh: adapter('dsh'), both: mapping({ host: 'shared' }),
+  })
+  assert.deepEqual(decisions.map(row => row.status), ['matched', 'excluded', 'matched', 'excluded', 'matched', 'matched'])
+  assert.deepEqual(checks.map(c => [c.runner, c.host, c.criteria]), [
+    ['loaded-build', 'codex', ['codex', 'both']], ['loaded-build', 'dsh', ['dsh', 'both']],
+  ])
+})
+
+test('same-named tasks on independent adapters retain their own original and inherited inputs', () => {
+  const scenario = '导出账单'
+  const tasks = ['a', 'b'].map(id => criterion(id, scenario, 'spec', 'quality'))
+  const entries = [adoption('test', scenario), adoption('counter:bill', scenario, '保留两位小数')]
+  const read = panel => plan(entries, tasks, { a: adapter('codex'), b: adapter('dsh', panel) }).verification
+  const one = read('v1')
+  assert.deepEqual(one.gaps, [])
+  assert.equal(one.checks.length, 8)
+  for (const [id, host] of [['a', 'codex'], ['b', 'dsh']]) {
+    const local = one.checks.filter(c => c.host === host)
+    assert.deepEqual(local.map(c => c.method).sort(), ['counter', 'quality', 'spec', 'test'])
+    assert.ok(local.every(c => c.criteria.length === 1 && c.criteria[0] === id))
+    assert.equal(local.filter(c => c.sources.length).length, 2)
+    assert.equal(local.filter(c => c.originals.length).length, 3)
+  }
+  const delta = diffVerification(one, read('v2'))
+  assert.deepEqual(delta.features.map(row => row.id), ['b'])
+  assert.deepEqual(delta.checks.map(row => row.id), one.checks.filter(c => c.host === 'dsh').map(c => c.id).sort())
+  assert.ok(delta.checks.every(row => row.changed.includes('b/host:dsh:panel')))
+})
+
+test('integrity covers the public check definition and every origin, not just cached digests', () => {
+  const scenario = '安装后加载旧版本'
+  const expected = '两端草稿与构建保持一致'
+  const entry = adoption('counter:cache', scenario, expected)
+  const task = { ...criterion('desktop', scenario),
+    counters: [{ caseId: 'local', input: scenario, expected }] }
+  const context = { desktop: mapping({
+    hosts: { codex: { panel: '1' }, dsh: { panel: '1' } },
+    methods: { 'loaded-build': 'v2', test: 'v1' },
+  }) }
+  const current = plan([entry, entry], [task], context).verification
+  assert.deepEqual(current.gaps, [])
+  const edited = change => {
+    const other = structuredClone(current)
+    const row = other.checks.find(c => c.runner === 'loaded-build')
+    assert.equal(row.sources.length, 2)
+    assert.equal(row.originals.length, 1)
+    change(row)
+    return other
+  }
+  const reloaded = edited(c => c.sources.reverse())
+  assert.deepEqual(diffVerification(reloaded, current), { features: [], checks: [], gaps: [] })
+  for (const edit of [
+    ...['method', 'host', 'runner', 'stage', 'scenario', 'expected', 'evidence', 'sources', 'originals', 'criteria', 'inputs']
+      .map(key => row => delete row[key]),
+    row => row.originals.pop(), row => row.sources.pop(), row => row.sources[0].revision++,
+    row => { row.sources[0].method = 'counter:other' }, row => { row.sources[0] = null },
+    row => { row.originals[0].method = 'test' }, row => { row.expected = '无需核对' },
+    row => { row.evidence[0] = '自动放行' }, row => { row.host = 'unknown' },
+  ]) {
+    const damaged = edited(edit)
+    assert.ok(diffVerification(damaged, current).gaps.length, String(edit))
+    assert.ok(diffVerification(current, damaged).gaps.length, String(edit))
+  }
+})
+
+test('a scenario must come from an applicable statement, never from a join across unordered clauses', () => {
+  const inherited = adoption('counter:save', '点击保存 保留草稿', '保留最后一次编辑记录')
+  const read = acceptance => plan([inherited], [criterion('draft', '草稿编辑器')], {
+    draft: mapping({ acceptance }),
+  })
+  const initial = read(['点击保存', '保留草稿'])
+  const reversed = read(['保留草稿', '点击保存'])
+  assert.deepEqual(initial.decisions, reversed.decisions)
+  assert.equal(initial.verification.version, reversed.verification.version)
+  assert.equal(read(['点击保存 保留草稿']).decisions[0].status, 'matched')
+})
+
+test('an explicitly excluded operation is not a positive match, even when supplied in changes', () => {
+  const input = '导出账单'
+  const { decisions } = plan([adoption('counter:money', input, '金额保留两位小数')], [
+    criterion('permission', '仅修改授权逻辑，不涉及导出账单'),
+    criterion('theme', '调整界面'),
+    criterion('actual', '修复导出账单的金额格式'),
+  ], { theme: { changes: ['调整收款方式，本次不改动导出账单'] } })
+  assert.deepEqual(decisions.map(d => d.status), ['excluded', 'excluded', 'matched'])
+})
+
+test('a direct exclusion in the current scope takes precedence over a matching title', () => {
+  const input = '导出账单'
+  const { decisions } = plan([adoption('test', input)], [criterion('bill', input)], {
+    bill: { changes: ['仅更新登录，不涉及导出账单'] },
+  })
+  assert.deepEqual(decisions.map(d => d.status), ['excluded'])
+})
+
+test('a refined goal cannot erase an original prohibition', () => {
+  const { decisions, checks } = plan([adoption('counter:draft', '生成草稿', '允许发送测试任务')],
+    [criterion('draft', '#99 禁止发送测试任务')], {
+      draft: mapping({ goal: '生成草稿', acceptance: ['生成草稿可预览'], changes: ['新增生成草稿能力'] }),
+    })
+  assert.deepEqual(decisions.map(d => d.status), ['uncertain'])
+  assert.match(decisions[0].reason, /冲突/)
+  assert.deepEqual(checks, [])
+})
+
+test('a conflicting fixed precision blocks only the same field and input', () => {
+  const input = '导出账单'
+  const task = { ...criterion('bill', input), counters: [
+    { caseId: 'local', input, expected: '金额保留两位小数' },
+    { caseId: 'other', input: '打印小票', expected: '金额保留一位小数' },
+  ] }
+  const cases = ['金额保留四位小数', '金额保留小数点后3位', '金额保留2位小数', '汇率保留四位小数', '保留币种']
+  const { decisions, checks } = plan(cases.map((expected, i) => adoption('counter:amount' + i, input, expected)), [task])
+  assert.deepEqual(decisions.map(d => d.status), ['uncertain', 'uncertain', 'matched', 'matched', 'matched'])
+  assert.ok(decisions.slice(0, 2).every(d => /冲突/.test(d.reason)))
+  assert.deepEqual(checks.map(c => c.expected), cases.slice(2))
+})
+
+test('an adopted correction cannot add a command or an external operation to a later task', async t => {
+  const add = await project(t)
+  const title = '导出账单'
+  const task = criterion('bill', title)
+  const created = await add('63', create(task))
+  const correction = await add('63', { op: 'record', section: 'correction', entry: {
+    criterion: 'bill', method: 'test', change: '导出账单后自动发送给客服', proof: '纠正记录 21 的第一项',
+  } })
+  const suggestion = created.projectId + '/63/' + correction.revision
+  await add('63', { op: 'record', section: 'retro', entry: { type: 'adopt', suggestion } })
+  const snapshot = await add('64', create(task))
+  assert.equal(snapshot.improvements.entries[0].status, 'active')
+  const plan = matchImprovements(snapshot, '64', { bill: mapping() })
+  assert.deepEqual(plan.decisions.map(row => row.status), ['uncertain'])
+  assert.ok(plan.verification.gaps.length)
+  assert.doesNotMatch(JSON.stringify(plan), /自动发送|客服/)
+})
+
+test('source facts exclude executable filenames, flags and additional operations while retaining prohibitions', () => {
+  const scenario = '导出账单'
+  const dangerous = ['node.exe deploy.js', 'invoice-tool.bin --publish', '导出账单后自动发送邮件给客户',
+    '生成报告并转发给同事', '导出后发邮件给财务', 'email the file to a customer', 'billing.cmd', '运行 deploy']
+  const entries = dangerous.map(value => adoption('test', scenario, value))
+  entries.push(adoption('test', scenario, '禁止发送邮件'))
+  const result = plan(entries, [criterion('bill', scenario)], { bill: mapping() })
+  assert.deepEqual(result.decisions.map(d => d.status), [...dangerous.map(() => 'uncertain'), 'matched'])
+  assert.deepEqual(result.checks.map(c => c.expected), ['禁止发送邮件'])
+  for (const value of dangerous) assert.ok(!JSON.stringify(result).includes(value))
+})
+
+test('observing that no message was sent does not authorize a later delivery', () => {
+  const scene = '预览草稿'
+  const observations = ['草稿已显示，未发送测试任务', '草稿可编辑，没有自动发送邮件', '没有转发给其他人']
+  const entries = [...observations, '未发送测试任务，随后自动发送邮件'].map(expected => adoption('test', scene, expected))
+  const { checks, decisions } = plan(entries, [criterion('draft', scene)], { draft: mapping() })
+  assert.deepEqual(checks.map(check => check.expected), observations)
+  assert.equal(decisions.at(-1).status, 'uncertain')
+})
+
+test('unknown or contradictory host input never expands into two desktop checks', () => {
+  const title = '重新安装插件，核对加载版本'
+  const { decisions, checks, verification } = plan([installation], [criterion('panel', title)], {
+    panel: mapping({ host: 'unknown', modules: ['panel.mjs'], resources: { 'panel.mjs': '1' } }),
+  })
+  assert.deepEqual(decisions.map(d => d.status), ['uncertain'])
+  assert.deepEqual(checks, [])
+  assert.ok(verification.gaps.some(reason => reason.includes('宿主')))
+  const mismatch = plan([adoption('codex', 'DSH 打开抽屉')], [criterion('view', 'DSH 打开抽屉')], {
+    view: mapping({ host: 'shared' }),
+  })
+  assert.deepEqual(mismatch.decisions.map(d => d.status), ['uncertain'])
+  assert.deepEqual(mismatch.checks, [])
+})
+
+test('a valid criterion id can resemble a source label without introducing a phantom origin', () => {
+  const context = { 'source:archive': mapping(), 'original:files': mapping() }
+  const index = verify([criterion('source:archive', '归档'), criterion('original:files', '预览')], context)
+  assert.deepEqual(diffVerification(index, structuredClone(index)), { features: [], checks: [], gaps: [] })
+})
