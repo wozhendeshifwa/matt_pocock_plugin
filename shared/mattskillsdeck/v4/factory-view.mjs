@@ -1,3 +1,4 @@
+import { capturedChecks } from './native-observation.mjs'
 import { useDraftVersion } from './draft-version.mjs'
 import { createSelect, draftReceipt } from './view-actions.mjs'
 import { factoryPrompt } from './factory-prompt.mjs'
@@ -263,11 +264,20 @@ export function createFactoryView(React, extensions = {}) {
     // The view reports failures. Extensions also get a rejected promise so
     // they can keep their draft or selection open.
     const handled = promise => promise.catch(() => {})
-    function refresh() {
+    const panel = React.useRef(null)
+    const [capture, setCapture] = React.useState(null)
+    function refresh(event) {
+      const explicit = event?.type === 'click' && !stale && !error && !paused
+      const marker = explicit && panel.current?.dataset.factoryLoaded
+      setCapture(null)
       return handled(perform(async verify => {
         const next = checkSnapshot(await port.read())
         verify()
         setSnapshot(next)
+        if (marker && run) {
+          const rows = capturedChecks(snapshot,next,run,next.runs.find(r=>r.map===map),host,buildId,JSON.parse(marker))
+          if (rows.length) setCapture({snapshot:next,map,host,buildId,rows})
+        }
         // A refresh while editing an unlinked map must not switch to a run
         // that was just created by a different client.
         if (snapshot && !run && map && drafts.current.has(map) && next.runs.some(item => item.map === map)) {
@@ -346,6 +356,10 @@ export function createFactoryView(React, extensions = {}) {
     }
     return h('section', {
       className: 'msd-v4 v4-stack',
+      ref: panel,
+      'data-factory-observations': active && !busy && !stale && !error && !paused &&
+        capture?.snapshot === snapshot && capture.map === map && capture.host === host && capture.buildId === buildId
+        ? JSON.stringify(capture.rows) : undefined,
       // Read by the active desktop executor. No writes or dispatch on render.
       'data-factory-loaded': active && run && !busy && !stale && !error && !paused
         ? JSON.stringify({ source: host + ':factory-panel', build: buildId,

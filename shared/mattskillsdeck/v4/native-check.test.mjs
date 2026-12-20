@@ -1,3 +1,4 @@
+import { refreshObservation } from './native-observation.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -16,6 +17,10 @@ function fixture(kind = 'codex') {
   const snapshot = { projectId:'project', head:'sha', runs:[{map:'175',criteria:[item]}] }
   const row = { id:'q', fingerprint:'fp', head:'sha', actual:'面板重载后仍显示项目175', proof:'observation.log',
     ...(!review && {host, loaded:{...loaded, projectId:'project', map:'175', head:'sha'}, draftPreserved:true, sent:false}) }
+  row.result='pass'
+  row.input=check.scenario
+  row.observed=check.expected
+  row.actual=review ? kind+' · '+row.input+' → '+row.observed : refreshObservation(req,row.loaded).actual
   const command = { op:'evidence', map:'175', criterion:'c', kind, actor:'operator', proof:'log/observation.log', result:'pass', observation:{checks:[row]} }
   return {req, command, snapshot, item, row, run:()=>executeNative(req,{snapshot,command})}
 }
@@ -72,7 +77,7 @@ test('review cannot predate tests and cannot hide missing conclusions',async()=>
   f.row.proof='not yet tested'
   assert.equal((await f.run()).status,'blocked')
   f.row.proof='report.md 第4行'
-  f.command.result='fail'
+  f.command.result=f.row.result='fail'
   assert.equal((await f.run()).status,'failed')
 })
 
@@ -111,8 +116,31 @@ test('an adopted load check compares each rendered build against the matcher inp
     f.req.check=pair.find(c=>c.host===kind)
     f.req.fingerprint=f.row.fingerprint=f.req.check.fingerprint
     Object.assign(f.row.loaded,hosts[kind])
+    f.row.input=f.req.check.scenario
+    f.row.observed=f.req.check.expected
+    f.row.actual=refreshObservation(f.req,f.row.loaded).actual
     assert.equal((await f.run()).status,'passed')
     f.row.loaded.build='000000000000'
     assert.equal((await f.run()).status,'blocked')
   }
+})
+
+test('reported contradictions and explicit missing desktop observation never pass', async()=>{
+  for (const kind of ['codex','spec']) for(const actual of ['本次只完成构建','宿主不可用，仅检查构建产物','未检查实际草稿','npm run build 成功，尚未操作桌面','面板重载后显示错误项目，草稿丢失']){
+    const f=fixture(kind)
+    f.row.actual=actual
+    assert.notEqual((await f.run()).status,'passed',actual)
+  }
+})
+test('a failed sibling does not replace a checked result, a failing row cannot inherit outer pass',async()=>{
+  const f=fixture()
+  f.row.result='pass'
+  f.command.observation.checks.push({...f.row,id:'sibling',result:'fail'})
+  f.command.result='fail'
+  assert.equal((await f.run()).status,'passed')
+  f.row.result='fail'
+  f.command.result='pass'
+  assert.equal((await f.run()).status,'failed')
+  delete f.row.result
+  assert.equal((await f.run()).status,'blocked')
 })

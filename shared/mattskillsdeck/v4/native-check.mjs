@@ -1,3 +1,4 @@
+import { refreshObservation } from './native-observation.mjs'
 import { createHash } from 'node:crypto'
 import { hasObservation, normalizedText } from './observation.mjs'
 
@@ -73,13 +74,22 @@ export async function executeNative(request, { snapshot, command }) {
       /^(?:\S+\.(?:log|txt|md|json)|npm run build|构建(?:成功|通过|完成)|build (?:passed|succeeded|complete))[。.]*$/.test(observed)) {
     return blocked('仍需描述实际行为或审查发现')
   }
-  const { actor, result } = command
+  const { actor } = command
+  const { result } = row
   if (result !== 'fail' && result !== 'pass') return blocked('缺少结论')
   if (result === 'pass') {
     if (!independent(item, kind, actor)) return blocked('测试未完成或审查身份不独立')
+    if (command.result !== 'pass' && !(command.result === 'fail' &&
+        rows.some(other => other?.id !== id && other?.result === 'fail'))) return blocked('缺少一致的逐项结论')
     const gap = native && nativeGap(check, row, task)
     if (gap) return blocked(gap)
+    // Reconstruct the observation from typed evidence, not from affirmative
+    // words in the proof. A refresh alone cannot verify the requested outcome.
+    if (row.observed !== check.expected || row.input !== check.scenario) return blocked('未核实本次场景及对应结果')
+    const actual = native ? refreshObservation(request,row.loaded).actual :
+      kind + ' · ' + row.input + ' → ' + row.observed
+    if (row.actual !== actual) return blocked('观察与逐项结论不一致')
   }
-  return { status: result === 'pass' ? 'passed' : 'failed', actor, task, actual:row.actual, proof:row.proof,
+  return { status: result === 'pass' ? 'passed' : 'failed', actor, task, actual:row.actual, proof:row.proof, result, input:row.input, observed:row.observed,
     ...(native && { loaded:row.loaded, sent:row.sent, draftPreserved:row.draftPreserved }) }
 }
