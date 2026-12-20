@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { hasObservation, normalizedText } from './observation.mjs'
 import { inspect } from './workspace.mjs'
 import { matchImprovements } from './improvement-match.mjs'
 
@@ -57,6 +58,33 @@ async function restore(path, request, directory) {
   Object.assign(request,record)
 }
 
+// A plain check has no built-in runner. Bind measurements to the exact
+// adopted requirement, never to the enclosing criterion's overall verdict.
+function ordinaryReceipt(request, command, rows, exactCounter) {
+  const blocked = actual => ({status:'blocked',actual})
+  if (!exactCounter && !rows.length) return {status:'pending',actual:'等待当前执行者核实'}
+  if (!exactCounter && rows.length !== 1) return blocked('缺少唯一的本次实测记录')
+  const row = exactCounter ? command : rows[0]
+  if (row.head !== request.head || (!exactCounter && row.fingerprint !== request.fingerprint)) {
+    return blocked('证据版本已过期')
+  }
+  if (!hasObservation(row.actual,4096) || !hasObservation(row.proof,4096) ||
+      normalizedText(row.actual) === normalizedText(row.proof) ||
+      normalizedText(row.actual) === normalizedText(request.check.expected)) {
+    return blocked('缺少独立的实测结果与凭据')
+  }
+  if (!['pass','fail'].includes(row.result)) return blocked('缺少逐项结论')
+  if (row.result === 'pass' && command.result === 'fail' &&
+      !command.observation?.checks.some(other => other.id !== request.id && other.result === 'fail')) {
+    return blocked('缺少一致的逐项结论')
+  }
+  return {
+    status:row.result === 'pass' ? 'passed' : 'failed', actor:command.actor,
+    actual:row.actual, proof:row.proof, requestId:command.requestId,
+    head:request.head, fingerprint:request.fingerprint,
+  }
+}
+
 async function dispatch(request, snapshot, {command, folder, root, current}) {
   const directory = join(folder,'checks')
   const info = await inspect(directory)
@@ -66,8 +94,15 @@ async function dispatch(request, snapshot, {command, folder, root, current}) {
   const run = snapshot.runs.find(r => r.map === request.map)
   if (!due(run,request,command)) return
   const { stage, runner, host } = request.check
-  const kind = stage === 'native' ? host : runner
-  const reporting = command.op === 'evidence' && command.kind === kind
+  const ordinary = runner === 'counter' || runner === 'test'
+  const kind = ordinary ? 'test' : stage === 'native' ? host : runner
+  const exactCounter = runner === 'counter' && command.op === 'counter' && command.action === 'verify' &&
+    run.criteria.find(i => i.id === request.criterion).counters.some(c =>
+      c.caseId === command.caseId && c.input === request.check.scenario && c.expected === request.check.expected)
+  const rows = command.op === 'evidence' && command.kind === kind ?
+    command.observation?.checks.filter(row => row.id === request.id) ?? [] : []
+  const reporting = exactCounter || rows.length > 0
+  if (command.op === 'evidence' && !reporting && request.receipt) return
   if (request.status === 'passed' && !reporting) return
   if (request.revision === snapshot.revision && request.status !== 'pending') return
   if (request.status === 'pending' && !reporting && !['proof-base','proof-variants','host-disposal'].includes(runner)) return
@@ -80,14 +115,14 @@ async function dispatch(request, snapshot, {command, folder, root, current}) {
   const options = { root, snapshot, command, directory }
   let receipt
   try {
-    const execute = ['regression','test'].includes(stage) ?
-      (await regress()).executeRegression : (await native()).executeNative
-    receipt = await execute({...request, actor},options)
+    if (ordinary) receipt = ordinaryReceipt(request,command,rows,exactCounter)
+    else {
+      const execute = stage === 'regression' ? (await regress()).executeRegression : (await native()).executeNative
+      receipt = await execute({...request, actor},options)
+    }
     if (!['passed','failed','pending','blocked'].includes(receipt?.status)) throw new Error('Invalid check receipt')
-  } catch (e) {
-    receipt = e.code === 'ERR_MODULE_NOT_FOUND' && ['test','counter'].includes(runner) ?
-      { status:'pending', actual:'等待当前执行者核实' } :
-      { status:'blocked', actual:'检查执行器不可用或回执无效' }
+  } catch {
+    receipt = { status:'blocked', actual:'检查执行器不可用或回执无效' }
   }
   const record = { id:request.id, status:receipt.status, actor, receipt, revision:snapshot.revision }
   const temp = join(directory,randomUUID()+'.tmp')
