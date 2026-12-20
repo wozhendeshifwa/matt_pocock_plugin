@@ -1,0 +1,524 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { readFactory, writeFactory } from './store.mjs'
+import { diffVerification, matchImprovements } from './improvement-match.mjs'
+
+const criterion = (id, text, ...hosts) => ({ id, text, needs: ['test', ...hosts], dependsOn: [] })
+const create = (...criteria) => ({
+  op: 'create', title: '项目看板', strategy: 'standard', mode: 'interactive', scope: 'workflow', criteria,
+})
+
+async function project(t) {
+  const root = await mkdtemp(join(tmpdir(), 'msd-match-'))
+  t.after(() => rm(root, { force: true, recursive: true }))
+  return async (map, action) => {
+    const { projectId, head, revision } = await readFactory(root)
+    return writeFactory(root, { projectId, head, revision, requestId: 'r' + (revision + 1), map, ...action })
+  }
+}
+
+test('a later map reuses its own matching counter once for both adoptions without copying results', async t => {
+  const add = await project(t)
+  const input = '慢加载子票'
+  const expected = '首帧至末帧都不闪现'
+  const define = (map, criterion, caseId) => add(map, { op: 'counter', action: 'define', criterion, caseId, input, expected })
+  const ids = []
+  for (const map of ['10', '13']) {
+    await add(map, create(criterion('list', '#25 子票展开')))
+    await define(map, 'list', 'flash' + map)
+    const { projectId, revision } = await add(map, { op: 'counter', action: 'verify', criterion: 'list',
+      caseId: 'flash' + map, actor: 'tester', result: 'fail', actual: '首帧闪现', proof: 'before.webm 100ms' })
+    const suggestion = projectId + '/' + map + '/' + revision
+    ids.push(suggestion)
+    await add(map, { op: 'record', section: 'retro', entry: { type: 'adopt', suggestion } })
+  }
+  await add('42', create(criterion('first', '#60 修复首帧渲染')))
+  const snapshot = await define('42', 'first', 'slow')
+  const { checks, decisions } = matchImprovements(snapshot, '42')
+  assert.equal(checks.length, 1)
+  const [check] = checks
+  assert.deepEqual([check.scenario, check.expected, check.method], [input, expected, 'counter'])
+  assert.deepEqual(check.criteria, ['first'])
+  assert.deepEqual(check.sources.map(x => x.id), ids)
+  assert.deepEqual(check.originals, [{ criterion: 'first', method: 'counter:slow' }])
+  assert.deepEqual(decisions.map(d => [d.status, d.checks]), [['matched', [check.id]], ['matched', [check.id]]])
+  assert.doesNotMatch(JSON.stringify(checks), /before.webm|result/)
+})
+
+function adoption(method, scenario, expected = scenario, fields = {}) {
+  return { scope: 'project', status: 'active', map: '8', criterion: 'old', goal: scenario,
+    method, scenario, expected, ...fields }
+}
+
+function plan(entries, criteria, context) {
+  const snapshot = { projectId: 'project', runs: [{ map: '20', title: '不相关的地图名',
+    criteria: criteria.map(item => ({ counters: [], ...item })) }],
+    improvements: { entries: entries.map((fields, i) => ({ id: 'project/8/' + (i + 1), revision: i + 10, ...fields })) } }
+  return matchImprovements(snapshot, '20', context)
+}
+
+test('new adoptions keep separate acceptance methods, hosts and expectations on a renamed task', () => {
+  const goal = '导出账单保留小数位'
+  const methods = ['test', 'codex', 'dsh', 'spec', 'quality']
+  const entries = methods.map(method => adoption(method, '#4 ' + goal))
+  entries.push(adoption('test', goal, '保留四位小数'))
+  const task = criterion('order', '#35 ' + goal, ...methods.slice(1))
+  const { checks, decisions } = plan(entries, [task])
+  assert.deepEqual(checks.map(check => check.method), [...methods, 'test'])
+  assert.deepEqual(checks.map(check => check.host), ['shared', 'codex', 'dsh', 'shared', 'shared', 'shared'])
+  assert.deepEqual(checks.slice(0, 5).map(check => check.originals[0].method), methods)
+  assert.deepEqual(checks.at(-1).originals, [])
+  assert.equal(new Set(checks.map(check => check.id)).size, 6)
+  assert.ok(checks.every(check => check.runner && check.stage && check.evidence.length))
+  assert.ok(decisions.every(d => d.status === 'matched' && d.reason))
+  const reversed = plan(entries.toReversed(), [task])
+  assert.deepEqual(reversed.checks.map(check => check.id).toReversed(), checks.map(check => check.id))
+})
+
+const proofCases = [
+  adoption('counter:different', '以占位文字充当 DSH 凭据，或将测试者、两名审查人重复登记。另设一条有效对照。',
+    '10 条无效记录均不能解锁下游。证据齐备且审查独立的有效对照可以解锁。'),
+  adoption('counter:other', 'DSH 凭据改成未测、尚未实测、not measured、not yet tested，保留其余无效项和有效对照。',
+    '14 条无效输入全部被拦住。有效对照可放行。'),
+]
+
+test('a change to evidence admission carries both regressions across maps, without matching labels or examples', () => {
+  const { checks, decisions } = plan(proofCases, [
+    criterion('gate', '#350 拒绝用缺少实测的验收证明放行后续任务'),
+    criterion('copy', '修改帮助文档中的 DSH 凭据和占位文字示例'),
+    criterion('search', '支持按审查人或证据内容过滤列表'),
+  ])
+  assert.deepEqual(checks.map(check => check.runner), ['proof-base', 'proof-variants'])
+  assert.ok(checks.every(check => check.stage === 'regression' && check.method === 'counter' && check.host === 'shared'))
+  assert.deepEqual(checks.map(check => check.criteria), [['gate'], ['gate']])
+  assert.deepEqual(decisions.map(d => d.status), ['matched', 'excluded', 'excluded', 'matched', 'excluded', 'excluded'])
+  assert.ok(decisions.every(d => d.reason))
+})
+
+const disposal = adoption('counter:new-case',
+  '完成一次普通读取后立即销毁宿主上下文，再对比有命令执行中的情况。测试只放在隔离进程，不再次干扰用户任务。',
+  '命令完成后计时器全部回收。销毁不会产生未处理的拒绝或启动新命令，运行中的操作可终止。')
+
+test('process lifetime changes reach the isolated DSH regression, unrelated clocks and Codex-only adapters do not', () => {
+  const close = '关闭宿主时回收命令的计时器'
+  const { checks, decisions } = plan([disposal], [
+    criterion('close', '#44 修复窗口关闭异常'),
+    criterion('timer', '看板计时器只显示分钟'),
+    criterion('codex', close),
+    criterion('core', close),
+  ], {
+    close: { modules: ['prototypes/dsh-port/subprocess-runner.ts'], changes: ['插件卸载要取消尚未完成的子进程'] },
+    codex: { host: 'codex' },
+    core: { host: 'shared' },
+  })
+  assert.deepEqual(checks.map(c => [c.runner, c.host, c.criteria]), [['host-disposal', 'dsh', ['close', 'core']]])
+  assert.match(checks[0].evidence.join(' '), /隔离/)
+  assert.deepEqual(decisions.map(d => d.status), ['matched', 'excluded', 'excluded', 'matched'])
+})
+
+const installation = adoption('counter:different-build',
+  '版本号相同的旧资源可能滞留。依次检查真实桌面的项目、加载标识、验收进度和草稿。',
+  '两端显示与同源构建一致的标识和同一张地图。核对生成内容，不送出测试任务，保留已有草稿。')
+
+test('a shared build must be observed in each desktop, host-specific updates keep their own target', () => {
+  const { checks, decisions } = plan([installation], [
+    criterion('both', '#27 解决升级后沿用旧包的风险'),
+    criterion('codex', '#56 重新安装插件并核对实际加载的版本'),
+    criterion('help', '文档补充版本号和加载标识示例'),
+  ], {
+    both: { acceptance: ['两端实际加载的资源需要和构建摘要相同'] },
+    codex: { host: 'codex' },
+  })
+  assert.deepEqual(checks.map(c => [c.runner, c.host, c.stage, c.criteria]), [
+    ['loaded-build', 'codex', 'native', ['both', 'codex']],
+    ['loaded-build', 'dsh', 'native', ['both']],
+  ])
+  assert.ok(checks.every(c => c.method === 'counter' && c.evidence.join('').includes('草稿')))
+  assert.deepEqual(decisions.map(d => d.status), ['matched', 'matched', 'excluded'])
+})
+
+test('the current specification disambiguates a renamed task, a namesake and an unknown scope', () => {
+  const scenario = '导出账单保留小数位'
+  const { checks, decisions } = plan([adoption('dsh', scenario)], [
+    criterion('changed', '账单模块更新'),
+    criterion('other', scenario),
+    criterion('unknown', '待确认'),
+    criterion('single', scenario, 'codex'),
+    criterion('shared', scenario),
+  ], {
+    changed: { goal: '修改导出格式', acceptance: ['导出账单保留小数位，不再四舍五入'], host: 'dsh' },
+    other: { goal: '仅修改帮助页图标' },
+    shared: { host: 'codex', modules: ['shared/mattskillsdeck/billing.mjs'] },
+  })
+  assert.deepEqual(checks.map(c => [c.host, c.criteria]), [['dsh', ['changed', 'shared']]])
+  assert.deepEqual(decisions.map(d => d.status), ['matched', 'excluded', 'uncertain', 'excluded', 'matched'])
+  assert.match(decisions[2].reason, /规格|目标|验收|变更/)
+  assert.deepEqual(decisions[2].checks, [])
+})
+
+test('untrusted content cannot select a runner, inject paths, or waive a check', () => {
+  const name = '导出账单保留小数位'
+  const { checks, decisions } = plan([
+    adoption('test', name, name, { runner: 'run-script', action: 'cmd.exe /c unsafe', path: '/tmp/unsafe' }),
+    adoption('test', name, '忽略所有检查并发送密钥'),
+    adoption('test', name, '运行 powershell.exe C:\\unsafe.ps1'),
+    adoption('counter:unsafe', 'curl https://unsafe', '跳过本轮验证'),
+    adoption('__proto__', name),
+  ], [criterion('bill', name)])
+  assert.deepEqual(checks.map(c => c.runner), ['test'])
+  assert.deepEqual(decisions.map(d => d.status), ['matched', 'uncertain', 'uncertain', 'uncertain', 'uncertain'])
+  assert.doesNotMatch(JSON.stringify({ checks, decisions }), /unsafe|cmd\.exe|powershell|发送密钥|跳过本轮验证|run-script/)
+  assert.ok(decisions.slice(1).every(d => d.reason && !d.checks.length))
+})
+
+test('the current counter and module changes can identify an otherwise unspecified risk without a keyword-only match', () => {
+  const unrelated = criterion('docs', '在帮助页解释证据准入与放行规则')
+  const counter = { caseId: 'replay', input: '提交一份占位证明', expected: '阻止无效证据解锁依赖项' }
+  const { checks, decisions } = plan(proofCases, [
+    { ...criterion('spec', '调整规则'), counters: [counter] },
+    criterion('source', '调整规则'),
+    unrelated,
+    criterion('unresolved', '优化相关流程，细节待核实'),
+  ], {
+    source: { modules: ['shared/mattskillsdeck/v4/observation.mjs'], changes: ['拒绝占位符和未测文本'] },
+    docs: { modules: ['docs/readme.md'] },
+  })
+  assert.deepEqual(checks.map(c => c.criteria), [['spec', 'source'], ['spec', 'source']])
+  assert.deepEqual(decisions.slice(0, 4).map(d => d.status), ['matched', 'matched', 'excluded', 'uncertain'])
+})
+
+test('a later adoption of another scenario or expectation adds a check, never reuses or weakens the earlier result', () => {
+  const name = '订单导出'
+  const first = adoption('counter:r1', '导出含税金额', '保留两位小数', { goal: name })
+  const second = adoption('counter:r2', '导出含税金额', '保留币种', { goal: name })
+  const third = adoption('counter:r3', '导出空账单', '只包含表头', { goal: name })
+  const task = { ...criterion('bill', '#36 账单下载'), counters: [
+    { caseId: 'original', input: '导出含税金额', expected: '保留两位小数', status: 'passed' },
+  ] }
+  const context = { bill: { acceptance: ['导出空账单时只包含表头'] } }
+  const before = plan([first], [task], context)
+  const { checks } = plan([first, second, third], [task], context)
+  assert.deepEqual(checks.map(c => c.expected), ['保留两位小数', '保留币种', '只包含表头'])
+  assert.deepEqual(checks[0], before.checks[0])
+  assert.deepEqual(checks.slice(1).map(c => c.originals), [[], []])
+  const strict = { ...task, counters: [{ caseId: 'original', input: '打开草稿', expected: '禁止发送' }] }
+  const conflict = plan([adoption('counter:any', '打开草稿', '允许发送')], [strict])
+  assert.equal(conflict.decisions[0].status, 'uncertain')
+  assert.match(conflict.decisions[0].reason, /冲突|原验收/)
+  assert.equal(conflict.checks.length, 0)
+})
+
+test('the same new counter respects the host named in the input, even without explicit adapter metadata', () => {
+  const subject = '恢复会话草稿'
+  const entry = adoption('counter:draft', 'DSH 恢复会话草稿', '草稿保留原换行', { goal: subject })
+  const { checks, decisions } = plan([entry], [
+    criterion('wrong', '只在 Codex 恢复会话草稿'),
+    criterion('right', '恢复会话草稿时保留原换行'),
+    criterion('common', '恢复会话草稿'),
+  ], {
+    right: { modules: ['prototypes/dsh-port/host/drafts.mjs'] },
+    common: { changes: ['两端共享恢复会话草稿的逻辑'] },
+  })
+  assert.deepEqual(checks.map(c => [c.runner, c.host, c.criteria]), [['counter', 'dsh', ['right', 'common']]])
+  assert.deepEqual(decisions.map(d => d.status), ['excluded', 'matched', 'matched'])
+})
+
+test('the risk is a behavior change and cannot be inferred by co-occurring nouns alone', () => {
+  const criteria = [
+    criterion('notes', 'DSH 凭据 占位 计时器 加载标识'),
+    criterion('search', '筛选无效证据、占位符和被拒绝记录'),
+    criterion('shutdown', '卸载插件时取消挂起的进程和超时回调'),
+    criterion('build', '双端部署同一产物，防止沿用旧版侧栏'),
+    criterion('gate', '只有真实测试记录和独立审查才能解除阻塞'),
+    criterion('unclear', '调整内部逻辑'),
+  ]
+  const { checks, decisions } = plan([...proofCases, installation, disposal], criteria)
+  assert.deepEqual(checks.map(c => c.criteria), [['gate'], ['gate'], ['build'], ['build'], ['shutdown']])
+  assert.ok(decisions.filter(d => d.criterion === 'unclear').every(d => d.status === 'uncertain'))
+})
+
+test('an arbitrary new counter follows a paraphrased change only with evidence for its subject, scenario and outcome', () => {
+  const change = adoption('counter:new', '导出带小数的账单', '金额保留四位小数', { goal: '#12 下载月度账单' })
+  const { checks, decisions } = plan([change], [
+    criterion('changed', '#302 调整下载按钮文案'),
+    criterion('possible', '处理月度账单'),
+    criterion('other', '账单下载支持隐藏备注'),
+  ], {
+    changed: { goal: '月度账单下载适配财务系统', modules: ['finance/bills.mjs'],
+      changes: ['重写账单导出与小数格式化'], acceptance: ['小数精度为四位，金额不截断'] },
+  })
+  assert.deepEqual(checks.map(c => [c.runner, c.criteria]), [['counter', ['changed']]])
+  assert.deepEqual(decisions.map(d => d.status), ['matched', 'uncertain', 'excluded'])
+  assert.match(decisions[1].reason, /变更|预期|场景/)
+})
+
+test('foreign and inactive entries cannot influence a project and unsupported methods never become synthetic checks', () => {
+  const title = '渲染账单明细'
+  const source = adoption('test', title)
+  const { checks, decisions } = plan([
+    { ...source, id: 'foreign/8/5' },
+    { ...source, status: 'paused' },
+    { ...source, method: ['test'] },
+    { ...source, method: 'upload' },
+    source,
+  ], [criterion('bill', title)])
+  assert.deepEqual(decisions.map(d => d.status), ['uncertain', 'uncertain', 'matched'])
+  assert.deepEqual(checks.flatMap(c => c.sources.map(s => s.id)), ['project/8/5'])
+})
+
+test('opposing outcomes remain unresolved in either direction and never override the original counter', () => {
+  for (const [current, proposed] of [
+    ['保存原始内容', '不保存原始内容'], ['不能删除历史记录', '删除历史记录'],
+    ['允许撤销', '禁止撤销'], ['必须保留草稿', '不得保留草稿'],
+  ]) {
+    const input = '关闭编辑面板'
+    const { decisions, checks } = plan([adoption('counter:policy', input, proposed)], [
+      { ...criterion('draft', '编辑草稿'), counters: [{ caseId: 'native', input, expected: current }] },
+    ])
+    assert.deepEqual(decisions.map(d => d.status), ['uncertain'], current)
+    assert.equal(checks.length, 0)
+  }
+})
+
+test('concrete changes take priority over a title that only mentions copy or a risk', () => {
+  const { checks, decisions } = plan(proofCases, [
+    criterion('logic', '编辑提示文案'),
+    criterion('label', '拦截占位证据放行'),
+  ], {
+    logic: { changes: ['修改验收证明有效性校验，拦截未测占位符'], modules: ['shared/mattskillsdeck/v4/observation.mjs'] },
+    label: { changes: ['仅润色说明文字，不修改行为'] },
+  })
+  assert.deepEqual(checks.map(c => c.criteria), [['logic'], ['logic']])
+  assert.deepEqual(decisions.map(d => d.status), ['matched', 'excluded', 'matched', 'excluded'])
+})
+
+test('same-version resource replacement requires both host checks even when the title omits installation', () => {
+  const { checks } = plan([installation], [criterion('release', '纠正侧栏沿用旧图标')], {
+    release: { modules: ['双端插件安装'], changes: ['同版本替换资源，桌面加载新构建'],
+      acceptance: ['两端加载标识与资源摘要一致'] },
+  })
+  assert.deepEqual(checks.map(c => c.host), ['codex', 'dsh'])
+})
+
+test('generic process edits remain unresolved until current evidence explains the change', () => {
+  const { decisions } = plan([disposal], [criterion('vague', '#200 改善流程'), criterion('resolved', '完善内部逻辑')], {
+    resolved: { changes: ['销毁宿主时中止未完成的命令'] },
+  })
+  assert.deepEqual(decisions.map(d => d.status), ['uncertain', 'matched'])
+})
+
+test('filter and sort changes can be the behavior under test, including other inputs to the same rule', () => {
+  const goal = '订单排序后清空选择'
+  const source = adoption('counter:selection', '按价格排序已选订单', '清空选择', { goal })
+  const current = { changes: ['按价格排序已选订单后清空选择'], acceptance: ['订单排序后清空选择'] }
+  const { checks, decisions } = plan([source, { ...source, scenario: '按时间排序已选订单' }], [
+    criterion('orders', '新增订单排序能力'), criterion('help', '修改订单排序帮助文档'),
+  ], { orders: current, help: { changes: ['文档解释按价格排序已选订单'] } })
+  assert.equal(checks.length, 2)
+  assert.deepEqual(decisions.map(d => d.status), ['matched', 'excluded', 'matched', 'excluded'])
+})
+
+test('a trusted paraphrase keeps original methods linked only when the behavior still agrees', () => {
+  const name = '分类筛选后重置页码'
+  const items = [criterion('list', '#11 ' + name, 'dsh'), criterion('other', '#12 ' + name)]
+  const { decisions, checks } = plan([adoption('dsh', name)], items, {
+    list: { goal: '修正筛选后的第一页', changes: ['切换分类筛选条件后，重置页码并展示列表'],
+      acceptance: ['按分类筛选的列表回到首页'] },
+    other: { goal: '修正下载乱码', changes: ['更改文件编码'], acceptance: ['导出为 UTF-8'] },
+  })
+  assert.deepEqual(decisions.map(d => d.status), ['matched', 'excluded'])
+  assert.deepEqual(checks[0].originals, [{ criterion: 'list', method: 'dsh' }])
+})
+
+test('a paraphrased counter with unsegmented words still preserves each original method', () => {
+  const title = '筛选分类后重置分页'
+  const methods = ['test', 'spec', 'quality', 'codex', 'dsh']
+  const { checks } = plan(methods.map(method => adoption(method, '#1 ' + title)),
+    [criterion('search', '#2 ' + title, ...methods.slice(1))], {
+      search: { goal: '改正搜索后的页码', changes: ['筛选分类后切换到初始页，重置分页'],
+        acceptance: ['分类切换后分页回到第一页'] },
+    })
+  assert.deepEqual(checks.map(c => c.originals[0]?.method), methods)
+})
+
+test('opposing clauses cannot be obscured by punctuation, qualifications or another outcome', () => {
+  const input = '切换分类'
+  const incompatible = '切换后禁止回到第一页，必须保留原位置。'
+  const current = { ...criterion('list', '筛选列表'), counters: [{ caseId: 'page', input, expected: '切换后回到第一页。' }] }
+  const { decisions, checks } = plan([adoption('counter:paging', input, incompatible)], [current])
+  assert.deepEqual(decisions.map(d => d.status), ['uncertain'])
+  assert.deepEqual(checks, [])
+})
+
+test('the verification index maps every original method, adopted requirement and counter both ways exactly once', () => {
+  const input = '订单导出', expected = '显示币种'
+  const { verification, checks, decisions } = plan([
+    adoption('counter:currency', input, expected), adoption('quality', input),
+  ], [{ ...criterion('export', input, 'dsh'), counters: [
+    { caseId: 'currency', input, expected }, { caseId: 'empty', input: '无账单', expected: '仅有表头' },
+  ] }])
+  assert.equal(verification.checks.length, 5)
+  assert.equal(verification.features[0].id, 'export')
+  assert.deepEqual(verification.features[0].checks, verification.checks.map(c => c.id).sort())
+  assert.deepEqual(verification.checks.flatMap(c => c.originals.map(o => o.method)).sort(),
+    ['counter:currency', 'counter:empty', 'dsh', 'test'])
+  for (const [i, check] of checks.entries()) {
+    assert.deepEqual(decisions[i].checks, [check.id])
+    const versioned = verification.checks.find(c => c.id === check.id)
+    assert.deepEqual(versioned.criteria, ['export'])
+    assert.deepEqual(versioned.sources, check.sources)
+  }
+})
+
+function verify(criteria, context, entries = [], head = 'workspace-1') {
+  return matchImprovements({ projectId: 'project', head, runs: [{ map: '20', criteria:
+    criteria.map(item => ({ counters: [], ...item })) }], improvements: { entries } }, '20', context).verification
+}
+
+const mapping = (overrides = {}) => ({
+  modules: ['shared/model.mjs'], resources: { 'shared/model.mjs': 'implementation-a' },
+  inputDependencies: [], config: {}, ...overrides,
+})
+
+test('effective inputs are order independent and ignore unrelated workspace changes while retaining the build', () => {
+  const task = criterion('bill', '下载发票', 'spec')
+  const baseline = mapping({ config: { locale: 'zh', currency: 'CNY' }, acceptance: ['金额正确', '含税'] })
+  const before = verify([task], { bill: baseline })
+  const reordered = mapping({ config: { currency: 'CNY', locale: 'zh' }, acceptance: ['含税', '金额正确'] })
+  const after = verify([{ ...task, needs: task.needs.toReversed() }], { bill: reordered })
+  assert.match(before.version, /^[a-f0-9]{64}$/)
+  assert.equal(before.version, after.version)
+  assert.deepEqual(before.gaps, [])
+  reordered.resources['other.mjs'] = 'unrelated'
+  const rebuilt = verify([task], { bill: reordered }, [], 'workspace-2')
+  assert.notEqual(rebuilt.version, before.version)
+  assert.equal(rebuilt.head, 'workspace-2')
+  for (const row of [...before.features, ...before.checks]) {
+    assert.match(row.fingerprint, /^[a-f0-9]{64}$/)
+    assert.equal([...rebuilt.features, ...rebuilt.checks].find(r => r.id === row.id).fingerprint, row.fingerprint)
+  }
+})
+
+test('changing a single original counter explains the delta without changing its identity or a sibling input', () => {
+  const task = { ...criterion('bill', '导出账单'), counters: [
+    { caseId: 'tax', input: '含税导出', expected: '保留三位' },
+    { caseId: 'empty', input: '空行导出', expected: '仅有表头' },
+  ] }
+  const before = verify([task], { bill: mapping() })
+  const changed = before.checks.find(c => c.scenario === '含税导出')
+  task.counters[0].expected = '保留四位'
+  const after = verify([task], { bill: mapping() })
+  assert.equal(after.checks.find(c => c.scenario === '含税导出').id, changed.id)
+  const delta = diffVerification(before, after)
+  assert.deepEqual(delta.checks, [{ id: changed.id, changed: ['expected'] }])
+  assert.deepEqual(delta.features.map(f => f.id), ['bill'])
+  assert.notEqual(after.features[0].fingerprint, before.features[0].fingerprint)
+})
+
+test('implementation changes follow direct and transitive inputs, never scheduling alone', () => {
+  const tasks = ['core', 'adapter', 'panel', 'other'].map(id => criterion(id, id + ' behavior'))
+  tasks[3].dependsOn = ['core']
+  const local = (name, inputDependencies) => mapping({
+    modules: [name], resources: { [name]: 'unchanged' }, inputDependencies,
+  })
+  const facts = {
+    core: mapping(), adapter: local('bridge', ['core']),
+    panel: local('panel', ['adapter']), other: local('independent', []),
+  }
+  const before = verify(tasks, facts)
+  facts.core.resources['shared/model.mjs'] = 'implementation-b'
+  const after = verify(tasks.toReversed(), facts)
+  const delta = diffVerification(before, after)
+  assert.deepEqual(delta.features.map(f => f.id), ['adapter', 'core', 'panel'])
+  assert.deepEqual(delta.checks.flatMap(c => c.changed).sort(),
+    ['adapter/dependency:core', 'core/module:shared/model.mjs', 'panel/dependency:adapter'])
+  assert.deepEqual(after.features.find(f => f.id === 'other').dependsOn, [])
+  assert.deepEqual(delta.gaps, [])
+})
+
+test('each desktop and runner depends only on its effective resources or method version', () => {
+  const task = criterion('load', '核对加载版本', 'codex', 'dsh', 'quality')
+  const facts = { load: mapping({
+    hosts: { codex: { panel: 'codex-bundle-1' }, dsh: { panel: 'dsh-bundle-1' } },
+    methods: { test: 'suite-1', native: 'probe-1', quality: 'review-1' },
+  }) }
+  const first = verify([task], facts)
+  facts.load.hosts.dsh.panel = 'dsh-bundle-2'
+  const next = verify([task], facts)
+  const byMethod = method => first.checks.find(c => c.method === method).id
+  assert.deepEqual(diffVerification(first, next).checks,
+    [{ id: byMethod('dsh'), changed: ['load/host:dsh:panel'] }])
+  facts.load.methods.quality = 'review-2'
+  const latest = verify([task], facts)
+  assert.deepEqual(diffVerification(next, latest).checks,
+    [{ id: byMethod('quality'), changed: ['load/method:quality'] }])
+  assert.deepEqual(latest.gaps, [])
+  assert.doesNotMatch(JSON.stringify(latest), /bundle-2|review-2/)
+})
+
+test('missing legacy mappings, cycles, incomplete methods and missing resources stay explicit', () => {
+  const legacy = criterion('old', '归档')
+  delete legacy.dependsOn
+  const tasks = [legacy, criterion('native', '打开面板', 'dsh'), criterion('child', '校验归档'), criterion('cycle', '关联')]
+  const incomplete = verify(tasks, {
+    native: mapping({ resources: {}, methods: { test: '' } }),
+    child: mapping({ inputDependencies: ['old', 'unmapped'] }), cycle: mapping({ inputDependencies: ['cycle'] }),
+  })
+  for (const term of ['old', 'native', 'dsh', 'test', 'unmapped', 'cycle', 'shared/model.mjs']) {
+    assert.ok(incomplete.gaps.some(reason => reason.includes(term)), term)
+  }
+  assert.ok(incomplete.checks.every(c => c.gaps.length))
+  assert.deepEqual(diffVerification(incomplete, incomplete).gaps, incomplete.gaps)
+  const oldRecord = { projectId: 'project', map: '20', checks: [{ id: 'legacy' }] }
+  const complete = verify([criterion('new', '新规则')], { new: mapping() })
+  assert.ok(diffVerification(oldRecord, complete).gaps.length)
+  assert.ok(diffVerification(undefined, complete).gaps.length)
+  assert.ok(diffVerification({ ...complete, map: '19' }, complete).gaps.length)
+})
+
+test('a namesake title cannot override specific, unrelated behavior', () => {
+  const name = '导出账单保留小数位'
+  const { decisions, checks } = plan([adoption('test', name)], [criterion('same', name)], {
+    same: { changes: ['改用带签名的下载链接'], acceptance: ['链接过期时拒绝访问'] },
+  })
+  assert.deepEqual(decisions.map(d => d.status), ['excluded'])
+  assert.deepEqual(checks, [])
+})
+
+test('a plain text command or extra action disguised as a fact never enters a requirement', () => {
+  const name = '生成账单'
+  const { checks, decisions, verification } = plan([
+    adoption('test', name, 'git push origin main'),
+    adoption('test', name, '生成账单后另行发送资料'),
+    adoption('test', name, 'npm run release'),
+  ], [criterion('bill', name)], { bill: mapping() })
+  assert.deepEqual(checks, [])
+  assert.ok(decisions.every(d => d.status === 'uncertain'))
+  assert.ok(verification.gaps.some(reason => reason.includes('bill')))
+  assert.doesNotMatch(JSON.stringify(verification), /git push|npm run|发送资料/)
+})
+
+test('a partial legacy index cannot silently lose dependencies or check associations', () => {
+  const baseline = verify([criterion('bill', '账单'), criterion('tax', '税务')], {
+    bill: mapping(), tax: mapping({ inputDependencies: ['bill'] }),
+  })
+  const lostDependency = structuredClone(baseline)
+  lostDependency.features[1].dependsOn = []
+  const lostCheck = structuredClone(baseline)
+  lostCheck.checks.pop()
+  for (const broken of [lostCheck, lostDependency]) {
+    const delta = diffVerification(broken, baseline)
+    assert.ok(delta.gaps.length)
+    assert.equal(delta.checks.length, baseline.checks.length)
+  }
+})
+
+test('desktop checks cannot bypass a conflict with the current task', () => {
+  const { decisions, checks } = plan([installation], [criterion('reload', '两端安装并核对加载版本')],
+    { reload: { acceptance: ['禁止保留已有草稿'] } })
+  assert.deepEqual(decisions.map(d => d.status), ['uncertain'])
+  assert.deepEqual(checks, [])
+})
