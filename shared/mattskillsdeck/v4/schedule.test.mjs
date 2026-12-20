@@ -131,11 +131,15 @@ test('a same-host partial submission does not invalidate previously supplied row
   assert.ok(a && b)
   const {expectedHosts}=await import('./native-check.mjs')
   const loaded={...(await expectedHosts()).codex,projectId:a.projectId,map:a.map,head:a.head}
-  const submit=check=>add({...submission,kind:'codex',observation:{checks:[{
-    ...row(check), input:check.check.scenario, observed:check.check.expected,
-    actual:'刷新后仍显示项目 ' + loaded.projectId + '、地图 ' + loaded.map + '、构建 ' + loaded.build,
-    host:'codex',loaded,draftPreserved:true,sent:false,
-  }]}})
+  const {bindObservation}=await import('./native-check.mjs')
+  const {refreshObservation}=await import('./native-observation.mjs')
+  const submit=check=>{
+    const money=check.check.expected.includes('金额')
+    const capture={...row(check),...refreshObservation(check,loaded),draftPreserved:true,sent:false}
+    const receipt=bindObservation(check,capture,{actor:submission.actor,location:'desktop.png#frame12',
+      field:money?'amount':'currency',value:money?'12.34':'USD'})
+    return add({...submission,kind:'codex',proof:'report.json#L1',observation:{checks:[receipt]}})
+  }
   const first=requests(await submit(a)).find(r=>r.id===a.id)
   assert.equal(first.status,'passed')
   await submit(b)
