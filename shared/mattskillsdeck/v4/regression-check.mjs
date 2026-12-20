@@ -8,9 +8,10 @@ import { groups } from './regression-cases.mjs'
 const digest = data => createHash('sha256').update(data).digest('hex')
 const failure = reason => ({ status:'blocked', actual:reason })
 const inFlight = new Map()
-const keyOf = r => digest(JSON.stringify([r.projectId,r.taskId,r.id]))
+// Stable request identity remains traceable across distinct verification rounds.
+const keyOf = r => digest(JSON.stringify([r.projectId,r.taskId,r.id,...(r.execution ? [r.execution] : [])]))
 const binding = r => JSON.parse(JSON.stringify({
-  id:r.id, task:r.taskId, project:r.projectId, map:r.map, head:r.head, version:r.version,
+  execution:r.execution, id:r.id, task:r.taskId, project:r.projectId, map:r.map, head:r.head, version:r.version,
   criterion:r.criterion, check:r.check.id, fingerprint:r.fingerprint, method:r.check.method,
   runner:r.check.runner, round:r.round ?? 0,
   sources:(r.check.sources ?? []).map(({id,revision,criterion,method})=>({id,revision,criterion,method})),
@@ -117,7 +118,7 @@ async function execute(request,{directory,timeoutMs=15000}) {
     if (report) {
       if (!isDeepStrictEqual(bindingData,report.binding)) return failure('request-conflict')
       if (report.outcome) {
-        return summarize(report,key,digest(JSON.stringify(report)))
+        return {...summarize(report,key,digest(JSON.stringify(report))),recovered:true}
       }
     }
     try { await snapshot(claim,{pid:process.pid},true) }
@@ -138,6 +139,7 @@ async function execute(request,{directory,timeoutMs=15000}) {
       const current = previous ?? {binding:bindingData,results:[],started:new Date().toISOString(),
         environment:{node:process.version,platform:process.platform,arch:process.arch}}
       const save = ()=>snapshot(path,{report:current,digest:digest(JSON.stringify(current))})
+      const recovered = Boolean(current.outcome)
       if (!current.outcome) {
         await save()
         current.outcome = await collect(current,save,timeoutMs)
@@ -146,7 +148,7 @@ async function execute(request,{directory,timeoutMs=15000}) {
       }
       const hash = digest(JSON.stringify(current))
 
-      return summarize(current,key,hash)
+      return {...summarize(current,key,hash),recovered}
     } finally {
       await snapshot(join(claim,'pid'),{released:true})
     }
@@ -170,6 +172,12 @@ export async function executeRegression(request,options) {
 // Selection is supplied by the impact decision, never by a historical record.
 // Lost evidence falls through to a fresh request with a new execution id.
 export async function runRegressionPlan(requests, options) {
+  // Callers can persist executionId before dispatch to resume interrupted full
+  // rounds. A new explicit full run never aliases a normal stable request.
+  const executionId = options.executionId ?? (options.full ? randomUUID() : undefined)
+  if (executionId !== undefined && (typeof executionId !== 'string' || !executionId.trim())) {
+    throw new Error('Invalid execution id')
+  }
   const unique = new Map()
   for (const r of requests) {
     const key = JSON.stringify([r.projectId,r.taskId,r.check.id,r.fingerprint])
@@ -185,18 +193,19 @@ export async function runRegressionPlan(requests, options) {
   }
   const results = []
   for (const r of unique.values()) {
+    if (executionId) r.execution = {id:executionId,full:Boolean(options.full)}
     if (!options.full && r.reuse?.reason?.trim()) {
       const {evidence,reason} = r.reuse
       const previous = await readRegression(evidence,options).catch(()=>null)
       const current = binding(r)
       if (previous?.outcome==='passed' && ['project','map','task','check','fingerprint','runner','method','sources']
         .every(k=>isDeepStrictEqual(previous.binding[k],current[k]))) {
-        results.push({origin:'reused',status:'passed',reason,evidence,original:previous.binding,finished:previous.finished})
+        results.push({executionId,origin:'reused',status:'passed',reason,evidence,original:previous.binding,finished:previous.finished})
         continue
       }
     }
     const result = await executeRegression(r,options)
-    results.push({...result,origin:result.evidence?'measured':result.status})
+    results.push({...result,executionId,origin:result.recovered?'recovered':result.evidence?'measured':result.status})
   }
   return results
 }

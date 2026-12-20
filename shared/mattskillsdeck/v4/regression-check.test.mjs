@@ -36,7 +36,7 @@ test('recover by identity, preserve old receipts, reject corrupt evidence and un
   const [first,other] = await Promise.all([executeRegression(r, options),executeRegression(r, options)])
   assert.equal(first.status,'passed')
   assert.deepEqual(first,other)
-  assert.deepEqual(await executeRegression(r,options),first)
+  assert.deepEqual(await executeRegression(r,options),{...first,recovered:true})
   assert.equal((await executeRegression({...r,head:'stale'},options)).status,'blocked')
   assert.equal((await executeRegression(request('arbitrary'),options)).status,'pending')
   const file = join(options.directory,'regressions',first.evidence.key+'.json')
@@ -70,7 +70,7 @@ test('incremental selection deduplicates and references only readable, matching 
   assert.deepEqual(reuse.map(x=>x.evidence),full.map(x=>x.evidence))
   const changed = {...request('proof-base','v2'),reuse:next[0].reuse}
   assert.deepEqual((await runRegressionPlan([changed,next[1]],options)).map(x=>x.origin),['measured','reused'])
-  const all = await runRegressionPlan([changed,next[1]].map((r,i)=>({...r,id:'full'+i})),{...options,full:true})
+  const all = await runRegressionPlan([changed,next[1]],{...options,full:true})
   assert.deepEqual(all.map(x=>x.origin),['measured','measured'])
   assert.deepEqual(all.map(x=>x.status),full.map(x=>x.status))
   await rm(join(options.directory,'regressions',full[1].evidence.key+'.json'))
@@ -108,4 +108,63 @@ test('replay resumes after the last sealed case, retaining prior observations',a
   const updated = await readRegression(resumed.evidence,options)
   assert.equal(updated.results.length,11)
   assert.deepEqual(updated.results.slice(0,4),report.results)
+})
+
+test('same request full runs have independent evidence; retry reads the same sealed round',async t=>{
+  const options = await setup(t)
+  const requests = [request('proof-base')]
+  const [first] = await runRegressionPlan(requests,options)
+  const [second] = await runRegressionPlan(requests,{...options,full:true})
+  assert.notEqual(first.evidence.key,second.evidence.key)
+  assert.ok(second.executionId)
+  const original = await readRegression(first.evidence,options)
+  const next = await readRegression(second.evidence,options)
+  assert.notEqual(original.finished,next.finished)
+  assert.equal(next.binding.id,original.binding.id)
+  const [retry] = await runRegressionPlan(requests,{...options,full:true,executionId:second.executionId})
+  assert.equal(retry.origin,'recovered')
+  assert.deepEqual(retry.evidence,second.evidence)
+  const [again] = await runRegressionPlan(requests,options)
+  assert.equal(again.origin,'recovered')
+  assert.deepEqual(again.evidence,first.evidence)
+})
+
+test('verified resource and counter changes drive actual incremental worker invocations',async t=>{
+  const {verificationIndex} = await import('./improvement-version.mjs')
+  const options = await setup(t)
+  const runners = ['proof-base','proof-variants']
+  const root = options.directory
+  const files = ['shared.mjs','notes.md']
+  for (const file of files) await writeFile(join(root,file),'v1')
+  let previous
+  async function compare(id, revision, expected) {
+    const resources = Object.fromEntries(await Promise.all(files.map(async file =>
+      [file,createHash('sha256').update(await readFile(join(root,file))).digest('hex')])))
+    const checks = runners.map((runner,i)=>({...request(runner).check,host:'shared',criteria:['gate'],
+      originals:[],sources:[{id:runner,revision:i?1:revision,criterion:'gate',method:'counter'}],
+      scenario:runner,expected:'deny invalid',evidence:['report']}))
+    const run = {map:'175',criteria:[{id:'gate',text:'audit gate',dependsOn:[]}]}
+    verificationIndex({projectId:'project',head:id},run,checks,{gate:{modules:[files[0]],resources,config:{},inputDependencies:[]}},[])
+    const requests = checks.map((check,i)=>({...request(check.runner,check.fingerprint),check,head:id,
+      reuse:previous && {reason:'check previous result',evidence:previous[i].evidence}}))
+    const incremental = await runRegressionPlan(requests,{...options,executionId:id})
+    const full = await runRegressionPlan(requests,{...options,full:true,executionId:id})
+    assert.deepEqual(incremental.map(x=>x.origin),expected)
+    assert.deepEqual(full.map(x=>x.origin),['measured','measured'])
+    for (const [i,row] of incremental.entries()) {
+      const actual = await readRegression(row.evidence,options)
+      const reference = await readRegression(full[i].evidence,options)
+      assert.notEqual(row.evidence.key,full[i].evidence.key)
+      assert.deepEqual(actual.results.map(x=>x.actual),reference.results.map(x=>x.actual))
+    }
+    previous=incremental
+  }
+  await compare('initial',1,['measured','measured'])
+  await compare('counter',2,['measured','reused'])
+  await writeFile(join(root,files[1]),'v2')
+  await compare('unrelated',2,['reused','reused'])
+  await writeFile(join(root,files[0]),'v2')
+  await compare('shared',2,['measured','measured'])
+  await rm(join(root,'regressions',previous[1].evidence.key+'.json'))
+  await compare('missing',2,['reused','measured'])
 })
