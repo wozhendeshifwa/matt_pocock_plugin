@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import { inspect } from './workspace.mjs'
 
 export async function readRecord(path,id) {
@@ -31,7 +32,12 @@ export async function applicationRecords(folder) {
       const binding = report?.binding
       attempt.confirmed = binding?.id === attempt.id &&
         binding.fingerprint === attempt.application.fingerprint &&
-        binding.task === attempt.application.taskId && report.outcome === attempt.receipt.outcome
+        binding.task === attempt.application.taskId && binding.map === attempt.application.map &&
+        binding.project === attempt.application.projectId && binding.runner === attempt.application.check.runner &&
+        binding.check === attempt.application.check.id && binding.head === attempt.application.head &&
+        binding.method === attempt.application.check.method &&
+        isDeepStrictEqual(binding.sources,attempt.application.check.sources) &&
+        report.outcome === attempt.receipt.outcome
     }
     records.push(record)
   }
@@ -100,7 +106,10 @@ function trace(record,log) {
   const comparable = measured && (status === 'passed' || !['review','native'].includes(check.stage) ||
     (receipt.input === check.scenario && receipt.trace?.input === check.scenario &&
     receipt.trace?.value && receipt.observed === receipt.trace.value && receipt.trace?.location === receipt.proof))
-  return {...target,id,actor,revision,status,receipt,origin,measured:Boolean(measured),comparable:Boolean(comparable),
+  // The initiating criterion owns the command. A verified fixed report
+  // separately names every criterion covered by this single execution.
+  const covered = record.confirmed && origin === 'runner' ? check.sources.map(s=>s.criterion) : [target.criterion]
+  return {...target,id,actor,revision,status,receipt,origin,covered,measured:Boolean(measured),comparable:Boolean(comparable),
     checkId:check.id,method:check.method,scenario:check.scenario,expected:check.expected,
     runner:check.runner,host:check.host,sources:check.sources,originals:check.originals}
 }
@@ -118,7 +127,7 @@ export function applicationReport(snapshot,records,log) {
         const source = sources.get(origin.id)
         const {criterion} = origin
         if (!source || (source.map === map && source.criterion === criterion)) continue
-        const attempts = history.filter(a => a.taskId === taskId && a.criterion === criterion &&
+        const attempts = history.filter(a => a.taskId === taskId && a.map === map && a.covered.includes(criterion) &&
           a.sources.some(s => s.id === origin.id && s.criterion === criterion && s.method === origin.method) &&
           sameRisk(a,check) && a.revision > source.history[0].revision)
         // Reuse is authorized by the gate. Keep the original revision and
