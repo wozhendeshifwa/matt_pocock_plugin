@@ -831,3 +831,40 @@ test('page observations distinguish inputs and results without inheriting additi
     assert.deepEqual(result.checks.map(c => c.expected), outcomes)
   }
 })
+
+for (const expected of ['金额保留两位小数，清空选择', '金额保留两位小数，草稿可编辑', '金额保留两位小数，金额保留三位小数', '清空选择', '草稿可编辑']) {
+  test('billing checks require one compatible result: ' + expected, () => {
+    const source = adoption('test', '导出账单', expected)
+    const result = plan([source], [criterion('a', '导出账单')], { a: adapter('codex') })
+    assert.equal(result.decisions[0].status, 'uncertain')
+    assert.equal(result.checks.length, 0)
+    assert.ok(result.verification.gaps.length)
+  })
+}
+
+test('a general shared hint does not override an adapter-specific change', () => {
+  const source = adoption('test', '导出账单', '金额保留两位小数', { goal: '仅在 DSH 导出账单' })
+  const a = { ...adapter('codex'), host: 'shared', modules: ['adapters/codex/panel.mjs'] }
+  const result = plan([source], [criterion('a', '仅在 Codex 导出账单', 'codex')], { a })
+  assert.equal(result.decisions[0].status, 'excluded')
+  assert.equal(result.checks.length, 0)
+})
+
+for (const field of ['acceptance', 'changes']) {
+  test('original and supplemental host constraints must agree: ' + field, () => {
+    const source = adoption('test', '导出账单', '金额保留两位小数')
+    const a = { ...adapter('codex'), [field]: ['仅在 DSH 导出账单'] }
+    const result = plan([source], [criterion('a', '仅在 Codex 导出账单', 'codex')], { a })
+    assert.equal(result.decisions[0].status, 'uncertain')
+    assert.equal(result.checks.length, 0)
+    assert.ok(result.verification.gaps.length)
+  })
+}
+
+test('a proof check cannot require two incompatible counts for the same result', () => {
+  const source = proofCases[0]
+  const mixed = { ...source, expected: source.expected + source.expected.replace('10 条', '11 条') }
+  const result = plan([mixed], [criterion('a', '校验证据有效性，阻止无效凭据放行')])
+  assert.equal(result.decisions[0].status, 'uncertain')
+  assert.equal(result.checks.length, 0)
+})

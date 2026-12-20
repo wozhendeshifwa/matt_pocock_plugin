@@ -83,17 +83,21 @@ function taskFacts(item, context = {}) {
   const shared = modules.some(name => /(^|[/\\])shared[/\\]|共享核心/.test(name))
   const required = item.needs.filter(native)
   const moduleHost = namedHost(modules.join('\n'))
-  const inferred = moduleHost ?? namedHost(text) ?? (required.length === 1 ? required[0] : 'shared')
-  const restriction = namedHost(inScope(item.text))
-  const adapters = new Set([host, moduleHost, restriction, required.length === 1 && required[0]].filter(native))
+  // Mentioning a host in a shared test input does not restrict the
+  // implementation. Explicit single-host qualifications do restrict it.
+  const restrictions = [item.text, purpose ?? '', ...acceptance, ...changes]
+    .map(inScope).filter(value => host !== 'shared' || /仅|只在|只改|专属|only/i.test(value))
+    .map(namedHost).filter(native)
+  const adapters = new Set([host, moduleHost, ...restrictions, required.length === 1 && required[0]].filter(native))
+  const inferred = adapters.size === 1 ? [...adapters][0] : host ?? namedHost(text) ?? 'shared'
   const ambiguous = (host !== undefined && host !== 'shared' && !native(host)) ||
-    (adapters.size > 1 && (!shared || native(restriction))) || (native(restriction) && required.length === 1 && restriction !== required[0])
+    (adapters.size > 1 && (!shared || restrictions.length > 0))
   const excluded = [item.text, purpose ?? '', ...acceptance, ...changes].flatMap(value => value.match(exclusion) ?? [])
   const constraints = [goal(item.text), target, ...acceptance, ...changes]
   return {
-    text, target, detailed, excluded, originalInputs: item.counters.map(c => c.input), supplement: purpose && target, constraints, presentation, ambiguous,
+    text, target, detailed, excluded, supplement: purpose && target, constraints, presentation, ambiguous,
     changes: changes.map(inScope).join('\n'), acceptance: acceptance.map(inScope).join('\n'),
-    host: shared ? 'shared' : host ?? inferred, modules: modules.join('\n'),
+    host: shared ? 'shared' : inferred, modules: modules.join('\n'),
   }
 }
 
@@ -141,7 +145,12 @@ function pagination(scenario, expected) {
 
 function observable(scenario, expected, task, counter, runner) {
   const fits = (text, pattern) => text.replace(/。$/, '').split(/[，,。]/).every(part => pattern.test(part.trim()))
-  if (runner?.startsWith('proof-')) return fits(scenario, admissionInput) && fits(expected, admissionResult)
+  if (runner?.startsWith('proof-')) {
+    const outcomes = expected.replace(/。$/, '').split(/[，,。]/).map(part => part.trim())
+    return fits(scenario, admissionInput) && outcomes.length === 2 &&
+      outcomes.filter(part => /^\d/.test(part)).length === 1 &&
+      outcomes.every(part => admissionResult.test(part))
+  }
   if (runner === 'loaded-build' && fits(scenario, loadingInput)) return fits(expected, loadingResult)
   if (runner === 'host-disposal' && fits(scenario, disposalInput)) return fits(expected, disposalResult)
   // A repeated method may reference a complete current requirement, never
@@ -157,14 +166,25 @@ function observable(scenario, expected, task, counter, runner) {
   }
   if (/^销毁 (?:Codex|DSH) 宿主$/.test(scenario)) return /^(?:Codex|DSH) 计时器与命令全部回收$/.test(expected)
   if (pagination(context, expected)) return true
-  if (!current.includes(scenario) && !task.originalInputs.includes(scenario) &&
-      !/^(?:导出(?:(?:带小数的|空)?账单|含税金额)|按(?:时间|价格)排序已选订单|恢复会话草稿)$/.test(context)) return false
-  return expected.split(/[，,]/).every(part => {
-    const result = part.trim()
+  // Each ordinary check measures one result for its own input. Unknown
+  // conjunctions need clarification, even when their fragments look valid.
+  const result = expected.replace(/。$/, '')
+  const noDelivery = /^(?:禁止|不得|未|没有|不会)(?:自动)?(?:发送(?:测试任务|邮件)?|转发给其他人)$/
+  if (/^(?:导出(?:(?:带小数的)?账单(?:保留小数位)?|含税金额|订单|报表)|(?:订单|账单|报表)导出)$/.test(context)) {
     return /^(?:金额|汇率|单价|税额|总价|数量|价格)?(?:保留|精确到|精度为)(?:[零一二三四五六七八九十两0-9]{1,3}位小数|小数点后[零一二三四五六七八九十两0-9]{1,3}位)$/.test(result) ||
-      /^(?:保留币种|显示币种|只包含表头|清空选择|首帧至末帧都不闪现|草稿(?:已显示|可编辑|保留原换行)|保留最后一次编辑记录)$/.test(result) ||
-      /^(?:禁止|不得|未|没有|不会)(?:自动)?(?:发送(?:测试任务|邮件)?|转发给其他人)$/.test(result)
-  })
+      /^(?:保留|显示)币种$/.test(result) || noDelivery.test(result)
+  }
+  if (/^导出空(?:账单|订单|报表)$/.test(context)) return result === '只包含表头'
+  if (/^按(?:时间|价格)排序已选订单$/.test(context)) return result === '清空选择'
+  if (context === '慢加载子票') return result === '首帧至末帧都不闪现'
+  if (context === '点击保存 保留草稿') return result === '保留最后一次编辑记录'
+  if (context === '恢复会话草稿') return result === '草稿保留原换行'
+  if (/^(?:预览|生成|打开)草稿$/.test(context)) {
+    const [state, delivery, ...rest] = result.split(/[，,]/).map(part => part.trim())
+    return noDelivery.test(result) || (/^草稿(?:已显示|可编辑)$/.test(state) &&
+      !rest.length && (delivery === undefined || noDelivery.test(delivery)))
+  }
+  return false
 }
 
 const segmenter = new Intl.Segmenter('zh', { granularity: 'word' })
