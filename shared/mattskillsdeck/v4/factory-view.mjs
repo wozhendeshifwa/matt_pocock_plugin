@@ -1,6 +1,27 @@
 import { useDraftVersion } from './draft-version.mjs'
 import { createSelect, draftReceipt } from './view-actions.mjs'
 import { factoryPrompt } from './factory-prompt.mjs'
+import { pressureState, pressureNotice } from '../context-pressure.mjs'
+
+function contextStatus(h, t, language, live) {
+  if (!live?.limits) return null
+  const { warn, force } = live.limits
+  const reading = live.percent == null ? t('用量未知', 'Unknown') :
+    (live.estimated ? '≈' : '') + (Math.floor(live.percent * 10) / 10) + '%'
+  const thresholds = t('预警 ', 'Warn ') + warn + '% · ' + t('强制交接 ', 'Handoff ') + force + '%'
+  const note = pressureNotice(live, language)
+  return h('details', { className: 'v4-meta' },
+    h('summary', null, t('上下文 ', 'Context ') + reading + ' · ' + thresholds +
+      (live.locked ? t(' · 收尾中', ' · Handoff only') : '')),
+    h('div', null, live.source, live.guard ? t(' · 已接入工具检查', ' · Guard connected') : t(' · 无守卫', ' · Guard unavailable')),
+    note && h('div', null, note),
+    h('div', null, t('自主主会话演示，仅计算，不派发', 'Autonomous examples, no dispatch')),
+    ...[warn,force].map((percent,i) => {
+      const result=pressureState(null,{ key:'example', model:'example', sequence:i, autonomous:true,
+        used:Math.round(percent*10000),window:1000000,limits:live.limits })
+      return h('div',{key:i},pressureNotice(result,language))
+    }))
+}
 
 const terms = {
   standard: ['常规', 'Standard'], parallel: ['并行', 'Parallel'], persistent: ['持续攻关', 'Persistent'],
@@ -328,6 +349,7 @@ export function createFactoryView(React, extensions = {}) {
         h('strong', null, t('软件工厂', 'Software factory')),
         h('span', { className: 'v4-meta' }, host === 'codex' ? 'Codex' : 'DSH', ' · V4 ', buildId),
         h('button', { type: 'button', onClick: refresh, disabled: busy }, t('刷新', 'Refresh'))),
+      contextStatus(h, t, language, snapshot?.contextPressure),
       error && h('div', { role: 'alert' }, error),
       busy && h('div', { role: 'status' }, t('正在核对项目记录…', 'Checking project records…')),
       notice && h('div', { role: 'status' }, notice),

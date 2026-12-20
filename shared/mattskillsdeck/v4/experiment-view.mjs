@@ -210,7 +210,7 @@ export function createExperimentView(React) {
       parallel ? t('填入并行试验草稿', 'Draft parallel experiment') : t('填入试验草稿', 'Draft experiment')
     let preview, unavailable
     if (needsTrials && !run.paused && run.status !== 'accepted' && !stale) {
-      try { preview = experimentDraft(snapshot, run, report.plan, t) }
+      try { preview = experimentDraft(snapshot, run, report.plan, t, props.host) }
       catch (err) { unavailable = err.message }
     }
     function save(submit, onSaved) {

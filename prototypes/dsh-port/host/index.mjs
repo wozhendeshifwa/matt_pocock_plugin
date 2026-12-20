@@ -11,6 +11,8 @@ import { createHostService } from './service.mjs'
 import { createSkillCatalog } from './skill-catalog.mjs'
 import { createSubprocessRunner } from './subprocess-runner.mjs'
 import { createReadRpc } from './read-rpc.mjs'
+import { registerHandoffTool } from './handoff-tool.mjs'
+import { registerContextPressure } from './context-pressure.mjs'
 
 export const packageIdentity = Object.freeze({
   name: DSH_PACKAGE_NAME,
@@ -81,6 +83,16 @@ async function activate(ctx, rawConfig) {
   const readRpc = runner
     ? createReadRpc({ ctx, run: runner, logger, service, lifetime: lifetime.signal })
     : { dispose: () => {}, available: false, reason: 'subprocess service is unavailable' }
+
+  // Older Desktop profiles can still use the ordinary board and drafts.
+  ctx.inject?.(['tools', 'agents', 'sessions', 'sessionController', 'sessionQuery', 'agentPresets'], injected => {
+    const dispose = registerHandoffTool(injected, ctx)
+    injected.effect(() => dispose)
+    injected.inject(['sessionProjections'], scoped => {
+      const stop = registerContextPressure(scoped, ctx)
+      scoped.effect(() => stop)
+    })
+  })
 
   let disposeSkills
   if (ctx.skills?.registerProvider) {

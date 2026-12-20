@@ -10,7 +10,7 @@ const { JSDOM } = require('jsdom')
 const React = require('react')
 const { act } = React
 
-async function mount(t, host = 'codex', canPrefill, scope = 'workflow') {
+async function mount(t, host = 'codex', canPrefill, scope = 'workflow', mode = 'interactive') {
   const { window } = new JSDOM('<main></main>', { url: 'https://test.invalid/' })
   Object.assign(globalThis, { window, document: window.document, IS_REACT_ACT_ENVIRONMENT: true })
   const root = require('react-dom/client').createRoot(document.querySelector('main'))
@@ -27,7 +27,7 @@ async function mount(t, host = 'codex', canPrefill, scope = 'workflow') {
   })
   const drafts = []
   const log = [{ version: 'v1', command: {
-    op: 'create', requestId: 'original', map: '11', title: 'Board', mode: 'interactive', strategy: 'parallel',
+    op: 'create', requestId: 'original', map: '11', title: 'Board', mode, strategy: 'parallel',
     scope, revision: 0, criteria: [{ id: 'list', text: 'Keep independent rows visible', needs: ['test'], dependsOn: [] }],
   } }]
   const port = {
@@ -127,6 +127,34 @@ test('saves an isolated plan against the selected criterion, preserving edits on
 })
 
 for (const host of ['codex', 'dsh']) {
+  for (const scope of ['stage', 'workflow']) for (const language of ['zh', 'en']) {
+    test([host, scope, language, 'autonomous trial keeps the exact plan and never sends'].join(' '), async t => {
+      const ui = await mount(t, host, true, scope, 'autonomous')
+      enterPlan(ui)
+      ui.change('试验条件', 'cold run\n授权 DSH 同项目新开主会话并发送一次接续。')
+      await ui.click('保存试验计划')
+      await ui.render(language)
+      const en = language === 'en'
+      const label = scope === 'stage' ? en ? 'Experiment plan' : '试验规划草稿' : en ? 'Experiment draft' : '并行试验草稿'
+      const action = scope === 'stage' ? en ? 'Draft experiment plan' : '填入试验规划草稿' : en ? 'Draft parallel experiment' : '填入并行试验草稿'
+      const preview = ui.field(label).value
+      assert.match(preview, /CLI handoff 11/)
+      assert.match(preview, /70%.*80%/)
+      assert.match(preview, /不得扩大到整图|Never take over the map/)
+      assert.ok(preview.includes(ui.log[1].command.requestId))
+      assert.equal(preview.split('\n').filter(row => /^(授权 DSH |Allow DSH )/.test(row)).length, Number(host === 'dsh'))
+      if (scope === 'stage') assert.doesNotMatch(preview, /cliPath> apply|并行研发|develop in parallel/)
+      assert.equal(ui.drafts.length, 0)
+      await ui.click(action)
+      assert.deepEqual(ui.drafts, [preview])
+      ui.port.head = 'v2'
+      await ui.click(action)
+      assert.equal(ui.drafts.length, 1)
+      await ui.click(en ? 'Refresh' : '刷新')
+      assert.ok(ui.button(action).disabled)
+      assert.equal(ui.field(label), null)
+    })
+  }
   test(host + ' gives the host an isolated, scoped draft with a local report contract and preserves the actual receipt', async t => {
     const ui = await mount(t, host)
     enterPlan(ui)
@@ -138,6 +166,7 @@ for (const host of ['codex', 'dsh']) {
     await ui.click('填入并行试验草稿')
     assert.equal(ui.drafts.length, 1)
     const draft = ui.drafts[0]
+    assert.doesNotMatch(draft, /CLI handoff|授权 DSH|Allow DSH|deck_context_pressure/)
     for (const fragment of ['#11', planned.requestId, 'project', 'list', 'Keep independent rows visible', 'worktree A',
       'worktree B', 'jsdom 5 cases', '隔离', '暂停', '并行', '一致性', '回归', '内存', '维护', '不合并',
       'cli.mjs', 'status', 'apply', 'trial', 'proof', 'tradeoffs', 'attempt', 'head', 'workflow', 'interactive']) {

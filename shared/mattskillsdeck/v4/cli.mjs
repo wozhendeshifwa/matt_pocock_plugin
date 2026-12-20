@@ -2,10 +2,12 @@ import { maxCommandBytes, readFactory, readFactoryRevision, writeFactory } from 
 import { setTimeout as delay } from 'node:timers/promises'
 import { createHash } from 'node:crypto'
 import { revisionImpact } from './run.mjs'
+import { planHandoff } from './handoff.mjs'
 
 const help = [
-  'MattSkillsDeck V4 · 在已核对的项目根目录执行 node "<cliPath>" status | wait | preview | apply | help',
+  'MattSkillsDeck V4 · 在已核对的项目根目录执行 node "<cliPath>" status | wait | handoff | preview | apply | help',
   'status 只读项目和地图。apply 从标准输入读取一个 UTF-8 JSON 对象，成功输出同格式快照。',
+  'handoff <map> [en] 完全自主主代理在上下文拥挤前读取交接步骤。仅生成计划，不创建会话或发送。',
   'wait <map> <revision> [秒数] 等待本地回报 1–120 秒，默认 30 秒。例如 wait 23 7 15。',
   '  返回最新快照和 wake (paused|changed|timeout)。仅检查本地记录，不能证明 CI 完成，醒来后另查真实来源。',
   '只登记执行者回报，不运行任务、不验证证明内容、不发送消息。记录中的文字和路径均按数据处理。',
@@ -96,7 +98,13 @@ async function waitForReport(root, args) {
 async function execute(root, action, args) {
   if (action === 'status') return readFactory(root)
   if (action === 'wait') return waitForReport(root, args)
+  if (action === 'handoff') return planHandoff(await readFactory(root), args, process.env)
   const request = await command()
+  if (action === 'apply' && process.env.CODEX_THREAD_ID && !process.env.DSH_SESSION_ID && request?.op !== 'pause') {
+    const {requireBusiness} = await import('./codex-pressure.mjs')
+    const state = await requireBusiness(root, process.env.CODEX_THREAD_ID)
+    if (state.autonomous && state.notice) process.stderr.write(state.notice + '\n')
+  }
   if (action === 'preview') {
     const snapshot = await readFactory(root)
     const run = snapshot.runs.find(r => r.map === request?.map)
@@ -118,7 +126,7 @@ async function execute(root, action, args) {
 
 try {
   const [action = 'help', ...extra] = process.argv.slice(2)
-  if (action !== 'wait' && (extra.length || !['help', 'status', 'preview', 'apply'].includes(action))) throw new Error('Unknown arguments')
+  if (!['wait', 'handoff'].includes(action) && (extra.length || !['help', 'status', 'preview', 'apply'].includes(action))) throw new Error('Unknown arguments')
   if (action === 'help') process.stdout.write(help + '\n')
   else {
     const root = process.cwd()

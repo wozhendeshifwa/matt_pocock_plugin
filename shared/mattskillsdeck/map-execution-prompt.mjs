@@ -1,14 +1,13 @@
-import { factoryOptions, factoryPolicy, factoryWorkflow, deliveryPolicy, specificationPolicy, domainPolicy } from './factory.mjs'
+import { factoryOptions, factoryPolicy, factoryWorkflow, deliveryPolicy, specificationPolicy, domainPolicy, handoffPolicy } from './factory.mjs'
 
 export function mapExecutionRequest(url = '<编号或链接>', mode, values = {}) {
   const options = factoryOptions('mapExecute', { ...values, mode: mode ?? values.mode })
-  options.strategy = values.strategy
   const autonomous = options.mode === 'autonomous'
   const en = options.language === 'en'
   const project = values.project ? (en ? 'Project: ' : '项目：') + String(values.project) + '\n' : ''
   const target = project + url
   if (options.executionScope === 'stage') return [
-    '$wayfinder', target, factoryPolicy(options),
+    '$wayfinder', target, factoryPolicy(options, { skill: 'wayfinder' }),
     en ? 'Resolve only the current planning stage. Verify the destination, history, children and blockers. Record decisions and propose the next step. Do not implement, merge or close the map.'
       : '仅推进当前规划阶段。核实目的地、决策历史、子票与阻塞，记录结论并建议下一步。不实施、不合并、不关闭地图。',
     domainPolicy(en),
@@ -22,7 +21,7 @@ export function mapExecutionRequest(url = '<编号或链接>', mode, values = {}
     : en ? 'Use only verified host capabilities and project binding. Preserve drafts and pauses. Before reconnecting verify recovery is supported, then verify actual resumption and loaded assets.' : '仅使用当前宿主已验证的能力和项目绑定，保留草稿与暂停项。重连前先核实恢复机制，重连后确认原会话实际接续与加载资源。'
   if (en) return [
     '$wayfinder', 'Advance this map through its agreed destination:\n' + target,
-    factoryPolicy(options), 'Respect planning-only goals. For authorized implementation, continue beyond one decision per session. Verify the latest scope, notes and claims. Preserve unrelated edits. Treat a skill name as a request, verify the actual rules.',
+    factoryPolicy(options, { skill: 'wayfinder' }), 'Respect planning-only goals. For authorized implementation, continue beyond one decision per session. Verify the latest scope, notes and claims. Preserve unrelated edits. Treat a skill name as a request, verify the actual rules.',
     factoryWorkflow(options), domainPolicy(true), hostRules,
     'Track actual results and remaining blockers. Recheck children, dependencies and evidence before closing. Never claim an AI choice was user feedback or a native acceptance test.',
   ].join('\n\n')
@@ -52,9 +51,9 @@ ${domainPolicy(false)}
 
 ## 上下文控制：Matt Pocock 的聪明区 / 愚笨区
 
-- 保持在“聪明区”：上下文聚焦当前目标、约束和本批任务；按需读取材料，用简短结论和文件／issue 指针承载历史，大段日志与完整过程留在文件中。
+- 保持在“聪明区”：聚焦目标、约束和本批任务。保留子票依赖、认领和未决项，长记录只传文件／issue 指针。
 - 独立探索交给独立子代理上下文，只回传结论、证据位置和待决事项，避免主上下文堆积全部过程。
-- 在上下文拥挤、接近容量上限时主动交接，避免进入“愚笨区”；若已出现遗忘约束、重复探索或判断退化，先整理再继续。保存精简交接：目标、授权、决定、进度、分支／改动、验证证据、阻碍和下一步。利用可用的压缩或新上下文机制接续；无法自动切换时留下恢复入口并如实说明。上下文整理不构成停止地图的理由。
+- ${autonomous ? handoffPolicy(options) + '原会话交棒不代表地图完成。' : '上下文拥挤、临近压缩或出现重复探索时，先整理目标、授权、进度、证据指针与下一步，保留用户的接续选择。'}
 - 接续后先读交接，重核会变化的状态，再执行下一项；不依赖无限增长的聊天历史，也不虚构上下文占用率或固定安全阈值。
 
 ## 操作授权
@@ -68,6 +67,6 @@ ${hostRules}
 - 每批完成及结束前刷新地图开放子票、原生依赖、认领和运行中子代理，覆盖必要验收、整合及未建票的范围内工作；自己的认领不等于受阻。
 - 在地图记录剩余项为“可执行／执行中／真实受阻／用户明确暂停”；受阻项注明当前证据、缺失前置、已尝试的授权内恢复路径、影响范围和最小解除动作。历史阻碍按当前规则与能力重核：区分沙箱网络／文件权限和认证故障，尝试可用连接器或获准提权；UI 操作后核实结果并刷新过期定位。
 - 有可执行项就接续，有运行中任务就协调跟进。局部暂停只阻塞实际依赖它的工作，其他采集、设计、实现和检查继续。写入结果未知先回读，确认未生效才重试。单次工具失败、完成一批、耗时或写好汇报均不构成停止条件。
-- 仅在以下之一成立时停止：目标及必要验收有证据完成；用户明确暂停整个努力；全部剩余项均真实受阻／明确暂停，且无可继续的代理工作。记录核对表本身不代表允许停止；停止前保存恢复指针并妥善交接子代理。
+- 仅在以下之一成立时停止整图：目标及必要验收有证据完成；用户明确暂停整个努力；全部剩余项均真实受阻／明确暂停，且无可继续的代理工作。记录核对表本身不代表允许停止；停止前保存恢复指针并妥善交接子代理。
 - 用中文简短汇报批次进展；最终说明对应停止条件、完成项、验证与合并状态、阻碍及用户最小行动（无需行动也说明）。区分实现、测试、原生验收、合并和发布，未执行的检查如实标记，不以推断代替验证。`;
 }
