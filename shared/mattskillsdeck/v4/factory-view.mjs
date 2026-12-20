@@ -344,7 +344,14 @@ export function createFactoryView(React, extensions = {}) {
         return result
       })
     }
-    return h('section', { className: 'msd-v4 v4-stack' },
+    return h('section', {
+      className: 'msd-v4 v4-stack',
+      // Read by the active desktop executor. No writes or dispatch on render.
+      'data-factory-loaded': active && run && !busy && !stale && !error && !paused
+        ? JSON.stringify({ source: host + ':factory-panel', build: buildId,
+          projectId: snapshot.projectId, map: run.map, head: snapshot.head })
+        : undefined,
+    },
       h('div', { className: 'v4-row' },
         h('strong', null, t('软件工厂', 'Software factory')),
         h('span', { className: 'v4-meta' }, host === 'codex' ? 'Codex' : 'DSH', ' · V4 ', buildId),

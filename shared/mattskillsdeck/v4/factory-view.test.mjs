@@ -367,3 +367,18 @@ test('when draft transport is unavailable the user can still inspect an unsent p
   assert.match(f.get('接续草稿').value, /^\$wayfinder/)
   assert.equal(f.drafts.length, 0)
 })
+
+test('active factory exposes the loaded client and selected project without writes', async t => {
+  const f = await mount(t, {...base, runs:[run]})
+  for (const host of ['codex','dsh']) {
+    await f.render({host, buildId:'ba98cfe71324', selection:{map:'42'}})
+    const read = () => f.doc.querySelector('[data-factory-loaded]')
+    assert.deepEqual(JSON.parse(read().dataset.factoryLoaded), {
+      source:host + ':factory-panel', build:'ba98cfe71324', projectId:base.projectId, map:'42', head:base.head,
+    })
+    await f.render({host, active:false})
+    assert.equal(read(),null)
+  }
+  assert.deepEqual(f.writes,[])
+  assert.deepEqual(f.drafts,[])
+})
