@@ -1,8 +1,8 @@
 {
   "upstreamVersion": "1.8.0-rc.7",
   "upstreamClientSha256": "ec0c03ff99cc0c917a979c2bc081ad255c068594931e652827580da67d2ba5e8",
-  "factoryBuildId": "705e29207abb",
-  "clientSha256LF": "29d76aa50ec9c2e9734be3638cb64bfd194e3d5ec47910b9934fa2b8cf81899c",
+  "factoryBuildId": "22d4aa6cae0a",
+  "clientSha256LF": "0d877345d31e8c903e3a4ad6eb068be1170a3e097aec02396d17f83222b27ba5",
   "output": "client.js",
   "adaptedBoundaries": [
     "inject",
