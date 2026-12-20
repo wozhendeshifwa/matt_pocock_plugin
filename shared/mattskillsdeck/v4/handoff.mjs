@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { handoffPolicy } from '../factory.mjs'
-import { factoryPrompt } from './factory-prompt.mjs'
+import { codexContinuation, handoffPolicy } from '../factory.mjs'
 
 // Read-only. Only a running lead with verified authority may submit the
 // continuation to its own host. No note, title or evidence enters the prompt.
@@ -28,24 +27,17 @@ export function planHandoff(snapshot, args, env) {
   const sender = en
     ? 'Verify current status against the original project, host, scope and user instruction. Only proceed if authorized work remains. Save one file using this name. Check it before dispatch. Carry forward any narrower ticket or case limits. Never replay an uncertain dispatch.'
     : '对照原项目、宿主、范围和用户指令核实状态。仅仍有获准可做的工作时，按此文件名写一次交接，回读后再派发。保留单票、反例等更窄限制。发送存疑切勿重复。'
-  const draft = factoryPrompt(snapshot, run, { host, language })
-  const result = { host, source, map, file, sender, policy }
+  const result = { host, source, map, file, scope: run.scope, strategy: run.strategy, sender, policy }
   result.sender += en
     ? ' When locked, deck_handoff_save replaces the proposed file. Use only its returned file, ID and digest throughout, including the prompt. Never write a second document.'
     : '强制收尾时只用 deck_handoff_save 返回的文件、编号和摘要，替换这里的建议值及 prompt 对应字段，不另存第二份。'
   // DSH submits its own fixed message bound to the source session. Only
   // Codex needs a prompt for create_thread. Never forward the full transcript.
   if (host === 'codex') {
-    const instruction = en
-      ? 'Receiver only. Read the exact record and check the original user request, source thread, project, scope and live status before claiming. Stop on mismatch, pause, completion or unsupported authority. Acknowledge ID, verified state and next action before continuing.'
-      : '你是接手方。只读指定交接，对照原会话用户要求、项目、范围与实时状态后认领。状态不符、暂停、已完成或授权不明即停。先回执编号、核验结果与下一步，再继续。'
     result.sender += en
-      ? ' Append the verified SHA-256, original session ID and exact user limits (including any single case or review role) to prompt before creating the thread. Use the Desktop project ID, never the factory fingerprint.'
-      : '派发前在 prompt 补上实测 SHA-256、初始会话 ID 和用户原范围（含单例或审查身份）。建会话用桌面项目 ID，勿用工厂指纹。'
-    result.prompt = [instruction, 'source=' + source + ' id=' + id, '.scratch/handoff/' + file,
-      en ? 'Require a sender-provided SHA-256 and user limits. Factory rules below are a ceiling. A narrower task always wins.'
-        : '缺少发送方提供的 SHA-256 或用户边界即停。以下工厂规则只限定上限，始终服从原任务更窄范围。',
-      draft, policy].join('\n')
+      ? ' Use the Desktop project ID. Replace <SHA-256> with the verified digest before dispatch. When locked use only the first save response prompt. Never send placeholders or append details.'
+      : '使用桌面项目 ID。投递前用回读实测摘要替换 <SHA-256>。锁定时只用首次保存返回的 prompt。禁止发送占位符或追加内容。'
+    result.prompt = codexContinuation(source, file, '<SHA-256>', language)
   }
   return result
 }
