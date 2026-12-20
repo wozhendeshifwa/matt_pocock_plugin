@@ -198,7 +198,7 @@ test('application distinguishes dispatch from observation and never revives old 
   assert.equal(paused.history.length,1)
   assert.equal((await decision('resume')).applications.metrics.passed.count,0)
 })
-test('base and extension runs retain separate evidence on one applicable task',async t=>{
+for (const ids of [['list'],['list','other']]) test('base and extension runs retain separate evidence for '+ids.join(','),async t=>{
   const {add,read}=await fixture(t)
   for(const [map,input,expected] of [
     ['31','以占位文字充当 DSH 凭据，或将测试者、两名审查人重复登记。另设一条有效对照。',
@@ -213,13 +213,23 @@ test('base and extension runs retain separate evidence on one applicable task',a
     const card=reviewImprovements(result).find(c=>c.id.includes('/'+map+'/'))
     await add({op:'record',section:'retro',entry:{type:'adopt',suggestion:card.id}},map)
   }
-  await add({...create,criteria:[{...create.criteria[0],text:'拒绝用缺少实测的验收证明放行后续任务'}]})
+  const criteria=ids.map(id=>({...create.criteria[0],id,text:'拒绝用缺少实测的验收证明放行后续任务'}))
+  await add({...create,criteria})
+  await add({...create,criteria},'33')
   await add(progress)
-  const {groups,history,rows}= (await read()).applications
+  const snapshot=await read()
+  const {groups,history,rows}=snapshot.applications
+  const run=snapshot.runs.find(r=>r.map==='12')
+  assert.ok(run.schedule.gate.every(g=>g.status==='passed'))
   for(const [runner,map,total] of [['proof-base','31',11],['proof-variants','32',4]]) {
     const target=rows.find(r=>r.map==='12' && r.runner===runner)
     assert.equal(target.sourceMap,map)
-    assert.ok(groups[runner].tasks.find(r=>r.map==='12').passed)
+    const tasks=groups[runner].tasks.filter(r=>r.map==='12')
+    assert.deepEqual(tasks.map(t=>t.criterion),ids)
+    assert.ok(tasks.every(t=>t.executed && t.passed && !t.missing))
+    assert.ok(groups[runner].tasks.filter(t=>t.map==='33').every(t=>!t.executed && !t.passed))
+    assert.equal(history.filter(a=>a.map==='12' && a.runner===runner).length,1)
+    assert.ok(rows.filter(r=>r.map==='12' && r.runner===runner).every(r=>r.id===target.id))
     assert.equal(history.find(a=>a.id===target.id).receipt.measured,total)
   }
 })
@@ -309,6 +319,9 @@ test('actual input dependencies invalidate indirectly and execution reports stay
   const done=requests(await add({...submission,observation:{checks:[row(check)]}}))
   assert.equal(done.length,2)
   assert.notEqual(done.find(r=>r.criterion==='style').status,'passed')
+  const {tasks}=(await read()).applications
+  assert.ok(tasks.find(t=>t.criterion==='list').passed)
+  assert.ok(tasks.find(t=>t.criterion==='style').unexecuted)
   await writeFile(join(root,'other.css'),'changed')
   const changed=requests(await read()).find(r=>r.criterion==='list')
   assert.equal(changed.impact.type,'indirect')
