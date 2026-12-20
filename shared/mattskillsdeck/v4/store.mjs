@@ -152,11 +152,18 @@ function legacyEligible(prefix,entry){
   return decisions.every(d=>d.criterion!==criterion||d.status==='excluded')
 }
 
-function verified(log,run){
+function verified(log,run,pending){
   return run.criteria.filter(item=>{
     const latest=run.acceptanceHistory.get(item.id)
     if(!latest||!log[latest.revision-1]?.acceptance)return false
-    return item.evidence.some(e=>e.revision===latest.revision)&&reports(run,item).every(e=>{
+    // Refreshing the last signing role replaces the event that carried
+    // the acceptance seal. Only the in-flight re-sign may bridge that
+    // replacement until applyGate checks it and writes its own seal.
+    const replacing=pending?.op==='evidence' && pending.map===run.map &&
+      pending.criterion===item.id && pending.kind===log[latest.revision-1].command.kind &&
+      ['spec','quality'].includes(pending.kind) && pending.result==='pass' &&
+      item.evidence.some(e=>e.requestId===pending.requestId && e.revision===log.length)
+    return (replacing||item.evidence.some(e=>e.revision===latest.revision))&&reports(run,item).every(e=>{
       const entry=e&&log[e.revision-1]
       return entry?.measurement&&entry.measurement===entry.currentDigest&&e.result==='pass'
     })
@@ -206,8 +213,8 @@ async function load(root) {
   return { ...state, head: await fingerprint(state.root, inventory), inventory, log, previous, size }
 }
 
-function snapshot({ projectId, head, log, inventory }) {
-  const runs = runsFrom(log, head, progressTracker(inventory,run=>verified(log,run),(run,item)=>damaged(log,run,item)))
+function snapshot({ projectId, head, log, inventory },pending) {
+  const runs = runsFrom(log, head, progressTracker(inventory,run=>verified(log,run,pending),(run,item)=>damaged(log,run,item)))
   const improvements = improvementLibrary({ projectId, head, runs })
   return { projectId, revision: log.length, head, cliPath, runs, improvements }
 }
@@ -247,7 +254,7 @@ async function append(dir, entry, inventory) {
 }
 
 async function scheduled(state, command) {
-  const result = snapshot(state)
+  const result = snapshot(state,command)
   const current = async () => (await revisionsIn(state.dir)).length === result.revision &&
     await fingerprint(state.root) === state.head
   const hosts = result.runs.length ? await expectedHosts(state.root) : {}

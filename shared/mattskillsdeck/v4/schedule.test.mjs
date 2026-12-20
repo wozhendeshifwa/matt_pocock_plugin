@@ -528,3 +528,69 @@ test('only sealed intermediate adopted reviews survive unrelated changes, never 
   assert.deepEqual(changed.schedule.requests.map(r=>[r.check.runner,r.impact.type,r.status]).sort(),
     [['quality','direct','planned'],['spec','direct','planned']])
 })
+
+for(const count of [0,1,2])test('terminal signoff is independent of adoption count: '+count,async t=>{
+  const {bindObservation}=await import('./native-check.mjs')
+  const {root,add,read}=await fixture(t)
+  const roles=['spec','quality']
+  const criteria=['验证输入','导出账单','订单导出'].map((text,i)=>({
+    id:['input','bill','order'][i],text,needs:['test'],dependsOn:i===1?['input']:[]
+  }))
+  for(let i=0;i<count;i++){
+    const map=String(50+i)
+    await add({...create,criteria:[{...criteria[i+1],dependsOn:[]}]},map)
+    const state=await add({op:'record',section:'correction',entry:{criterion:criteria[i+1].id,
+      method:roles[i],change:i?'显示币种':'金额保留两位小数',proof:'导出纠正记录第 3 行'}},map)
+    const suggestion=reviewImprovements(state).find(c=>c.id.endsWith('/'+map+'/'+state.revision)).id
+    await add({op:'record',section:'retro',entry:{type:'adopt',suggestion}},map)
+  }
+  await writeFile(join(root,'readme.txt'),'initial')
+  for(const c of criteria)await writeFile(join(root,c.id+'.txt'),c.text)
+  const initial=await add({...create,criteria})
+  const base='.scratch/mattskillsdeck-v4/'+String(initial.revision).padStart(10,'0')+'.rev/'
+  const proof=async name=>{
+    const path=base+name+'.md'
+    await writeFile(join(root,path),name+' · 3.10 USD')
+    return path+':1'
+  }
+  const review=async(criterion,kind,round)=>{
+    const request=requests(await read()).find(r=>r.criterion===criterion&&r.check.runner===kind)
+    const location=await proof(criterion+'-'+kind+'-'+round)
+    const command={...submission,criterion,kind,actor:kind,proof:location}
+    if(request){
+      const {id,head,fingerprint}=request
+      const field=criterion==='bill'?'amount':'currency'
+      const value=field==='amount'?'3.10':'USD'
+      const row=bindObservation(request,{id,head,fingerprint,result:'pass'},{actor:kind,location,field,value})
+      command.observation={checks:[row]}
+    }
+    return (await add(command)).runs.at(-1)
+  }
+  const start=({id:criterion,text,dependsOn})=>add({...progress,criterion,note:text,
+    inputs:{modules:[criterion+'.txt'],dependencies:dependsOn,unrelated:['readme.txt']}})
+  await start(criteria[2])
+  for(const {id:criterion,text} of criteria){
+    if(criterion!=='order')await start(criteria.find(c=>c.id===criterion))
+    await add({...defineHere,criterion,input:text,expected:'显示导出值'})
+    await add({...report,op:'counter',criterion,action:'verify',caseId:'here',actual:'读取 3.10 USD',result:'pass',proof:await proof(criterion)})
+    for(const kind of ['test',...roles])await review(criterion,kind,'old')
+  }
+  const before=await read()
+  assert.deepEqual(requests(before).map(r=>[r.criterion,r.check.runner]).sort(),[['bill','spec'],['order','quality']].slice(0,count))
+  assert.equal(before.runs.at(-1).status,'accepted',JSON.stringify(before.runs.at(-1).next))
+  await writeFile(join(root,'readme.txt'),'unrelated')
+  const split=await review('bill','spec','new')
+  assert.notEqual(split.status,'accepted')
+  const other=await review('order','quality','new')
+  assert.notEqual(other.status,'accepted')
+  const peer=await review('order','spec','new')
+  assert.notEqual(peer.status,'accepted')
+  assert.match(peer.next.join(' '),/bill.*quality/)
+  assert.equal(peer.progressSummary.counts.current,3)
+  const signed=await review('bill','quality','new')
+  assert.equal(signed.status,'accepted')
+  const restored=(await read()).runs.at(-1)
+  assert.equal(restored.status,'accepted')
+  assert.ok(restored.criteria[0].evidence.every(e=>e.head===before.head))
+  assert.equal(restored.events.filter(e=>e.op==='evidence'&&e.kind==='test').length,3)
+})

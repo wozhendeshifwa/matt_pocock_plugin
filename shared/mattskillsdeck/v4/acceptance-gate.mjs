@@ -103,15 +103,14 @@ export function applyGate(run, history) {
     }
   }
   if (!gate.some(g=>g.issues.length)) {
-    // A carried intermediate review still counts for the criterion. When
-    // both reviews are required by adoptions on that same item, neither a
-    // different item nor the previous integration can sign off this run.
+    // Each terminal criterion integrates its own dependency branch. Its
+    // built-in spec and quality checks must both cover this head. Earlier
+    // criteria retain their verified results, irrespective of adoptions.
     if (run.status!=='accepted') return
+    const intermediate=new Set(run.criteria.flatMap(item=>item.dependsOn))
     for (const item of run.criteria) {
-      const roles=['spec','quality']
-      const reviews=requests.filter(r=>review(r)&&r.criterion===item.id&&r.check.sources.length)
-      if (!roles.every(kind=>reviews.some(r=>r.check.runner===kind))) continue
-      const missing=roles.filter(kind=>reviews.some(r=>r.check.runner===kind&&r.reuse) ||
+      if (intermediate.has(item.id)) continue
+      const missing=['spec','quality'].filter(kind=>
         !item.evidence.some(e=>e.kind===kind&&e.head===run.head&&e.result==='pass'&&!e.unverified))
       if (!missing.length) continue
       run.status='ready'
