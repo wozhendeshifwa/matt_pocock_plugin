@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { mkdir, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { hasObservation, normalizedText } from './observation.mjs'
+import { readRecord } from './application.mjs'
 import { inspect } from './workspace.mjs'
 import { matchImprovements } from './improvement-match.mjs'
 
@@ -42,20 +43,19 @@ function due(run, request, command) {
 }
 
 async function restore(path, request, directory) {
-  const file = await inspect(path)
-  if (!file) return
-  if (!file.isFile() || file.nlink !== 1 || file.size > 8 * 1024 ** 2) throw new Error('Unsafe check receipt')
-  const { record, checksum } = JSON.parse(await readFile(path,'utf8'))
-  if (record.id !== request.id || digest(record) !== checksum) throw new Error('Invalid check receipt')
+  const record = await readRecord(path,request.id)
+  if (!record) return
   if (record.receipt?.evidence && request.check.stage === 'regression' && record.status === 'passed') {
     const report = await regress().then(m => m.readRegression(record.receipt.evidence,{directory})).catch(() => null)
     if (report?.outcome !== 'passed' || report.binding?.id !== request.id || report.binding.fingerprint !== request.fingerprint) {
       request.status = 'blocked'
       request.receipt = { status:'blocked', actual:'实测证据缺失或已变动' }
-      return
+      return record
     }
   }
-  Object.assign(request,record)
+  const {id,status,actor,receipt,revision} = record
+  Object.assign(request,{id,status,actor,receipt,revision})
+  return record
 }
 
 // A plain check has no built-in runner. Bind measurements to the exact
@@ -90,7 +90,7 @@ async function dispatch(request, snapshot, {command, folder, root, current}) {
   const info = await inspect(directory)
   if (info && !info.isDirectory()) throw new Error('Unsafe check directory')
   const path = join(directory, request.id+'.json')
-  if (info) await restore(path,request,directory)
+  const previous = info && await restore(path,request,directory)
   const run = snapshot.runs.find(r => r.map === request.map)
   if (!due(run,request,command)) return
   const { stage, runner, host } = request.check
@@ -125,6 +125,13 @@ async function dispatch(request, snapshot, {command, folder, root, current}) {
     receipt = { status:'blocked', actual:'检查执行器不可用或回执无效' }
   }
   const record = { id:request.id, status:receipt.status, actor, receipt, revision:snapshot.revision }
+  const {map,projectId,taskId,criterion,head,check,fingerprint} = request
+  record.application = {map,projectId,taskId,criterion,head,check,fingerprint,commandId:command.requestId,op:command.op}
+  // Replace the verdict atomically without losing the first observed failure.
+  if (previous?.application) {
+    const {history = [], ...attempt} = previous
+    record.history = [...history,attempt]
+  }
   const temp = join(directory,randomUUID()+'.tmp')
   const data = JSON.parse(JSON.stringify(record))
   if (!await current()) return
