@@ -117,6 +117,31 @@ async function revisionsIn(dir) {
 }
 
 // A change hint only. It cannot certify a workspace, a report or acceptance.
+// One attempt per open ticket incarnation. A crash after reservation requires
+// reconciliation, never a blind retry by the second host.
+async function completionPath(root, plan) {
+  const state=await project(root)
+  if(state.workerId || state.projectId!==plan.project || (await revisionsIn(state.dir)).length!==plan.revision ||
+     await fingerprint(root)!==plan.head) throw Error('工作区或验收已变化，请重新生成计划。')
+  const folder=join(state.dir,revisionName(1))
+  if(!await directory(folder)) throw Error('缺少工厂记录。')
+  return join(folder,'close-'+hash(JSON.stringify([plan.node,plan.opened]))+'.json')
+}
+
+export async function checkCompletionReservation(root,plan) {
+  if(await inspect(await completionPath(root,plan))) throw Error('已有关闭尝试，请用 reconcile 核对原票，勿重复写入。')
+}
+
+export async function reserveCompletion(root,plan) {
+  const path=await completionPath(root,plan)
+  try {
+    await writeFile(path,JSON.stringify(plan),{flag:'wx',mode:0o600})
+  } catch(error) {
+    if(error.code==='EEXIST') throw Error('已有关闭尝试，请先核对原票，勿重复写入。')
+    throw error
+  }
+}
+
 export async function readFactoryRevision(root) {
   const { dir, projectId } = await project(root)
   return { projectId, revision: (await revisionsIn(dir)).length }

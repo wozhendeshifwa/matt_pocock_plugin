@@ -608,7 +608,9 @@ try {
   assert.match(promptResponse.result.value, /^\/research/m)
   const architecturePrompt = await rpc('contextRequest', { id: 'newArchitectureReview', values: { project: 'owner/repo' } }, 'prompt-architecture')
   assert.match(architecturePrompt.result.value, /^\/improve-codebase-architecture/m)
-  assert.match(architecturePrompt.result.value, /\/to-spec[\s\S]*\/to-tickets[\s\S]*\/implement-spec/)
+  assert.match(architecturePrompt.result.value, /不发布工单，不实施/)
+  assert.match(architecturePrompt.result.value, /工厂/)
+  assert.doesNotMatch(architecturePrompt.result.value, /\/implement-spec/)
   const gitReadResponse = await rpc('gitRead', { cwd: stateRoot, action: 'status' }, 'git-read-1')
   assert.match(gitReadResponse.result.value.text, /feature/)
   const skillsListResponse = await rpc('skillsList', {}, 'skills-list-1')
@@ -632,16 +634,18 @@ try {
     url: 'https://github.com/owner/repo/issues/1',
     mode: 'review',
   }, 'action-1')
-  assert.equal(actionResponse.result.value.kind, 'execute')
-  assert.equal(actionResponse.result.value.skill, 'wayfinder')
-  assert.match(actionResponse.result.value.text, /按需交互/)
   const fullActionResponse = await rpc('issueAction', {
     cwd: stateRoot,
     issue: { title: 'Map', labels: [{ name: 'wayfinder:map' }] },
     url: 'https://github.com/owner/repo/issues/1',
     mode: 'full',
   }, 'action-full')
-  assert.match(fullActionResponse.result.value.text, /完全自主、静默输入/)
+  for (const response of [actionResponse, fullActionResponse]) {
+    assert.equal(response.result.value.kind, 'factory')
+    assert.equal(response.result.value.skill, null)
+    assert.equal(response.result.value.target.url, 'https://github.com/owner/repo/issues/1')
+    assert.equal(response.result.value.text, response.result.value.goal)
+  }
   const unknownResponse = await rpc('shellExec', { command: 'whoami' }, 'unknown-1')
   assert.equal(unknownResponse.result.ok, false)
   const callsBeforeServiceWrite = calls

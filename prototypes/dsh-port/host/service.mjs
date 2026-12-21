@@ -8,6 +8,10 @@ import { realpath } from 'node:fs/promises'
 import path from 'node:path'
 import { DSH_PACKAGE_NAME } from '../package-identity.mjs'
 
+const shared = new URL(import.meta.url.includes('/prototypes/dsh-port/host/')
+  ? '../../../shared/mattskillsdeck/' : '../shared/mattskillsdeck/', import.meta.url)
+const completionGate = () => import(new URL('v4/completion.mjs',shared))
+
 const SETTING_KEYS = new Set(['backend', 'layout'])
 const SECRET_KEY = /(?:secret|token|password|passwd|credential|api[-_.]?key|authorization|auth|cookie|session|private[-_.]?key)/i
 
@@ -68,15 +72,28 @@ export function createHostService({
   skillCatalog,
   run,
   workspaceRegistry,
+  closeControl,
   dataWarning = null,
   now = () => Date.now(),
 } = {}) {
   if (!dataStore) throw new Error('dataStore is required')
   if (!skillCatalog) throw new Error('skillCatalog is required')
   if (run !== undefined && typeof run !== 'function') throw new Error('run must be a function')
+  const closure = async()=>closeControl ?? (await completionGate()).completion
   const confirmations = createConfirmationBroker({ now })
   const executeWrite = run
-    ? createWriteExecutor({ run, confirmations, audit: dataStore.audit })
+    ? createWriteExecutor({
+        run, confirmations, audit: dataStore.audit,
+        async guardedRun(plan, write) {
+          if (plan.operation !== 'issue.close') return write()
+          return (await closure()).confirm(plan.projectRoot, plan.targetRepo, Number(plan.argv[2]), plan.approval, write)
+        },
+        async revalidate(plan) {
+          const root = await validateProject(plan.projectRoot, plan.targetRepo)
+          if (plan.operation === 'git.push') await (await completionGate()).checkLegacyPublication(root)
+          if (!samePath(root, plan.projectRoot)) throw new Error('Workspace changed, prepare a new plan')
+        },
+      })
     : null
   let skillControl
 
@@ -151,12 +168,18 @@ export function createHostService({
     },
     async requestWrite(operation, input) {
       if (dataStore.status.status !== 'ready') throw new Error(`data store is ${dataStore.status.status}`)
+      input = structuredClone(input)
+      if (operation === 'issue.close' && Object.keys(input).some(key=>!['projectRoot','repo','issue'].includes(key)) ||
+          operation.startsWith('issue.') && ('close' in input || 'state' in input)) throw Error('请单独提交关闭计划，不能混合修改字段')
       const candidate = prepareWrite(operation, input)
-      const projectRoot = await validateProject(candidate.projectRoot, candidate.category === 'external-github' ? input.repo : undefined)
+      const targetRepo = candidate.category === 'external-github' ? input.repo : undefined
+      const projectRoot = await validateProject(candidate.projectRoot, targetRepo)
       if (Array.isArray(input.paths)) {
         for (const target of input.paths) await assertCanonicalPath(projectRoot, target)
       }
-      const plan = sealPlan({ ...candidate, projectRoot })
+      if (operation === 'git.push') await (await completionGate()).checkLegacyPublication(projectRoot)
+      if (operation === 'issue.close') candidate.approval = await (await closure()).prepare(projectRoot, targetRepo, Number(candidate.argv[2]))
+      const plan = sealPlan({ ...candidate, projectRoot, ...(targetRepo ? { targetRepo } : {}) })
       return {
         plan,
         confirmation: confirmations.issue(plan),

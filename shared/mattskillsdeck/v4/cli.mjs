@@ -10,6 +10,8 @@ const help = [
   '明确获准并停止在途工作后，主树 retire 要求 runId、confirmed:true、reason 和当前 head。保留历史，重新准备时从零开始。archive 只读旧版，archivedDecisions 供追溯，不参与新运行匹配。',
   'child <map> <child> <runId> <revision> [zh|en] 只读核实工厂计划中以 #子票号 开头的可接项，返回单票草稿，不认领。',
   'status 只读项目和地图。apply 从标准输入读取一个 UTF-8 JSON 对象，成功输出同格式快照。',
+  'reconcile 工单号 只读对账远端状态和行政关闭原因，不签发验收。',
+  'completion 工单号 [PR号] 只读核对研发完成条件和 PR 版本，不批准关闭、合并、推送或部署。',
   'delivery 地图号 验收项 GitHub部署编号 只读回查已验收集成版本的实际环境、成功状态和时间，不触发部署。',
   'DSH 正式回报请用 deck_factory_report，command 传同格式 JSON 字符串。隔离候选须有干净本地提交，回填时在主树复核提交沿袭。合并仍须另行授权。',
   '每张地图 schedule.requests 列出适用检查。planned 是预览，pending 等待执行者取证，不能当作通过。',
@@ -117,6 +119,16 @@ async function waitForReport(root, args) {
 }
 
 async function execute(root, action, args) {
+  if (action==='reconcile') {
+    const {reconcile}=await import('./completion.mjs')
+    if(args.length!==1 || !/^[1-9]\d*$/.test(args[0])) throw Error('请给出原工单号')
+    return reconcile(root,Number(args[0]))
+  }
+  if (action==='completion') {
+    const {completionPreview}=await import('./completion.mjs')
+    if (![1,2].includes(args.length) || !args.every(v=>/^[1-9]\d*$/.test(v) && Number.isSafeInteger(Number(v)))) throw Error('请给出工单号和可选 PR 号')
+    return completionPreview(root,Number(args[0]),Number(args[1]))
+  }
   if (action==='delivery') {
     if (args.length!==3) throw Error('Expected map, criterion, deployment ID')
     const {deliveryFact}=await import('./execution.mjs')
@@ -184,7 +196,7 @@ async function execute(root, action, args) {
 
 try {
   const [action = 'help', ...extra] = process.argv.slice(2)
-  if (!['wait', 'handoff', 'child','delivery'].includes(action) && (extra.length || !['help', 'status', 'archive', 'preview', 'apply'].includes(action))) throw new Error('Unknown arguments')
+  if (!['wait', 'handoff', 'child','delivery','completion','reconcile'].includes(action) && (extra.length || !['help', 'status', 'archive', 'preview', 'apply'].includes(action))) throw new Error('Unknown arguments')
   if (action === 'help') process.stdout.write(help + '\n')
   else {
     const root = process.cwd()
