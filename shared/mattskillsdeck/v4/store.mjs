@@ -380,6 +380,9 @@ export async function writeFactory(root, command, verify) {
     throw new Error('Planning only: confirm workflow scope before assigning tasks or binding execution inputs')
   }
   const bindingWork = command.task !== undefined || command.inputs !== undefined || command.workerId !== undefined
+  const assigned=prior?.criteria.find(item=>item.id===command.criterion)
+  if (command.op==='progress' && ['running','waiting','blocked'].includes(assigned?.status) &&
+      assigned.actor && assigned.actor!==command.actor) throw Error('Already running. Verify the current worktree assignment before taking over.')
   const explicitPlan = Array.isArray(command.criteria) ? command.criteria.some(item=>item?.plan) :
     prior?.criteria.some(item=>item.plan)
   const requireHead = bindingWork || (command.op==='progress' && ['running','ready'].includes(command.state) && prior?.head!==state.head) ||
@@ -450,4 +453,60 @@ export async function writeFactory(root, command, verify) {
     if (now !== state.head) return readFactory(root)
   }
   return scheduled(state, command)
+}
+
+// Keep draft receipts separate from the business revision. A preview cannot
+// advance a task, invalidate its version or act as an execution receipt.
+export async function draftJournal(root,snapshot,run,source,command,verify) {
+  const state=await project(root)
+  const dir=join(state.dir,revisionName(run.events[0].revision),'drafts')
+  const owner=hash(source)
+  const events=[]
+  let pending
+  for (const name of await revisionsIn(dir)) {
+    if (!await directory(join(dir,name))) throw Error('Missing draft journal entry')
+    const {checksum,...entry}=JSON.parse(await readLocal(join(dir,name,'command.json'),4096))
+    const e=entry.command
+    if (hash(JSON.stringify(entry))!==checksum || e.runId!==run.runId || e.revision!==events.length)
+      throw Error('草稿记录不完整，请核对原聊天。')
+    if (e.action==='request') pending=e
+    if (['filled','checked'].includes(e.action)) pending=null
+    events.push(e)
+  }
+  if (command) {
+    const {action,requestId}=command
+    const close=['filled','checked'].includes(action)
+    if (state.workerId || state.projectId!==command.projectId || snapshot.revision!==command.revision ||
+        snapshot.head!==command.head || command.map!==run.map || command.runId!==run.runId ||
+        !['preview','copy','request','filled','checked','requested'].includes(action) ||
+        typeof requestId!=='string' || !/^[a-z0-9-]{1,80}$/i.test(requestId) || source.endsWith('/undefined'))
+      throw Error('草稿身份或版本已变化。')
+    if (action==='request' && (events.length>maxRevisions-3 ||
+        events.some(e=>e.action==='request' && e.requestId===requestId))) {
+      throw Error('草稿请求编号重复或记录空间不足，请核对。')
+    }
+    if (action==='requested' && events.at(-1)?.action!=='request') throw Error('重复回执')
+    if (close || action==='requested') {
+      if (pending?.source!==owner || pending?.requestId!==requestId) throw Error('请在原聊天核对草稿。')
+    } else {
+      if (pending || run.paused || run.status==='accepted' || run.head!==snapshot.head)
+        throw Error('草稿待核对或运行已变化。')
+      if (action!=='preview') {
+        if (run.scope==='workflow') checkRegressions(run.schedule)
+        await checkRemoteTarget(root,run.target,run.createdAt,run.nodes,run)
+      }
+    }
+    const e={op:'draft',action,requestId,source:owner,runId:run.runId,revision:events.length,
+      version:snapshot.head,at:new Date().toISOString()}
+    await append(dir,{command:e},null,events.length*1024,async()=>{
+      await verify()
+      if ((await revisionsIn(state.dir)).length!==snapshot.revision || await fingerprint(state.root)!==snapshot.head)
+        throw Error('草稿核验期间运行变化。')
+    })
+    events.push(e)
+    if (action==='request') pending=e
+    if (close) pending=null
+  }
+  return {events:events.slice(-30).map(({action,at})=>({action,at})),
+    pending:pending ? {mine:pending.source===owner,requestId:pending.requestId} : null}
 }

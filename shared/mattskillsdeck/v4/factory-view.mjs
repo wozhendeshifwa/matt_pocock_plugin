@@ -56,14 +56,23 @@ function newRequestId() {
 function createPreparation(React) {
   const h = React.createElement
   const choice = createSelect(React)
-  return function Preparation({ t, save, disabled, selection, drafts, snapshot }) {
+  return function Preparation({ t, save, disabled, selection, drafts, snapshot, locate, lookup }) {
     const key = selection?.map || ''
-    const target = selection?.target
     const existing = drafts.current.get(key)
+    const [kind,setKind]=React.useState(existing?.kind ?? 'map')
+    const [parent,setParent]=React.useState(existing?.parent ?? '')
+    const target = selection?.target
+    const hostKind=target?.kind ?? kind
     const [map, setMap] = React.useState(existing?.map ?? key)
     const [title, setTitle] = React.useState(existing?.title ?? selection?.title ?? '')
     const version = useDraftVersion(React, snapshot, null, null, existing?.base)
-    const conflict = snapshot.runs.some(item => item.map === map)
+    const owner = snapshot.runs.find(item => item.map === map ||
+      (hostKind==='child' && item.map===String(target?.parent ?? parent)) ||
+      (hostKind==='map' && String(item.target?.parent)===map))
+    const conflict=Boolean(owner)
+    const [prefillBackup,keepBackup]=React.useState(existing?.backup ?? null)
+    const [lookupError,setLookupError]=React.useState('')
+    const [loading,setLoading]=React.useState(false)
     const empty = i => selection ? {...seed(key,'',i,selection.title,selection.dependencies),
       plan:{...seed(key,'',i,selection.title,selection.dependencies).plan,negative:'',test:''}} :
       { id: 'c' + (i + 1), text: '', needs: ['test'], dependsOn: [] }
@@ -74,6 +83,39 @@ function createPreparation(React) {
       if (checks.length>100) return [empty(0)]
       return checks.length ? checks.map((goal,index)=>seed(key,goal,index,[selection.title,selection.specification].join('\n'),selection.dependencies)) : [empty(0)]
     })
+    const targetKey=JSON.stringify([kind,map,parent])
+    const requested=React.useRef()
+    requested.current=targetKey
+    async function resolveIssue() {
+      setLoading(true)
+      setLookupError('')
+      try {
+        const details=await lookup('lookup:'+kind+':'+map+':'+(kind==='child'?parent:0))
+        if (requested.current!==targetKey) return
+        const checks=goals(details.specification)
+        if (!checks.length) checks.push(details.title)
+        if (checks.length>100) throw Error('请拆分超过 100 项的目标。')
+        keepBackup(previous=>previous ?? {title,criteria})
+        setTitle(details.title)
+        setCriteria(checks.map((goal,index)=>seed(map,goal,index,
+          [details.title,details.specification].join('\n'),details.dependencies)))
+
+      } catch(error) { setLookupError(error.message) }
+      finally { setLoading(false) }
+    }
+    function changeTarget(set,value) {
+      {
+        drafts.current.set('manual:'+targetKey,{title,criteria,backup:prefillBackup})
+        const next=[kind,map,parent]
+        next[set===setKind?0:set===setMap?1:2]=value
+        const saved=drafts.current.get('manual:'+JSON.stringify(next))
+        setTitle(saved?.title ?? '')
+        setCriteria(saved?.criteria ?? [empty(0)])
+        keepBackup(saved?.backup ?? null)
+      }
+      setLookupError('')
+      set(value)
+    }
     const resize = items => { version.touch(); setCriteria(items) }
     const update = (index, patch) => setCriteria(items => items.map((item, i) => i === index ? { ...item, ...patch } : item))
     function toggle(i, field, id, label) {
@@ -89,8 +131,9 @@ function createPreparation(React) {
     const [scope, setScope] = React.useState(existing?.scope ?? 'workflow')
     const [strategy, setStrategy] = React.useState(existing?.strategy ?? 'standard')
     React.useLayoutEffect(() => {
-      drafts.current.set(key, { map, title, mode, scope, strategy, criteria, base: version.base })
-    }, [key, map, title, mode, scope, strategy, criteria, version.base])
+      drafts.current.set(key, { map, title, mode, scope, strategy, criteria, kind, parent, backup:prefillBackup, base: version.base })
+    }, [key, map, title, mode, scope, strategy, criteria, kind, parent, prefillBackup, version.base])
+    disabled = disabled || loading
     const input = (label, value, set, attrs) => h('label', null, label,
       h('input', { ...attrs, 'aria-label': label, value, disabled, onChange: e => set(e.target.value), required: true }))
     const select = (label, value, set, choices) =>
@@ -98,21 +141,38 @@ function createPreparation(React) {
     return h('form', {
       className: 'v4-card', onChange: version.touch, onSubmit: e => {
         e.preventDefault()
-        if (disabled || conflict || version.changed || target?.kind === 'unknown') return
+        if (disabled || loading || conflict || version.changed || target?.kind === 'unknown') return
+        if (!/^[1-9]\d*$/.test(map) || !Number.isSafeInteger(Number(map)) ||
+          (!target && kind==='child' && (!/^[1-9]\d*$/.test(parent) || parent===map || !Number.isSafeInteger(Number(parent))))) return
+        const chosen=target ?? (kind==='map' ? null : {kind,number:Number(map),parent:kind==='child'?Number(parent):null})
         save({
-          op: 'create', map, ...(target ? {target} : {}), title: title.trim(), mode, scope, strategy,
+          op: 'create', map, ...(chosen ? {target:chosen} : {}), title: title.trim(), mode, scope, strategy,
           criteria: criteria.map(item => ({ ...item, text: item.text.trim() })),
         })
       },
     },
-      h('strong', null, target?.kind === 'child' ? t('图内单票 · 父图 #','Child of #') + target.parent :
-        target?.kind === 'standalone' ? t('独立工单','Standalone issue') : t('准备地图运行', 'Prepare a map run')),
+      !target && choice(t('执行对象','Target'),kind,value=>changeTarget(setKind,value),[
+        ['map',t('整图','Map')],['child',t('图内单票','Child issue')],['standalone',t('独立工单','Standalone issue')]],disabled),
+      !target && kind==='child' && input(t('父图编号','Parent map number'),parent,value=>changeTarget(setParent,value),
+        {inputMode:'numeric',pattern:'[1-9][0-9]*',maxLength:16}),
+      h('strong', null, hostKind === 'child' ? t('图内单票 · 父图 #','Child of #') + (target?.parent ?? parent) :
+        hostKind === 'standalone' ? t('独立工单','Standalone issue') : t('准备地图运行', 'Prepare a map run')),
       target?.kind === 'unknown' && h('div',{role:'alert'},t('父级关系未知，请刷新工单后重试。','Unknown parent. Refresh the issue.')),
-      h('div', { className: 'v4-meta' }, t('关联现有地图编号，仅保存到当前项目。', 'Link an existing map number. Saves only in this project.')),
-      input(target && target.kind !== 'map' ? t('工单编号','Issue number') : t('地图编号', 'Map number'), map, setMap, { readOnly: Boolean(target), inputMode: 'numeric', pattern: '[1-9][0-9]*', maxLength: 16 }),
+      h('div', { className: 'v4-meta' }, t('核对 GitHub 后保存至本项目，不开始执行。', 'Verify against GitHub and save locally without starting work.')),
+      input(hostKind !== 'map' ? t('工单编号','Issue number') : t('地图编号', 'Map number'), map, value=>changeTarget(setMap,value), { readOnly: Boolean(target), inputMode: 'numeric', pattern: '[1-9][0-9]*', maxLength: 16 }),
       conflict && h('div', { role: 'status' }, t(
         '此地图已有运行。可在上方切换查看，选择「新建运行」返回此草稿。不会覆盖已有运行。',
         'A run already exists. Inspect it above and select “New run” to return to this draft. No overwrites.')),
+      !target && !conflict && h('button',{type:'button',disabled:disabled || loading || !map || (kind==='child'&&!parent),
+        onClick:resolveIssue},t('核对并预填工单','Verify and prefill issue')),
+      prefillBackup && h('button',{type:'button',disabled:disabled||loading,onClick:()=>{
+        setTitle(prefillBackup.title)
+        setCriteria(prefillBackup.criteria)
+        keepBackup(null)
+      }},t('恢复预填前的内容','Restore previous inputs')),
+      lookupError && h('div',{role:'alert'},lookupError),
+      conflict && owner.map!==map && h('div',null,t('已由运行 #','Owned by #'),owner.map,t(' 处理，不能重复开工。','; duplicate work blocked.')),
+      conflict && owner.map===map && h('button',{type:'button',disabled,onClick:()=>locate(map)},t('定位已有运行','Open existing run')),
       input(t('交付目标', 'Goal'), title, setTitle, { maxLength: 300 }),
       select(t('执行模式', 'Decisions'), mode, setMode, ['interactive', 'autonomous']),
       select(t('执行范围', 'Scope'), scope, setScope, ['stage', 'workflow']),
@@ -240,6 +300,71 @@ export function createFactoryView(React, extensions = {}) {
     const mismatch = run && incoming && (incoming.kind !== (run.target?.kind ?? 'map') ||
       incoming.parent !== (run.target?.parent ?? null) || incoming.number !== Number(map))
     const paused = run?.paused || run?.status === 'paused'
+    const lastDraft=React.useRef(null)
+    const [actions,setActions]=React.useState([])
+    function recordAction(label) {
+      const key=run?.runId
+      setActions(history=>[...history.slice(-29),{key,label}])
+    }
+    const [held,hold]=React.useState(new Set())
+    const receiptKey=run && 'msd:unverified:'+snapshot.projectId+':'+run.runId
+    function needsReview() {
+      if (held.has(receiptKey)) return true
+      try { return Boolean(window.sessionStorage.getItem(receiptKey)) } catch { return false }
+    }
+    function markPending(value) {
+      try {
+        if (value) window.sessionStorage.setItem(receiptKey,'1')
+        else window.sessionStorage.removeItem(receiptKey)
+      } catch { /* The mounted panel still tracks an unresolved request. */ }
+      hold(previous=>{
+        const next=new Set(previous)
+        if (value) next.add(receiptKey)
+        else next.delete(receiptKey)
+        return next
+      })
+    }
+    const [journal,setJournal]=React.useState(null)
+    const activity=journal && journal.run===run ? journal.activity : run?.activity
+    const pendingReceipt=activity?.pending
+    const unresolved=run && (run.activity ? Boolean(pendingReceipt) : needsReview())
+    const queue=React.useRef(Promise.resolve())
+    function logDraft(action,requestId=newRequestId()) {
+      if (!run.activity) return Promise.resolve()
+      const task=queue.current.then(async()=>{
+        const response=await port.write({op:'draft',action,requestId,projectId:snapshot.projectId,
+          revision:snapshot.revision,head:snapshot.head,map:run.map,runId:run.runId})
+        if (!response?.activity) throw Error('请刷新核对原聊天草稿。')
+        setJournal({run,activity:response.activity})
+      })
+      queue.current=task.catch(()=>{})
+      return task
+    }
+    function assertChat() {
+      const now=port.captureTarget?.()
+      const fields=['threadId','sessionId','workspaceId','projectId','projectRoot','projectEpoch','cwd','repo']
+      if (fields.some(key=>checked?.identity?.[key]!==now?.[key])) throw Error(t('聊天或项目已切换，旧预览失效，请刷新。','Chat or project changed. Refresh the preview.'))
+    }
+    function trackPreview(event) {
+      if (!event.target.open || !event.target.querySelector('textarea[readonly]')) return
+      recordAction(t('预览草稿','Previewed'))
+      logDraft('preview').catch(error=>setNotice(error.message))
+    }
+    function copyPreview(event) {
+      if (event.target.tagName!=='TEXTAREA' || !event.target.readOnly) return
+      event.preventDefault()
+      const element=event.target
+      const value=element.value.slice(element.selectionStart,element.selectionEnd)
+      if (!value || !verified || unresolved) return
+      handled(perform(async verify=>{
+        assertChat()
+        await logDraft('copy')
+        verify()
+        assertChat()
+        await window.navigator.clipboard.writeText(value)
+        recordAction(t('手动复制','Manual copy'))
+      }))
+    }
     const [checked, setChecked] = React.useState(null)
     const needsCheck = Boolean(run)
     React.useEffect(() => {
@@ -250,12 +375,14 @@ export function createFactoryView(React, extensions = {}) {
         setChecked({run,error:t('缺少运行身份，请刷新核实。','Missing run identity. Refresh to verify.')})
         return
       }
+      let identity
+      try { identity=port.captureTarget?.() } catch { identity=null }
       port.read(run.map).then(next=>{
         if (disposed) return
         const currentRun=checkSnapshot(next).runs.find(r=>r.runId===run.runId)
         if (!currentRun || currentRun.paused || next.revision!==snapshot.revision || next.head!==snapshot.head)
           throw Error('运行已变化，请刷新核对。')
-        setChecked({run})
+        setChecked({run,identity})
       }).catch(error=>{ if (!disposed) setChecked({run,error:String(error.message || error)}) })
       return ()=>{disposed=true}
     },[run,port,active,stale,mismatch,paused,needsCheck,snapshot])
@@ -267,8 +394,8 @@ export function createFactoryView(React, extensions = {}) {
       try { if (verified) prompt = factoryPrompt(snapshot, run, { host, language }) }
       catch (err) { unavailable = err.message }
     }
-    const mayDraft = Boolean(prompt && !stale)
-    const canPrefill = verified && port.canPrefill !== false && typeof port.prefill === 'function' && !paused && !stale
+    const mayDraft = Boolean(prompt && !stale && !unresolved)
+    const canPrefill = verified && !unresolved && checked?.identity!==null && port.canPrefill !== false && typeof port.prefill === 'function' && !paused && !stale
     React.useLayoutEffect(() => {
       current.current = { active, snapshot, map }
       return () => { current.current = null }
@@ -342,6 +469,7 @@ export function createFactoryView(React, extensions = {}) {
         if (document.hidden || checking || !currentRead()) return
         checking = true
         try {
+          if (run && verified && checked?.identity) assertChat()
           const hint = await port.revision()
           if (!currentRead()) return
           if (hint?.projectId !== snapshot.projectId || !Number.isSafeInteger(hint.revision)) {
@@ -365,7 +493,7 @@ export function createFactoryView(React, extensions = {}) {
         clearInterval(timer)
         document.removeEventListener('visibilitychange', check)
       }
-    }, [active, port, snapshot, stale, language])
+    }, [active, port, snapshot, stale, language, checked, run])
     function write(action) { return writeTo(action, null) }
     function writeTo(action, sourceMap) {
       return perform(async verify => {
@@ -386,16 +514,43 @@ export function createFactoryView(React, extensions = {}) {
     const save = action => handled(write(action))
     function prefill(text) {
       return perform(async verify => {
-        const identity = port.captureTarget?.()
+        if (!canPrefill || needsReview()) throw Error(t('请核对原输入框。','Check the original composer.'))
+        if (!run.activity && lastDraft.current?.key===receiptKey && lastDraft.current.text===text) {
+          markPending(true)
+          throw Error(t('相同草稿已请求，请先核对输入框。','This draft was requested. Check the composer first.'))
+        }
+        const identity=checked.identity
+        function verifyChat() {
+          const now=port.captureTarget?.()
+          const fields=['threadId','sessionId','workspaceId','projectId','projectRoot','projectEpoch','cwd','repo']
+          if (fields.some(key=>identity?.[key]!==now?.[key])) throw Error(t('聊天或项目已切换，旧预览失效，请刷新。','Chat or project changed. Refresh the preview.'))
+        }
+        verifyChat()
         const latest = checkSnapshot(await port.read(run.map))
         verify()
+        verifyChat()
+        if (latest.runs.find(item=>item.runId===run.runId)?.activity?.pending)
+          throw Error(t('存在待核对的填入请求，请刷新。','A draft request needs review. Refresh.'))
         if (latest.revision !== snapshot.revision || latest.head !== snapshot.head || paused ||
-          !latest.runs.some(item => item.map === run.map && !item.paused)) {
+          !latest.runs.some(item => item.map === run.map && item.runId===run.runId && !item.paused &&
+            !['accepted','paused'].includes(item.status))) {
           throw new Error(t('运行已变化或暂停。', 'Run changed or is paused.'))
         }
+        const requestId=newRequestId()
+        await logDraft('request',requestId)
+        verify()
+        verifyChat()
+        if (!run.activity) markPending(true)
+        recordAction(t('请求追加草稿','Append requested'))
         const result = await port.prefill(text, identity)
         verify()
-        setNotice(draftReceipt(result, t))
+        verifyChat()
+        const receipt=draftReceipt(result,t)
+        lastDraft.current={key:receiptKey,text}
+        await logDraft(result.status==='filled'?'filled':'requested',requestId)
+        if (!run.activity) markPending(false)
+        recordAction(receipt)
+        setNotice(receipt)
         return result
       })
     }
@@ -405,7 +560,7 @@ export function createFactoryView(React, extensions = {}) {
       h('code',null,snapshot.workerId))
     return h('section', {
       className: 'msd-v4 v4-stack',
-      ref: panel,
+      ref: panel, onCopyCapture:copyPreview, onToggleCapture:trackPreview,
       'data-factory-observations': active && !busy && !stale && !error && !paused &&
         capture?.snapshot === snapshot && capture.map === map && capture.host === host && capture.buildId === buildId
         ? JSON.stringify(capture.rows) : undefined,
@@ -420,6 +575,8 @@ export function createFactoryView(React, extensions = {}) {
         h('span', { className: 'v4-meta' }, host === 'codex' ? 'Codex' : 'DSH', ' · V4 ', buildId),
         h('button', { type: 'button', onClick: refresh, disabled: busy }, t('刷新', 'Refresh'))),
       contextStatus(h, t, language, snapshot?.contextPressure),
+      snapshot && h('div',{className:'v4-meta'},t('项目 ','Project '),snapshot.projectId.slice(0,12),
+        ' · r',snapshot.revision,' · ',snapshot.head.slice(0,12)),
       error && h('div', { role: 'alert' }, error),
       busy && h('div', { role: 'status' }, t('正在核对项目记录…', 'Checking project records…')),
       notice && h('div', { role: 'status' }, notice),
@@ -429,11 +586,24 @@ export function createFactoryView(React, extensions = {}) {
       }, snapshot.runs.map(item => h('option', { key: item.map, value: item.map }, '#' + item.map + ' · ' + item.title)),
       h('option', { value: '' }, t('＋ 新建运行', '+ New run'))),
       snapshot && !run && h(Preparation, {
-        t, save, disabled, key: draft?.map || '', selection: draft, drafts, snapshot,
+        t, save, disabled, key: draft?.map || '', selection: draft, drafts, snapshot, locate:setMap,
+        lookup:async key=>{
+          const currentSnapshot=checkSnapshot(await port.read(key))
+          if (!currentSnapshot.lookup || currentSnapshot.revision!==snapshot.revision || currentSnapshot.head!==snapshot.head)
+            throw Error(t('版本变化，请刷新核对。','Refresh to verify the current version.'))
+          return currentSnapshot.lookup
+        },
       }),
       mismatch && h('div',{role:'alert'},t('工单类型或所属地图已变化，请重新核对。','Issue type or parent changed. Review required.')),
       run && !mismatch && h('section', { className: 'v4-stack' },
         h('strong', null, '#' + run.map + ' · ' + run.title),
+        h('div',{className:'v4-meta'},run.target?.kind==='child' ? t('图内单票 · 父图 #','Child of #')+run.target.parent :
+          run.target?.kind==='standalone' ? t('独立工单','Standalone issue') : t('整图','Map')),
+        h('div',null,stale ? t('当前状态待核对，请刷新。','Refresh to check current status.') : paused ? t('已暂停。核对在途操作后手动恢复。','Paused. Check pending work before resuming.') :
+          run.status==='accepted' ? t('已验收，请核对实际交付记录。','Accepted. Check delivery records.') :
+          run.status==='rework' ? t('返工前核对失败反例与剩余次数。','Review failed checks and remaining attempts.') :
+          run.status==='stale' ? t('版本已变化，请核对重验清单。','Version changed. Review the recheck list.') :
+          t('查看下方缺口。保存和填入草稿均不会开始执行。','Review gaps below. Saving or drafting does not start work.')),
         h('div', null, [stale ? t('待核对', 'Unverified') : t.term(run.status), ...[run.strategy, run.mode, run.scope].map(t.term)].join(' · ')),
         run.scope === 'stage' && !paused && !stale && h(ConfirmWorkflow, {
           key: [run.map, snapshot.revision, snapshot.head].join('/'), t, run, snapshot, save, disabled,
@@ -442,17 +612,32 @@ export function createFactoryView(React, extensions = {}) {
         h(Adoptions, { t, snapshot, run, disabled, stale,
           control: (source, entry) => handled(writeTo({ op:'record', section:'retro', entry }, source)) }),
         unavailable && h('div', { role: !verified && !checked?.error ? 'status' : 'alert' }, unavailable),
-        mayDraft && !canPrefill &&
+        unresolved && h('div',{role:'alert'},
+          t('上次填入结果待核对。检查原聊天输入框后再决定是否追加。','Check the original composer before requesting another draft.'),
+          h('button',{type:'button',disabled:busy || pendingReceipt?.mine===false,onClick:()=>{
+            if (pendingReceipt) {
+              logDraft('checked',pendingReceipt.requestId).catch(error=>setNotice(error.message))
+            } else {lastDraft.current=null;markPending(false)}
+          }},t('已核对原输入框','Composer checked'))),
+        mayDraft && !canPrefill && !unresolved &&
           h('div', { className: 'v4-meta' }, t('草稿接口不可用，可在下方查看并手动复制。', 'Draft transport unavailable. Preview and copy the text below.')),
         mayDraft && h('details', null,
           h('summary', null, t('预览接续草稿', 'Preview continuation draft')),
           h('textarea', { 'aria-label': t('接续草稿', 'Continuation draft'), value: prompt, readOnly: true, rows: 8 })),
+        h('details',{className:'v4-meta'},
+          h('summary',null,t('操作记录','Activity')),
+          run.events.filter(e=>e.op==='create'||e.op==='progress'&&e.state==='running').map(e=>
+            h('div',{key:e.revision},'r',e.revision,' · ',e.op==='create'?t('已保存计划','Plan saved'):t('执行者报告开工','Execution reported'))),
+          activity?.events.map((entry,index)=>h('div',{key:'journal'+index},entry.at,' · ',
+            ({preview:t('预览','Preview'),copy:t('请求复制','Copy requested'),request:t('请求填入','Append requested'),
+              filled:t('已填入','Filled'),requested:t('待核对','Check composer'),checked:t('已核对','Checked')})[entry.action])),
+          !activity && actions.filter(a=>a.key===run.runId).map((a,index)=>h('div',{key:'action'+index},a.label))),
         h('div', { className: 'v4-row' },
           h('button', { type: 'button', className: 'v4-primary', disabled: disabled || !mayDraft || !canPrefill,
             onClick: () => handled(prefill(prompt)) }, t('填入当前聊天', 'Fill current chat')),
           h('button', { type: 'button', disabled: disabled || run.status === 'accepted',
             onClick: () => save({ op: paused ? 'resume' : 'pause', map: run.map }) }, t.term(paused ? 'resume' : 'pause'))),
         h('div', { className: 'v4-meta' }, t('只追加草稿，不发送。暂停会记录在项目中，执行者下次检查时生效。', 'Appends a draft without sending. Pause takes effect when the executor checks status.')),
-        h(RunSections, { key: run.map, t, run, snapshot:verified ? snapshot : {...snapshot,draftBlocked:true}, host, language, active, stale, write, prefill, canPrefill })))
+        h(RunSections, { key: run.map, t, run, snapshot:verified && !unresolved ? snapshot : {...snapshot,draftBlocked:true}, host, language, active, stale, write, prefill, canPrefill })))
   }
 }

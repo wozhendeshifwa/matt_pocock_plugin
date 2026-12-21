@@ -12,7 +12,31 @@ export async function boundFactoryOperation(root, write, args, verifyHost) {
     if (await repositoryBinding(root) !== binding) throw new Error('工作区或远端已变更，请在原项目核对。')
   }
   await verifyHost()
-  const snapshot = await factoryOperation(root, write, args.command, args.revisionOnly, check)
+  const draft=write && args.command?.op==='draft'
+  const snapshot = await factoryOperation(root, write&&!draft, draft?undefined:args.command, args.revisionOnly, check)
+  if (!write && args.verifyTarget?.startsWith('lookup:')) {
+    const match=/^lookup:(map|child|standalone):([1-9]\d{0,15}):(0|[1-9]\d{0,15})$/.exec(args.verifyTarget)
+    if (!match || !snapshot.runs || snapshot.workerId) throw Error('请核对目标编号')
+    const target={kind:match[1],number:Number(match[2]),parent:Number(match[3])||null}
+    if (![target.number,target.parent??0].every(Number.isSafeInteger) || target.number===target.parent ||
+        (target.kind==='child')!==Boolean(target.parent)) throw Error('请核对父图与单票编号')
+    const details={}
+    const {checkRemoteTarget}=await import('./issue-identity.mjs')
+    await checkRemoteTarget(root,target,new Date().toISOString(),undefined,null,details)
+    await check()
+    return {...snapshot,binding,lookup:{...details,target}}
+  }
+  const source=args.expectedThreadId ? 'codex/'+args.expectedThreadId : 'dsh/'+args.sessionId
+  if (draft || snapshot.runs?.length) {
+    const {draftJournal}=await import('./store.mjs')
+    if (draft) {
+      const run=snapshot.runs.find(r=>r.runId===args.command.runId)
+      if (!run || snapshot.workerId) throw Error('运行目标不符')
+      const activity=await draftJournal(root,snapshot,run,source,args.command,check)
+      return {binding,activity,revision:snapshot.revision}
+    }
+    for (const run of snapshot.runs) run.activity=await draftJournal(root,snapshot,run,source)
+  }
   if (args.verifyTarget !== undefined) {
     const run = snapshot.runs?.find(item=>item.map === args.verifyTarget)
     if (snapshot.workerId || !run || run.paused || write) throw new Error('运行已变化或暂停。')

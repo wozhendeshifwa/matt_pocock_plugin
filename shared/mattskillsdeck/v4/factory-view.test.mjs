@@ -433,3 +433,62 @@ test('missing run identity cannot produce an implementation draft',async t=>{
   assert.equal(f.get('接续草稿'),null)
   assert.match(f.doc.body.textContent,/缺少运行身份/)
 })
+
+test('a preview remains bound to the original chat and cannot be used after switching',async t=>{
+  let threadId='first'
+  const f=await mount(t,{...base,runs:[run]},{captureTarget:()=>({threadId})})
+  assert.ok(f.get('接续草稿'))
+  threadId='second'
+  await f.click('填入当前聊天')
+  assert.equal(f.drafts.length,0)
+  assert.match(f.doc.body.textContent,/聊天.*切换/)
+  assert.equal(f.get('接续草稿'),null)
+})
+
+test('refresh cannot replay an uncertain draft until the original composer was checked',async t=>{
+  let calls=0
+  const f=await mount(t,{...base,runs:[run]},{async prefill(){calls++; throw Error('unknown')}})
+  await f.click('填入当前聊天')
+  await f.click('刷新')
+  assert.ok(f.button('填入当前聊天').disabled)
+  assert.equal(calls,1)
+  await f.click('已核对原输入框')
+  assert.equal(calls,1)
+  assert.equal(f.button('填入当前聊天').disabled,false)
+})
+
+for(const kind of ['child','standalone']) test('prepare '+kind+' within the factory, without starting work',async t=>{
+  const f=await mount(t)
+  await f.change('执行对象',kind)
+  await f.change('工单编号','42')
+  if(kind==='child') await f.change('父图编号','11')
+  await f.change('交付目标','保留输入')
+  await f.change('验收条件 1','保留已有输入')
+  await f.click('保存运行')
+  assert.deepEqual(f.writes[0].target,{kind,number:42,parent:kind==='child'?11:null})
+  assert.equal(f.writes.length,1)
+  assert.equal(f.drafts.length,0)
+})
+
+test('verified manual lookup binds the issue plan and keeps other number drafts separate',async t=>{
+  const f=await mount(t,base,{async read(key){
+    if(!key) return base
+    assert.equal(key,'lookup:child:42:11')
+    return {...base,lookup:{title:'保留输入',specification:'- [ ] 不丢草稿',dependencies:[41]}}
+  }})
+  await f.change('执行对象','child')
+  await f.change('父图编号','11')
+  await f.change('工单编号','42')
+  await f.change('c1 · 负例','原始输入')
+  await f.click('核对并预填工单')
+  await f.click('核对并预填工单')
+  assert.equal(f.get('交付目标').value,'保留输入')
+  assert.equal(f.get('c1 · 来源').value,'#42 ← #41')
+  await f.change('工单编号','43')
+  assert.equal(f.get('验收条件 1').value,'')
+  await f.change('工单编号','42')
+  assert.equal(f.get('验收条件 1').value,'不丢草稿')
+  await f.click('恢复预填前的内容')
+  assert.equal(f.get('c1 · 负例').value,'原始输入')
+  assert.equal(f.writes.length,0)
+})

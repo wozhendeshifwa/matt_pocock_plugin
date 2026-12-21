@@ -141,6 +141,26 @@ test('both host endpoints share a registered project and reject stale identities
   await assert.rejects(codex('write', { command: create, revisionOnly: true }))
   await assert.rejects(dsh('factoryWrite', { command: create, revisionOnly: true }))
   const update = { projectId: snapshot.projectId, revision: 1, requestId: 'update-2', head: snapshot.head, map: '42' }
+  const draft={...update,op:'draft',action:'request',runId:prepared.runs[0].runId,requestId:'request-1'}
+  const codexEvent=action=>codex('write',{command:{...draft,action}})
+  const dshEvent=action=>dsh('factoryWrite',{command:{...draft,action}})
+  const detail=await codex('read',{verifyTarget:'lookup:map:42:0'})
+  assert.equal(detail.lookup.title,'Fixture')
+  await codexEvent('preview')
+  await codexEvent('request')
+  await codexEvent('requested')
+  assert.equal((await dsh('factoryRead')).runs[0].activity.pending.mine,false)
+  await assert.rejects(dsh('factoryWrite',{command:{...draft,requestId:'concurrent'}}),/待核对/)
+  await assert.rejects(dshEvent('checked'),/原聊天/)
+  await codexEvent('checked')
+  await assert.rejects(codexEvent('request'),/编号重复/)
+  draft.requestId='request-2'
+  await dshEvent('copy')
+  await dshEvent('request')
+  await dshEvent('filled')
+  const journal=(await codex('read')).runs[0].activity
+  assert.equal(journal.pending,null)
+  assert.deepEqual(journal.events.map(e=>e.action),['preview','request','requested','checked','copy','request','filled'])
   const report = { ...update, op: 'progress', criterion: 'c1', state: 'running', actor: 'someone', note: 'unverified' }
   await assert.rejects(codex('write', { command: report }))
   await assert.rejects(dsh('factoryWrite', { command: report }))

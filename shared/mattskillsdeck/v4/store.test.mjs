@@ -170,6 +170,9 @@ test('persistent runs preserve waits, blocked work and pauses without replaying 
   await apply(root, { ...create(plan), strategy: 'persistent' })
   const active = await apply(root, progress('ci', 'running'))
   assert.equal(active.runs[0].status, 'running')
+  for (const state of ['running','ready','waiting','blocked']) {
+    await assert.rejects(apply(root,progress('ci',state,'duplicate','second-host')),/Already running/)
+  }
   await assert.rejects(apply(root, progress('build', 'running')), /depend/)
   await assert.rejects(apply(root, progress('ci', 'waiting', '')), /note/)
   const { runs: [waiting] } = await apply(root, progress('ci', 'waiting', '等待 CI #22 完成后读取结果'))

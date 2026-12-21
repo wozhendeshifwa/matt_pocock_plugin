@@ -25,7 +25,7 @@ export function verifyIssue(repo, target, issue) {
     deps.nodes.every(d=>d?.state === 'CLOSED' && Number.isSafeInteger(d.number) && d.url?.toLowerCase() === url(d.number)))
 }
 
-export async function checkRemoteTarget(root,target,createdAt,expectedNodes,run) {
+export async function checkRemoteTarget(root,target,createdAt,expectedNodes,run,details) {
   const {githubRead,githubRepository} = await import('./github-read.mjs')
   const repo = await githubRepository(root)
 
@@ -52,6 +52,10 @@ export async function checkRemoteTarget(root,target,createdAt,expectedNodes,run)
       throw new Error('工单曾在运行期间重开或身份未知，停止使用旧运行。')
     }
     if (run && expected === target) checkPlan(run,issue,repo)
+    if (details && expected===target) {
+      if (!issue.title?.trim() || typeof issue.body!=='string') throw Error('工单规格不完整')
+      Object.assign(details,{title:issue.title,specification:issue.body,dependencies:issue.blockedBy.nodes.map(d=>d.number)})
+    }
     return issue.id
   }
   const nodes = [await inspect(target)]
