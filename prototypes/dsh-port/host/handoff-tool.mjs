@@ -150,6 +150,8 @@ async function verifyFactory(bound) {
       current.projectId !== projectId || run?.mode !== 'autonomous' ||
       run.scope !== scope || run.strategy !== strategy || run.paused ||
       ['paused', 'accepted', 'waiting', 'blocked'].includes(run.status)) throw new InactiveRun()
+  if (!run.nodes?.length || run.head!==current.head ||
+      (!bound.accepted && bound.dispatchRevision!==undefined && (bound.dispatchRevision!==current.revision || bound.dispatchHead!==current.head))) throw new InactiveRun()
   const {checkDispatchTarget} = await import(new URL('v4/issue-identity.mjs', shared))
   await checkDispatchTarget(bound.root,run)
   if (bound.factory.caseId) {
@@ -167,7 +169,7 @@ async function verifyFactory(bound) {
   const { storage } = await import(new URL('v4/workspace.mjs', shared))
   const next = path.join(storage(bound.root), String(current.revision + 1).padStart(10, '0') + '.rev')
   requireMatch(!lstatSync(next, { throwIfNoEntry: false }))
-  return current.revision
+  return {revision:current.revision,head:current.head}
 }
 
 async function history(ctx, id, bound) {
@@ -183,8 +185,21 @@ function newInput(event) {
     (event.type === 'agent/inbox/spliced' && event.data.inserted.some(input))
 }
 
-function unchanged(events, seq) {
-  return !events.some(event => event.seq > seq && (newInput(event) ||
+function unrelatedPause(message,map) {
+  if (!map || message.source?.kind!=='user' || message.source.principal!==undefined ||
+      message.content?.length!==1 || message.content[0]?.type!=='text') return false
+  const other=/^(?:请)?(?:仅|只)(?:暂停|停止)(?:其他|另一张)?地图\s*#([1-9]\d*)[。.!！]?$/.exec(message.content[0].text.trim())
+  return other && other[1]!==String(map)
+}
+
+function changesTask(event,map) {
+  return newInput(event) && !(event.type==='user/message'
+    ? unrelatedPause(event.data,map)
+    : event.data.inserted.every(message=>unrelatedPause(message,map)))
+}
+
+function unchanged(events, seq, map) {
+  return !events.some(event => event.seq > seq && (changesTask(event,map) ||
     (event.type === 'turn/end' && event.data.reason.kind !== 'completed')))
 }
 
@@ -221,7 +236,7 @@ function goalOnly(extra) {
 }
 
 function submitted(events, draft) {
-  const entry = events.findLast(e => e.type === 'user/message' && e.data.source.kind === 'user')
+  const entry = events.findLast(e => e.type === 'user/message' && e.data.source.kind === 'user' && !unrelatedPause(e.data,draft.factory?.map))
   const message = entry?.data
   requireMatch(entry && entry.surfaceOp === 'append' && message.role === 'user' &&
     message.source.principal === undefined && typeof message.source.rpcId === 'string' && message.source.rpcId &&
@@ -248,12 +263,12 @@ async function verifyOrigin(ctx, record) {
   const events = await history(ctx, session, record)
   const original = events.find(e => e.seq === seq && e.type === 'user/message' && e.data.id === id)
   requireMatch(original && digest(original.data.content[0].text.replaceAll('\r\n', '\n').trim()) === hash &&
-    unchanged(events, seq))
+    unchanged(events, seq, record.factory?.map))
 }
 
 function activeAuthorization(events, prior, bound, source) {
   const authorization = prior ? prior.accepted : submitted(events, { ...bound, source })
-  requireMatch(authorization && unchanged(events, authorization.seq) &&
+  requireMatch(authorization && unchanged(events, authorization.seq, bound.factory?.map) &&
     !events.some(event => event.seq > authorization.seq && event.type === 'turn/end'))
   return authorization
 }
@@ -312,9 +327,9 @@ export async function validatePressureTask(owner, agent) {
       await verifyOrigin(state.ctx, prior)
       requireMatch((await inspect(state, prior, agent, new AbortController().signal)).status === 'accepted')
     }
-    await verifyFactory(bound)
+    const checkpoint=await verifyFactory(bound)
     const current = resolvePressureTask(owner, agent)
-    return state === runtimes.get(owner) && current?.key === initial.key ? current : null
+    return state === runtimes.get(owner) && current?.key === initial.key ? (checkpoint ? {...current,checkpoint} : current) : null
   } catch { return null }
 }
 
@@ -369,10 +384,10 @@ export async function savePressureCheckpoint(owner, task, summary, write) {
   const hash = digest(summary)
   let saved = state.saves.get(task.key)
   if (!saved) {
-    saved = { hash, promise: Promise.resolve().then(write) }
+    saved = { hash, checkpoint:task.checkpoint, promise: Promise.resolve().then(write) }
     state.saves.set(task.key, saved)
   }
-  requireMatch(saved.hash === hash)
+  requireMatch(saved.hash === hash && JSON.stringify(saved.checkpoint)===JSON.stringify(task.checkpoint))
   const result = await saved.promise
   const doc = await readLocal(task.workspaceRoot, result.file, 65_536)
   requireMatch(doc.digest === result.sha256 && doc.current() && state === runtimes.get(owner))
@@ -409,7 +424,7 @@ function receiptEvent(record, events) {
   if (!record.accepted) {
     const ended = events.find(e => e.type === 'turn/end')
     if (ended) record.closed ??= ended.data.reason.kind === 'aborted' ? 'stopped' : 'ended'
-    if (events.some(newInput)) record.closed = 'stopped'
+    if (events.some(event=>changesTask(event,record.factory?.map))) record.closed = 'stopped'
   }
   return received
 }
@@ -444,7 +459,7 @@ async function inspect(state, record, caller, signal, verify = false) {
   if (!record.accepted) {
     const sourceStable = fence(ctx, source, record.origin.session)
     const events = await history(ctx, source, record)
-    if (!unchanged(events, record.sourceSeq) ||
+    if (!unchanged(events, record.sourceSeq, record.factory?.map) ||
         events.some(e => e.seq > record.sourceSeq && e.type === 'turn/end')) {
       if (!record.accepted) record.closed = 'stopped'
     }
@@ -457,7 +472,7 @@ async function inspect(state, record, caller, signal, verify = false) {
     if (record.closed) return status(record.closed, target)
     requireMatch(latest?.seq === received.seq)
     let revision
-    try { revision = await verifyFactory(record) } catch (error) {
+    try { revision = (await verifyFactory(record))?.revision } catch (error) {
       if (!(error instanceof InactiveRun) || record.accepted) throw error
       record.closed = 'stopped'
       return status(record.closed, target)
@@ -515,8 +530,9 @@ async function execute(ctx, state, args, exec) {
   const doc = await documentFor(bound, file, source, authorization.time)
   requireMatch(!nestedSnapshot(doc.text.split('\n').slice(doc.text.startsWith('# DSH 自主交接\n') ? 1 : 0).join('\n')))
   const fingerprint = doc.digest
-  await verifyFactory(bound)
+  const checkpoint=await verifyFactory(bound)
   const record = { workspaceId: bound.workspaceId, root: bound.root, preset, source, sourceSeq: authorization.seq,
+    dispatchRevision:checkpoint?.revision,dispatchHead:checkpoint?.head,
     file, factory: bound.factory, review: bound.review, single: bound.single, stageOnly: bound.stageOnly,
     origin: prior?.origin ?? authorization.origin,
     digest: fingerprint, stage: 'creating', messageId: randomUUID() }
@@ -524,6 +540,7 @@ async function execute(ctx, state, args, exec) {
   if (state.outgoing.has(source)) return status('duplicate')
   requireMatch(initialStable() && !state.reserved.has(fingerprint) && (prior || liveDraft(state, caller) === bound))
   const saved = state.saves.get(taskKey(bound, source, record.origin))
+  if (bound.factory) requireMatch(!!saved && saved.checkpoint?.revision===checkpoint.revision && saved.checkpoint.head===checkpoint.head)
   requireMatch(doc.current() && (!saved || (saved.result?.file === file && saved.result.sha256 === fingerprint)))
   unclaimed(bound.root, file)
   state.outgoing.set(source, record)

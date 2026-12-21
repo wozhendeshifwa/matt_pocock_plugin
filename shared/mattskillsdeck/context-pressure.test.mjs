@@ -6,7 +6,7 @@ import {mkdtemp,writeFile,appendFile,mkdir,rm,realpath,readFile} from 'node:fs/p
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {pressureLimits,pressureState,pressureNotice} from './context-pressure.mjs'
-import {delegationRequest,codexPressure,requireBusiness,saveCodexHandoff} from './v4/codex-pressure.mjs'
+import {preflightHandoff,delegationRequest,codexPressure,requireBusiness,saveCodexHandoff} from './v4/codex-pressure.mjs'
 import {factoryPrompt} from './v4/factory-prompt.mjs'
 import {contextRequest} from './context-requests.mjs'
 import {issueActionRequest} from './issue-actions.mjs'
@@ -70,7 +70,7 @@ async function fixture(t,{subagent=false,interactive=false,fork=false,delegated=
     {turn_trigger:'app_tool_create_thread',parent_turn_id:parentTurn??randomUUID(),initiating_agent_path:null}:composer?{turn_trigger:"composer"}:undefined})
   await append('turn_context',{turn_id,model:'test'})
   await append('response_item',userText(text ?? (delegated?'# AGENTS.md instructions for project':
-    interactive?'ordinary interactive request':factoryPrompt(project,run,{host:'codex'}))))
+    interactive?'ordinary interactive request':contextRequest('skill',{host:'codex',mode:'autonomous',executionScope:'stage',skill:'diagnosing-bugs'},'zh'))))
   const tokens=n=>event({type:'token_count',info:{model_context_window:10000,
     last_token_usage:{total_tokens:n},total_token_usage:{total_tokens:780000}}})
   const opt={home,now,strict:true,env:{}}
@@ -101,6 +101,9 @@ test('one exclusive Codex checkpoint persists with matching digest and cannot be
   await x.tokens(9000)
   const a=await save(), b=await save()
   assert.ok(a.created&&!b.created)
+  await assert.rejects(preflightHandoff(x.root,x.id,a.sha256,x.opt))
+  await savedEvent(x,a)
+  assert.equal((await preflightHandoff(x.root,x.id,a.sha256,x.opt)).verified,true)
   assert.equal(b.prompt, undefined)
   const lines = a.prompt.split('\n')
   assert.equal(lines.length, 4)
@@ -114,6 +117,7 @@ test('one exclusive Codex checkpoint persists with matching digest and cannot be
   await assert.rejects(save('modified'))
   await writeFile(file+'.claim','{"cancelled":true}',{flag:'wx'})
   await assert.rejects(save())
+  await assert.rejects(preflightHandoff(x.root,x.id,a.sha256,x.opt))
 })
 test('interactive and child sessions warn without automatic transfer',async t=>{
   for(const opts of [{subagent:true},{subagent:true,fork:true},{interactive:true}]){
@@ -243,7 +247,7 @@ test('a real create_thread event limits quota retry to monitoring and rejects an
   await assert.rejects(saveCodexHandoff(x.root,x.id,'Never save a second handoff.',x.opt))
 })
 
-test('a native desktop transfer needs the current project, matching digest and concrete exclusive receipt',async t=>{
+test('manually named archives cannot grant autonomy even with an exclusive receipt',async t=>{
   const x=await fixture(t,{delegated:true})
   const source=randomUUID(),id='20261217-123456-123-接续验收'
   const dir=join(x.root,'.scratch','handoff'),file=join(dir,id+'.md')
@@ -271,9 +275,9 @@ test('a native desktop transfer needs the current project, matching digest and c
   await writeFile(file,body+' changed')
   assert.equal((await x.read()).autonomous,false)
   await writeFile(file,body)
-  assert.equal((await x.read()).locked,true)
+  assert.equal((await x.read()).locked,false)
   await retryTurn(x)
-  assert.equal((await x.read()).autonomous,true)
+  assert.equal((await x.read()).autonomous,false)
   await writeFile(file+'.claim',JSON.stringify({...claim,cancelled:true}))
   assert.equal((await x.read()).autonomous,false)
   await writeFile(file+'.claim',JSON.stringify(claim))
@@ -339,12 +343,15 @@ test('ten delegated Codex saves and claims retain one origin and bounded message
     await x.tokens(8100)
     const summary='项目验收，禁止发布。暂停项保持不变。下一步核对证据 '+String(i).padStart(2,'0')
     const a=await saveCodexHandoff(x.root,x.id,summary,x.opt)
+    await savedEvent(x,a)
     const path=join(x.root,'.scratch','handoff',a.file)
     const doc=await readFile(path,'utf8')
     assert.ok(doc.includes('origin='+origin)&&doc.includes('source='+x.id))
     assert.ok(doc.includes(summary))
     sizes.push([a.prompt.length,doc.length,Buffer.byteLength(a.prompt+doc)])
-    const receiver=await fixture(t,{delegated:true,existingHome:x.home})
+    await x.event({type:'item_completed',turn_id:x.turn_id,item:{type:'McpToolCall',server:'codex_app',tool:'create_thread',
+      arguments:{target:{type:'project',projectId:randomUUID(),environment:{type:'local'}},prompt:a.prompt}}})
+    const receiver=await fixture(t,{delegated:true,existingHome:x.home,parentTurn:x.turn_id})
     await receiver.append('response_item',{type:'function_call_output',name:'create_thread',namespace:'codex_app',
       output:'<codex_delegation>\n<source_thread_id>'+x.id+'</source_thread_id>\n<input>'+a.prompt+'</input>\n</codex_delegation>'})
     assert.equal((await receiver.read()).autonomous,false)
@@ -426,4 +433,96 @@ test('an explicit resume binds both the previous diagnostic and the fresh compos
       output:'<codex_delegation><source_thread_id>'+p.id+'</source_thread_id><input>'+input+'</input></codex_delegation>'})
     assert.equal((await child.read()).autonomous,want)
   }
+})
+
+test('same-turn controls distinguish task stop, revoking handoff and unrelated work',async t=>{
+  for(const [text,intent] of [['请先停一下','stop'],['不要再开新会话','manual'],['换成按需交互','interactive'],['请先暂停','stop'],['这次不要自动交接，请先暂停','stop'],['暂停任务，改成按需交互','stop'],['这次不要自动交接','manual'],['改成按需交互','interactive'],['仅暂停其他地图 #83',undefined]]){
+    const x=await fixture(t,{text:factoryPrompt(project,run,{host:'codex'})})
+    await x.tokens(5000)
+    await x.append('response_item',userText(text))
+    const state=await x.read()
+    assert.equal(state.intent,intent,text)
+    assert.equal(state.autonomous,!intent,text)
+    if(intent==='stop') await assert.rejects(requireBusiness(x.root,x.id,x.opt))
+    else await requireBusiness(x.root,x.id,x.opt)
+    if(intent) {
+      await x.append('response_item',userText('继续'))
+      assert.equal((await x.read()).autonomous,false)
+    }
+  }
+})
+
+test('unrelated local create_thread does not put factory into monitoring',async t=>{
+  const x=await fixture(t)
+  await x.tokens(4500)
+  await x.event({type:'item_completed',turn_id:x.turn_id,item:{type:'McpToolCall',server:'codex_app',
+    tool:'create_thread',arguments:{target:{type:'project',projectId:randomUUID(),environment:{type:'local'}},prompt:'other project task'}}})
+  assert.equal((await x.read()).monitoring,false)
+})
+
+test('Codex factory handoff rechecks draft, run, scope, revision, pause and completion',async()=>{
+  const {draftBinding,liveHandoff}=await import('./v4/handoff-binding.mjs')
+  const active={...run,runId:'bound',nodes:['node'],events:[{revision:1}],status:'running',head:project.head,criteria:[],target:{kind:'map',number:42,parent:null}}
+  const snap={...project,runs:[active]}
+  const adapter={readFactory:async()=>snap,checkDispatchTarget:async()=>{}}
+  const prompt=factoryPrompt(snap,active,{host:'codex'})
+  const saved=await liveHandoff('.',draftBinding(prompt),adapter)
+  await assert.rejects(liveHandoff('.',draftBinding(prompt+' extra'),adapter))
+  for(const patch of [{runId:'replacement'},{paused:true},{status:'accepted'},{scope:'stage'},{mode:'interactive'}]){
+    snap.runs=[{...active,...patch}]
+    await assert.rejects(liveHandoff('.',saved,adapter))
+  }
+  snap.runs=[active]
+  snap.revision++
+  await assert.rejects(liveHandoff('.',saved,adapter))
+})
+
+test('pressure tool exposes preflight and prediction separately',async()=>{
+  const {pressureTools,pressureAction}=await import('../../prototypes/upstream-port/pressure-tools.mjs')
+  const tool=pressureTools.find(t=>t.name==='deck_context_pressure')
+  assert.equal(tool.inputSchema.properties.predicted.type,'integer')
+  assert.equal(tool.inputSchema.properties.handoffSha256.pattern,'^[0-9a-f]{64}$')
+  await assert.rejects(pressureAction(tool.name,'.','invalid',{handoffSha256:'bad'}))
+})
+
+function savedEvent(x,result){
+  return x.event({type:'item_completed',turn_id:x.turn_id,item:{type:'McpToolCall',server:'deck-sidebar-probe',
+    tool:'deck_handoff_save',result:{structuredContent:result}}})
+}
+
+test('factory receipt survives cold restart only after a verified native response',async t=>{
+  const counter={caseId:'bad',round:0,status:'pending'}
+  const item={id:'a',counters:[counter]}
+  const active={...run,runId:'bound',nodes:['node'],events:[{revision:1}],status:'running',head:project.head,
+    criteria:[item],records:[{section:'counter',revision:2,criterion:'a',entry:{caseId:'bad',action:'define',round:0}}]}
+  const snap={...project,runs:[active]}
+  const adapter={readFactory:async()=>snap,checkDispatchTarget:async()=>{}}
+  const text=counterDraft({snapshot:snap,run:active,host:'codex',language:'zh'},item,counter,zh=>zh)
+  const x=await fixture(t,{text})
+  Object.assign(counter,{round:1,status:'retest'})
+  snap.revision=4
+  await x.tokens(8100)
+  const a=await saveCodexHandoff(x.root,x.id,'Keep this case only and verify it',{...x.opt,adapter})
+  await savedEvent(x,a)
+  await preflightHandoff(x.root,x.id,a.sha256,{...x.opt,adapter})
+  await x.event({type:'item_completed',turn_id:x.turn_id,item:{type:'McpToolCall',server:'codex_app',tool:'create_thread',
+    arguments:{target:{type:'project',projectId:randomUUID(),environment:{type:'local'}},prompt:a.prompt}}})
+  const y=await fixture(t,{delegated:true,existingHome:x.home,parentTurn:x.turn_id})
+  await y.append('response_item',{type:'function_call_output',name:'create_thread',namespace:'codex_app',
+    output:'<codex_delegation>\n<source_thread_id>'+x.id+'</source_thread_id>\n<input>'+a.prompt+'</input>\n</codex_delegation>'})
+  await writeFile(join(x.root,'.scratch','handoff',a.file+'.claim'),JSON.stringify({sessionId:y.id,id:a.id,verified:'已核对现场',next:'继续验收'}),{flag:'wx'})
+  const result=await y.read({adapter})
+  assert.ok(result.acceptance)
+  snap.revision++
+  assert.equal((await y.read({adapter})).autonomous,false)
+  await y.event({type:'item_completed',turn_id:y.turn_id,item:{type:'McpToolCall',server:'deck-sidebar-probe',
+    tool:'deck_context_pressure',result:{structuredContent:result}}})
+  const cold=await import('./v4/codex-pressure.mjs?cold')
+  const opt={...y.opt,adapter}
+  assert.equal((await cold.codexPressure(y.root,y.id,opt)).autonomous,true)
+  await y.tokens(8100)
+  const next=await cold.saveCodexHandoff(y.root,y.id,'Verify the same case again',opt)
+  assert.ok(next.created)
+  counter.status='passed'
+  assert.equal((await cold.codexPressure(y.root,y.id,opt)).autonomous,false)
 })
