@@ -599,10 +599,9 @@ test('CLI receives exactly one JSON command from stdin and can recover a lost re
   assert.equal(saved.revision, 1)
   assert.deepEqual(JSON.parse(cli(['apply'], boundRequest).stdout), saved)
   const waiting = JSON.stringify(command(saved, progress('a', 'waiting', 'CI #23 仍在排队')))
-  assert.equal(cli(['apply'], waiting).status, 0)
+  assert.notEqual(cli(['apply'], waiting).status, 0)
   const resumed = JSON.parse(cli(['status']).stdout)
-  assert.equal(resumed.runs[0].status, 'waiting')
-  assert.equal(resumed.runs[0].events.at(-1).note, 'CI #23 仍在排队')
+  assert.deepEqual(resumed,saved)
 })
 
 test('project storage rejects Git-tracked paths replaced by a linked ancestor', async t => {

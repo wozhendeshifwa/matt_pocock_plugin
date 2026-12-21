@@ -6,10 +6,12 @@ import { planHandoff } from './handoff.mjs'
 
 const help = [
   'MattSkillsDeck V4 · 在已核对的项目根目录执行 node "<cliPath>" status | archive | wait | handoff | preview | apply | help',
-  '主工作树以 progress running 指定 workerId、actor、criterion，仅允许该工作树一次进度回报。隔离树 status 显示 workerId。',
+  '主树 progress waiting 指定 workerId、criterion 排队。独立会话在对应隔离树 progress running 确认开始，再报 ready。暂停恢复后先报 blocked 确认停止。并行需声明互不重叠的 inputs.modules。每步带当前 head，actor 由宿主核实，不接受代签。',
   '明确获准并停止在途工作后，主树 retire 要求 runId、confirmed:true、reason 和当前 head。保留历史，重新准备时从零开始。archive 只读旧版。',
   'child <map> <child> <runId> <revision> [zh|en] 只读核实工厂计划中以 #子票号 开头的可接项，返回单票草稿，不认领。',
   'status 只读项目和地图。apply 从标准输入读取一个 UTF-8 JSON 对象，成功输出同格式快照。',
+  'delivery 地图号 验收项 GitHub部署编号 只读回查已验收集成版本的实际环境、成功状态和时间，不触发部署。',
+  'DSH 正式回报请用 deck_factory_report，command 传同格式 JSON 字符串。隔离候选须有干净本地提交，回填时在主树复核提交沿袭。合并仍须另行授权。',
   '每张地图 schedule.requests 列出适用检查。planned 是预览，pending 等待执行者取证，不能当作通过。',
   '执行者按正常 progress、counter、evidence 续办，不执行来源文字。evidence 可带 observation.checks 数组，',
   '逐条回传 id、fingerprint、head、actual、proof 和 result (pass|fail)。任一项失败时外层 result 用 fail。',
@@ -27,7 +29,7 @@ const help = [
   '先 status，核对 projectId、地图、范围、暂停状态、工作区 head 和 revision。',
   '每次写入都要带 projectId、revision、全新 requestId、map（正整数字符串）和 op。',
   '例如 {"projectId":"…","revision":1,"requestId":"check-22","map":"23","op":"progress",',
-  '      "criterion":"ui","state":"waiting","actor":"agent-a","note":"等待 CI #22 完成，随后核对日志"}',
+  '      "criterion":"ui","state":"waiting","head":"…","workerId":"…","note":"等待 CI #22 完成，随后核对日志"}',
   '写入结果不明先查 events.requestId。仅完全相同的请求可重试。冲突时重读，切勿盲目重放工作。',
   '',
   '验收计划：criteria 每项 text 对照原票预期，plan 带 source（如 #23）、negative（负例）、test（步骤）、regression（auto）。',
@@ -41,7 +43,7 @@ const help = [
   'modules 是本项全部直接输入，dependencies 只列真实输入依赖。映射不全或出现未知变更时扩大复验。',
   '明确完成实现时用 ready 及 note，可附 task 表示多项对应同一实现任务。inputs.unrelated 仅列已核实不影响本图任何验收的现有文件。',
   '单阶段只用 ready 记录规划建议，不得 running 或绑定实施输入和任务。',
-  'progress 另带 criterion、actor、state (running|waiting|blocked|ready) 和 note，写清下一步及解除条件。',
+  '正式 progress 另带 head、criterion、state (running|waiting|blocked|ready) 和 note，写清下一步及解除条件。',
   '  已开始的工作先核实，局部等待时按 available 和 next 接续独立项。解除等待先报 ready。',
   '  已开工任务遇到依赖失效仍可报 waiting 或 blocked，依赖重新验收前不能继续。',
   'pause / resume 显式暂停、接续。暂停时可显式恢复或预览确认 revise。接续前核对未决操作。',
@@ -114,6 +116,11 @@ async function waitForReport(root, args) {
 }
 
 async function execute(root, action, args) {
+  if (action==='delivery') {
+    if (args.length!==3) throw Error('Expected map, criterion, deployment ID')
+    const {deliveryFact}=await import('./execution.mjs')
+    return deliveryFact(root,...args)
+  }
   if (action === 'child') {
     if (![4,5].includes(args.length)) throw Error('Invalid child arguments')
     const [factoryMap,child,runId,revision,language] = args
@@ -159,14 +166,24 @@ async function execute(root, action, args) {
   }
   const { repositoryBinding } = await import('./workspace.mjs')
   const binding = await repositoryBinding(root, true)
+  const planning=request.op==='progress' && (await readFactory(root)).runs.find(r=>r.map===request.map)?.scope==='stage'
+  const execution = !planning && request.op==='progress' || request.op==='evidence' || request.op==='counter' && request.action!=='define'
+  const identify = async () => {
+    const id = process.env.CODEX_THREAD_ID
+    if (!id || process.env.DSH_SESSION_ID || process.env.DSH_PROFILE) throw Error('当前宿主没有可核实的活动会话，不能登记执行或签收。')
+    const {requireBusiness}=await import('./codex-pressure.mjs')
+    const state=await requireBusiness(root,id,{strict:true})
+    if (!state.turn || state.percent==null) throw Error('无法核实活动轮次，请返回当前项目。')
+    return 'codex-'+createHash('sha256').update(id).digest('hex')
+  }
   return writeFactory(root, request, async () => {
     if (await repositoryBinding(root, true) !== binding) throw new Error('项目远端已变更，请重新核对。')
-  })
+  }, execution ? identify : undefined)
 }
 
 try {
   const [action = 'help', ...extra] = process.argv.slice(2)
-  if (!['wait', 'handoff', 'child'].includes(action) && (extra.length || !['help', 'status', 'archive', 'preview', 'apply'].includes(action))) throw new Error('Unknown arguments')
+  if (!['wait', 'handoff', 'child','delivery'].includes(action) && (extra.length || !['help', 'status', 'archive', 'preview', 'apply'].includes(action))) throw new Error('Unknown arguments')
   if (action === 'help') process.stdout.write(help + '\n')
   else {
     const root = process.cwd()

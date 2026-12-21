@@ -198,7 +198,7 @@ test('the panel can register checks but only the executor can report or repair t
   assert.deepEqual((await read()).runs[0], failed)
 })
 
-test('the installed CLI explains and replays counterexample reports without auto-accepting them', async t => {
+test('the installed CLI explains counterexamples and rejects unverified reports without writing', async t => {
   const { root, read, apply } = await project(t)
   await apply(define)
   const { cliPath, projectId, revision, head } = await read()
@@ -212,10 +212,9 @@ test('the installed CLI explains and replays counterexample reports without auto
   }
   const request = { ...failure, projectId, revision, head, requestId: randomUUID(), map: '23' }
   const failed = cli('apply', request)
-  assert.equal(failed.status, 0, failed.stderr)
-  assert.equal(JSON.parse(failed.stdout).runs[0].status, 'rework')
-  assert.deepEqual(JSON.parse(cli('apply', request).stdout), JSON.parse(failed.stdout))
-  assert.deepEqual(JSON.parse(cli('status').stdout), JSON.parse(failed.stdout))
+  assert.notEqual(failed.status, 0)
+  assert.notEqual(cli('apply', request).status, 0)
+  assert.equal(JSON.parse(cli('status').stdout).revision,revision)
 })
 
 test('revision previews are read-only and edits need explicit confirmation for the current version', async t => {

@@ -155,7 +155,7 @@ async function copyPackageSource(root, staging) {
   await cp(path.join(packageSource, 'client'), path.join(staging, 'client'), { recursive: true })
   await cp(sharedSource, path.join(staging, 'shared', 'mattskillsdeck'), {
     recursive: true,
-    filter: (source) => !source.endsWith('.test.mjs') && !source.endsWith('.spec.mjs') && !path.basename(source).startsWith('verify-'),
+    filter: (source) => !source.endsWith('.test.mjs') && !source.endsWith('.spec.mjs') && !source.endsWith('.fixture.mjs') && !path.basename(source).startsWith('verify-'),
   })
   await cp(vendorSource, path.join(staging, 'vendor', `mattskills-${VENDOR_VERSION}`), { recursive: true })
 }

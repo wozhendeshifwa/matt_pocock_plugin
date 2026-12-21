@@ -296,3 +296,14 @@ test('soft budget preserves constraints and refuses nested transfers', async t =
   assert.match(result.warning, /2000/)
   assert.ok((await readFile(path.join(x.dir,'.scratch','handoff',result.file),'utf8')).includes(summary))
 })
+
+test('factory reports require a live desktop session and cannot issue control actions',async t=>{
+  const x=await fixture(t)
+  const name='deck_factory_report'
+  const tool=x.definitions.get(name)
+  assert.equal(tool.options.when({agent:x.agent}),true)
+  assert.equal((await x.run(name,{command:'{"op":"resume"}'})).status,'denied')
+  x.session.header.cwd+='-other'
+  assert.equal(tool.options.when({agent:x.agent}),false)
+  assert.equal((await x.run(name,{command:'{"op":"progress"}'})).status,'unverified')
+})

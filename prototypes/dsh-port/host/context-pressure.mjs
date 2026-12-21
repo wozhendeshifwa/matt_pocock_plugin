@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { lstat, mkdir, open, realpath } from 'node:fs/promises'
 import path from 'node:path'
-import { nestedSnapshot, isHandoffCandidate, resolvePressureTask, savePressureCheckpoint, validatePressureTask } from './handoff-tool.mjs'
+import { executionSession, nestedSnapshot, isHandoffCandidate, resolvePressureTask, savePressureCheckpoint, validatePressureTask } from './handoff-tool.mjs'
 
 const shared = new URL(import.meta.url.includes('/prototypes/dsh-port/host/')
   ? '../../../shared/mattskillsdeck/' : '../shared/mattskillsdeck/', import.meta.url)
@@ -230,7 +230,26 @@ export function registerContextPressure(ctx, owner = ctx) {
         return characters > 2000 ? { ...result, characters, warning: "超过 2000 字符软预算，已完整保存。下次只保留当前状态和证据指针。" } : result
       } catch { return { status: 'denied' } }
     })
-  const disposers = [projections.onChanged(changed), ctx.on('session/event', event),
+  const report = tool('deck_factory_report','Report current factory execution only. Pass the JSON command as a string. No dispatch or panel controls.',
+    {required:['command'],properties:{command:{type:'string'}}}, async ({command}, {agent,signal})=>{
+      try {
+        const request=JSON.parse(command)
+        if (!['progress','evidence'].includes(request?.op) &&
+            !(request?.op==='counter' && ['repair','verify'].includes(request.action))) return {status:'denied'}
+        const session=executionSession(ctx,agent)
+        const identify=()=>{
+          signal.throwIfAborted()
+          if (hosts.get(owner)!==runtime) throw Error('Session expired')
+          return session.identify()
+        }
+        const {writeFactory}=await import(new URL('v4/store.mjs',shared))
+        const result=await writeFactory(session.root,request,undefined,identify)
+        return {status:'recorded',revision:result.revision}
+      } catch {return {status:'unverified',reason:'核实会话、工厂版本和责任方，先读 status，勿重复回报。'}}
+    })
+  const disposers = [tools.register(report,{when:({agent})=>{
+    try { executionSession(ctx,agent); return true } catch { return false }
+  }}),projections.onChanged(changed), ctx.on('session/event', event),
     ctx.on('agent/pre-step', preStep), tools.register(meter, options), tools.register(save, options), tools.guard(guard)]
   hosts.set(owner, runtime)
   return () => {

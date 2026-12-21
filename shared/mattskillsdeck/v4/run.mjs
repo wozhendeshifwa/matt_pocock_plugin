@@ -140,7 +140,7 @@ function progress(run, command) {
     const unrelated=command.inputs.unrelated??[]
     check(Array.isArray(unrelated)&&unrelated.every(p=>typeof p==='string'&&p.trim()),'Invalid unrelated input')
     const {modules,dependencies}=command.inputs
-    check(['ready','running'].includes(state) && Array.isArray(modules) && modules.length &&
+    check((['ready','running'].includes(state) || command.execution && command.workerId && state==='waiting') && Array.isArray(modules) && modules.length &&
       modules.every(name=>typeof name==='string' && name.trim() && !name.includes('\\') &&
         !name.split('/').some(part=>['..','.',''].includes(part))), 'Invalid input modules')
     check(Array.isArray(dependencies) && dependencies.every(id=>id!==item.id && run.criteria.some(i=>i.id===id)),
@@ -560,7 +560,7 @@ export function runsFrom(log, currentHead, tracker) {
     const { op, map, projectId, ...rest } = command
     check(typeof op === 'string' && Object.hasOwn(operations, op), 'Unsupported operation')
     if (op === 'counter') check(typeof command.action === 'string' && Object.hasOwn(counterActions, command.action), 'Invalid counter action')
-    fields(command, ['op', 'projectId', 'revision', 'requestId', 'map', 'head', 'actor', ...operations[op],
+    fields(command, ['op', 'projectId', 'revision', 'requestId', 'map', 'head', 'actor', 'execution', 'ticketNode', 'commit', 'integration', ...operations[op],
       ...op === 'counter' ? counterActions[command.action] : []])
     check(typeof map === 'string' && /^[1-9][0-9]{0,15}$/.test(map) && Number.isSafeInteger(Number(map)), 'Invalid map')
     slug(command.requestId, 'requestId', 128)

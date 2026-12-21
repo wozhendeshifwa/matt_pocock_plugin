@@ -235,3 +235,27 @@ export async function ownerRoot(root) {
   }
   return owner
 }
+
+async function committedChanges(root) {
+  const keys=await git(root,'config','--null','--name-only','--get-regexp','^filter[.]').catch(error=>{
+    if (error.code!==1) throw error
+    return ''
+  })
+  const overrides=keys.split('\0').filter(name=>/[.](clean|process|smudge|required)$/i.test(name))
+    .flatMap(name=>['-c', name+(/\.required$/i.test(name)?'=false':'=')])
+  return git(root,...overrides,'status','--porcelain','--untracked-files=all','--ignore-submodules=none')
+}
+
+// Local provenance only. No fetch, merge, remote write or delivery inference.
+export async function integratedCommit(root, candidate) {
+  const head=(await git(root,'rev-parse','--verify','HEAD')).trim()
+  if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(head) ||
+      (await committedChanges(root)).trim())
+    throw Error('请先核实已提交且干净的候选版本。')
+  if (candidate) {
+    if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(candidate)) throw Error('缺少候选提交。')
+    try { await git(root,'--no-replace-objects','merge-base','--is-ancestor',candidate,head) }
+    catch { throw Error('无法证明候选已在本地集成版本中。') }
+  }
+  return head
+}

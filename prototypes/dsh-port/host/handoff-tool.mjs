@@ -594,3 +594,13 @@ export function registerHandoffTool(ctx, owner = ctx) {
     dispose?.()
   }
 }
+
+export function executionSession(ctx,agent) {
+  const bound=workspace(ctx,agent.id)
+  const preset=verifyRoot(ctx,agent,bound)
+  const actor='dsh-'+digest(agent.id)
+  return {root:bound.root, identify() {
+    requireMatch('dsh-'+digest(agent.id)===actor && verifyRoot(ctx,agent,bound)===preset)
+    return actor
+  }}
+}

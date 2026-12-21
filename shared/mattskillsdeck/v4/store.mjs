@@ -1,3 +1,4 @@
+import {isOccupied,authorizeExecution,executionFacts,verifyExecutionTicket} from './execution.mjs'
 import {compactPlan,checkRegressions} from './acceptance-plan.mjs'
 import {checkRemoteTarget,checkDispatchTarget} from './issue-identity.mjs'
 import {matchImprovements} from './improvement-match.mjs'
@@ -5,7 +6,7 @@ import {progressTracker,capture,summarize} from './progress-summary.mjs'
 import { applyGate } from './acceptance-gate.mjs'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, open, readFile, readdir, realpath, rename, rmdir, unlink, writeFile } from 'node:fs/promises'
-import { fingerprint, inspect, storage, repositoryBinding, ownerRoot, githubRepository } from './workspace.mjs'
+import { integratedCommit, fingerprint, inspect, storage, repositoryBinding, ownerRoot, githubRepository } from './workspace.mjs'
 import { currentFormat, runsFrom } from './run.mjs'
 import { improvementLibrary } from './retro.mjs'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
@@ -228,6 +229,7 @@ async function load(root, archive = false) {
 
 function snapshot({ projectId, head, log, inventory, workerId },pending) {
   const runs = runsFrom(log, head, progressTracker(inventory,run=>verified(log,run,pending),(run,item)=>damaged(log,run,item)))
+  for (const run of runs) if (run.events.some(e=>e.execution)) run.execution=executionFacts(run)
   const improvements = improvementLibrary({ projectId, head, runs })
   const retired = log.filter(e=>e.command.op==='retire').map(({command,at})=>({map:command.map,runId:command.runId,at,reason:command.reason,stopReceipt:command.stopReceipt}))
   return { projectId, revision: log.length, head, cliPath, runs, improvements, ...(retired.length ? {retired} : {}), ...(workerId ? {workerId} : {}) }
@@ -332,19 +334,26 @@ export async function readFactory(root) {
   return scheduled(await load(root))
 }
 
-export async function writeFactory(root, command, verify) {
-  command = ownCommand(command)
+export async function writeFactory(root, command, verify, identify) {
+  const original = ownCommand(command)
+  command = {...original}
   const state = await load(root)
   if (command.projectId !== state.projectId) throw new Error('projectId mismatch')
   if (command.sourceWorker !== undefined || command.workerHead !== undefined) throw new Error('Reserved worktree fields')
+  if (command.execution!==undefined || command.ticketNode!==undefined || command.commit!==undefined || command.integration!==undefined) throw Error('Reserved execution identity')
+  if (identify) {
+    command.actor=await identify()
+    command.execution=true
+  }
   if (state.workerId) {
     if (command.op !== 'progress' || command.workerId || command.inputs || command.task ||
-      !['ready','waiting','blocked'].includes(command.state)) throw new Error('Restricted worktree operation')
+      !['ready','waiting','blocked'].includes(command.state) && !(identify && command.state==='running')) throw new Error('Restricted worktree operation')
     command.sourceWorker = state.workerId
     command.workerHead = await fingerprint(state.workerRoot)
   }
   const previous = state.log.find(e => e.command.requestId === command.requestId)
   if (previous) {
+    if (identify) for (const key of ['ticketNode','commit','integration']) if(previous.command[key]) command[key]=previous.command[key]
     if (!isDeepStrictEqual(previous.command, command)) throw new Error('requestId was used for another command')
     return scheduled(state, command.revision + 1 === state.log.length && previous.version === state.head ? command : null)
   }
@@ -367,7 +376,22 @@ export async function writeFactory(root, command, verify) {
     if (command.head !== state.head) throw new Error('Missing or stale head; preview again')
     if (command.confirmed !== true) throw new Error('Preview and explicitly confirm changes first (confirmed: true)')
   }
-  const prior=snapshot(state).runs.find(r=>r.map===command.map)
+  const runs=snapshot(state).runs
+  const prior=runs.find(r=>r.map===command.map)
+  if (['revise','retire'].includes(command.op) && Object.values(prior?.execution ?? {}).some(isOccupied))
+    throw Error('先暂停并由执行者确认停止，不能替在途任务签收。')
+  if (identify) {
+    if (command.head!==state.head) throw Error('Missing or stale head')
+    authorizeExecution(runs,prior,command)
+    if (prior.execution?.[command.criterion]?.phase==='stopPending' && command.state==='blocked') command.ticketNode=prior.events.find(e=>e.criterion===command.criterion && e.execution)?.ticketNode
+    else command.ticketNode=await verifyExecutionTicket(state.root,prior,command)
+    if (command.state==='ready') command.commit=await integratedCommit(root)
+    if (command.op!=='progress') {
+      const receipt=prior.execution?.[command.criterion]
+      if (!receipt?.commit) throw Error('缺少实施提交。')
+      command.integration=await integratedCommit(state.root,receipt.commit)
+    }
+  } else if (prior?.execution && (['progress','evidence'].includes(command.op) || command.op==='counter' && command.action!=='define')) throw Error('Missing verified session')
   if (command.op === 'revise' && prior?.criteria.some(item =>
       item.counters.some(c=>c.round || c.failureRevision || c.status==='failed') &&
       !command.criteria?.some(next=>next.id===item.id))) {
@@ -381,7 +405,7 @@ export async function writeFactory(root, command, verify) {
   }
   const bindingWork = command.task !== undefined || command.inputs !== undefined || command.workerId !== undefined
   const assigned=prior?.criteria.find(item=>item.id===command.criterion)
-  if (command.op==='progress' && ['running','waiting','blocked'].includes(assigned?.status) &&
+  if (!identify && command.op==='progress' && ['running','waiting','blocked'].includes(assigned?.status) &&
       assigned.actor && assigned.actor!==command.actor) throw Error('Already running. Verify the current worktree assignment before taking over.')
   const explicitPlan = Array.isArray(command.criteria) ? command.criteria.some(item=>item?.plan) :
     prior?.criteria.some(item=>item.plan)
@@ -389,9 +413,9 @@ export async function writeFactory(root, command, verify) {
     (explicitPlan && ['progress','create','resume'].includes(command.op))
   if (requireHead && command.head !== state.head) throw Error('Missing or stale head; refresh before execution')
   if (prior?.paused && command.op === 'revise' && explicitPlan) throw Error('Map is paused')
-  if (command.workerId !== undefined && (command.op !== 'progress' || command.state !== 'running' ||
+  if (command.workerId !== undefined && (command.op !== 'progress' || command.state !== (identify?'waiting':'running') ||
       !/^[a-f0-9]{64}$/.test(command.workerId) || !prior || prior.scope !== 'workflow')) throw new Error('Invalid worktree assignment')
-  if (state.workerId) {
+  if (state.workerId && !identify) {
     const grant = prior?.events.findLast(e => e.criterion === command.criterion || ['pause','resume','revise'].includes(e.op))
     if (!grant || grant.workerId !== state.workerId || grant.actor !== command.actor || prior.paused ||
         grant.head !== state.head || command.head !== state.head) throw new Error('No current worktree assignment')
@@ -437,6 +461,7 @@ export async function writeFactory(root, command, verify) {
     await append(state.dir, entry, state.inventory, state.size, async () => {
 
       if (verify) await verify()
+      if (identify && await identify()!==command.actor) throw Error('Execution session changed')
       const current = await project(root)
       if (current.workerId !== state.workerId || (state.workerId && command.workerHead !== await fingerprint(state.workerRoot))) throw new Error('Changed worktree')
       if (command.op!=='pause' && await fingerprint(current.root)!==state.head) throw Error('Workspace changed while verifying plan')
@@ -446,7 +471,7 @@ export async function writeFactory(root, command, verify) {
     if (!['EEXIST', 'EPERM', 'ENOTEMPTY'].includes(error.code) ||
         (await load(root)).log.length <= command.revision) throw error
     if (state.workerId) throw new Error('Concurrent worktree report, read status')
-    return writeFactory(root, command, verify)
+    return writeFactory(root, original, verify, identify)
   }
   if (['evidence', 'counter', 'revise', 'promote'].includes(command.op)) {
     const now = await fingerprint(state.root)
