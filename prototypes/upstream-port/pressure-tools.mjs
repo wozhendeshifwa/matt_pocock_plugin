@@ -6,8 +6,8 @@ const schema = (properties,required=[]) => ({type:'object',additionalProperties:
 export const pressureTools = [
   {name:read,description:'查看本项目当前会话上下文占用与预警，predicted 是下一批预计新增 token 数。只读，不创建或发送任务。',
     inputSchema:schema({predicted:{type:'integer',minimum:0},language:{enum:['zh','en'],type:'string'}})},
-  {name:save,description:'仅在完全自主主会话强制交接时，写入并回读当前项目唯一的交接记录。summary 写明原授权、范围、在途操作、证据和下一步。不派发。',
-    inputSchema:schema({language:{enum:['zh','en'],type:'string'},summary:{type:'string',minLength:16,maxLength:60000}},['summary'])},
+  {name:save,description:'完全自主主会话交接唯一入口。提前交接传 early:true。summary 只写当下目标、授权和暂停、在途操作、证据指针及下一步，建议 2000 字符，保留关键限制。仅首次返回可供宿主原样发送的 prompt，不派发。',
+    inputSchema:schema({early:{type:'boolean'},language:{enum:['zh','en'],type:'string'},summary:{type:'string',minLength:16,maxLength:60000}},['summary'])},
 ].map(tool=>({...tool,annotations:{readOnlyHint:tool.name===read,destructiveHint:false,openWorldHint:false},
   _meta:{ui:{visibility:['model']}}}))
 
@@ -16,7 +16,10 @@ export async function pressureAction(name,root,id,args={}) {
   if(!tool || !args || Object.keys(args).some(k=>!Object.hasOwn(tool.inputSchema.properties,k)) ||
     (args.predicted!==undefined && (!Number.isSafeInteger(args.predicted)||args.predicted<0)) ||
     (args.language!==undefined && !['zh','en'].includes(args.language))) throw Error('Invalid context arguments')
-  if(name===save) return saveCodexHandoff(root,id,args.summary,{language:args.language})
+  if(name===save) {
+    if(args.early!==undefined && typeof args.early!=='boolean') throw Error('Invalid early flag')
+    return saveCodexHandoff(root,id,args.summary,{language:args.language,early:args.early})
+  }
   return codexPressure(root,id,{predicted:args.predicted,language:args.language})
 }
 

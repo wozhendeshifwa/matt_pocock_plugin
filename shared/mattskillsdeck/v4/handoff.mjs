@@ -34,9 +34,9 @@ export function planHandoff(snapshot, args, env) {
   // DSH submits its own fixed message bound to the source session. Only
   // Codex needs a prompt for create_thread. Never forward the full transcript.
   if (host === 'codex') {
-    result.sender += en
-      ? ' Use the Desktop project ID. Replace <SHA-256> with the verified digest before dispatch. When locked use only the first save response prompt. Never send placeholders or append details.'
-      : '使用桌面项目 ID。投递前用回读实测摘要替换 <SHA-256>。锁定时只用首次保存返回的 prompt。禁止发送占位符或追加内容。'
+    result.sender = en
+      ? ' Preview only. Use deck_handoff_save with early:true before lock. Forward the first returned prompt verbatim once. Never write a second document or dispatch this preview.'
+      : '仅供预览。统一使用 deck_handoff_save，提前交接加 early:true。只原样转发首次返回的 prompt 一次，不另存第二份，不得投递预览。'
     result.prompt = codexContinuation(source, file, '<SHA-256>', language)
   }
   return result

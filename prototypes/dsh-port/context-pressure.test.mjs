@@ -283,3 +283,16 @@ test('factory telemetry is session scoped, does not mutate storage and recovers 
   assert.equal((await load(x.agent.id, true)).value.contextPressure, undefined)
   assert.equal((await readFactory(x.dir)).contextPressure, undefined)
 })
+
+test('soft budget preserves constraints and refuses nested transfers', async t => {
+  const x = await fixture(t)
+  x.usage(8100)
+  for (const summary of ['$wayfinder', '状态\n# DSH 自主交接', 'DSH 自主接续·原会话']) {
+    assert.equal((await x.run('deck_handoff_save', { summary })).status, 'denied')
+  }
+  const summary = '证'.repeat(2100) + '禁止发布'
+  const result = await x.run('deck_handoff_save', { summary })
+  assert.equal(result.status, 'saved')
+  assert.match(result.warning, /2000/)
+  assert.ok((await readFile(path.join(x.dir,'.scratch','handoff',result.file),'utf8')).includes(summary))
+})

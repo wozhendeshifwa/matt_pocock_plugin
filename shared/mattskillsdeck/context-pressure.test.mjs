@@ -6,7 +6,7 @@ import {mkdtemp,writeFile,appendFile,mkdir,rm,realpath,readFile} from 'node:fs/p
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {pressureLimits,pressureState,pressureNotice} from './context-pressure.mjs'
-import {codexPressure,requireBusiness,saveCodexHandoff} from './v4/codex-pressure.mjs'
+import {delegationRequest,codexPressure,requireBusiness,saveCodexHandoff} from './v4/codex-pressure.mjs'
 import {factoryPrompt} from './v4/factory-prompt.mjs'
 import {contextRequest} from './context-requests.mjs'
 import {issueActionRequest} from './issue-actions.mjs'
@@ -46,15 +46,15 @@ test('compaction, duplicate events and model changes never unlock a pending hand
 
 const project = {head:'abc',projectId:'test',revision:2,cliPath:'/deck/cli.mjs'}
 const run = {mode:'autonomous',map:'42',scope:'workflow',strategy:'parallel'}
-const userText = (text) => ({type:'message',role:'user',content:[{text}]})
-async function fixture(t,{subagent=false,interactive=false,fork=false,delegated=false,text}={}) {
-  const home=await mkdtemp(join(await realpath(tmpdir()),'ctx-meter-'))
-  t.after(()=>rm(home,{force:true,recursive:true}))
-  const id=randomUUID(), root=join(home,'project'), turn_id=randomUUID()
-  await mkdir(root);await mkdir(join(home,'sessions'))
+const userText = (text) => ({type:'message',role:'user',content:[{type:'input_text',text}]})
+async function fixture(t,{subagent=false,interactive=false,fork=false,delegated=false,existingHome,parentTurn,composer=false,text}={}) {
+  const home=existingHome ?? await mkdtemp(join(await realpath(tmpdir()),'ctx-meter-'))
+  if (!existingHome) t.after(()=>rm(home,{force:true,recursive:true}))
+  const id=randomUUID(), root=join(home,'project'), turn_id='019bcdef-abcd-7'+randomUUID().slice(15)
+  if (!existingHome) {await mkdir(root);await mkdir(join(home,'sessions'))}
   const file=join(home,'sessions','rollout-'+id+'.jsonl')
   const db=new DatabaseSync(join(home,'state_5.sqlite'))
-  db.exec('create table threads(id text,cwd text,rollout_path text)')
+  db.exec('create table if not exists threads(id text,cwd text,rollout_path text)')
   db.prepare('insert into threads values (?,?,?)').run(id,root,file)
   db.close()
   const now=Date.now()
@@ -67,7 +67,7 @@ async function fixture(t,{subagent=false,interactive=false,fork=false,delegated=
     await event({type:'task_started',turn_id:randomUUID()})
   }
   await event({type:'task_started',turn_id,turn_attribution:delegated?
-    {turn_trigger:'app_tool_create_thread',parent_turn_id:randomUUID(),initiating_agent_path:null}:undefined})
+    {turn_trigger:'app_tool_create_thread',parent_turn_id:parentTurn??randomUUID(),initiating_agent_path:null}:composer?{turn_trigger:"composer"}:undefined})
   await append('turn_context',{turn_id,model:'test'})
   await append('response_item',userText(text ?? (delegated?'# AGENTS.md instructions for project':
     interactive?'ordinary interactive request':factoryPrompt(project,run,{host:'codex'}))))
@@ -314,4 +314,116 @@ test('concurrent retries never authorize a second dispatch or replace a checkpoi
   const records=await Promise.all(Array.from({length:8},invoke))
   assert.equal(records.filter(r=>r.created).length,1)
   assert.equal(new Set(records.map(r=>r.sha256)).size,1)
+})
+
+test('early Codex transfer retains over-budget constraints and rejects embedded drafts', async t=>{
+  const x=await fixture(t)
+  const save=summary=>saveCodexHandoff(x.root,x.id,summary,{...x.opt,early:true})
+  await x.tokens(1000)
+  await assert.rejects(save('$wayfinder\n请自主推进主线地图，继续执行任务'))
+  await assert.rejects(save('# 20261220-202028-771-V5三类进度\n上次交接'))
+  const summary='界'.repeat(2001)+'禁止发布，保留暂停'
+  const a=await save(summary)
+  assert.equal(a.overBudget,true)
+  assert.equal(a.chars,summary.length)
+  const body=await readFile(join(x.root,'.scratch','handoff',a.file),'utf8')
+  assert.ok(body.includes(summary)&&body.includes('origin='+x.id))
+  assert.equal((await save(summary)).prompt,undefined)
+  assert.ok(a.prompt.length<460)
+})
+
+test('ten delegated Codex saves and claims retain one origin and bounded message plus snapshot',async t=>{
+  let x=await fixture(t)
+  const origin=x.id, sizes=[]
+  for(let i=1;i<=10;i++){
+    await x.tokens(8100)
+    const summary='项目验收，禁止发布。暂停项保持不变。下一步核对证据 '+String(i).padStart(2,'0')
+    const a=await saveCodexHandoff(x.root,x.id,summary,x.opt)
+    const path=join(x.root,'.scratch','handoff',a.file)
+    const doc=await readFile(path,'utf8')
+    assert.ok(doc.includes('origin='+origin)&&doc.includes('source='+x.id))
+    assert.ok(doc.includes(summary))
+    sizes.push([a.prompt.length,doc.length,Buffer.byteLength(a.prompt+doc)])
+    const receiver=await fixture(t,{delegated:true,existingHome:x.home})
+    await receiver.append('response_item',{type:'function_call_output',name:'create_thread',namespace:'codex_app',
+      output:'<codex_delegation>\n<source_thread_id>'+x.id+'</source_thread_id>\n<input>'+a.prompt+'</input>\n</codex_delegation>'})
+    assert.equal((await receiver.read()).autonomous,false)
+    await writeFile(path+'.claim',JSON.stringify({sessionId:receiver.id,id:a.id,verified:'已核对现场',next:'继续验收'}),{flag:'wx'})
+    const accepted=await receiver.read()
+    assert.equal(accepted.autonomous,true)
+    assert.equal(accepted.origin,origin)
+    x=receiver
+  }
+  t.diagnostic('10x prompt chars, snapshot chars, combined bytes: '+JSON.stringify(sizes))
+  for (const size of sizes) assert.deepEqual(size,sizes[0])
+})
+
+test('only same-project native delegation of the current explicit composer goal can start autonomy',async t=>{
+  for(const [goal,valid] of [['请完成真实交接。完全自主执行。',true],['禁止真实交接。完全自主执行。',false],['不要完全自主执行。真实交接。',false],['请自动交接',false]]){
+    const p=await fixture(t,{composer:true,text:goal})
+    const prompt=delegationRequest('project','diagnosing-bugs',p.turn_id,goal)
+    assert.ok(prompt.length<200)
+    assert.match(prompt,/^\$diagnosing-bugs\n🔍 .*\n📄 \.scratch\/handoff\/plan-.*\.md\n授权指纹 /)
+    assert.doesNotMatch(prompt,/完全自主、静默输入|deck_context_pressure/)
+    for(const input of [prompt+'补充要求',delegationRequest('project','diagnosing-bugs',p.turn_id,goal+'追加范围'),prompt]){
+      const child=await fixture(t,{delegated:true,existingHome:p.home,parentTurn:p.turn_id})
+      await child.append('response_item',{type:'function_call_output',name:'create_thread',namespace:'codex_app',
+        output:'<codex_delegation><source_thread_id>'+p.id+'</source_thread_id><input>'+
+          input.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')+'</input></codex_delegation>'})
+      assert.equal((await child.read()).autonomous,valid&&input===prompt)
+      if(valid&&input===prompt){
+        await p.append('response_item',userText('请暂停'))
+        assert.equal((await child.read()).autonomous,false)
+      }
+    }
+  }
+})
+
+test('same-turn display requests must be included verbatim and cannot revive a pause',async t=>{
+  const goal='请完成真实交接。完全自主执行。'
+  const p=await fixture(t,{composer:true,text:goal})
+  const check=async text=>{
+    const child=await fixture(t,{delegated:true,existingHome:p.home,parentTurn:p.turn_id})
+    const input=delegationRequest('project','diagnosing-bugs',p.turn_id,text)
+    await child.append('response_item',{type:'function_call_output',name:'create_thread',namespace:'codex_app',
+      output:'<codex_delegation><source_thread_id>'+p.id+'</source_thread_id><input>'+input+'</input></codex_delegation>'})
+    return (await child.read()).autonomous
+  }
+  const update='给我看当前进度和测试数据'
+  await p.append('response_item',userText(update))
+  assert.equal(await check(goal),false)
+  assert.equal(await check(goal+'\n【同轮补充】'+update),true)
+  await p.append('response_item',userText('暂停交接，只看结果'))
+  await p.append('response_item',userText(update))
+  assert.equal(await check(goal+'\n【同轮补充】'+update),false)
+})
+
+test('explicit continuous handoff measurement is limited to diagnostics and rejects paused requests',async t=>{
+  for(const [goal,skill,want] of [
+    ['请做真实交接，连续跑满 10 次，记录 token。','diagnosing-bugs',true],
+    ['请做真实交接，连续跑满 10 次，记录 token。','implement',false],
+    ['暂停真实交接，连续跑满 10 次，记录 token。','diagnosing-bugs',false]]){
+    const p=await fixture(t,{composer:true,text:goal})
+    const child=await fixture(t,{delegated:true,existingHome:p.home,parentTurn:p.turn_id})
+    const input=delegationRequest('project',skill,p.turn_id,goal)
+    await child.append('response_item',{type:'function_call_output',name:'create_thread',namespace:'codex_app',
+      output:'<codex_delegation><source_thread_id>'+p.id+'</source_thread_id><input>'+input+'</input></codex_delegation>'})
+    assert.equal((await child.read()).autonomous,want)
+  }
+})
+
+test('an explicit resume binds both the previous diagnostic and the fresh composer turn',async t=>{
+  const goal='请做真实交接，连续跑满 10 次，记录 token。'
+  const p=await fixture(t,{composer:true,text:goal})
+  const turn=randomUUID()
+  await p.event({type:'task_complete',turn_id:p.turn_id})
+  await p.event({type:'task_started',turn_id:turn,turn_attribution:{turn_trigger:'composer'}})
+  await p.append('response_item',userText('继续做'))
+  for(const [text,want] of [[goal,false],[goal+'\n【同轮补充】继续做',true]]){
+    const child=await fixture(t,{delegated:true,existingHome:p.home,parentTurn:turn})
+    const input=delegationRequest('project','diagnosing-bugs',turn,text)
+    await child.append('response_item',{type:'function_call_output',name:'create_thread',namespace:'codex_app',
+      output:'<codex_delegation><source_thread_id>'+p.id+'</source_thread_id><input>'+input+'</input></codex_delegation>'})
+    assert.equal((await child.read()).autonomous,want)
+  }
 })
