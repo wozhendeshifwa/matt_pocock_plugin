@@ -61,3 +61,16 @@ test('deployment is distinct from integration, environment and timestamp stay at
   assert.equal(rows.length,2)
   assert.match(rows[1],/sha.*dev.*FAILURE.*yesterday/)
 })
+
+test('local overview never promotes a text-only mapping or missing evidence to current acceptance',async()=>{
+  const {overviewRows}=await import('./host.mjs')
+  const {run,snapshot}=fixture()
+  assert.equal(overviewRows(snapshot)[1].counts.current,1)
+  run.events=[]
+  assert.equal(overviewRows(snapshot)[1].counts.current,null)
+  run.events=[{criterion:'i2',ticketNode:'B'}]
+  run.criteria[0].sourceGaps=['review']
+  assert.equal(overviewRows(snapshot)[0].counts.current,null)
+  assert.equal(overviewRows(snapshot)[1].first,'i2')
+  assert.equal(overviewRows(snapshot)[1].counts.historical,1)
+})

@@ -263,15 +263,17 @@ export function createFactoryView(React, extensions = {}) {
         h('summary', null, t('查看原记录', 'Show original')),
         h('pre', null, JSON.stringify(entry, null, 2))))
   }
-  function Evidence({ t, run, snapshot, stale }) {
+  function Evidence({ t, run, snapshot, stale, criterion }) {
     return h('div', { className: 'v4-stack' },
       h('strong', null, t('验收中心', 'Acceptance center')),
-      progressView(h,t,run,stale),
+      run.paused && h('div',null,t('运行已暂停','Paused')),
+      !criterion && progressView(h,t,run,stale),
       h('details', { className: 'v4-meta' },
         h('summary', null, t('基线与版本', 'Baseline and version'), ' · r', snapshot.revision),
         t('基线 ', 'Baseline '), run.baseline, h('br'),
         t('读取时版本 ', 'Last read version '), snapshot.head),
-      run.criteria.map(item => h('article', { key: item.id, className: 'v4-card' },
+      run.criteria.filter(item=>!criterion||item.id===criterion).map(item => h('article', { key: item.id, className: 'v4-card' },
+        item.sourceGaps?.length>0 && h('div',{role:'status'},t('待复核 ','Recheck '),item.sourceGaps.join(', ')),
         h('strong', null, item.id + ' · ' + item.text),
         item.acceptance && h('div',null,describe({plan:item.acceptance}), ' · ',item.needs.map(t.term).join(' / '),
           ' · ',item.acceptance.checks.join(', ')),
@@ -291,7 +293,7 @@ export function createFactoryView(React, extensions = {}) {
         item.dependsOn?.length > 0 && h('div', null, t('依赖 ', 'Depends on '), item.dependsOn.join(', ')),
         run.scope !== 'stage' && item.missing.length > 0 && h('div', null, t('缺少 ', 'Missing ') + item.missing.map(key => key === 'counter' ? t('登记并实测反例', 'Define and verify a counterexample') : t.term(key)).join(' · ')),
         item.evidence?.map((entry, i) => report(t, entry, i)))),
-      h('details', null,
+      !criterion && h('details', null,
         h('summary', null, t('运行历史', 'Run history') + ' (' + run.events.length + ')'),
         [...run.events].reverse().map(entry => report(t, entry, entry.revision))))
   }
@@ -383,6 +385,9 @@ export function createFactoryView(React, extensions = {}) {
     const board=selection?.map===map?selection.status:null
     const outdated=board&&(stale||error||busy||board.projectId!==snapshot?.projectId||
       board.head!==snapshot?.head||board.revision!==snapshot?.revision)
+    const focus=!outdated&&board?.focus
+    const owner=focus&&!run&&snapshot?.runs.find(r=>r.runId===focus.runId&&r.map===focus.map&&
+      r.target.kind==='map'&&r.target.number===selection.target.parent&&r.criteria.some(c=>c.id===focus.criterion))
     const locked=board?.readOnly
     const acceptance = locked || selection?.acceptance && selection !== dismissed && selection.map === map
     const needsCheck = Boolean(run && !acceptance)
@@ -596,7 +601,7 @@ export function createFactoryView(React, extensions = {}) {
       contextStatus(h, t, language, snapshot?.contextPressure),
       outdated && h('div',{role:'status'},t('看板快照失效，请从原项目重新进入。','Board snapshot expired. Reopen from the original project.')),
       board && !outdated &&
-        h('details',{open:true,className:'v4-card',style:{overflowWrap:'anywhere'}},
+        h('details',{open:!owner,className:'v4-card',style:{overflowWrap:'anywhere'}},
           h('summary',null,t('看板只读快照 · 关闭或合并不代表验收','Board snapshot · closure or merge does not establish acceptance')),
           h('div',null,selection.status.repo,' #',map,' · ',selection.status.at),
           h('div',null,t('缓存仅供参考，返回看板重新进入可复查。','Cached for reference. Reopen from the board to recheck.')),
@@ -606,14 +611,24 @@ export function createFactoryView(React, extensions = {}) {
       error && h('div', { role: 'alert' }, error),
       busy && h('div', { role: 'status' }, t('正在核对项目记录…', 'Checking project records…')),
       notice && h('div', { role: 'status' }, notice),
-      acceptance && !locked && h('button',{type:'button',onClick:()=>setDismissed(selection)},t('前往工厂','Open factory')),
+      acceptance && snapshot && h('details',null,
+        h('summary',null,t('项目质量 · 本地运行','Project quality · local runs')),
+        ...snapshot.runs.map(r=>{
+          const c=r.progressSummary?.counts
+          const unknown=stale||r.head!==snapshot.head||r.criteria.some(i=>i.sourceGaps?.length)
+          return h('div',{key:r.map},'#',r.map,' · ',r.title,' · ',r.paused?t('暂停','Paused'):t.term(r.status),
+            c&&(' · '+t('历史 ','Past ')+c.historical+'/'+c.total+' · '+t('当前 ','Current ')+(unknown?'?':c.current)+'/'+c.total))
+        })),
+      owner && h('div',null,t('所属地图 ','Map '),'#',owner.map,' · ',focus.criterion),
+      acceptance && !locked && !owner && h('button',{type:'button',onClick:()=>setDismissed(selection)},t('前往工厂','Open factory')),
       snapshot && snapshot.runs.length > 0 && h('select', {
         'aria-label': t('选择运行', 'Select run'), value: run?.map || '', disabled: busy,
         onChange: e => { setDismissed(selection); setMap(e.target.value); setNotice('') },
       }, snapshot.runs.map(item => h('option', { key: item.map, value: item.map }, '#' + item.map + ' · ' + item.title)),
       h('option', { value: '' }, t('＋ 新建运行', '+ New run'))),
-      snapshot && !run && acceptance && h('div',{role:'status'},t('该工单暂无验收记录。','No acceptance record for this issue.')),
-      snapshot && !run && !acceptance && h(Preparation, {
+      owner && h(Evidence,{t,run:owner,snapshot,criterion:focus.criterion,stale:stale||locked||!focus.current}),
+      snapshot && !run && !owner && acceptance && h('div',{role:'status'},t('该工单暂无验收记录。','No acceptance record for this issue.')),
+      snapshot && !run && !owner && !acceptance && h(Preparation, {
         t, save, disabled, key: draft?.map || '', selection: draft, drafts, snapshot, locate:setMap,
         lookup:async key=>{
           const currentSnapshot=checkSnapshot(await port.read(key))

@@ -1,3 +1,4 @@
+import { adaptCompactBoard } from './compact-board.mjs'
 import { readFile } from 'node:fs/promises'
 import { adaptArchitectureAction } from './architecture-action-client.mjs'
 import { adaptCommentPagination } from './comment-pagination-client.mjs'
@@ -123,5 +124,5 @@ export async function buildAdaptedClient() {
   if (adapted.split(subscriptionAnchor).length !== 2) throw new Error('Upstream store subscription boundary changed')
   adapted = adapted.replace(subscriptionAnchor, 'React.useEffect(() => { const off = sub(st, (n) => set(n)); set(st.tick); return off }, [st])')
 
-  return { original, adapted: retireBoardCommands(adapted) }
+  return { original, adapted: adaptCompactBoard(retireBoardCommands(adapted)) }
 }

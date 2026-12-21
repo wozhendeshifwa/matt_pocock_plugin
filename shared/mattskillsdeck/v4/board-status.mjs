@@ -146,12 +146,15 @@ export async function readBoardStatus(root,repo,target,snapshot){
     issue(number:$n){${fields} ${target.kind==='map'?'subIssues(first:30){totalCount nodes{'+fields+'}}':''}}}}`
   const at=new Date().toISOString()
   const {projectId,head,revision}=snapshot
-  let lines,dependencies,readOnly=true
+  let lines,dependencies,focus,readOnly=true
   try{
     const {stdout}=await githubRead(root,['api','graphql','-f','query='+query,'-f','owner='+owner,'-f','name='+name,'-F','n='+target.number])
     const data=JSON.parse(stdout)
     if(!data.data?.repository?.issue) throw Error()
     const issue=data.data.repository.issue
+    const match=evidence(snapshot,issue,repo)
+    if(match.child)focus={runId:match.run.runId,map:match.run.map,criterion:match.criteria[0].id,
+      current:!!match.fresh&&!match.criteria[0].sourceGaps?.length}
     const commits=new Set()
     lines=boardLines(repo,target,snapshot,issue,commits)
     lines.push(...deploymentLines(data.data.repository.deployments,commits))
@@ -165,5 +168,5 @@ export async function readBoardStatus(root,repo,target,snapshot){
     return unavailable(snapshot,repo,target.number,/rate limit/i.test(error.stderr??'')?'GitHub 限流':'GitHub 读取不全，检查网络、权限或离线状态')
   }
   lines.push('交付需独立核实 · 请用工厂 delivery 按部署编号核对环境、集成版本和时间')
-  return {repo,projectId,head,revision,at,readOnly,dependencies,lines}
+  return {repo,projectId,head,revision,at,readOnly,dependencies,focus,lines}
 }

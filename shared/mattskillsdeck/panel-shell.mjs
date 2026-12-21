@@ -123,6 +123,11 @@ export function createPanelShell(React) {
         const path = value => String(value || '').replace(/\\/g, '/').replace(/\/+$/, '')
           .replace(/^[A-Za-z]:.*/, text => text.toLowerCase())
         if (!request.project || path(request.project) !== path(factory.project)) throw Error('项目不匹配，请刷新。')
+        if(request.overview) {
+          const {overview}=await factory.port.read('overview:'+request.repository)
+          if(!overview||overview.repo.toLowerCase()!==request.repository.toLowerCase())throw Error('无法核实看板数据')
+          return overview
+        }
         const token = ++sequence
         const { number, repository, acceptance, origin } = request
         const { lookup } = await factory.port.read('board:' + repository + ':' + number)

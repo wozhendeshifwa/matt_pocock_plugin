@@ -66,9 +66,17 @@ async function client(t, host, draftsAvailable = true, delayedSnapshots, extra =
       assert.equal(payload.workspaceId, 'workspace-a')
       assert.equal(payload.expectedWorkspace, 'c:/project/repo')
     }
+    if(payload.verifyTarget==='overview:fixture/repo'){
+      boardRequests.push('overview')
+      return {binding:'test-project',overview:{repo:'fixture/repo',at:'2026-12-21',rows:[{number:42,parent:null,
+        counts:{tasks:2,implemented:2,total:2,historical:2,current:1},blocked:1}]}}
+    }
     if (payload.verifyTarget?.startsWith('board:fixture/repo:') && extra.length) {
       const number = Number(payload.verifyTarget.split(':').at(-1))
       const row = extra.find(item=>item.number===number)
+      if(row?.focus)return {binding:'test-project',lookup:{target:{number,parent:42,kind:'child'},title:row.title,
+        status:{projectId:state.projectId,revision:0,head:state.head,repo:'fixture/repo',at:'2026-12-21',lines:['待核验'],
+          focus:{runId:'map-run',map:'42',criterion:'i51',current:false}}}}
       if (row?.denied) return {binding:'test-project'}
       const parent = row?.actualParent ?? null
       return {binding:'test-project',lookup:{target:{number,parent,kind:parent===null?'standalone':'child'},title:row.title}}
@@ -206,7 +214,7 @@ for (const host of ['codex', 'dsh']) test(host + ' keeps previews and local edit
 })
 
 function assertBoardReads(requests) {
-  const permitted = new Set(['bindings','chain','cwd','deck_host_context_probe','deck_sandbox_read','focus','handoffLatest',
+  const permitted = new Set(['overview','bindings','chain','cwd','deck_host_context_probe','deck_sandbox_read','focus','handoffLatest',
     'issueDetail','listLabels','logBatch','logGetSwitch','namingPlan','portSnapshotCache','registry','selection','snapshot','updateStatus'])
   assert.deepEqual(requests.filter(method=>!permitted.has(method)),[])
 }
@@ -403,4 +411,62 @@ test('DSH discards a late factory response after leaving and returning to a sess
   await new Promise(resolve => setImmediate(resolve))
   assert.doesNotMatch(doc.body.textContent, /STALE-SESSION-A/)
   assert.deepEqual([messages, changes], [[], []])
+})
+
+for(const host of ['codex','dsh'])test(host+' compact board preserves search paths and separates local quality',async t=>{
+  const rows=[51,52,53].map(number=>({number,key:String(number),title:'Target '+number,state:'OPEN',type:'issue',
+    labels:['ready-for-agent'],assignees:[],blockedBy:[],parentKey:number===51?'42':number===53?'999':null}))
+  const {doc,w,until,boardRequests,messages,changes}=await client(t,host,true,undefined,rows)
+  const item=n=>doc.querySelector('[data-board-item="'+n+'"]')
+  await until(()=>item(42)?.textContent.includes('当前验收 1/2'))
+  assert.deepEqual([...doc.querySelectorAll('[data-board-section] h3')].map(el=>el.textContent),['规格地图','独立工单'])
+  assert.match(item(42).textContent,/已实现 2\/2.*历史验收 2\/2.*当前验收 1\/2/)
+  assert.ok(!item(51)&&item(52)&&!item(53))
+  const search=doc.querySelector('[data-spec-search]')
+  const find=value=>{search.value=value;search.dispatchEvent(new w.Event('input',{bubbles:true}))}
+  find('Target 51')
+  await until(()=>item(42)?.contains(item(51)))
+  find('')
+  await until(()=>!item(51))
+  item(42).querySelector('button[aria-expanded]').click()
+  await until(()=>item(51))
+  find('Target 52')
+  await until(()=>!item(42))
+  find('')
+  await until(()=>item(51))
+  assert.equal(boardRequests.filter(m=>m==='overview').length,1)
+  assert.deepEqual([messages,changes],[[],[]])
+  assertBoardReads(boardRequests)
+})
+
+for(const host of ['codex','dsh'])test(host+' deep path, conflicting ownership, map criterion focus and closed sibling filter',async t=>{
+  const rows=[51,52,53,54,55].map(number=>({number,key:String(number),title:'Node '+number,state:number===52?'CLOSED':'OPEN',
+    type:'issue',labels:[],assignees:[],blockedBy:[],parentKey:number===53?'51':'42',focus:number===51}))
+  rows[3].children=[{...rows[4]}]
+  const {doc,w,until,state,messages,changes}=await client(t,host,true,undefined,rows)
+  const item=n=>doc.querySelector('[data-board-item="'+n+'"]')
+  const search=()=>doc.querySelector('[data-spec-search]')
+  const find=value=>{search().value=value;search().dispatchEvent(new w.Event('input',{bubbles:true}))}
+  await until(()=>item(42))
+  find('Node 53')
+  await until(()=>item(51)?.contains(item(53)))
+  assert.ok(!item(52))
+  find('')
+  await until(()=>!item(51))
+  item(42).querySelector('button[aria-expanded]').click()
+  await until(()=>item(51))
+  assert.ok(!item(55))
+  state.runs=[{runId:'map-run',map:'42',target:{kind:'map',number:42},status:'waiting',title:'Parent',events:[],
+    criteria:[{id:'i51',text:'#51 Child proof',status:'waiting',missing:['test'],evidence:[]},
+      {id:'i52',text:'#52 Other proof',status:'waiting',missing:[],evidence:[]}]}]
+  const origin=item(51).querySelector('[data-open-acceptance]')
+  origin.click()
+  await until(()=>doc.querySelector('.msd-v4')?.textContent.includes('Child proof'))
+  assert.doesNotMatch(doc.querySelector('.msd-v4').textContent,/Other proof|暂无验收记录/)
+  doc.querySelector('[data-mattskills-tab="board"]').click()
+  await until(()=>doc.activeElement===origin)
+  const closed=[...doc.querySelectorAll('.dsws-chip')].find(el=>el.textContent.trim()==='已关闭')
+  closed.click()
+  await until(()=>item(52)&&!item(51))
+  assert.deepEqual([messages,changes],[[],[]])
 })

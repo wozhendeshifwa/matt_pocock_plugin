@@ -14,6 +14,15 @@ export async function boundFactoryOperation(root, write, args, verifyHost) {
   await verifyHost()
   const draft=write && args.command?.op==='draft'
   const snapshot = await factoryOperation(root, write&&!draft, draft?undefined:args.command, args.revisionOnly, check)
+  if (!write && args.verifyTarget?.startsWith('overview:')) {
+    const {githubRepository}=await import('./github-read.mjs')
+    const repo=await githubRepository(root)
+    if(!repo || 'overview:'+repo.toLowerCase()!==args.verifyTarget.toLowerCase() || !snapshot.runs || snapshot.workerId)
+      throw Error('看板项目不匹配')
+    const rows=overviewRows(snapshot)
+    await check()
+    return {binding,overview:{rows,repo,at:new Date().toISOString(),revision:snapshot.revision}}
+  }
   if (!write && args.verifyTarget?.startsWith('board:')) {
     const match = /^board:([\w.-]+\/[\w.-]+):([1-9]\d{0,15})$/.exec(args.verifyTarget)
     const {githubRead,githubRepository} = await import('./github-read.mjs')
@@ -101,4 +110,27 @@ export async function factoryOperation(projectRoot, write, command, revisionOnly
   } else if (command !== undefined) throw new Error('Factory reads do not accept commands')
   if (revisionOnly) return readFactoryRevision(projectRoot)
   return write ? writeFactory(projectRoot, command, verify) : readFactory(projectRoot)
+}
+
+export function overviewRows(snapshot){
+  return snapshot.runs.flatMap(run=>{
+      const summary=run.progressSummary
+      if(!summary||!run.nodes?.[0])return []
+      const incomplete=c=>c.sourceGaps?.length||c.blockedBy?.length||c.missing?.length||c.status!=='accepted'
+      const project=(number,parent,criteria,counts)=>({
+        number,parent,paused:run.paused,counts:{...counts,current:run.head===snapshot.head&&
+          !criteria.some(c=>c.sourceGaps?.length||c.blockedBy?.length||c.status==='accepted'&&c.missing?.length)?counts.current:null},
+        first:criteria.find(incomplete)?.id,
+        blocked:criteria.filter(incomplete).length
+      })
+      const items=[project(run.target.number,run.target.parent,run.criteria,summary.counts)]
+      if(run.target.kind==='map')for(const c of run.criteria){
+        const number=Number(/^#([1-9]\d*)(?:\s|$)/.exec(c.text.trim())?.[1])
+        const row=summary.rows.find(r=>r.id===c.id)
+        const task=summary.tasks.find(t=>t.criteria.includes(c.id))
+        if(number&&row&&task)items.push(project(number,run.target.number,[c],{
+          implemented:Number(!!task.proof),tasks:1,historical:Number(!!row.prior),current:run.events.some(e=>e.criterion===c.id&&e.ticketNode)?Number(row.status==='accepted'):null,total:1}))
+      }
+      return items
+    })
 }

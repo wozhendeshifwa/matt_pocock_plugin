@@ -58,8 +58,10 @@ export async function runChromiumVisual(html, width, {browser, dir, screenshotsD
       if(screenshot){if(screenshotsDir){await mkdir(screenshotsDir,{recursive:true});const shot=await call('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});await writeFile(path.join(screenshotsDir,screenshot+'.png'),Buffer.from(shot.data,'base64'));}await evaluate('window.__screenshotRequest=null;window.__screenshotDone();true');}
       const keyboard=await evaluate('window.__keyboardRequest || null');
       if (keyboard) {
-        await call('Input.dispatchKeyEvent',{type:'keyDown',key:'Tab',code:'Tab',windowsVirtualKeyCode:9,modifiers:keyboard.shift?8:0});
-        await call('Input.dispatchKeyEvent',{type:'keyUp',key:'Tab',code:'Tab',windowsVirtualKeyCode:9,modifiers:keyboard.shift?8:0});
+        const key=keyboard.enter?'Enter':'Tab'
+        const code=keyboard.enter?13:9
+        await call('Input.dispatchKeyEvent',{type:'keyDown',text:keyboard.enter?'\r':'',key,code:key,windowsVirtualKeyCode:code,modifiers:keyboard.shift?8:0});
+        await call('Input.dispatchKeyEvent',{type:'keyUp',key,code:key,windowsVirtualKeyCode:code,modifiers:keyboard.shift?8:0});
         await evaluate('window.__keyboardRequest=null;window.__keyboardDone();true');
       }
       const result = await evaluate('window.__result || null');
