@@ -1,4 +1,5 @@
 import { hasObservation, normalizedText as normalize } from './observation.mjs'
+import { projectDecisions, libraryEntry } from './improvement-library.mjs'
 
 const detail = event => event.op === 'counter' ? event.entry : event
 
@@ -29,7 +30,7 @@ function improvement(series, t) {
 
 // Keep a separate timeline for each criterion revision and method. Reusing an
 // ID after a specification change does not carry old findings into a new goal.
-function timelines(run) {
+function timelines(run, issues) {
   const definitions = new Map()
   const records = new Map(run.records.map(record => [record.revision, record]))
   const current = new Map()
@@ -38,9 +39,23 @@ function timelines(run) {
   for (const event of run.events) {
     if (event.op === 'create' || event.op === 'revise') {
       criteria = new Map(event.criteria.map(item => [item.id, item]))
+      // Keep V4's segment boundaries for suggestion IDs. A sibling edit
+      // expires evidence, but an unchanged check can still use new reports.
       for (const id of event.affected || []) {
-        current.delete(id)
-        if (!criteria.has(id)) definitions.delete(id)
+        const next = criteria.get(id)
+        const methods = current.get(id)
+        for (const [method, series] of methods ?? []) {
+          const changed = series.definition
+            ? event.counterChanges?.some(edit => edit.criterion === id && edit.caseId === series.definition.entry.caseId)
+            : !next?.needs.includes(method) && !['spec', 'quality'].includes(method)
+          series.end = series.history.length
+          series.timeline.expiredAt = event.revision
+          if (!next || next.text !== series.goal || changed) {
+            series.timeline.retiredBy = event
+            methods.delete(method)
+          }
+        }
+        if (!next) definitions.delete(id)
       }
       for (const { criterion, caseId, input, expected } of event.counterChanges ?? []) {
         const { revision, requestId, head, at } = event
@@ -70,16 +85,22 @@ function timelines(run) {
       const goal = criteria.get(criterion)
       if (!goal || !hasObservation(entry.change) || !hasObservation(entry.proof) ||
           !(goal.needs.includes(method) || ['spec', 'quality'].includes(method) ||
-            definitions.get(criterion)?.has(method))) continue
+            definitions.get(criterion)?.has(method))) {
+        issues.push({ map: run.map, revision: record.revision, reason: 'invalid-correction' })
+        continue
+      }
       // Record entries accept arbitrary JSON. Only carry validated fields into
       // the view and host draft, never unrelated keys from the same record.
       record = { ...record, entry: { criterion, method, change: entry.change, proof: entry.proof } }
     } else continue
     if (!current.has(criterion)) current.set(criterion, new Map())
     const byMethod = current.get(criterion)
-    if (!byMethod.has(method)) {
+    const previous = byMethod.get(method)
+    if (!previous || previous.end !== undefined) {
       const definition = definitions.get(criterion)?.get(method)
-      const series = { criterion, method, definition, goal: criteria.get(criterion).text, history: [], corrections: new Map() }
+      const timeline = previous?.timeline ?? { history: [], expiredAt: 0 }
+      const series = { criterion, method, definition, goal: criteria.get(criterion).text,
+        timeline, history: timeline.history, start: timeline.history.length, corrections: new Map() }
       all.push(series)
       byMethod.set(method, series)
     }
@@ -93,7 +114,7 @@ function timelines(run) {
     if (event.op !== 'record') series.history.push(record || event)
   }
   for (const series of all) {
-    if (current.get(series.criterion)?.get(series.method) === series) {
+    if (!series.timeline.retiredBy) {
       series.item = run.criteria.find(item => item.id === series.criterion)
     }
   }
@@ -103,7 +124,7 @@ function timelines(run) {
 function currentResult(series, head) {
   const { item, definition, history } = series
   const latest = history.at(-1)
-  if (!item || latest.head !== head) return false
+  if (!item || latest.head !== head || latest.revision <= series.timeline.expiredAt) return false
   if (!definition) return item.evidence.some(event => event.requestId === latest.requestId)
   const check = item.counters.find(counter => counter.caseId === definition.entry.caseId)
   const { action, result } = latest.entry
@@ -136,7 +157,7 @@ function failureSummary(history) {
 
 // A decision is not evidence. Accept a follow-up only for a new report from
 // the same timeline, linked explicitly to the then-active adoption.
-function followUp(records, series, sources, stale) {
+function followUp(records, series, sources, stale, isolate) {
   const decisions = []
   const checks = []
   const inspected = new Set()
@@ -157,15 +178,17 @@ function followUp(records, series, sources, stale) {
   for (const record of records) {
     if (record.revision <= sources[0].revision) continue
     const { type, decisionId, evidenceId, application } = record.entry
-    if (type === 'adopt' || type === 'reject') {
-      if (decision?.entry.type === type) continue
-      decision = { ...record, entry: { type, suggestion: record.entry.suggestion } }
+    if (type !== 'verify') {
+      decision = record
       decisions.push(decision)
-    } else if (type === 'verify' && decision?.entry.type === 'adopt' &&
-        decisionId === decision.requestId && hasObservation(application)) {
+    } else if (!['adopt', 'resume'].includes(decision?.entry.type) || decisionId !== decision.requestId) {
+      isolate(record, 'missing-decision')
+    } else {
       const evidence = advance(record.revision)
-      if (evidence && evidence.requestId === evidenceId && evidence.head === record.head &&
-          evidence.revision > decision.revision && checks.at(-1)?.evidence !== evidence) {
+      if (!evidence || evidence.requestId !== evidenceId || evidence.head !== record.head ||
+          evidence.revision <= decision.revision) {
+        isolate(record, 'missing-evidence')
+      } else if (checks.at(-1)?.evidence !== evidence) {
         const entry = { type, suggestion: record.entry.suggestion, decisionId, evidenceId, application }
         checks.push({ record: { ...record, entry }, evidence })
       }
@@ -173,7 +196,9 @@ function followUp(records, series, sources, stale) {
   }
   const audit = { decision, decisions, checks }
   if (!decision) return { ...audit, effect: 'unadopted' }
-  if (decision.entry.type === 'reject') return { ...audit, effect: 'rejected' }
+  if (['reject', 'revoke'].includes(decision.entry.type)) return { ...audit, effect: 'rejected' }
+  if (decision.entry.type === 'pause') return { ...audit, effect: 'paused' }
+  if (decision.entry.type === 'replace') return { ...audit, effect: 'replaced' }
   const checked = checks.at(-1)
   const reviewed = checked?.record.entry.decisionId === decision.requestId
   const report = advance(Infinity)
@@ -184,31 +209,26 @@ function followUp(records, series, sources, stale) {
   return { ...audit, effect: reviewed ? 'stale' : 'pending', candidate }
 }
 
-export function reviewImprovements(snapshot, language = 'zh') {
+function reviewProject(snapshot, language) {
   const t = (zh, en) => language === 'en' ? en : zh
   const suggestions = []
+  const issues = []
   for (const run of snapshot.runs) {
-    const log = new Map()
-    for (const record of run.records) {
-      if (record.unverified || record.op !== 'record' || record.section !== 'retro') continue
-      const id = record.entry.suggestion
-      if (!log.has(id)) log.set(id, [])
-      log.get(id).push(record)
-    }
-    for (const series of timelines(run)) {
-      const { criterion, method, definition, goal } = series
+    for (const series of timelines(run, issues)) {
+      const { criterion, method, definition, goal, timeline: { retiredBy, expiredAt } } = series
       const card = (sources, history, action, summary, stale) => {
         const events = definition ? [definition, ...history] : history
         const id = [snapshot.projectId, run.map, sources[0].revision].join('/')
         suggestions.push({
-          id, retired: !series.item,
+          id, retired: Boolean(retiredBy), retiredBy, source: sources[0], definition,
           map: run.map, title: run.title, criterion, method, goal, history: events,
-          action, ...summary, stale, ...followUp(log.get(id) || [], series, sources, stale),
+          action, ...summary, stale, audit: (records, isolate) => followUp(records, series, sources, stale, isolate),
         })
       }
-      const first = series.history.findIndex(event => reportedResult(event) === 'fail')
+      const segment = series.history.slice(series.start, series.end)
+      const first = segment.findIndex(event => reportedResult(event) === 'fail')
       if (first >= 0) {
-        const history = series.history.slice(first)
+        const history = series.history.slice(series.start + first)
         card([history[0]], history, improvement(series, t), failureSummary(history), !currentResult(series, snapshot.head))
       }
       for (const { change, sources } of series.corrections.values()) {
@@ -220,9 +240,29 @@ export function reviewImprovements(snapshot, language = 'zh') {
         const result = observed && reportedResult(latest)
         const state = result ? (result === 'pass' ? 'observedPass' : 'observedFail') : 'missing'
         card(sources, observed ? [...sources, latest] : sources, action, { state },
-          observed ? !currentResult(series, snapshot.head) : !series.item || correction.head !== snapshot.head)
+          observed ? !currentResult(series, snapshot.head) : correction.revision <= expiredAt || correction.head !== snapshot.head)
       }
     }
   }
-  return suggestions
+  const decisions = projectDecisions(snapshot, suggestions, issues)
+  return { decisions, issues: issues.sort((a, b) => a.revision - b.revision) }
+}
+
+export function reviewImprovements(snapshot, language = 'zh') {
+  const { decisions } = reviewProject(snapshot, language)
+  return Array.from(decisions.values(), ({ card: { audit, ...card }, records, status, review }) => ({
+    ...card, status: card.retired ? 'retired' : status, ...(review ?? audit(records)),
+  }))
+}
+
+// Replay only the verified project snapshot. An active decision is an input to
+// future relevance checks. It is neither evidence nor permission to start work.
+export function improvementLibrary(snapshot) {
+  const { decisions, issues } = reviewProject(snapshot, 'zh')
+  const entries = []
+  for (const { card, records, status } of decisions.values()) {
+    if (status === 'unadopted') continue
+    entries.push(libraryEntry(card, records, status))
+  }
+  return { entries, issues }
 }

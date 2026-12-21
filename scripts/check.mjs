@@ -44,10 +44,11 @@ run('sidebar build', sidebar, ['build.mjs']);
 const v4 = path.join(shared, 'mattskillsdeck', 'v4');
 const factoryTests = fs.readdirSync(v4).filter(name => name.endsWith('.test.mjs')).sort();
 if (!factoryTests.length) throw new Error('工厂测试清单为空。');
+// Cross-map recovery and paired full/incremental runs persist isolated revision histories.
 run('V4 runs, reporting CLI and both factory clients', root, ['--test',
   'prototypes/upstream-port/factory-clients.test.mjs', 'prototypes/upstream-port/factory-host.test.mjs',
   ...factoryTests.map(name => path.join(v4, name)),
-]);
+], false, 300000);
 // Two sequential browser runs, including shutdown of each temporary profile.
 run('V4 narrow factory panels', sidebar, ['verify-factory-layout.mjs'], false, 240000);
 run('DSH package build and deterministic artifact', root, ['prototypes/dsh-port/verify-package.mjs']);

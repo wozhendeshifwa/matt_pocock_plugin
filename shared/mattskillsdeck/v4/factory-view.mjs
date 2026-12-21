@@ -1,3 +1,5 @@
+import {progressView} from './progress-view.mjs'
+import { capturedChecks } from './native-observation.mjs'
 import { useDraftVersion } from './draft-version.mjs'
 import { createSelect, draftReceipt } from './view-actions.mjs'
 import { factoryPrompt } from './factory-prompt.mjs'
@@ -124,8 +126,10 @@ function createPreparation(React) {
   }
 }
 
+import { createAdoptions } from './adoptions-view.mjs'
 export function createFactoryView(React, extensions = {}) {
   const h = React.createElement
+  const Adoptions = createAdoptions(React)
   const Preparation = createPreparation(React)
   const sections = Object.entries(extensions).map(([key, create]) => [key, create(React)])
   function RunSections({ t, ...props }) {
@@ -188,6 +192,7 @@ export function createFactoryView(React, extensions = {}) {
   function Evidence({ t, run, snapshot, stale }) {
     return h('div', { className: 'v4-stack' },
       h('strong', null, t('验收中心', 'Acceptance center')),
+      progressView(h,t,run,stale),
       h('details', { className: 'v4-meta' },
         h('summary', null, t('基线与版本', 'Baseline and version'), ' · r', snapshot.revision),
         t('基线 ', 'Baseline '), run.baseline, h('br'),
@@ -263,11 +268,20 @@ export function createFactoryView(React, extensions = {}) {
     // The view reports failures. Extensions also get a rejected promise so
     // they can keep their draft or selection open.
     const handled = promise => promise.catch(() => {})
-    function refresh() {
+    const panel = React.useRef(null)
+    const [capture, setCapture] = React.useState(null)
+    function refresh(event) {
+      const explicit = event?.type === 'click' && !stale && !error && !paused
+      const marker = explicit && panel.current?.dataset.factoryLoaded
+      setCapture(null)
       return handled(perform(async verify => {
         const next = checkSnapshot(await port.read())
         verify()
         setSnapshot(next)
+        if (marker && run) {
+          const rows = capturedChecks(snapshot,next,run,next.runs.find(r=>r.map===map),host,buildId,JSON.parse(marker))
+          if (rows.length) setCapture({snapshot:next,map,host,buildId,rows})
+        }
         // A refresh while editing an unlinked map must not switch to a run
         // that was just created by a different client.
         if (snapshot && !run && map && drafts.current.has(map) && next.runs.some(item => item.map === map)) {
@@ -312,10 +326,11 @@ export function createFactoryView(React, extensions = {}) {
         document.removeEventListener('visibilitychange', check)
       }
     }, [active, port, snapshot, stale, language])
-    function write(action) {
+    function write(action) { return writeTo(action, null) }
+    function writeTo(action, sourceMap) {
       return perform(async verify => {
         const { projectId, revision } = snapshot
-        const target = run ? run.map : action.map
+        const target = sourceMap ?? (run ? run.map : action.map)
         const command = { ...action, projectId, revision, requestId: newRequestId(), map: target, head: snapshot.head }
         // The user can pause a moving workspace. The project and run revision
         // still have to match, and resuming requires a fresh workspace check.
@@ -324,7 +339,7 @@ export function createFactoryView(React, extensions = {}) {
         verify()
         if (command.op === 'create') drafts.current.delete(draft?.map || '')
         setSnapshot(next)
-        setMap(target)
+        if (!sourceMap) setMap(target)
         return next
       })
     }
@@ -344,7 +359,18 @@ export function createFactoryView(React, extensions = {}) {
         return result
       })
     }
-    return h('section', { className: 'msd-v4 v4-stack' },
+    return h('section', {
+      className: 'msd-v4 v4-stack',
+      ref: panel,
+      'data-factory-observations': active && !busy && !stale && !error && !paused &&
+        capture?.snapshot === snapshot && capture.map === map && capture.host === host && capture.buildId === buildId
+        ? JSON.stringify(capture.rows) : undefined,
+      // Read by the active desktop executor. No writes or dispatch on render.
+      'data-factory-loaded': active && run && !busy && !stale && !error && !paused
+        ? JSON.stringify({ source: host + ':factory-panel', build: buildId,
+          projectId: snapshot.projectId, map: run.map, head: snapshot.head })
+        : undefined,
+    },
       h('div', { className: 'v4-row' },
         h('strong', null, t('软件工厂', 'Software factory')),
         h('span', { className: 'v4-meta' }, host === 'codex' ? 'Codex' : 'DSH', ' · V4 ', buildId),
@@ -368,6 +394,8 @@ export function createFactoryView(React, extensions = {}) {
           key: [run.map, snapshot.revision, snapshot.head].join('/'), t, run, snapshot, save, disabled,
         }),
         !stale && h(Progress, { t, run, language }),
+        h(Adoptions, { t, snapshot, run, disabled, stale,
+          control: (source, entry) => handled(writeTo({ op:'record', section:'retro', entry }, source)) }),
         unavailable && h('div', { role: 'alert' }, unavailable),
         mayDraft && !canPrefill &&
           h('div', { className: 'v4-meta' }, t('草稿接口不可用，可在下方查看并手动复制。', 'Draft transport unavailable. Preview and copy the text below.')),

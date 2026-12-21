@@ -127,9 +127,32 @@ test('both host endpoints share a registered project and reject stale identities
   await codex('write', { command: { ...update, op: 'pause' } })
   assert.deepEqual(await dsh('factoryRead', { revisionOnly: true }), { ...hint, revision: 2 })
   assert.equal((await dsh('factoryRead')).runs[0].status, 'paused')
+  await dsh('factoryWrite', { command: { ...update, op: 'resume', revision: 2, requestId: 'resume' } })
+  await dsh('factoryWrite', { command: {
+    ...update, op: 'record', section: 'correction', revision: 3, requestId: 'correction',
+    entry: { criterion: 'c1', method: 'test', change: 'Keep task visible', proof: 'trace.log:40' },
+  } })
+  const suggestion = snapshot.projectId + '/42/4'
+  const adopt = {
+    ...update, op: 'record', section: 'retro', revision: 4, requestId: 'decision',
+    entry: { type: 'adopt', suggestion },
+  }
+  const [created, replayed] = await Promise.all([
+    codex('write', { command: adopt }), dsh('factoryWrite', { command: adopt }),
+  ])
+  assert.deepEqual(replayed, created)
+  assert.deepEqual(created.improvements.entries.map(item => [item.id, item.status]), [[suggestion, 'active']])
+  const paused = await dsh('factoryWrite', { command: {
+    ...adopt, revision: 5, requestId: 'hold', entry: { type: 'pause', suggestion },
+  } })
+  assert.equal(paused.improvements.entries[0].status, 'paused')
+  assert.ok(!Object.hasOwn(paused, 'contextPressure'))
+  assert.deepEqual(await codex('read'), { ...paused, contextPressure: codexUsage })
+  assert.deepEqual(await dsh('factoryRead'), { ...paused, contextPressure: dshUsage })
   project.projectRoot = other
   await assert.rejects(codex('write', { command: create }), /project/i)
   assert.equal((await codex('read')).runs.length, 0)
+  assert.deepEqual((await codex('read')).improvements.entries, [])
   workspace.path = other
   await assert.rejects(dsh('factoryRead'), /Workspace/)
   await assert.rejects(dsh('factoryRead', { revisionOnly: true }), /Workspace/)

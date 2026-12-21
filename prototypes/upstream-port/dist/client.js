@@ -7273,11 +7273,112 @@ Mediabunny was loaded twice. This will likely cause Mediabunny not to work corre
     createFactoryPanel: () => createFactoryPanel
   });
 
+  // progress-view.mjs
+  function progressView(h, t9, run, stale) {
+    if (!run.progressSummary) return null;
+    const { counts: c, rows, plan, removed, tasks } = run.progressSummary;
+    const line = (...children) => h("div", null, ...children);
+    const impact = { direct: t9("\u76F4\u63A5\u5F71\u54CD", "Direct"), indirect: t9("\u4F9D\u8D56\u5F71\u54CD", "Indirect"), unknown: t9("\u5F85\u6838\u5B9E \xB7 \u6269\u5927\u590D\u9A8C", "Unknown \xB7 widen checks"), unaffected: t9("\u8F93\u5165\u672A\u53D8", "Unchanged inputs") };
+    const original = (prior) => prior && h(
+      "details",
+      null,
+      h("summary", null, t9("\u539F\u59CB\u8BC1\u636E", "Original evidence"), " \xB7 r", prior.revision),
+      line(prior.text),
+      line(prior.head),
+      ...prior.proofs.map((p) => line(t9.term(p.kind), " \xB7 ", p.actor, " \xB7 ", p.proof))
+    );
+    return h(
+      "section",
+      { className: "v4-card", style: { overflowWrap: "anywhere", minWidth: 0 } },
+      line(t9("\u5DF2\u5B9E\u73B0", "Implemented"), " ", c.implemented, " / ", c.tasks),
+      line(t9("\u5386\u53F2\u5DF2\u9A8C\u6536", "Previously accepted"), " ", c.historical, " / ", c.total),
+      line(t9("\u5F53\u524D\u5DF2\u9A8C\u6536", "Currently accepted"), " ", stale ? "\u2014" : c.current, " / ", c.total),
+      h(
+        "details",
+        null,
+        h("summary", null, t9("\u5B9E\u73B0\u4EFB\u52A1\u4E0E\u9A8C\u6536\u9879", "Task and criterion mapping")),
+        ...tasks.map((task) => line(task.id, " \u2192 ", task.criteria.join(", "), " \xB7 ", task.proof || t9("\u672A\u77E5", "Unknown")))
+      ),
+      h(
+        "details",
+        null,
+        h("summary", null, t9("\u590D\u9A8C\u8BA1\u5212", "Recheck plan"), " \xB7 ", plan.length),
+        line(t9("\u540C\u5C42\u65E0\u963B\u585E\u9879\u53EF\u5E76\u884C\uFF0C\u6682\u505C\u65F6\u4E0D\u6267\u884C\u3002", "Unblocked peers may run in parallel. Paused runs stay idle.")),
+        ...plan.map((p) => line(
+          p.level,
+          " \xB7 ",
+          p.criteria.join(", "),
+          " \xB7 ",
+          t9.term(p.method),
+          " \xB7 ",
+          p.host,
+          p.evidence?.join(", "),
+          p.blocked.length > 0 && t9(" \u7B49\u5F85 ", " Waiting for "),
+          p.blocked.join(", ")
+        ))
+      ),
+      ...rows.map((r) => h(
+        "details",
+        null,
+        h("summary", null, r.id, " \xB7 ", stale ? t9("\u5F85\u6838\u5B9E", "Unverified") : t9.term(r.status)),
+        line(t9("\u5F53\u524D\u7248\u672C ", "Current "), r.head),
+        r.blocked.length > 0 && line(t9("\u4F9D\u8D56\u963B\u585E ", "Blocked by "), r.blocked.join(", ")),
+        ...r.issues.map((i) => line(i.reason)),
+        ...r.triggers.map(([op, key, revision2]) => line("r", revision2, " \xB7 ", t9.term(op), " \xB7 ", key)),
+        r.impact && line(
+          impact[r.impact.type],
+          " \xB7 ",
+          r.impact.gaps.join(", "),
+          ...r.impact.paths.map((p) => line(p.join(" \u2192 "))),
+          ...r.impact.inputs.map(([key, before, after]) => line(key, " \xB7 ", before, " \u2192 ", after))
+        ),
+        r.prior && r.prior.head !== r.head && r.status === "accepted" && line(t9("\u6CBF\u7528 \xB7 \u539F\u68C0\u67E5\u3001\u8F93\u5165\u4E0E\u4F9D\u8D56\u672A\u53D8", "Reused \xB7 unchanged check, inputs and dependencies")),
+        original(r.prior),
+        ...run.schedule.requests.filter((q2) => q2.check.criteria.includes(r.id)).map((q2) => line(
+          q2.check.method,
+          " \xB7 ",
+          q2.status,
+          q2.impact?.type && line(
+            impact[q2.impact.type],
+            q2.impact.previous,
+            " \u2192 ",
+            q2.impact.current,
+            ...q2.impact.paths.map((p) => line(p.join(" \u2192 "))),
+            ...q2.impact.gaps.map((g) => line(g)),
+            ...(q2.impact.inputs ?? []).map(([key, before, after]) => line(key, " \xB7 ", before, " \u2192 ", after))
+          ),
+          q2.reuse && line(q2.reuse.head, " \u2192 ", q2.reuse.current, " \xB7 ", q2.reuse.proof)
+        ))
+      )),
+      ...removed.map((r) => line(t9("\u5DF2\u79FB\u9664 ", "Removed "), r.id, original(r)))
+    );
+  }
+
+  // native-observation.mjs
+  function refreshObservation(request, loaded) {
+    const { id, fingerprint, head, check: check2 } = request;
+    const { projectId, map, build } = loaded;
+    return {
+      id,
+      fingerprint,
+      head,
+      host: check2.host,
+      loaded,
+      actual: "\u5237\u65B0\u540E\u4ECD\u663E\u793A\u9879\u76EE " + projectId + "\u3001\u5730\u56FE " + map + "\u3001\u6784\u5EFA " + build
+    };
+  }
+  function capturedChecks(before, after, beforeRun, afterRun, host, build, loaded) {
+    if (!beforeRun || beforeRun.paused || !afterRun || afterRun.paused || beforeRun.map !== afterRun.map || before.projectId !== after.projectId || before.head !== after.head || before.revision !== after.revision) return [];
+    if (loaded?.source !== host + ":factory-panel" || loaded.build !== build || loaded.projectId !== after.projectId || loaded.map !== afterRun.map || loaded.head !== after.head) return [];
+    const prior = new Map((beforeRun.schedule?.requests ?? []).map((row) => [row.id, row]));
+    return (afterRun.schedule?.requests ?? []).filter((row) => row.head === after.head && row.check.stage === "native" && row.check.host === host && ["pending", "blocked"].includes(row.status) && prior.get(row.id)?.fingerprint === row.fingerprint).map((row) => refreshObservation(row, loaded));
+  }
+
   // draft-version.mjs
   function useDraftVersion(React, snapshot, run, criterion, initial = null) {
     function current() {
-      const revision = run?.events?.findLast((e) => e.op === "revise" && (!criterion || e.affected.includes(criterion.id)))?.revision ?? 0;
-      return { head: snapshot.head, revision, goal: criterion?.text };
+      const revision2 = run?.events?.findLast((e) => e.op === "revise" && (!criterion || e.affected.includes(criterion.id)))?.revision ?? 0;
+      return { head: snapshot.head, revision: revision2, goal: criterion?.text };
     }
     const now = current();
     const [base, setBase] = React.useState(initial === true ? now : initial || null);
@@ -7295,7 +7396,7 @@ Mediabunny was loaded twice. This will likely cause Mediabunny not to work corre
       warning(t9, label, disabled, onConfirm) {
         if (!changed) return null;
         const h = React.createElement;
-        const describe = ({ head, revision, goal }) => [head, run && "r" + revision, goal].filter(Boolean).join(" \xB7 ");
+        const describe = ({ head, revision: revision2, goal }) => [head, run && "r" + revision2, goal].filter(Boolean).join(" \xB7 ");
         return h(
           "div",
           { className: "v4-stack", role: "alert" },
@@ -7468,6 +7569,194 @@ Mediabunny was loaded twice. This will likely cause Mediabunny not to work corre
     return (en2 ? "Context " : "\u4E0A\u4E0B\u6587 ") + reading + " \xB7 " + msg[state.phase][en2 ? 1 : 0];
   }
 
+  // adoptions-view.mjs
+  var terms = {
+    active: ["\u751F\u6548\u4E2D", "Active"],
+    paused: ["\u5DF2\u6682\u505C", "Paused"],
+    revoked: ["\u5DF2\u64A4\u9500", "Revoked"],
+    replaced: ["\u5DF2\u66FF\u4EE3", "Replaced"],
+    retired: ["\u6765\u6E90\u5DF2\u4FEE\u8BA2", "Retired"],
+    adopt: ["\u91C7\u7EB3", "Adopt"],
+    pause: ["\u6682\u505C", "Pause"],
+    resume: ["\u6062\u590D", "Resume"],
+    revoke: ["\u64A4\u9500", "Revoke"],
+    replace: ["\u66FF\u4EE3", "Replace"],
+    retire: ["\u4FEE\u8BA2", "Retire"],
+    matched: ["\u5339\u914D", "Matched"],
+    excluded: ["\u6392\u9664", "Excluded"],
+    uncertain: ["\u5F85\u6838\u5B9E", "Uncertain"],
+    planned: ["\u672A\u6267\u884C", "Not run"],
+    pending: ["\u7F3A\u8BC1", "Missing evidence"],
+    passed: ["\u901A\u8FC7", "Passed"],
+    failed: ["\u5B9E\u6D4B\u5931\u8D25", "Failed"],
+    blocked: ["\u53D7\u963B", "Blocked"],
+    rework: ["\u8FD4\u5DE5", "Rework"]
+  };
+  var record = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+  var texts = (...values) => values.every((value) => typeof value === "string");
+  var flags = (...values) => values.every((value) => value === void 0 || typeof value === "boolean");
+  var revision = (value) => Number.isSafeInteger(value) && value > 0;
+  var receipt = (value) => value === void 0 || record(value) && [value.actual, value.proof].every((field) => field === void 0 || typeof field === "string");
+  function createAdoptions(React) {
+    const h = React.createElement;
+    const line = (...children) => h("div", null, ...children);
+    function Controls({ t: t9, item, entries, disabled, control }) {
+      const [confirm, setConfirm] = React.useState("");
+      const [replacement, select] = React.useState("");
+      const options = entries.filter((e) => e.id !== item.id && e.status === "active");
+      const button = (label, action) => h("button", { type: "button", disabled, onClick: action }, label);
+      function save(type) {
+        setConfirm("");
+        control(item.map, { type, suggestion: item.id, ...type === "replace" && { replacement } });
+      }
+      const paused = item.status === "paused";
+      if (confirm) return h(
+        "div",
+        { className: "v4-row" },
+        line(t9("\u672C\u9879\u76EE\u540E\u7EED\u4EFB\u52A1\u4E0D\u518D\u5E94\u7528\u6B64\u4FEE\u8BA2\uFF0C\u4FDD\u7559\u5386\u53F2\u53CA\u5DF2\u53D1\u73B0\u7684\u7F3A\u9677\u3002", "Stops future use in this project. History and known defects remain.")),
+        confirm === "replace" && line("\u2192 ", options.find((e) => e.id === replacement)?.action),
+        button(confirm === "replace" ? t9("\u786E\u8BA4\u66FF\u4EE3", "Confirm replacement") : t9("\u786E\u8BA4\u64A4\u9500", "Confirm revocation"), () => save(confirm)),
+        button(t9("\u53D6\u6D88", "Cancel"), () => setConfirm(""))
+      );
+      return h(
+        "div",
+        { className: "v4-row", style: { flexWrap: "wrap" } },
+        button(paused ? t9("\u6062\u590D\u6539\u8FDB", "Resume improvement") : t9("\u6682\u505C\u6539\u8FDB", "Pause improvement"), () => save(paused ? "resume" : "pause")),
+        button(t9("\u64A4\u9500\u6539\u8FDB", "Revoke improvement"), () => setConfirm("revoke")),
+        options.length > 0 && h(
+          "select",
+          {
+            value: replacement,
+            disabled,
+            style: { maxWidth: "100%", minWidth: 0 },
+            "aria-label": t9("\u9009\u62E9\u5DF2\u91C7\u7EB3\u7684\u65B0\u4FEE\u8BA2", "Select adopted revision"),
+            onChange: (e) => select(e.target.value)
+          },
+          h("option", { value: "" }, t9("\u9009\u62E9\u5DF2\u91C7\u7EB3\u7684\u65B0\u4FEE\u8BA2", "Select adopted revision")),
+          options.map((e) => h("option", { key: e.id, value: e.id }, "#" + e.map + " \xB7 " + e.criterion + " \xB7 r" + e.revision + " \xB7 " + e.action))
+        ),
+        replacement && button(t9("\u66FF\u4EE3\u6539\u8FDB", "Replace improvement"), () => setConfirm("replace"))
+      );
+    }
+    return function Adoptions({ t: t9, snapshot, run, disabled, stale, control }) {
+      const label = (key) => Object.hasOwn(terms, key) ? t9(...terms[key]) : key;
+      const { projectId, improvements, applications } = snapshot;
+      const warning = h("div", { role: "alert" }, t9("\u91C7\u7EB3\u8BB0\u5F55\u5F85\u6838\u5B9E\uFF0C\u8BF7\u5237\u65B0\u6838\u5BF9\u9879\u76EE\u548C\u6765\u6E90\u3002", "Check adoption data. Refresh and verify project and source."));
+      if (stale) return warning;
+      if (improvements === void 0) return null;
+      if (!record(improvements) || applications !== void 0 && !record(applications) || run.schedule !== void 0 && !record(run.schedule) || !texts(projectId, run.map)) return warning;
+      const { entries, issues } = improvements;
+      const local = (id) => typeof id === "string" && id.startsWith(projectId + "/");
+      if (!Array.isArray(entries) || !Array.isArray(issues) || entries.some((e) => !record(e) || !texts(e.map, e.criterion, e.title, e.action, e.method, e.scenario, e.expected, e.status) || !revision(e.revision) || e.scope !== "project" || !local(e.id) || !e.id.startsWith(projectId + "/" + e.map + "/") || !snapshot.runs.some((r) => r.map === e.map) || !Array.isArray(e.history) || e.history.some((event) => !record(event) || !texts(event.type, event.at) || !revision(event.revision) || event.replacement !== void 0 && !local(event.replacement)))) return warning;
+      const items = entries.filter((e) => e.status !== "rejected");
+      const { decisions = [], requests = [], gate = [] } = run.schedule ?? {};
+      const history = applications?.history ?? [];
+      const rows = applications?.rows ?? [];
+      if (![decisions, requests, gate, history, rows].every(Array.isArray) || history.some((a) => a?.projectId !== projectId || !texts(a.map, a.criterion, a.runner, a.status) || !revision(a.revision) || !flags(a.measured) || !receipt(a.receipt) || !Array.isArray(a.sources) || a.sources.some((s) => !local(s?.id))) || rows.some((r) => !local(r?.sourceId) || !texts(r.id, r.map, r.criterion, r.runner, r.scenario, r.status) || !flags(r.scheduled, r.recurred, r.invalidated) || r.reuse !== void 0 && !record(r.reuse)) || decisions.some((d) => !local(d?.id) || !texts(d.criterion, d.status, d.reason)) || gate.some((g) => !texts(g?.criterion) || !Array.isArray(g.issues) || g.issues.some((i) => !texts(i?.status, i?.reason))) || requests.some((q2) => !texts(q2?.id) || !receipt(q2.receipt) || q2.projectId !== void 0 && q2.projectId !== projectId)) return warning;
+      const when = (map, revision2) => {
+        const event = snapshot.runs.find((r) => r.map === map)?.events?.find((e) => e?.revision === revision2);
+        return "r" + revision2 + (texts(event?.at) ? " \xB7 " + event.at : "");
+      };
+      function result(a) {
+        return line(
+          "#",
+          a.map,
+          " \xB7 ",
+          a.criterion,
+          " \xB7 ",
+          when(a.map, a.revision),
+          " \xB7 ",
+          a.runner,
+          " \xB7 ",
+          a.measured ? label(a.status) : t9("\u672A\u53D6\u5F97\u6709\u6548\u5B9E\u6D4B", "No valid measurement"),
+          " \xB7 ",
+          a.receipt?.actual,
+          " \xB7 ",
+          a.receipt?.proof
+        );
+      }
+      function detail2(item) {
+        const decisionsHere = decisions.filter((d) => d.id === item.id);
+        const attempts = history.filter((a) => a.projectId === projectId && a.sources.some((s) => s.id === item.id));
+        return h(
+          "details",
+          { key: item.id, className: "v4-card" },
+          h("summary", null, label(item.status), " \xB7 #", item.map, " \xB7 ", item.criterion, " \xB7 ", item.action),
+          line(item.title, " \xB7 ", item.method, " \xB7 ", item.scenario, " \u2192 ", item.expected),
+          line(t9("\u6700\u8FD1\u5E94\u7528", "Latest application"), " \xB7 ", attempts.length ? result(attempts.at(-1)) : t9("\u6682\u65E0\u8BB0\u5F55", "None")),
+          h("strong", null, t9("\u5F53\u524D\u4EFB\u52A1", "Current task"), " #", run.map),
+          !decisionsHere.length && line(item.status === "active" ? t9("\u6682\u65E0\u540E\u7EED\u5339\u914D\u8BB0\u5F55", "No follow-up match yet") : t9("\u4E0D\u518D\u5B89\u6392\u65B0\u68C0\u67E5", "No new checks")),
+          decisionsHere.map((d) => h(
+            "div",
+            { key: d.criterion },
+            line(d.criterion, " \xB7 ", label(d.status), " \xB7 ", d.reason),
+            rows.filter((r) => r.sourceId === item.id && r.map === run.map && r.criterion === d.criterion).map((r) => {
+              const request = requests.find((q2) => q2.id === r.id);
+              return h(
+                "div",
+                { key: r.id },
+                r.runner,
+                " \xB7 ",
+                r.scenario,
+                " \xB7 ",
+                label(r.status),
+                r.reuse && t9(" \xB7 \u6CBF\u7528", " \xB7 Reused"),
+                r.invalidated && t9(" \xB7 \u6709\u8FC7\u671F\u8BB0\u5F55", " \xB7 Prior result expired"),
+                r.recurred && t9(" \xB7 \u66FE\u590D\u53D1", " \xB7 Recurred"),
+                request?.receipt && line(request.receipt.actual, " \xB7 ", request.receipt.proof),
+                !r.scheduled && line(t9("\u7B49\u5F85\u83B7\u51C6\u6267\u884C\u5BF9\u5E94\u6B65\u9AA4", "Waiting for authorized execution"))
+              );
+            })
+          )),
+          h(
+            "details",
+            null,
+            h("summary", null, t9("\u53D8\u66F4\u4E0E\u5B9E\u6D4B\u5386\u53F2", "Changes and observations")),
+            item.history.map((e) => h(
+              "div",
+              { key: e.revision },
+              label(e.type),
+              " \xB7 r",
+              e.revision,
+              " \xB7 ",
+              e.at,
+              e.replacement && " \u2192 " + e.replacement
+            )),
+            attempts.map((a, i) => h("div", { key: a.id + ":" + i }, result(a)))
+          ),
+          ["active", "paused"].includes(item.status) && h(Controls, {
+            key: snapshot.revision + ":" + run.map,
+            t: t9,
+            item,
+            entries: items,
+            disabled,
+            control
+          })
+        );
+      }
+      return h(
+        "details",
+        { style: { minWidth: 0, overflowWrap: "anywhere", maxWidth: "100%" } },
+        h("summary", null, t9("\u9879\u76EE\u91C7\u7EB3", "Project adoptions"), " \xB7 ", items.length),
+        line(t9("\u4EC5\u672C\u9879\u76EE \xB7 \u81EA\u52A8\u5339\u914D\u540E\u7EED\u76F8\u5173\u4EFB\u52A1\u3002\u6539\u8FDB\u5F00\u5173\u4E0D\u6539\u53D8\u4EFB\u52A1\u6682\u505C\u72B6\u6001\u3002", "Project only \xB7 applies to relevant tasks automatically. Controls do not resume tasks.")),
+        issues.length > 0 && warning,
+        !items.length && line(t9("\u6682\u65E0\u9879\u76EE\u91C7\u7EB3", "No adoptions yet")),
+        gate.flatMap((g) => g.issues.map((issue, i) => h(
+          "div",
+          { key: g.criterion + ":" + i },
+          g.criterion,
+          " \xB7 ",
+          label(issue.status),
+          " \xB7 ",
+          issue.reason,
+          " \xB7 ",
+          t9("\u6838\u5B9E\u540E\u6309\u539F\u65B9\u6CD5\u590D\u6D4B", "Verify and retest using the original method")
+        ))),
+        items.map(detail2)
+      );
+    };
+  }
+
   // factory-view.mjs
   function contextStatus(h, t9, language, live) {
     if (!live?.limits) return null;
@@ -7496,7 +7785,7 @@ Mediabunny was loaded twice. This will likely cause Mediabunny not to work corre
       })
     );
   }
-  var terms = {
+  var terms2 = {
     standard: ["\u5E38\u89C4", "Standard"],
     parallel: ["\u5E76\u884C", "Parallel"],
     persistent: ["\u6301\u7EED\u653B\u5173", "Persistent"],
@@ -7536,7 +7825,7 @@ Mediabunny was loaded twice. This will likely cause Mediabunny not to work corre
   };
   function wording(language) {
     const t9 = (zh, en2) => language === "en" ? en2 : zh;
-    t9.term = (key) => Object.hasOwn(terms, key) ? t9(...terms[key]) : key;
+    t9.term = (key) => Object.hasOwn(terms2, key) ? t9(...terms2[key]) : key;
     return t9;
   }
   function newRequestId() {
@@ -7652,6 +7941,7 @@ Mediabunny was loaded twice. This will likely cause Mediabunny not to work corre
   }
   function createFactoryView(React, extensions2 = {}) {
     const h = React.createElement;
+    const Adoptions = createAdoptions(React);
     const Preparation = createPreparation(React);
     const sections = Object.entries(extensions2).map(([key, create]) => [key, create(React)]);
     function RunSections({ t: t9, ...props }) {
@@ -7764,6 +8054,7 @@ Mediabunny was loaded twice. This will likely cause Mediabunny not to work corre
         "div",
         { className: "v4-stack" },
         h("strong", null, t9("\u9A8C\u6536\u4E2D\u5FC3", "Acceptance center")),
+        progressView(h, t9, run, stale),
         h(
           "details",
           { className: "v4-meta" },
@@ -7859,11 +8150,20 @@ Mediabunny was loaded twice. This will likely cause Mediabunny not to work corre
       }
       const handled = (promise) => promise.catch(() => {
       });
-      function refresh() {
+      const panel = React.useRef(null);
+      const [capture, setCapture] = React.useState(null);
+      function refresh(event) {
+        const explicit = event?.type === "click" && !stale && !error && !paused;
+        const marker = explicit && panel.current?.dataset.factoryLoaded;
+        setCapture(null);
         return handled(perform(async (verify) => {
           const next = checkSnapshot(await port.read());
           verify();
           setSnapshot(next);
+          if (marker && run) {
+            const rows = capturedChecks(snapshot, next, run, next.runs.find((r) => r.map === map), host, buildId, JSON.parse(marker));
+            if (rows.length) setCapture({ snapshot: next, map, host, buildId, rows });
+          }
           if (snapshot && !run && map && drafts.current.has(map) && next.runs.some((item) => item.map === map)) {
             setMap("");
           } else setMap((previous) => previous ?? next.runs[0]?.map ?? "");
@@ -7911,16 +8211,19 @@ Mediabunny was loaded twice. This will likely cause Mediabunny not to work corre
         };
       }, [active, port, snapshot, stale, language]);
       function write(action) {
+        return writeTo(action, null);
+      }
+      function writeTo(action, sourceMap) {
         return perform(async (verify) => {
-          const { projectId, revision } = snapshot;
-          const target = run ? run.map : action.map;
-          const command = { ...action, projectId, revision, requestId: newRequestId(), map: target, head: snapshot.head };
+          const { projectId, revision: revision2 } = snapshot;
+          const target = sourceMap ?? (run ? run.map : action.map);
+          const command = { ...action, projectId, revision: revision2, requestId: newRequestId(), map: target, head: snapshot.head };
           if (command.op === "pause") delete command.head;
           const next = checkSnapshot(await port.write(command));
           verify();
           if (command.op === "create") drafts.current.delete(draft3?.map || "");
           setSnapshot(next);
-          setMap(target);
+          if (!sourceMap) setMap(target);
           return next;
         });
       }
@@ -7941,7 +8244,19 @@ Mediabunny was loaded twice. This will likely cause Mediabunny not to work corre
       }
       return h(
         "section",
-        { className: "msd-v4 v4-stack" },
+        {
+          className: "msd-v4 v4-stack",
+          ref: panel,
+          "data-factory-observations": active && !busy && !stale && !error && !paused && capture?.snapshot === snapshot && capture.map === map && capture.host === host && capture.buildId === buildId ? JSON.stringify(capture.rows) : void 0,
+          // Read by the active desktop executor. No writes or dispatch on render.
+          "data-factory-loaded": active && run && !busy && !stale && !error && !paused ? JSON.stringify({
+            source: host + ":factory-panel",
+            build: buildId,
+            projectId: snapshot.projectId,
+            map: run.map,
+            head: snapshot.head
+          }) : void 0
+        },
         h(
           "div",
           { className: "v4-row" },
@@ -7990,6 +8305,14 @@ Mediabunny was loaded twice. This will likely cause Mediabunny not to work corre
             disabled
           }),
           !stale && h(Progress, { t: t9, run, language }),
+          h(Adoptions, {
+            t: t9,
+            snapshot,
+            run,
+            disabled,
+            stale,
+            control: (source, entry) => handled(writeTo({ op: "record", section: "retro", entry }, source))
+          }),
           unavailable && h("div", { role: "alert" }, unavailable),
           mayDraft && !canPrefill && h("div", { className: "v4-meta" }, t9("\u8349\u7A3F\u63A5\u53E3\u4E0D\u53EF\u7528\uFF0C\u53EF\u5728\u4E0B\u65B9\u67E5\u770B\u5E76\u624B\u52A8\u590D\u5236\u3002", "Draft transport unavailable. Preview and copy the text below.")),
           mayDraft && h(
@@ -8103,7 +8426,7 @@ Mediabunny was loaded twice. This will likely cause Mediabunny not to work corre
   var compact = (value) => value.replace(/[\s\p{P}\p{S}]/gu, "");
   var meaningful = (key) => /[\p{L}\p{N}]/u.test(key) && !placeholders.has(key);
   function hasReportDetail(detail2) {
-    for (const terms2 of reportLanguage) detail2 = detail2.replace(terms2, " ");
+    for (const terms3 of reportLanguage) detail2 = detail2.replace(terms3, " ");
     return meaningful(compact(detail2));
   }
   function hasDetail(clause, format) {
@@ -8115,7 +8438,7 @@ Mediabunny was loaded twice. This will likely cause Mediabunny not to work corre
     if (!hasReportDetail(detail2)) return false;
     if (format < 5) return true;
     const original = detail2;
-    for (const terms2 of acceptanceLanguage) detail2 = detail2.replace(terms2, " ");
+    for (const terms3 of acceptanceLanguage) detail2 = detail2.replace(terms3, " ");
     return original === detail2 || hasReportDetail(detail2);
   }
   function hasObservation(value, limit = 2048, format = 5) {
@@ -8182,15 +8505,15 @@ Mediabunny was loaded twice. This will likely cause Mediabunny not to work corre
     return run.criteria.find((item) => item.id === criterion && item.text === goal);
   }
   function compareExperiments(run, head) {
-    const records = run.records.filter((record) => !record.unverified && record.section === "experiment");
-    return records.filter((record) => validPlan(record.entry)).map((plan) => {
+    const records = run.records.filter((record2) => !record2.unverified && record2.section === "experiment");
+    return records.filter((record2) => validPlan(record2.entry)).map((plan) => {
       const stale = !currentTarget(run, plan, head);
-      const related = records.filter((record) => record.entry.planId === plan.requestId);
-      const unmatched = related.filter(({ entry, revision }) => entry.type !== "trial" || revision <= plan.revision || !plan.entry.candidates.some((item) => item.name === entry.candidate));
+      const related = records.filter((record2) => record2.entry.planId === plan.requestId);
+      const unmatched = related.filter(({ entry, revision: revision2 }) => entry.type !== "trial" || revision2 <= plan.revision || !plan.entry.candidates.some((item) => item.name === entry.candidate));
       const rows = plan.entry.candidates.map(({ name, isolation }) => {
         const trials = related.filter(({ entry }) => entry.type === "trial" && entry.candidate === name);
         const reasons = trialIssues(plan.entry, trials);
-        if (trials.some((record) => record.head !== plan.head)) reasons.push("version");
+        if (trials.some((record2) => record2.head !== plan.head)) reasons.push("version");
         return { name, isolation, trials, reasons, median: reasons.length ? null : median(trials) };
       });
       const best = plan.entry.direction === "max" ? Math.max : Math.min;
@@ -8666,13 +8989,13 @@ Mediabunny was loaded twice. This will likely cause Mediabunny not to work corre
         "details",
         null,
         h("summary", null, t9("\u5B9E\u6D4B\u4E0E\u8FD4\u5DE5\u8BB0\u5F55", "Checks and repairs"), " (", records.length, ")"),
-        records.map(({ at: at2, revision, actor, head, entry, unverified }) => {
+        records.map(({ at: at2, revision: revision2, actor, head, entry, unverified }) => {
           const { action, result, round, actual, proof, diagnosis, fix, manualProof, failureRevision } = entry;
           const title = unverified ? t9("\u65E7\u56DE\u62A5\u672A\u901A\u8FC7\u590D\u6838", "Legacy report unverified") : action === "define" ? t9("\u767B\u8BB0", "Registered") : action === "repair" ? t9("\u4FEE\u590D", "Repair") : result === "pass" ? t9("\u901A\u8FC7", "Passed") : t9("\u5931\u8D25", "Failed");
           return h(
             "div",
-            { className: "v4-stack v4-report", key: revision },
-            h("strong", null, ["r" + revision, title, actor, t9("\u81EA\u52A8\u8FD4\u5DE5\u8F6E\u6B21 ", "Repair round ") + round].filter(Boolean).join(" \xB7 ")),
+            { className: "v4-stack v4-report", key: revision2 },
+            h("strong", null, ["r" + revision2, title, actor, t9("\u81EA\u52A8\u8FD4\u5DE5\u8F6E\u6B21 ", "Repair round ") + round].filter(Boolean).join(" \xB7 ")),
             note(at2 + " \xB7 " + head),
             failureRevision && note(t9("\u5BF9\u5E94\u5931\u8D25\u8BB0\u5F55 r", "Failure r") + failureRevision),
             action === "define" && h("div", null, t9("\u539F\u59CB\u8F93\u5165\u4E0E\u9884\u671F \xB7 ", "Original input and expectation \xB7 "), entry.input, " \u2192 ", entry.expected),
@@ -9043,9 +9366,9 @@ Mediabunny was loaded twice. This will likely cause Mediabunny not to work corre
       baselineId: baseline?.requestId ?? null
     };
   }
-  function isMediaRecord(record) {
-    const e = record?.entry;
-    if (record?.section !== "media" || typeof record.requestId !== "string" || !localReference(e?.source) || !Number.isFinite(e.start) || !Number.isFinite(e.end) || e.start < 0 || e.end <= e.start || ![e.clue, e.observation, e.steps, e.goal].every((v2) => typeof v2 === "string" && v2.length <= 1e3) || !(e.baselineId === null || typeof e.baselineId === "string")) return false;
+  function isMediaRecord(record2) {
+    const e = record2?.entry;
+    if (record2?.section !== "media" || typeof record2.requestId !== "string" || !localReference(e?.source) || !Number.isFinite(e.start) || !Number.isFinite(e.end) || e.start < 0 || e.end <= e.start || ![e.clue, e.observation, e.steps, e.goal].every((v2) => typeof v2 === "string" && v2.length <= 1e3) || !(e.baselineId === null || typeof e.baselineId === "string")) return false;
     if (!e.clip) return !e.scan;
     const { name, size, modified, duration, width, height } = e.clip;
     if (name !== localReference(e.source).split("/").at(-1) || !Number.isFinite(duration) || e.end > duration || ![size, width, height].every((n) => Number.isSafeInteger(n) && n > 0) || !Number.isFinite(modified)) return false;
@@ -9501,7 +9824,7 @@ Mediabunny was loaded twice. This will likely cause Mediabunny not to work corre
       const [feedback, setFeedback] = useState(null);
       const t9 = (zh, en2) => language === "en" ? en2 : zh;
       const records = (run.records ?? []).filter(isMediaRecord);
-      const byId = new Map(records.map((record) => [record.requestId, record]));
+      const byId = new Map(records.map((record2) => [record2.requestId, record2]));
       const selected = byId.get(comparisonId);
       const canPrefill = props.canPrefill !== false && typeof props.prefill === "function";
       const capability = useRef(0);
@@ -9547,8 +9870,8 @@ Mediabunny was loaded twice. This will likely cause Mediabunny not to work corre
         }),
         feedback?.error && h("div", { role: "alert" }, feedback.error),
         feedback?.notice && h("div", { role: "status" }, feedback.notice),
-        records.slice().reverse().map((record) => {
-          const { requestId, entry, head, at: at2 } = record;
+        records.slice().reverse().map((record2) => {
+          const { requestId, entry, head, at: at2 } = record2;
           const linked = byId.get(entry.baselineId);
           const before = linked?.entry.baselineId === null ? linked : null;
           return h(
@@ -9567,7 +9890,7 @@ Mediabunny was loaded twice. This will likely cause Mediabunny not to work corre
             head !== props.snapshot.head && note(t9("\u65E7\u7248\u672C\u8BB0\u5F55\uFF0C\u9700\u91CD\u9A8C\u3002", "Earlier revision. Recheck the evidence.")),
             entry.baselineId && !before && note(t9("\u7F3A\u5C11\u5173\u8054\u7684\u4FEE\u524D\u8BB0\u5F55\u3002", "Original segment missing.")),
             (!entry.baselineId || before) && h(DraftActions, {
-              build: () => draft(run.map, record, before, t9, head !== props.snapshot.head),
+              build: () => draft(run.map, record2, before, t9, head !== props.snapshot.head),
               label: entry.baselineId ? t9("\u5BF9\u7167\u8349\u7A3F", "Comparison draft") : t9("\u590D\u73B0\u8349\u7A3F", "Reproduction draft"),
               fillLabel: entry.baselineId ? t9("\u586B\u5165\u5BF9\u7167\u8349\u7A3F", "Draft comparison") : t9("\u586B\u5165\u590D\u73B0\u8349\u7A3F", "Draft reproduction"),
               disabled: pending || !active || props.stale || run.paused,
@@ -9776,7 +10099,7 @@ Mediabunny was loaded twice. This will likely cause Mediabunny not to work corre
           note(row.isolation),
           row.reasons.length ? h("div", null, row.reasons.map((reason) => t9(...reasons[reason])).join(" \xB7 ")) : h("div", null, t9("\u5168\u8F6E\u901A\u8FC7 \xB7 \u4E2D\u4F4D\u6570 ", "All passed \xB7 Median "), row.median, " ", unit),
           [...new Set(row.trials.map(({ entry }) => entry.tradeoffs).filter((v2) => typeof v2 === "string"))].map((value, i) => h("div", { key: i, className: "v4-meta" }, t9("\u53D6\u820D ", "Tradeoffs "), value)),
-          row.trials.map(({ entry, requestId, revision, actor, at: at2, head }) => {
+          row.trials.map(({ entry, requestId, revision: revision2, actor, at: at2, head }) => {
             const { attempt, source, result, value, proof, tradeoffs, baseline: baseline2, conditions: conditions2, metric: metric2, unit: unit2, direction: direction2 } = entry;
             return h(
               "details",
@@ -9785,7 +10108,7 @@ Mediabunny was loaded twice. This will likely cause Mediabunny not to work corre
                 "summary",
                 null,
                 "r",
-                revision,
+                revision2,
                 " \xB7 ",
                 t9("\u7B2C ", "Trial "),
                 Number.isInteger(attempt) ? attempt : "?",
@@ -9833,7 +10156,7 @@ Mediabunny was loaded twice. This will likely cause Mediabunny not to work corre
       const [edited, setEdited] = useState(false);
       if (!form || report.stale && !edited) return null;
       const current = rows.find((row) => row.name === form.candidate);
-      const recorded = current.trials.some((record) => record.entry.attempt === Number(form.attempt));
+      const recorded = current.trials.some((record2) => record2.entry.attempt === Number(form.attempt));
       const update = (key, value) => set({ ...form, [key]: value });
       const actual = (key, value) => set({ ...form, [key]: value, checked: false });
       const afterSave = ({ entry }) => {
@@ -9997,6 +10320,81 @@ Mediabunny was loaded twice. This will likely cause Mediabunny not to work corre
     };
   }
 
+  // improvement-library.mjs
+  var validReference = (value) => typeof value === "string" && /^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$/.test(value);
+  function nextStatus(current, type) {
+    if (current === "replaced") return;
+    if (type === "adopt" && current !== "paused") return "active";
+    if (type === "reject") return current === "unadopted" || current === "rejected" ? "rejected" : "revoked";
+    if (type === "resume" && current === "paused") return "active";
+    if (type === "pause" && current === "active") return "paused";
+    if (current === "active" || current === "paused") {
+      if (type === "revoke") return "revoked";
+      if (type === "replace") return "replaced";
+    }
+  }
+  function invalidSource(projectId, map, record2, state) {
+    if (record2.unverified) return "unverified-record";
+    const { suggestion } = record2.entry;
+    if (typeof suggestion !== "string" || !/^[^/]+\/[1-9]\d*\/[1-9]\d*$/.test(suggestion)) return "invalid-suggestion";
+    const [project, sourceMap] = suggestion.split("/");
+    if (project !== projectId) return "foreign-project";
+    if (map !== sourceMap) return "wrong-map";
+    if (!state || record2.revision <= state.card.source.revision) return "missing-source";
+    if (state.card.retiredBy?.revision <= record2.revision) return "retired-source";
+  }
+  function projectDecisions(snapshot, suggestions, issues) {
+    const states = new Map(suggestions.map((card) => [card.id, { card, status: "unadopted", records: [] }]));
+    const log = [];
+    for (const run of snapshot.runs) {
+      for (const record2 of run.records) {
+        if (record2.op === "record" && record2.section === "retro") log.push({ map: run.map, record: record2 });
+      }
+    }
+    for (const { map, record: record2 } of log.sort((a, b2) => a.record.revision - b2.record.revision)) {
+      const { type, suggestion, replacement } = record2.entry;
+      const state = states.get(suggestion);
+      const isolate = (reason2) => issues.push({ map, revision: record2.revision, reason: reason2 });
+      const reason = invalidSource(snapshot.projectId, map, record2, state);
+      if (reason) {
+        isolate(reason);
+        continue;
+      }
+      if (type === "verify") {
+        const { decisionId, evidenceId, application } = record2.entry;
+        if (!validReference(decisionId) || !validReference(evidenceId) || !hasObservation(application)) {
+          isolate("invalid-verification");
+          continue;
+        }
+        state.records.push(record2);
+        continue;
+      }
+      const status = nextStatus(state.status, type);
+      if (!status) {
+        isolate(["adopt", "reject", "pause", "resume", "revoke", "replace"].includes(type) ? "invalid-transition" : "unknown-decision");
+        continue;
+      }
+      if (status === state.status) continue;
+      if (type === "replace") {
+        const other = states.get(replacement);
+        if (other === state || other?.status !== "active" || other.card.retiredBy?.revision <= record2.revision) {
+          isolate("invalid-replacement");
+          continue;
+        }
+      }
+      state.status = status;
+      const entry = { type, suggestion, ...type === "replace" && { replacement } };
+      state.records.push({ ...record2, entry });
+    }
+    for (const state of states.values()) {
+      const { card, records } = state;
+      if (records.some((record2) => record2.entry.type === "verify")) {
+        state.review = card.audit(records, ({ revision: revision2 }, reason) => issues.push({ map: card.map, revision: revision2, reason }));
+      }
+    }
+    return states;
+  }
+
   // retro.mjs
   var detail = (event) => event.op === "counter" ? event.entry : event;
   function reportedResult(event) {
@@ -10030,9 +10428,9 @@ Mediabunny was loaded twice. This will likely cause Mediabunny not to work corre
       "Add the failure for \u201C" + goal + "\u201D to the " + check2 + " checklist. Have an independent reviewer try to reproduce it and report counterevidence."
     );
   }
-  function timelines(run) {
+  function timelines(run, issues) {
     const definitions2 = /* @__PURE__ */ new Map();
-    const records = new Map(run.records.map((record) => [record.revision, record]));
+    const records = new Map(run.records.map((record2) => [record2.revision, record2]));
     const current = /* @__PURE__ */ new Map();
     const all = [];
     let criteria;
@@ -10040,15 +10438,25 @@ Mediabunny was loaded twice. This will likely cause Mediabunny not to work corre
       if (event.op === "create" || event.op === "revise") {
         criteria = new Map(event.criteria.map((item) => [item.id, item]));
         for (const id of event.affected || []) {
-          current.delete(id);
-          if (!criteria.has(id)) definitions2.delete(id);
+          const next = criteria.get(id);
+          const methods = current.get(id);
+          for (const [method2, series2] of methods ?? []) {
+            const changed = series2.definition ? event.counterChanges?.some((edit) => edit.criterion === id && edit.caseId === series2.definition.entry.caseId) : !next?.needs.includes(method2) && !["spec", "quality"].includes(method2);
+            series2.end = series2.history.length;
+            series2.timeline.expiredAt = event.revision;
+            if (!next || next.text !== series2.goal || changed) {
+              series2.timeline.retiredBy = event;
+              methods.delete(method2);
+            }
+          }
+          if (!next) definitions2.delete(id);
         }
         for (const { criterion: criterion2, caseId, input, expected } of event.counterChanges ?? []) {
-          const { revision, requestId, head, at: at2 } = event;
+          const { revision: revision2, requestId, head, at: at2 } = event;
           definitions2.get(criterion2).set("counter:" + caseId, {
             op: "revise",
             criterion: criterion2,
-            revision,
+            revision: revision2,
             requestId,
             head,
             at: at2,
@@ -10059,43 +10467,57 @@ Mediabunny was loaded twice. This will likely cause Mediabunny not to work corre
       }
       if (event.op === "record" && event.unverified) continue;
       let { criterion } = event;
-      let record = records.get(event.revision);
+      let record2 = records.get(event.revision);
       let method;
       if (event.op === "evidence") method = event.kind;
-      else if (record?.op === "counter") {
-        method = "counter:" + record.entry.caseId;
-        if (record.entry.action === "define") {
+      else if (record2?.op === "counter") {
+        method = "counter:" + record2.entry.caseId;
+        if (record2.entry.action === "define") {
           if (!definitions2.has(criterion)) definitions2.set(criterion, /* @__PURE__ */ new Map());
-          definitions2.get(criterion).set(method, record);
+          definitions2.get(criterion).set(method, record2);
           continue;
         }
-      } else if (record?.op === "record" && record.section === "correction") {
-        const entry = record.entry;
+      } else if (record2?.op === "record" && record2.section === "correction") {
+        const entry = record2.entry;
         criterion = entry.criterion;
         method = entry.method;
         const goal = criteria.get(criterion);
-        if (!goal || !hasObservation(entry.change) || !hasObservation(entry.proof) || !(goal.needs.includes(method) || ["spec", "quality"].includes(method) || definitions2.get(criterion)?.has(method))) continue;
-        record = { ...record, entry: { criterion, method, change: entry.change, proof: entry.proof } };
+        if (!goal || !hasObservation(entry.change) || !hasObservation(entry.proof) || !(goal.needs.includes(method) || ["spec", "quality"].includes(method) || definitions2.get(criterion)?.has(method))) {
+          issues.push({ map: run.map, revision: record2.revision, reason: "invalid-correction" });
+          continue;
+        }
+        record2 = { ...record2, entry: { criterion, method, change: entry.change, proof: entry.proof } };
       } else continue;
       if (!current.has(criterion)) current.set(criterion, /* @__PURE__ */ new Map());
       const byMethod = current.get(criterion);
-      if (!byMethod.has(method)) {
+      const previous = byMethod.get(method);
+      if (!previous || previous.end !== void 0) {
         const definition = definitions2.get(criterion)?.get(method);
-        const series2 = { criterion, method, definition, goal: criteria.get(criterion).text, history: [], corrections: /* @__PURE__ */ new Map() };
+        const timeline = previous?.timeline ?? { history: [], expiredAt: 0 };
+        const series2 = {
+          criterion,
+          method,
+          definition,
+          goal: criteria.get(criterion).text,
+          timeline,
+          history: timeline.history,
+          start: timeline.history.length,
+          corrections: /* @__PURE__ */ new Map()
+        };
         all.push(series2);
         byMethod.set(method, series2);
       }
       const series = byMethod.get(method);
-      if (record?.op === "record" || !record?.unverified && hasObservation(record?.entry.manualProof, 4096)) {
-        const change = record.op === "record" ? record.entry.change : record.entry.fix;
+      if (record2?.op === "record" || !record2?.unverified && hasObservation(record2?.entry.manualProof, 4096)) {
+        const change = record2.op === "record" ? record2.entry.change : record2.entry.fix;
         const key = normalizedText(change);
         if (!series.corrections.has(key)) series.corrections.set(key, { change, sources: [] });
-        series.corrections.get(key).sources.push(record);
+        series.corrections.get(key).sources.push(record2);
       }
-      if (event.op !== "record") series.history.push(record || event);
+      if (event.op !== "record") series.history.push(record2 || event);
     }
     for (const series of all) {
-      if (current.get(series.criterion)?.get(series.method) === series) {
+      if (!series.timeline.retiredBy) {
         series.item = run.criteria.find((item) => item.id === series.criterion);
       }
     }
@@ -10104,7 +10526,7 @@ Mediabunny was loaded twice. This will likely cause Mediabunny not to work corre
   function currentResult(series, head) {
     const { item, definition, history } = series;
     const latest = history.at(-1);
-    if (!item || latest.head !== head) return false;
+    if (!item || latest.head !== head || latest.revision <= series.timeline.expiredAt) return false;
     if (!definition) return item.evidence.some((event) => event.requestId === latest.requestId);
     const check2 = item.counters.find((counter) => counter.caseId === definition.entry.caseId);
     const { action, result } = latest.entry;
@@ -10133,7 +10555,7 @@ Mediabunny was loaded twice. This will likely cause Mediabunny not to work corre
     }
     return { state, failures: failures.size, repairs, lastRepair };
   }
-  function followUp(records, series, sources, stale) {
+  function followUp(records, series, sources, stale, isolate) {
     const decisions = [];
     const checks = [];
     const inspected = /* @__PURE__ */ new Set();
@@ -10141,34 +10563,39 @@ Mediabunny was loaded twice. This will likely cause Mediabunny not to work corre
     let feedback = 0;
     let index = 0;
     let latest;
-    function advance(revision) {
-      while (series.history[index]?.revision < revision) {
+    function advance(revision2) {
+      while (series.history[index]?.revision < revision2) {
         const event = series.history[index++];
         const proof = reportedResult(event) && normalizedText(detail(event).proof);
         latest = proof && !inspected.has(proof) ? event : void 0;
         if (proof) inspected.add(proof);
       }
-      while (sources[feedback + 1]?.revision < revision) feedback++;
+      while (sources[feedback + 1]?.revision < revision2) feedback++;
       return latest?.revision > sources[feedback].revision ? latest : void 0;
     }
-    for (const record of records) {
-      if (record.revision <= sources[0].revision) continue;
-      const { type, decisionId, evidenceId, application } = record.entry;
-      if (type === "adopt" || type === "reject") {
-        if (decision?.entry.type === type) continue;
-        decision = { ...record, entry: { type, suggestion: record.entry.suggestion } };
+    for (const record2 of records) {
+      if (record2.revision <= sources[0].revision) continue;
+      const { type, decisionId, evidenceId, application } = record2.entry;
+      if (type !== "verify") {
+        decision = record2;
         decisions.push(decision);
-      } else if (type === "verify" && decision?.entry.type === "adopt" && decisionId === decision.requestId && hasObservation(application)) {
-        const evidence = advance(record.revision);
-        if (evidence && evidence.requestId === evidenceId && evidence.head === record.head && evidence.revision > decision.revision && checks.at(-1)?.evidence !== evidence) {
-          const entry = { type, suggestion: record.entry.suggestion, decisionId, evidenceId, application };
-          checks.push({ record: { ...record, entry }, evidence });
+      } else if (!["adopt", "resume"].includes(decision?.entry.type) || decisionId !== decision.requestId) {
+        isolate(record2, "missing-decision");
+      } else {
+        const evidence = advance(record2.revision);
+        if (!evidence || evidence.requestId !== evidenceId || evidence.head !== record2.head || evidence.revision <= decision.revision) {
+          isolate(record2, "missing-evidence");
+        } else if (checks.at(-1)?.evidence !== evidence) {
+          const entry = { type, suggestion: record2.entry.suggestion, decisionId, evidenceId, application };
+          checks.push({ record: { ...record2, entry }, evidence });
         }
       }
     }
     const audit = { decision, decisions, checks };
     if (!decision) return { ...audit, effect: "unadopted" };
-    if (decision.entry.type === "reject") return { ...audit, effect: "rejected" };
+    if (["reject", "revoke"].includes(decision.entry.type)) return { ...audit, effect: "rejected" };
+    if (decision.entry.type === "pause") return { ...audit, effect: "paused" };
+    if (decision.entry.type === "replace") return { ...audit, effect: "replaced" };
     const checked = checks.at(-1);
     const reviewed = checked?.record.entry.decisionId === decision.requestId;
     const report = advance(Infinity);
@@ -10178,25 +10605,22 @@ Mediabunny was loaded twice. This will likely cause Mediabunny not to work corre
     const candidate = !stale && report?.revision > decision.revision ? report : void 0;
     return { ...audit, effect: reviewed ? "stale" : "pending", candidate };
   }
-  function reviewImprovements(snapshot, language = "zh") {
+  function reviewProject(snapshot, language) {
     const t9 = (zh, en2) => language === "en" ? en2 : zh;
     const suggestions = [];
+    const issues = [];
     for (const run of snapshot.runs) {
-      const log = /* @__PURE__ */ new Map();
-      for (const record of run.records) {
-        if (record.unverified || record.op !== "record" || record.section !== "retro") continue;
-        const id = record.entry.suggestion;
-        if (!log.has(id)) log.set(id, []);
-        log.get(id).push(record);
-      }
-      for (const series of timelines(run)) {
-        const { criterion, method, definition, goal } = series;
+      for (const series of timelines(run, issues)) {
+        const { criterion, method, definition, goal, timeline: { retiredBy, expiredAt } } = series;
         const card = (sources, history, action, summary, stale) => {
           const events = definition ? [definition, ...history] : history;
           const id = [snapshot.projectId, run.map, sources[0].revision].join("/");
           suggestions.push({
             id,
-            retired: !series.item,
+            retired: Boolean(retiredBy),
+            retiredBy,
+            source: sources[0],
+            definition,
             map: run.map,
             title: run.title,
             criterion,
@@ -10206,12 +10630,13 @@ Mediabunny was loaded twice. This will likely cause Mediabunny not to work corre
             action,
             ...summary,
             stale,
-            ...followUp(log.get(id) || [], series, sources, stale)
+            audit: (records, isolate) => followUp(records, series, sources, stale, isolate)
           });
         };
-        const first = series.history.findIndex((event) => reportedResult(event) === "fail");
+        const segment = series.history.slice(series.start, series.end);
+        const first = segment.findIndex((event) => reportedResult(event) === "fail");
         if (first >= 0) {
-          const history = series.history.slice(first);
+          const history = series.history.slice(series.start + first);
           card([history[0]], history, improvement(series, t9), failureSummary(history), !currentResult(series, snapshot.head));
         }
         for (const { change, sources } of series.corrections.values()) {
@@ -10229,12 +10654,21 @@ Mediabunny was loaded twice. This will likely cause Mediabunny not to work corre
             observed ? [...sources, latest] : sources,
             action,
             { state },
-            observed ? !currentResult(series, snapshot.head) : !series.item || correction.head !== snapshot.head
+            observed ? !currentResult(series, snapshot.head) : correction.revision <= expiredAt || correction.head !== snapshot.head
           );
         }
       }
     }
-    return suggestions;
+    const decisions = projectDecisions(snapshot, suggestions, issues);
+    return { decisions, issues: issues.sort((a, b2) => a.revision - b2.revision) };
+  }
+  function reviewImprovements(snapshot, language = "zh") {
+    const { decisions } = reviewProject(snapshot, language);
+    return Array.from(decisions.values(), ({ card: { audit, ...card }, records, status, review }) => ({
+      ...card,
+      status: card.retired ? "retired" : status,
+      ...review ?? audit(records)
+    }));
   }
 
   // retro-view.mjs
@@ -10256,10 +10690,12 @@ Mediabunny was loaded twice. This will likely cause Mediabunny not to work corre
     unadopted: ["\u5C1A\u672A\u91C7\u7EB3", "Not adopted"],
     rejected: ["\u5DF2\u62D2\u7EDD", "Rejected"],
     pending: ["\u5DF2\u91C7\u7EB3\uFF0C\u6548\u679C\u5F85\u6838\u5B9E", "Adopted, awaiting follow-up"],
-    stale: ["\u539F\u6838\u5B9E\u7ED3\u679C\u5DF2\u8FC7\u671F", "Previous review expired"]
+    stale: ["\u539F\u6838\u5B9E\u7ED3\u679C\u5DF2\u8FC7\u671F", "Previous review expired"],
+    paused: ["\u6539\u8FDB\u5DF2\u6682\u505C", "Improvement paused"],
+    replaced: ["\u6539\u8FDB\u5DF2\u88AB\u66FF\u4EE3", "Improvement replaced"]
   };
   function draft2(snapshot, card, t9) {
-    const { projectId, head, revision } = snapshot;
+    const { projectId, head, revision: revision2 } = snapshot;
     const { map, criterion, method, goal, action, history, decision, stale } = card;
     const source = (e) => e.op === "record" || e.entry?.manualProof || e.result === "fail" || e.entry?.result === "fail";
     const sources = [.../* @__PURE__ */ new Set([
@@ -10273,7 +10709,7 @@ Mediabunny was loaded twice. This will likely cause Mediabunny not to work corre
     const data = draftData({
       projectId,
       head,
-      revision,
+      revision: revision2,
       map,
       criterion,
       method,
@@ -10421,8 +10857,8 @@ Mediabunny was loaded twice. This will likely cause Mediabunny not to work corre
     function history(card, t9) {
       const records = /* @__PURE__ */ new Map();
       for (const event of [...card.history, ...card.decisions]) records.set(event.revision, event);
-      for (const { record, evidence } of card.checks) {
-        records.set(record.revision, record);
+      for (const { record: record2, evidence } of card.checks) {
+        records.set(record2.revision, record2);
         records.set(evidence.revision, evidence);
       }
       return h(
@@ -10472,7 +10908,8 @@ Mediabunny was loaded twice. This will likely cause Mediabunny not to work corre
       );
       const card = cards.find((c) => c.id === chosen) || cards.find((c) => c.map === run.map) || cards[0];
       const local = card && card.map === run.map && !card.retired;
-      const adopted = card?.decision?.entry.type === "adopt";
+      const adopted = card?.status === "active";
+      const locked = card?.status === "paused" || card?.status === "replaced";
       const workflow = run.scope === "workflow";
       const preview = workflow && local && adopted && !stale && !run.paused && draft2(snapshot, card, t9);
       function selectSaved(next) {
@@ -10486,8 +10923,8 @@ Mediabunny was loaded twice. This will likely cause Mediabunny not to work corre
         "div",
         { className: "v4-stack", style: { overflowWrap: "anywhere", minWidth: 0 } },
         note(t9("\u9879\u76EE ", "Project "), snapshot.projectId.slice(0, 12), " \xB7 ", t9(
-          "\u91C7\u7EB3\u53EA\u8BB0\u5F55\u672C\u9879\u76EE\u51B3\u5B9A\uFF0C\u4E0D\u4FEE\u6539\u89C4\u5219\u3001\u6280\u80FD\u6216\u914D\u7F6E\u3002",
-          "Adoption records a local decision only. Rules, skills and settings stay unchanged."
+          "\u91C7\u7EB3\u4EC5\u5728\u672C\u9879\u76EE\u751F\u6548\u3002\u4E0B\u4E00\u6B21\u76F8\u5173\u4EFB\u52A1\u6267\u884C\u524D\u6309\u573A\u666F\u548C\u65B9\u6CD5\u81EA\u52A8\u5339\u914D\uFF0C\u65E0\u9700\u586B\u8349\u7A3F\uFF0C\u4E0D\u4FEE\u6539\u89C4\u5219\u3001\u6280\u80FD\u6216\u914D\u7F6E\u3002",
+          "Project only. Matching scenario and method checks apply automatically before the next relevant task. No draft or configuration changes."
         )),
         h(Correction, { t: t9, run, snapshot, perform, disabled, write, selectSaved }),
         !card ? note(t9("\u6682\u65E0\u6539\u8FDB\u5EFA\u8BAE\u3002\u8BF7\u5148\u8BB0\u5F55\u5931\u8D25\u6216\u4EBA\u5DE5\u7EA0\u6B63\u3002", "No suggestions yet. Record a failure or a human correction.")) : h(
@@ -10518,8 +10955,8 @@ Mediabunny was loaded twice. This will likely cause Mediabunny not to work corre
           !local ? note(card.retired ? t9("\u76EE\u6807\u5DF2\u4FEE\u8BA2\uFF0C\u4EC5\u4F9B\u56DE\u770B\u3002", "Criterion revised. History only.") : t9("\u8BF7\u5207\u6362\u5230\u6765\u6E90\u8FD0\u884C\u518D\u64CD\u4F5C\u3002", "Select the source run to take action.")) : h(
             "div",
             { className: "v4-row" },
-            button(t9("\u91C7\u7EB3", "Adopt"), () => decide("adopt"), disabled || adopted, true),
-            button(t9("\u62D2\u7EDD", "Reject"), () => decide("reject"), disabled || card.effect === "rejected")
+            button(t9("\u91C7\u7EB3", "Adopt"), () => decide("adopt"), disabled || locked || adopted, true),
+            button(t9("\u62D2\u7EDD", "Reject"), () => decide("reject"), disabled || locked || card.effect === "rejected")
           ),
           workflow && local && adopted && card.candidate && h(FollowUp, {
             key: JSON.stringify([card.id, card.decision.requestId, card.candidate.requestId]),
@@ -10600,7 +11037,7 @@ Mediabunny was loaded twice. This will likely cause Mediabunny not to work corre
           }
         }
       };
-      return { component, host, project, port, navigation, buildId: "ef10ecda14b8" };
+      return { component, host, project, port, navigation, buildId: "44dfdda62bc5" };
     }
     return { bind, navigation };
   }

@@ -2,7 +2,7 @@ import { hasObservation, normalizedText } from './observation.mjs'
 import { measuredCriterion, recognizedInFormat3 } from './experiment.mjs'
 
 const kinds = ['test', 'codex', 'dsh', 'spec', 'quality']
-export const currentFormat = 5
+export const currentFormat = 8
 export const automaticRepairLimit = 2
 const exhausted = counter => counter.status === 'failed' && counter.round >= automaticRepairLimit
 
@@ -111,6 +111,18 @@ function progress(run, command) {
   check(!item.counters.some(exhausted), 'Repair budget exhausted; record manual resolution first')
   const { actor, state, note } = command
   text(note, 'note', 4096)
+  if(command.task!==undefined)slug(command.task,'task')
+  if (command.inputs !== undefined) {
+    fields(command.inputs,['modules','dependencies','unrelated'])
+    const unrelated=command.inputs.unrelated??[]
+    check(Array.isArray(unrelated)&&unrelated.every(p=>typeof p==='string'&&p.trim()),'Invalid unrelated input')
+    const {modules,dependencies}=command.inputs
+    check(['ready','running'].includes(state) && Array.isArray(modules) && modules.length &&
+      modules.every(name=>typeof name==='string' && name.trim() && !name.includes('\\') &&
+        !name.split('/').some(part=>['..','.',''].includes(part))), 'Invalid input modules')
+    check(Array.isArray(dependencies) && dependencies.every(id=>id!==item.id && run.criteria.some(i=>i.id===id)),
+      'Invalid input dependencies')
+  }
   check(['running', 'waiting', 'blocked', 'ready'].includes(state), 'Invalid progress state')
   if (item.evidence.length || item.counters.some(c => c.status === 'passed')) invalidateBranch(run, item)
   if (!item.contributors.includes(actor)) item.contributors.push(actor)
@@ -147,7 +159,8 @@ function validateReport(item, event, format, fields) {
 function evidence(run, event, format) {
   const item = activeItem(run, event)
   const { kind, actor, result } = event
-  check(item.needs.includes(kind), 'Unexpected evidence kind')
+  const supplemental = event.observation && ['codex', 'dsh'].includes(kind) && !item.needs.includes(kind)
+  check(supplemental || item.needs.includes(kind), 'Unexpected evidence kind')
   check(['pass', 'fail'].includes(result), 'Invalid evidence result')
   check(result !== 'pass' || !item.counters.some(c => c.status === 'failed'), 'Repair failed counterexamples first')
   check(!['waiting', 'blocked'].includes(item.status), 'Report progress to clear a wait or block first')
@@ -156,6 +169,10 @@ function evidence(run, event, format) {
     check(item.counters.every(c => c.status === 'passed'), 'Verify counterexamples before approval')
   }
   validateReport(item, event, format, ['proof'])
+  if (supplemental) {
+    if (!item.contributors.includes(actor)) item.contributors.push(actor)
+    return
+  }
   check(format < 3 || result === 'fail' || item.counters.length, 'Define a counterexample for this criterion before reporting a pass')
   if (!review(kind) && !item.contributors.includes(actor)) item.contributors.push(actor)
   if (result === 'fail' || (kind === 'test' && item.evidence.some(e => e.kind === kind))) {
@@ -222,7 +239,7 @@ function reportCounter(run, event, format) {
   check(['pass', 'fail'].includes(result), 'Invalid counterexample result')
   validateReport(item, event, format, ['actual', 'proof'])
   if (counter.missingRepair && result === 'pass') markUnverified(event, counter.missingRepair.format)
-  if (format < currentFormat) counter.rejectedAtFormat = event.rejectedAtFormat
+  if (format < 5) counter.rejectedAtFormat = event.rejectedAtFormat
   if (result === 'fail') {
     invalidateBranch(run, item)
     delete counter.missingRepair
@@ -330,8 +347,8 @@ function invalidate(item) {
   if (!['waiting', 'blocked', 'running'].includes(item.status)) item.status = 'stale'
 }
 
-function describe(run, currentHead) {
-  if (run.head !== currentHead) run.criteria.forEach(invalidate)
+function describe(run, currentHead, carry) {
+  if (run.head !== currentHead) run.criteria.filter(i=>!carry?.has(i.id)).forEach(invalidate)
   run.available = []
   run.next = []
   run.nextEn = []
@@ -400,8 +417,8 @@ const operations = {
   pause: [],
   resume: [],
   promote: ['confirmed'],
-  progress: ['criterion', 'state', 'note'],
-  evidence: ['criterion', 'kind', 'proof', 'result'],
+  progress: ['criterion', 'state', 'note', 'inputs','task'],
+  evidence: ['criterion', 'kind', 'proof', 'result', 'observation'],
   revise: ['criteria', 'counterChanges', 'confirmed'],
   record: ['section', 'entry'],
   counter: ['action', 'criterion', 'caseId'],
@@ -436,10 +453,10 @@ function record(run, event, format) {
   run.records.push(event)
 }
 
-function applyCriterionEvent(run, event, format) {
+function applyCriterionEvent(run, event, format, carry) {
   const { op, head } = event
   if (['progress', 'evidence', 'counter'].includes(op) && run.head !== head) {
-    run.criteria.forEach(invalidate)
+    run.criteria.filter(i=>!carry?.has(i.id)).forEach(invalidate)
     run.head = head
   }
   if (op === 'progress') progress(run, event)
@@ -497,12 +514,21 @@ function executionReport({ op, action, section, entry }) {
       (section === 'retro' && entry?.type === 'verify')))
 }
 
-export function runsFrom(log, currentHead) {
+// A paused run accepts no new material. Format 6 permits a narrowly
+// shaped project decision, never an adoption or an execution report.
+function projectControl({ op, section, entry }) {
+  if (op !== 'record' || section !== 'retro' || typeof entry?.suggestion !== 'string') return false
+  if (entry.type === 'replace') return typeof entry.replacement === 'string' && Object.keys(entry).length === 3
+  return ['pause', 'resume', 'revoke'].includes(entry.type) && Object.keys(entry).length === 2
+}
+
+export function runsFrom(log, currentHead, tracker) {
   const runs = new Map()
   let previous = 1
-  for (const { command, version, at, format = currentFormat } of log) {
+  for (const entry of log) {
+    const { command, version, at, format = currentFormat } = entry
     check(Number.isInteger(format) && format >= previous && format <= currentFormat, 'Invalid factory history format or downgrade')
-    if (format > previous) reassessLegacy(runs, format)
+    if (previous < 5 && format > previous) reassessLegacy(runs, format)
     previous = format
     // Format 3 introduced promotion and enforced planning, pause and proof rules.
     const legacy = format < 3
@@ -515,6 +541,12 @@ export function runsFrom(log, currentHead) {
     slug(command.requestId, 'requestId', 128)
     if (command.actor !== undefined) text(command.actor, 'actor', 120)
     if (command.head !== undefined || op === 'evidence' || op === 'counter') check(command.head === version, 'Missing or stale head; recheck the workspace')
+    if (command.inputs !== undefined) check(format>=7 && command.head===version,'Missing or stale input mapping')
+    if (op === 'evidence' && command.observation !== undefined) {
+      const rows = command.observation?.checks
+      check(Array.isArray(rows) && rows.length && rows.every(row => typeof row?.id === 'string'), 'Invalid check observation')
+      check(command.result !== 'pass' || rows.every(row => row.result === 'pass'), 'Conflicting observation result')
+    }
     if (op === 'create') {
       check(!runs.has(map), 'Map already exists')
       runs.set(map, prepare(command, version))
@@ -527,8 +559,8 @@ export function runsFrom(log, currentHead) {
     }
     const event = { ...rest, op, head: version, at, revision: command.revision + 1 }
     if (run.paused && op !== 'pause' && op !== 'revise') {
-      check(legacy && op === 'record', 'Map is paused')
-      markUnverified(event, 3)
+      if (legacy && op === 'record') markUnverified(event, 3)
+      else check(format >= 6 && projectControl(event), 'Map is paused')
     }
     if (op === 'promote') {
       check(run.scope === 'stage' && !legacy, 'Expected a planning stage')
@@ -542,13 +574,14 @@ export function runsFrom(log, currentHead) {
       check(legacy, 'This stage is for planning only')
       markUnverified(event, 3)
     }
-    applyCriterionEvent(run, event, format)
+    applyCriterionEvent(run, event, format, tracker?.before(run,entry))
     if (op === 'record') {
       record(run, event, format)
       const { entry, ...reference } = event
       run.events.push(reference)
     } else run.events.push(event)
+    tracker?.after(run,entry)
   }
-  if (previous < currentFormat) reassessLegacy(runs)
-  return [...runs.values()].map(run => describe(run, currentHead))
+  if (previous < 5) reassessLegacy(runs)
+  return [...runs.values()].map(run => describe(run, currentHead,tracker?.finish(run,currentHead)))
 }

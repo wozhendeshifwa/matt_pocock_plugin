@@ -1,9 +1,15 @@
+import {matchImprovements} from './improvement-match.mjs'
+import {progressTracker,capture,summarize} from './progress-summary.mjs'
+import { applyGate } from './acceptance-gate.mjs'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, open, readFile, readdir, realpath, rename, rmdir, unlink, writeFile } from 'node:fs/promises'
 import { fingerprint, inspect, storage } from './workspace.mjs'
 import { currentFormat, runsFrom } from './run.mjs'
+import { improvementLibrary } from './retro.mjs'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { applicationRecords, applicationReport } from './application.mjs'
+import { schedule, expectedHosts } from './schedule.mjs'
 import { isDeepStrictEqual } from 'node:util'
 
 const cliPath = fileURLToPath(new URL('./cli.mjs', import.meta.url))
@@ -102,6 +108,68 @@ export async function readFactoryRevision(root) {
   return { projectId, revision: (await revisionsIn(dir)).length }
 }
 
+// Never interpret a free-form proof as a path. Only a text file directly
+// inside this map's verified creation revision may certify reuse.
+async function proofDigest(dir,start,proof){
+  const prefix='.scratch/mattskillsdeck-v4/'+revisionName(start)+'/'
+  if(typeof proof!=='string'||!proof.startsWith(prefix))return null
+  const match=/^([a-zA-Z0-9_-]+\.(?:log|txt|md)):(\d+)(?:\s|$)/.exec(proof.slice(prefix.length))
+  if(!match)return null
+  try{
+    const folder=join(dir,revisionName(start))
+    if(!await directory(folder))return null
+    const text=await readLocal(join(folder,match[1]),1024**2)
+    if(!text.split('\n')[Number(match[2])-1]?.trim())return null
+    return hash(text)
+  }catch{return null}
+}
+
+function reports(run,item){
+  const checks=item.counters.map(c=>run.events.findLast(e=>e.criterion===item.id&&e.caseId===c.caseId&&e.action==='verify'))
+  return [...checks,...item.evidence]
+}
+
+function damaged(log,run,item){
+  return reports(run,item).some(e=>{
+    const entry=e&&log[e.revision-1]
+    return entry?.measurement&&entry.measurement!==entry.currentDigest
+  })
+}
+
+// Replay the prefix that existed when this criterion passed. A later
+// adoption or a withdrawn rule must not rewrite earlier applicability.
+function legacyEligible(prefix,entry){
+  const {projectId,map,criterion}=entry.command
+  const head=entry.version
+  const runs=runsFrom([...prefix,entry],head)
+  const run=runs.find(r=>r.map===map)
+  if(run.criteria.find(i=>i.id===criterion)?.status!=='accepted')return false
+  const snapshot={projectId,head,runs}
+  snapshot.improvements=improvementLibrary(snapshot)
+  const report=run.events.findLast(e=>e.op==='progress'&&e.criterion===criterion&&e.head===head&&['running','ready'].includes(e.state))
+  const context=report?{[criterion]:{changes:[report.note],modules:report.inputs?.modules??[]}}:{}
+  const {decisions}=matchImprovements(snapshot,map,context)
+  return decisions.every(d=>d.criterion!==criterion||d.status==='excluded')
+}
+
+function verified(log,run,pending){
+  return run.criteria.filter(item=>{
+    const latest=run.acceptanceHistory.get(item.id)
+    if(!latest||!log[latest.revision-1]?.acceptance)return false
+    // Refreshing the last signing role replaces the event that carried
+    // the acceptance seal. Only the in-flight re-sign may bridge that
+    // replacement until applyGate checks it and writes its own seal.
+    const replacing=pending?.op==='evidence' && pending.map===run.map &&
+      pending.criterion===item.id && pending.kind===log[latest.revision-1].command.kind &&
+      ['spec','quality'].includes(pending.kind) && pending.result==='pass' &&
+      item.evidence.some(e=>e.requestId===pending.requestId && e.revision===log.length)
+    return (replacing||item.evidence.some(e=>e.revision===latest.revision))&&reports(run,item).every(e=>{
+      const entry=e&&log[e.revision-1]
+      return entry?.measurement&&entry.measurement===entry.currentDigest&&e.result==='pass'
+    })
+  }).map(i=>i.id)
+}
+
 async function load(root) {
   const state = await project(root)
   const { dir, projectId } = state
@@ -117,27 +185,45 @@ async function load(root) {
     checkCapacity(log.length + 1, size)
     const { checksum, ...entry } = JSON.parse(raw)
     if (entry.command?.projectId !== projectId) throw new Error('Factory history projectId mismatch')
-    if (Object.keys(entry).length !== 5 || ![1, 2, 3, 4, currentFormat].includes(entry.format) ||
+    if (Object.keys(entry).length !== (5+Number(!!entry.basis&&entry.format>=8)+Number(!!entry.measurement&&entry.format>=8)) || ![1, 2, 3, 4, 5, 6, 7, currentFormat].includes(entry.format) ||
         entry.command.revision !== log.length || requests.has(entry.command.requestId) ||
         entry.previous !== previous || typeof entry.version !== 'string' || !/^[a-f0-9]{64}$/.test(entry.version) ||
         typeof entry.at !== 'string' || new Date(entry.at).toISOString() !== entry.at ||
         checksum !== hash(JSON.stringify(entry))) throw new Error('Factory history is corrupt or checksum does not match')
     entry.command = ownCommand(entry.command)
+    const start=log.find(e=>e.command.map===entry.command.map&&e.command.op==='create')
+    if(start&&entry.measurement){
+      const value=await proofDigest(dir,start.command.revision+1,entry.command.proof)
+      Object.defineProperty(entry,'currentDigest',{value})
+    }
+    if(entry.command.op==='evidence'){
+      const path=join(dirPath,'accepted.log')
+      const sealed=await readLocal(path,128).catch(()=>null)
+      let accepted=sealed===hash('accepted:'+checksum)?true:entry.format>=8?false:undefined
+      const length=log.length
+      Object.defineProperty(entry,'acceptance',{get(){
+        return accepted??=legacyEligible(log.slice(0,length),entry)
+      }})
+    }
     previous = checksum
     requests.add(entry.command.requestId)
     log.push(entry)
   }
-  return { ...state, head: await fingerprint(state.root), log, previous, size }
+  const inventory = Object.create(null)
+  return { ...state, head: await fingerprint(state.root, inventory), inventory, log, previous, size }
 }
 
-function snapshot({ projectId, head, log }) {
-  const runs = runsFrom(log, head)
-  return { projectId, revision: log.length, head, cliPath, runs }
+function snapshot({ projectId, head, log, inventory },pending) {
+  const runs = runsFrom(log, head, progressTracker(inventory,run=>verified(log,run,pending),(run,item)=>damaged(log,run,item)))
+  const improvements = improvementLibrary({ projectId, head, runs })
+  return { projectId, revision: log.length, head, cliPath, runs, improvements }
 }
 
 // Publish complete bytes with create-if-absent semantics across host processes.
 // Interrupted writes leave only unreferenced temp files, never a lock to break.
-async function append(dir, entry) {
+async function append(dir, entry, inventory, historySize) {
+  const raw = JSON.stringify({ ...entry, checksum: hash(JSON.stringify(entry)) })
+  checkCapacity(entry.command.revision + 1, historySize + Buffer.byteLength(raw))
   if (!await exists(dir, true)) throw new Error('Missing storage directory')
   await writeFile(join(dir, '.gitignore'), '*\n', { flag: 'wx' }).catch(error => {
     if (error.code !== 'EEXIST') throw error
@@ -150,23 +236,67 @@ async function append(dir, entry) {
   const file = await open(path, 'wx', 0o600)
   try {
     try {
-      await file.writeFile(JSON.stringify({ ...entry, checksum: hash(JSON.stringify(entry)) }))
+      await file.writeFile(raw)
       await file.sync()
     } finally {
       await file.close()
+    }
+    if (entry.command.op === 'create') {
+      await writeFile(join(temp, 'baseline.json'), JSON.stringify(inventory), { flag:'wx', mode:0o600 })
     }
     // Nonempty revision directories cannot be replaced by rename.
     if (!await exists(dir)) throw new Error('Missing storage directory')
     await rename(temp, target)
   } catch (error) {
+    await unlink(join(temp, 'baseline.json')).catch(e => { if (e.code !== 'ENOENT') throw e })
     await unlink(path)
     await rmdir(temp)
     throw error
   }
 }
 
+async function scheduled(state, command) {
+  const result = snapshot(state,command)
+  const current = async () => (await revisionsIn(state.dir)).length === result.revision &&
+    await fingerprint(state.root) === state.head
+  const hosts = result.runs.length ? await expectedHosts(state.root) : {}
+  const attempts = []
+  for (const run of result.runs) {
+    const start = state.log.find(e => e.command.op === 'create' && e.command.map === run.map)
+    const folder = join(state.dir, revisionName(start.command.revision + 1))
+    const baseline = join(folder, 'baseline.json')
+    const original = await inspect(baseline) ? JSON.parse(await readLocal(baseline, 64 * 1024 ** 2)) : null
+    const selected = command?.map === run.map ? command : null
+    const entry = selected && state.log.at(-1)
+    let skip
+    if (selected?.op==='resume') {
+      run.schedule=await schedule(result,run,{root:state.root,folder,hosts,original,inventory:state.inventory,current})
+      applyGate(run,await applicationRecords(folder))
+      skip=new Set(run.criteria.filter(i=>i.blockedBy.length).map(i=>i.id))
+      const fresh=snapshot(state).runs.find(r=>r.map===run.map)
+      Object.assign(run,fresh)
+    }
+    run.schedule = await schedule(result, run, {
+      root:state.root, folder, hosts, original, inventory:state.inventory, current,
+      command:selected, skip,
+      sealed:!!entry?.measurement && entry.command.requestId===selected.requestId && entry.measurement===entry.currentDigest,
+    })
+    const records = await applicationRecords(folder)
+    applyGate(run, records)
+    if(selected?.op==='evidence'&&run.criteria.some(i=>i.id===selected.criterion&&i.status==='accepted')&&await current()){
+      const path=join(state.dir,revisionName(result.revision),'accepted.log')
+      const seal=hash('accepted:'+hash(JSON.stringify(state.log.at(-1))))
+      await writeFile(path,seal,{flag:'wx',mode:0o600}).catch(e=>{if(e.code!=='EEXIST')throw e})
+    }
+    summarize(run,state.head)
+    attempts.push(...records)
+  }
+  result.applications = applicationReport(result,attempts,state.log)
+  return result
+}
+
 export async function readFactory(root) {
-  return snapshot(await load(root))
+  return scheduled(await load(root))
 }
 
 export async function writeFactory(root, command) {
@@ -176,27 +306,55 @@ export async function writeFactory(root, command) {
   const previous = state.log.find(e => e.command.requestId === command.requestId)
   if (previous) {
     if (!isDeepStrictEqual(previous.command, command)) throw new Error('requestId was used for another command')
-    return snapshot(state)
+    return scheduled(state, command.revision + 1 === state.log.length && previous.version === state.head ? command : null)
   }
   if (command.revision !== state.log.length) throw new Error('revision conflict; read status before retrying')
+  if (command.op==='progress' && [command.inputs?.modules,command.inputs?.unrelated].some(paths=>paths?.some?.(name=>!Object.hasOwn(state.inventory,name)))) {
+    throw new Error('Unknown input module')
+  }
+  // Replay remains immutable. Recheck live receipts before allowing a
+  // downstream action, even when the caller bypassed the panel.
+  if (command.criterion && !(command.op==='counter' && command.action==='define') &&
+      !(command.op==='progress' && ['waiting','blocked'].includes(command.state))) {
+    const run=snapshot(state).runs.find(r=>r.map===command.map)
+    if (run?.criteria.find(i=>i.id===command.criterion)?.dependsOn.length) {
+      const current=(await scheduled(state)).runs.find(r=>r.map===command.map)
+      if (current.criteria.find(i=>i.id===command.criterion).blockedBy.length) throw new Error('Resolve dependencies first')
+    }
+  }
   // Enforce confirmation on new writes without invalidating older history.
   if (command.op === 'revise') {
     if (command.head !== state.head) throw new Error('Missing or stale head; preview again')
     if (command.confirmed !== true) throw new Error('Preview and explicitly confirm changes first (confirmed: true)')
   }
+  const prior=snapshot(state).runs.find(r=>r.map===command.map)
   const entry = { format: currentFormat, previous: state.previous, command, version: state.head, at: new Date().toISOString() }
-  checkCapacity(state.log.length + 1, state.size + Buffer.byteLength(JSON.stringify(entry)) + 100)
+  const moved=prior&&prior.head!==state.head&&['progress','counter','evidence'].includes(command.op)&&prior.events.some(e=>e.inputs)
+  if(moved)entry.basis={...capture(prior,state.inventory),approved:verified(state.log,prior)}
+  if(prior&&['evidence','counter'].includes(command.op)&&command.result==='pass'){
+    const value=await proofDigest(state.dir,prior.events[0].revision,command.proof)
+    if(value){
+      entry.measurement=value
+      Object.defineProperty(entry,'currentDigest',{value})
+    }
+  }
   state.log.push(entry)
   const result = snapshot(state)
-  // Always validate at the current gate. Keep writing format 4 while both
-  // hosts can replay the same sequence. Once a historical approval or repair
-  // was revoked by format 5, its replacement needs that boundary on disk.
-  if (state.log.at(-2)?.format !== currentFormat &&
-      !result.runs.some(run => run.events.some(event => event.rejectedAtFormat === currentFormat))) {
-    entry.format = 4
+  if(command.inputs || moved){
+    if(!moved)entry.basis=capture(result.runs.find(r=>r.map===command.map),state.inventory)
+    const bytes=Buffer.byteLength(JSON.stringify(entry))
+    if(bytes>maxCommandBytes)throw Error('Input mapping too large')
   }
+  // Keep the earliest compatible on-disk format. Older hosts cannot replay
+  // project controls on paused runs, so require a format boundary for them.
+  const pausedControl = command.op === 'record' && result.runs.find(run => run.map === command.map).paused
+  if (pausedControl && result.improvements.issues.some(issue => issue.revision === result.revision)) {
+    throw new Error('Map is paused. Expected a valid project decision on an existing adoption')
+  }
+  const needsProofGate = result.runs.some(run => run.events.some(event => event.rejectedAtFormat === 5))
+  entry.format = Math.max(state.log.at(-2)?.format ?? 1, entry.basis||entry.measurement||command.task ? 8 : pausedControl ? 6 : needsProofGate ? 5 : 4)
   try {
-    await append(state.dir, entry)
+    await append(state.dir, entry, state.inventory, state.size)
   } catch (error) {
     if (!['EEXIST', 'EPERM', 'ENOTEMPTY'].includes(error.code) ||
         (await load(root)).log.length <= command.revision) throw error
@@ -204,7 +362,7 @@ export async function writeFactory(root, command) {
   }
   if (['evidence', 'counter', 'revise', 'promote'].includes(command.op)) {
     const now = await fingerprint(state.root)
-    if (now !== state.head) return snapshot({ ...state, head: now })
+    if (now !== state.head) return readFactory(root)
   }
-  return result
+  return scheduled(state, command)
 }

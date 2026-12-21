@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createRequire } from 'node:module'
 import { runsFrom } from './run.mjs'
+import { improvementLibrary } from './retro.mjs'
 import { createFactoryView } from './factory-view.mjs'
 import { createRetroView } from './retro-view.mjs'
 
@@ -32,11 +33,15 @@ async function mount(t, host = 'codex', canPrefill = true) {
   const port = {
     canPrefill, head: 'v1',
     async read() {
-      return { head: this.head, projectId: 'project', revision: log.length, cliPath: '/app/cli.mjs', runs: runsFrom(log, this.head) }
+      const data = { head: this.head, projectId: 'project', revision: log.length, cliPath: '/app/cli.mjs', runs: runsFrom(log, this.head) }
+      data.improvements = improvementLibrary(data)
+      this.decorate?.(data)
+      return data
     },
     async write(command) {
       if (this.conflict) throw new Error('revision conflict')
-      log.push({ command, version: this.head, at: '2026-12-14T10:00:00.000Z' })
+      log.push({ command, format: 6, version: this.head, at: '2026-12-14T10:00:00.000Z' })
+      if (this.lost) throw new Error('lost receipt')
       return this.read()
     },
     async prefill(text) { drafts.push(text); return { status: host === 'codex' ? 'requested' : 'filled' } },
@@ -136,6 +141,46 @@ test('a later report requires its own explanation, cannot silently replace an ed
   assert.deepEqual(ui.drafts, [])
 })
 
+test('a resumed improvement can review a new report, while paused or replaced ones cannot be adopted again', async t => {
+  const ui = await mount(t)
+  await ui.add({ op: 'counter', criterion: 'list', caseId: 'flash', action: 'define', input: 'Slow load', expected: 'No flash' })
+  await ui.add(failure)
+  await ui.click('刷新')
+  await ui.click('采纳')
+  const { suggestion } = ui.log.at(-1).command.entry
+  const decide = entry => ui.add({ op: 'record', section: 'retro', entry: { suggestion, ...entry } })
+  await decide({ type: 'pause' })
+  await ui.click('刷新')
+  assert.match(document.body.textContent, /改进已暂停/)
+  assert.equal(ui.button('采纳').disabled, true)
+  assert.equal(ui.field('改进草稿'), null)
+  await decide({ type: 'resume' })
+  const resume = ui.log.at(-1).command.requestId
+  await ui.add({ ...failure, result: 'pass', proof: 'suite.log:193' })
+  await ui.click('刷新')
+  assert.equal(ui.button('采纳').disabled, true)
+  assert.ok(ui.field('改进草稿').value.includes(resume))
+  assert.equal(ui.button('记录后续验证').disabled, false)
+  await ui.click('暂停')
+  assert.equal(ui.field('改进草稿'), null)
+  assert.equal(ui.button('记录后续验证')?.disabled ?? true, true)
+  await ui.click('解除暂停')
+  ui.change('改进应用说明', '已在新测试套件对照，见 regression.js:49')
+  await ui.click('记录后续验证')
+  assert.equal(ui.log.at(-1).command.entry.decisionId, resume)
+  assert.match(document.body.textContent, /采纳后实测通过/)
+  const state = await ui.add({ ...failure, kind: 'codex', proof: 'clip.webm 120ms' })
+  const replacement = 'project/11/' + state.revision
+  await decide({ type: 'adopt', suggestion: replacement })
+  await decide({ type: 'replace', replacement })
+  await ui.click('刷新')
+  assert.match(document.body.textContent, /改进已被替代/)
+  assert.equal(ui.button('采纳').disabled, true)
+  assert.equal(ui.field('改进草稿'), null)
+  assert.equal(ui.field('改进应用说明'), null)
+  assert.deepEqual(ui.drafts, [])
+})
+
 test('reviewing other maps, stale drafts and untrusted record extras never authorizes a different target', async t => {
   const ui = await mount(t, 'dsh')
   await ui.add({ ...create, map: '12' })
@@ -222,4 +267,137 @@ test('retains the original version of a correction until it has been checked aga
   await ui.click('保存人工纠正')
   assert.equal(ui.log.at(-1).command.head, 'v2')
   assert.equal(ui.log.at(-1).command.entry.proof, '访谈记录 #4')
+})
+for (const host of ['codex','dsh']) test(host+' controls a project adoption across maps without resuming or sending', async t=>{
+  const ui=await mount(t,host)
+  assert.match(document.body.textContent,/下一次相关/)
+  ui.change('验证方法','codex')
+  ui.change('纠正内容','检查首帧'+ '长'.repeat(120))
+  ui.change('纠正出处','反馈 #14 录屏首帧')
+  await ui.click('保存人工纠正')
+  await ui.click('采纳')
+  await ui.add({op:'pause'})
+  await ui.add({...create,map:'22'})
+  await ui.click('刷新')
+  ui.change('选择运行','22')
+  assert.match(document.body.textContent,/项目采纳/)
+  await ui.click('暂停改进')
+  assert.equal(ui.log.at(-1).command.map,'11')
+  assert.equal(ui.field('选择运行').value,'22')
+  await ui.click('恢复改进')
+  assert.equal(runsFrom(ui.log,'v1').find(r=>r.map==='11').paused,true)
+  await ui.click('撤销改进')
+  await ui.click('确认撤销')
+  assert.match(document.body.textContent,/已撤销/)
+  assert.deepEqual(ui.drafts,[])
+})
+
+test('a lost adoption receipt forces readback, replacement is linked and other projects remain private',async t=>{
+  const ui=await mount(t)
+  assert.match(document.body.textContent,/暂无项目采纳/)
+  await ui.add({op:'counter',criterion:'list',caseId:'flash',action:'define',input:'Slow load',expected:'No flash'})
+  await ui.add(failure)
+  await ui.click('刷新')
+  await ui.click('采纳')
+  const suggestion=ui.log.at(-1).command.entry.suggestion
+  ui.port.lost=true
+  await ui.click('暂停改进')
+  assert.match(document.body.textContent,/lost receipt/)
+  assert.equal(ui.button('暂停改进'),undefined)
+  ui.port.lost=false
+  await ui.click('刷新')
+  assert.equal(ui.log.filter(e=>e.command.entry?.type==='pause').length,1)
+  await ui.click('恢复改进')
+  ui.change('验证方法','codex')
+  ui.change('纠正内容','检查首帧')
+  ui.change('纠正出处','反馈 #14 录屏首帧')
+  await ui.click('保存人工纠正')
+  await ui.click('采纳')
+  const replacement=ui.log.at(-1).command.entry.suggestion
+  ui.change('选择已采纳的新修订',replacement)
+  await ui.click('替代改进')
+  await ui.click('确认替代')
+  assert.deepEqual(ui.log.at(-1).command.entry,{suggestion,type:'replace',replacement})
+  ui.port.decorate=data=>data.improvements.entries.push({id:'other/11/1',action:'secret'})
+  await ui.click('刷新')
+  assert.match(document.body.textContent,/采纳记录待核实/)
+  assert.doesNotMatch(document.body.textContent,/secret/)
+  assert.equal(ui.button('暂停改进'),undefined)
+})
+
+test('the current check explains source, execution, proof and recurrence in a narrow panel',async t=>{
+  const ui=await mount(t)
+  await ui.add({op:'counter',criterion:'list',caseId:'flash',action:'define',input:'Slow load',expected:'No flash'})
+  await ui.add(failure)
+  await ui.click('刷新')
+  await ui.click('采纳')
+  const id=ui.log.at(-1).command.entry.suggestion
+  await ui.add({...create,map:'22'})
+  ui.port.decorate=data=>{
+    data.runs.find(r=>r.map==='22').schedule={
+      decisions:[{id,criterion:'list',status:'matched',reason:'匹配加载行为'}],
+      requests:[{id:'q',receipt:{proof:'local.txt:23',actual:'闪烁'}}],
+      gate:[{criterion:'list',issues:[{status:'rework',reason:'未符合预期'}]}]}
+    data.applications={history:[{projectId:'project',sources:[{id}],revision:5,runner:'test',criterion:'list',map:'22',measured:true,status:'failed',receipt:{proof:'local.txt:23'}}],
+      rows:[{sourceId:id,id:'q',map:'22',criterion:'list',runner:'test',scenario:'Slow load',status:'failed',scheduled:true,recurred:true,invalidated:true}]}
+  }
+  await ui.click('刷新')
+  ui.change('选择运行','22')
+  const details=[...document.querySelectorAll('summary')].find(e=>e.textContent.includes('项目采纳')).parentElement
+  assert.equal(details.style.overflowWrap,'anywhere')
+  for(const text of ['匹配加载行为','实测失败','local.txt:23','曾复发','过期','未符合预期','原方法复测']) assert.ok(details.textContent.includes(text),text)
+  ui.port.decorate=data=>{data.applications={history:[null]}}
+  await ui.click('刷新')
+  assert.match(document.body.textContent,/采纳记录待核实/)
+})
+
+test('invalid rendered data in a local adoption disables controls until a valid reread',async t=>{
+  const ui=await mount(t)
+  await ui.add({op:'counter',criterion:'list',caseId:'flash',action:'define',input:'Slow load',expected:'No flash'})
+  await ui.add(failure)
+  await ui.click('刷新')
+  await ui.click('采纳')
+  const count=ui.log.length
+  for(const field of ['action','title','criterion','method','scenario','expected','status','revision','at']){
+    ui.port.decorate=data=>{
+      const item=data.improvements.entries[0]
+      if(field==='at') item.history[0].at={bad:true}
+      else item[field]={bad:true}
+    }
+    await ui.click('刷新')
+    assert.match(document.body.textContent,/采纳记录待核实/)
+    assert.equal(ui.button('暂停改进'),undefined)
+  }
+  ui.port.decorate=undefined
+  await ui.click('刷新')
+  assert.ok(ui.button('暂停改进'))
+  assert.equal(ui.log.length,count)
+})
+
+test('renders a verified project snapshot with a pending adopted check after a restart',async t=>{
+  const {mkdtemp,realpath,rm}=await import('node:fs/promises')
+  const {tmpdir}=await import('node:os')
+  const {join}=await import('node:path')
+  const {readFactory,writeFactory}=await import('./store.mjs')
+  const root=await mkdtemp(join(await realpath(tmpdir()),'adoption-panel-'))
+  t.after(()=>rm(root,{recursive:true,force:true}))
+  const add=async (map,action)=>{
+    const {head,projectId,revision}=await readFactory(root)
+    return writeFactory(root,{map,head,projectId,revision,requestId:'panel-'+revision,...action})
+  }
+  const task={...create,criteria:[{id:'list',text:'慢加载子票',needs:['test'],dependsOn:[]}]}
+  await add('11',task)
+  const counter={op:'counter',criterion:'list',caseId:'flash',actor:'tester'}
+  await add('11',{...counter,action:'define',input:'慢加载子票',expected:'首帧至末帧都不闪现'})
+  const failed=await add('11',{...counter,action:'verify',actual:'首帧闪现',result:'fail',proof:'before.webm 100ms'})
+  await add('11',{op:'record',section:'retro',entry:{type:'adopt',suggestion:failed.projectId+'/11/3'}})
+  await add('22',task)
+  await add('22',{op:'progress',criterion:'list',actor:'tester',state:'running',note:'正在检查加载'})
+  const data=await readFactory(root)
+  const {createAdoptions}=await import('./adoptions-view.mjs')
+  const panel=require('react-dom/server').renderToStaticMarkup(React.createElement(createAdoptions(React),{
+    t:zh=>zh,snapshot:data,run:data.runs.at(-1)}))
+  assert.match(panel,/暂停改进/)
+  assert.match(panel,/匹配/)
+  assert.match(panel,/正在检查加载|缺证|核实/)
 })

@@ -90,7 +90,8 @@ try {
       const production = ['wayfinder','implement-spec','implement','diagnosing-bugs','code-review'];
       const prefix = platform === 'dsh' ? '/' : '$';
       const zh = language === 'zh';
-      const route = platform === 'dsh' ? /deck_handoff_start/ : /create_thread/;
+      const dshConsent = zh ? /授权 DSH 同项目新开主会话并发送一次接续。/ : /Allow DSH one new root chat and one continuation here\./;
+      const codexRelay = zh ? /交接仅转发首次 deck_handoff_save 消息一次。/ : /Relay only the first deck_handoff_save prompt once\./;
       assert.equal(document.querySelectorAll('[data-skill-auto]').length, production.length);
       for (const name of production) {
         const row = rowFor(name);
@@ -106,15 +107,15 @@ try {
         assert.equal(target,'active');
         assert.ok(text.startsWith(prefix+name+'\n'));
         assert.ok(text.includes(temp));
-        assert.match(text, zh ? /完全自主/ : /Autonomous/);
-        assert.match(text, zh ? /单阶段执行/ : /Single stage/);
-        assert.match(text, route);
+        assert.match(text, zh ? /自主 · 单阶段执行，限已授权范围。/ : /Autonomous · Single stage, within authority\./);
+        assert.doesNotMatch(text, platform === 'dsh' ? /deck_handoff_save/ : dshConsent);
+        assert.match(text, platform === 'dsh' ? dshConsent : codexRelay);
         if (name === 'code-review') assert.doesNotMatch(text, /deck_issue_report/);
         load.click();
         await wait(()=>drafts.length > before+1);
         assert.equal(drafts.length,before+2);
         assert.match(drafts.at(-1).text, zh ? /按需交互/ : /Interactive/);
-        assert.doesNotMatch(drafts.at(-1).text, /deck_handoff_start|create_thread/);
+        assert.doesNotMatch(drafts.at(-1).text, /deck_handoff_start|create_thread|deck_handoff_save|授权 DSH|Allow DSH/);
       }
       for(const skill of ADDITIONAL_SKILLS) {
         let row=rowFor(skill.name);

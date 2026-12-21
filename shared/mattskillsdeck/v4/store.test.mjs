@@ -203,6 +203,34 @@ const report = async (root, criterion, kind, actor, result = 'pass', proof = '�
   return writeFactory(root, command(snapshot, { op: 'evidence', head: snapshot.head, criterion, kind, actor, result, proof }))
 }
 
+test('history capacity includes measurement and checksum before a revision is published', async t => {
+  const root = await project(t)
+  let state = await apply(root, create())
+  const check = { op: 'counter', caseId: 'flash', criterion: 'a', head: state.head }
+  state = await writeFactory(root, command(state, { ...check, action: 'define', input: 'slow load', expected: 'no flash' }))
+  while (state.revision < 32) {
+    state = await writeFactory(root, command(state, progress('a', 'running', 'step ' + state.revision)))
+  }
+  const dir = '.scratch/mattskillsdeck-v4'
+  const proof = dir + '/0000000001.rev/result.log'
+  await writeFile(join(root, proof), 'passed')
+  const verify = command(state, { ...check, action: 'verify', actor: 'tester', result: 'pass', actual: '无闪烁', proof: proof + ':1' })
+  const digest = '0'.repeat(64)
+  const bytes = Buffer.byteLength(JSON.stringify({ format: 8, previous: digest, command: verify,
+    version: state.head, at: new Date().toISOString(), measurement: digest, checksum: digest }))
+  // JSON whitespace counts on disk without changing checksums. Leave one byte too little.
+  for (let i = 1; i <= 32; i++) {
+    const path = join(root, dir, String(i).padStart(10, '0') + '.rev', 'command.json')
+    const raw = await readFile(path)
+    await writeFile(path, Buffer.concat([raw, Buffer.alloc(1024 ** 2 - raw.length - (i === 32 ? bytes - 1 : 0), 32)]))
+  }
+  await assert.rejects(writeFactory(root, verify), /history limit/)
+  assert.equal((await readFactory(root)).revision, 32)
+  verify.actual = 'no flash'
+  assert.equal((await writeFactory(root, verify)).revision, 33)
+  assert.equal((await readFactory(root)).revision, 33)
+})
+
 test('a planning run accepts definitions and planning progress, never execution or acceptance reports', async t => {
   const root = await project(t)
   const { head } = await apply(root, { ...create(), scope: 'stage' })
@@ -228,7 +256,7 @@ test('a planning run accepts definitions and planning progress, never execution 
   assert.deepEqual(await readFactory(root), planning)
 })
 
-test('a pause prevents every new record and excludes historic paused measurements from use', async t => {
+test('a pause prevents new run material and excludes historic paused measurements from use', async t => {
   const trial = { op: 'record', section: 'experiment', entry: { type: 'trial', result: 'pass' } }
   const followup = { op: 'record', section: 'retro', entry: { type: 'verify' } }
   const root = await historicalProject(t, [create(), { op: 'pause' }, trial, { ...followup, format: 2 }])
@@ -913,8 +941,34 @@ test('trial participation is replayed under the reported format without granting
   assert.deepEqual(await readFactory(root), done)
 })
 
+test('paused controls use format 6 without reinterpreting earlier paused records', async t => {
+  const correction = { op: 'record', section: 'correction', entry: {
+    criterion: 'a', method: 'test', change: '先查首帧', proof: '反馈 4',
+  } }
+  const control = { op: 'record', section: 'retro', entry: { type: 'pause', suggestion: 'project/23/2' } }
+  for (const format of [1, 2, 3, 4, 5]) {
+    const prior = await historicalProject(t, [create(), correction, { op: 'pause' }, { ...control, format }])
+    if (format < 3) {
+      const state = await readFactory(prior)
+      assert.equal(state.improvements.issues[0].reason, 'unverified-record')
+    } else await assert.rejects(readFactory(prior), /paused/i)
+  }
+  const root = await historicalProject(t, [{ ...create(), format: 5 }, { ...correction, format: 5 }])
+  const { projectId } = await readFactory(root)
+  const suggestion = projectId + '/23/2'
+  await apply(root, { ...control, entry: { type: 'adopt', suggestion } })
+  await apply(root, { op: 'pause' })
+  assert.equal(await storedFormat(root, 4), 5)
+  await apply(root, { ...control, entry: { type: 'pause', suggestion } })
+  assert.equal(await storedFormat(root, 5), 6)
+  const resumed = await apply(root, { op: 'resume' })
+  assert.equal(await storedFormat(root, 6), 6)
+  assert.deepEqual(await readFactory(root), resumed)
+  assert.equal(resumed.improvements.entries[0].status, 'paused')
+})
+
 test('cannot return to relaxed legacy validation after a new-format command', async t => {
-  for (const format of [2, 3, 4, 5]) {
+  for (const format of [2, 3, 4, 5, 6]) {
     const valid = { ...create(), format }
     assert.equal((await readFactory(await historicalProject(t, [valid]))).revision, 1)
     const downgrade = await historicalProject(t, [valid, { op: 'pause', format: format - 1 }])

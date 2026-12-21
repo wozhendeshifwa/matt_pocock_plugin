@@ -11,7 +11,9 @@ for (const [id, values] of [['mapExecute', { url: 'https://github.com/fixture/re
 for (const values of [{ skill: '$wayfinder' }, { skill: 'wayfinder', related: 'https://github.com/fixture/repo/issues/20' }]) {
   const text = contextRequest('skill', values);
   assert.ok(text.startsWith('$wayfinder'));
-  assert.ok(text.includes('关联来源仅供背景'));
+  assert.match(text, /按需交互 · 单阶段执行，限已授权范围。/);
+  if (values.related) assert.ok(text.includes('关联来源（仅作背景）：' + values.related));
+  else assert.doesNotMatch(text, /关联来源/);
   assert.ok(!text.includes('允许提交、推送和创建 PR'));
   assert.ok(!text.includes('请自主推进主线地图'));
 }
