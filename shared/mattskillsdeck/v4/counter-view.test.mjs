@@ -55,7 +55,12 @@ async function mount(t, host = 'codex', canPrefill = true, scope = 'workflow') {
     write(cmd) { return pending = factoryOperation(project, true, cmd) },
     async prefill(text) { drafts.push(text); return { status: 'requested' } },
   }
-  const settle = () => act(async () => { await pending?.catch(() => {}) })
+  async function settle() {
+    // Reading a local snapshot may trigger one remote plan verification.
+    const first=pending
+    await act(async () => { await first?.catch(() => {}) })
+    if (pending!==first) await act(async () => { await pending?.catch(() => {}) })
+  }
   const get = label => doc.querySelector('[aria-label="' + label + '"]')
   const button = label => [...doc.querySelectorAll('button')].find(e => e.textContent === label) ?? null
   async function click(label) {

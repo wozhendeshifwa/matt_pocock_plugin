@@ -29,6 +29,8 @@ const help = [
   '      "criterion":"ui","state":"waiting","actor":"agent-a","note":"等待 CI #22 完成，随后核对日志"}',
   '写入结果不明先查 events.requestId。仅完全相同的请求可重试。冲突时重读，切勿盲目重放工作。',
   '',
+  '验收计划：criteria 每项 text 对照原票预期，plan 带 source（如 #23）、negative（负例）、test（步骤）、regression（auto）。',
+  '有勾选项的工单逐项保留原文；插件须 needs 包含 test、codex、dsh。简单无勾选项工单可由 text 生成精简计划。',
   'create 另带 title、mode (autonomous|interactive)、scope (stage|workflow)、',
   '  strategy (standard|parallel|persistent)、criteria 数组，例如',
   '  [{"id":"ui","text":"展开时无闪烁","needs":["test","codex","dsh"],"dependsOn":[]}]。',
@@ -37,6 +39,7 @@ const help = [
   '执行者在 ready 或 running 核实有效输入时，随 progress 传当前 head 及 inputs，例如 {"modules":["shared/model.mjs"],"dependencies":["model"]}。',
   'modules 是本项全部直接输入，dependencies 只列真实输入依赖。映射不全或出现未知变更时扩大复验。',
   '明确完成实现时用 ready 及 note，可附 task 表示多项对应同一实现任务。inputs.unrelated 仅列已核实不影响本图任何验收的现有文件。',
+  '单阶段只用 ready 记录规划建议，不得 running 或绑定实施输入和任务。',
   'progress 另带 criterion、actor、state (running|waiting|blocked|ready) 和 note，写清下一步及解除条件。',
   '  已开始的工作先核实，局部等待时按 available 和 next 接续独立项。解除等待先报 ready。',
   '  已开工任务遇到依赖失效仍可报 waiting 或 blocked，依赖重新验收前不能继续。',
@@ -118,7 +121,11 @@ async function execute(root, action, args) {
     const plan = planHandoff(snapshot,args,process.env)
     const run = snapshot.runs.find(item => item.map === args[0])
     const {checkRemoteTarget} = await import('./issue-identity.mjs')
-    await checkRemoteTarget(root,run.target,run.createdAt,run.nodes)
+    const {checkRegressions} = await import('./acceptance-plan.mjs')
+    if (run.scope==='workflow') checkRegressions(run.schedule)
+    await checkRemoteTarget(root,run.target,run.createdAt,run.nodes,run)
+    const latest = await readFactory(root)
+    if (latest.revision!==snapshot.revision || latest.head!==snapshot.head) throw Error('Workspace changed while checking plan')
     return plan
   }
   const request = await command()

@@ -65,7 +65,8 @@ test('stage plans are read only even after resume',async t=>{
   await add({...create,scope:'stage'})
   await add({op:'pause'})
   assert.equal(requests(await add({op:'resume'}))[0].status,'planned')
-  assert.equal(requests(await add(progress))[0].status,'planned')
+  await assert.rejects(add(progress),/planning/i)
+  assert.equal(requests(await add({...progress,state:'ready'}))[0].status,'planned')
 })
 
 const submission = { ...report, op:'evidence', kind:'test', result:'pass', proof:'本次测试日志 run-8.log 的前 24 帧' }

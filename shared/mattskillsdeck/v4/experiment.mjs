@@ -1,3 +1,4 @@
+import {planProblem} from './acceptance-plan.mjs'
 import { handoffConsent } from '../factory.mjs'
 import { draftData, isReporterPath } from './draft-data.mjs'
 import { hasObservation, normalizedText } from './observation.mjs'
@@ -143,6 +144,8 @@ function experimentHandoff(host, run, plan, t) {
 }
 
 export function experimentDraft(snapshot, run, plan, t, host) {
+  if (snapshot.draftBlocked || snapshot.workerId || planProblem(run) ||
+      (run.scope!=='stage' && run.head && run.head!==snapshot.head)) return null
   const { projectId, head, cliPath } = snapshot
   const auto = run.mode === 'autonomous'
   if (run.paused || ['paused', 'accepted'].includes(run.status) ||

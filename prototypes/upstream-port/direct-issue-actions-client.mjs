@@ -162,7 +162,7 @@ export function DirectIssueActions({ st, issue, colorHex, narrow, toolbar = fals
         if (scope !== actionDraftKey(st, '', '')) return;
         factoryNavigation.open(issue.number, issue.title, st.snapshot?.workspaceRoot || st.cwd, {
           number: Number(issue.number), kind: targetKind, parent: isMap ? null : parent,
-        });
+        }, issue.body, issue.blockedBy?.nodes ?? issue.blockedBy);
       },
     }, en ? 'Open in factory' : '在工厂打开') : null,
     modeSelection?.choiceKey === choiceKey ? h(MapExecutionModeDialog, { key: 'mode', target: modeSelection.target, isMap, disabled: pending, onCancel: () => setModeSelection(null), onConfirm: (mode, executionScope) => {

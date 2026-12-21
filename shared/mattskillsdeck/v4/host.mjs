@@ -17,7 +17,11 @@ export async function boundFactoryOperation(root, write, args, verifyHost) {
     const run = snapshot.runs?.find(item=>item.map === args.verifyTarget)
     if (snapshot.workerId || !run || run.paused || write) throw new Error('运行已变化或暂停。')
     const {checkRemoteTarget} = await import('./issue-identity.mjs')
-    await checkRemoteTarget(root, run.target, run.createdAt,run.nodes)
+    const {checkRegressions} = await import('./acceptance-plan.mjs')
+    if (run.scope==='workflow') checkRegressions(run.schedule)
+    await checkRemoteTarget(root, run.target, run.createdAt,run.nodes,run)
+    const latest=await factoryOperation(root,false)
+    if (latest.revision!==snapshot.revision || latest.head!==snapshot.head) throw Error('核验期间版本变化，请刷新。')
   }
   await check()
   return { ...snapshot, binding }

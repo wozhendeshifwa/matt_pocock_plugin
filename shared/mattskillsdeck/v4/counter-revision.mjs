@@ -1,3 +1,4 @@
+import {editPlan,describe} from './acceptance-plan.mjs'
 import { criterionDefinition, revisionImpact } from './run.mjs'
 
 export function createRevisionEditor(React) {
@@ -10,7 +11,7 @@ export function createRevisionEditor(React) {
       test: t('测试', 'Tests'), spec: t('规格审查', 'Specification review'), quality: t('质量审查', 'Quality review'),
       codex: 'Codex', dsh: 'DSH',
     }
-    const summary = item => item.text + t(' · 依赖 ', ' · Depends on ') +
+    const summary = item => item.text + describe(item) + t(' · 依赖 ', ' · Depends on ') +
       (item.dependsOn.join(', ') || t('无', 'none')) + ' · ' + item.needs.map(k => kinds[k]).join(', ')
     const label = t('重验清单', 'Recheck list')
     return h('section', { className: 'v4-stack', 'aria-label': label },
@@ -103,6 +104,7 @@ export function createRevisionEditor(React) {
         'Run or version changed. Copy any text you need, cancel and preview again.')),
       h('select', { 'aria-label': t('选择修订条目', 'Criterion to edit'), disabled, value: item.id, onChange: e => select(e.target.value) },
         criteria.map(c => h('option', { key: c.id, value: c.id }, c.id + ' · ' + c.text))),
+      editPlan(h,item,update,locked,t),
       h('label', null, label, h('textarea', {
         'aria-label': label, rows: 3, maxLength: 2000, disabled: locked, value: item.text,
         onChange: e => update({ text: e.target.value }),

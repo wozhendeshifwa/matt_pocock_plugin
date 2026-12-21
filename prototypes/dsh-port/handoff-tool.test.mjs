@@ -1,3 +1,4 @@
+import '../../shared/mattskillsdeck/v4/github-read.fixture.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'

@@ -9,6 +9,7 @@ const React = require('react')
 const { act } = React
 const base = { projectId: 'project-A', revision: 3, cliPath: 'C:\\My Deck\\cli.mjs', head: 'abc123', runs: [] }
 const run = {
+  runId:'fixture-42',
   map: '42', title: 'Keep tasks visible', status: 'prepared', mode: 'interactive', strategy: 'parallel', scope: 'workflow',
   criteria: [{ id: 'c1', text: 'Tasks remain visible', status: 'ready', missing: ['test', 'spec', 'quality'] }],
   next: ['Check c1'], events: [], baseline: 'baseline', records: [],
@@ -261,7 +262,7 @@ test('only a visible panel checks revision hints, disables stale controls and pr
   t.mock.timers.enable({ apis: ['setInterval'] })
   let checks = 0, reads = 0
   const f = await mount(t, { ...base, runs: [run] }, {
-    async read() { reads++; return this.snapshot },
+    async read(target) { if (target) assert.equal(target,'42'); else reads++; return this.snapshot },
     async revision() { checks++; return { projectId: base.projectId, revision: this.snapshot.revision } },
   })
   const tick = () => act(async () => t.mock.timers.tick(15000))
@@ -407,4 +408,28 @@ test('a moved child cannot reopen a run attached to its previous parent',async t
   assert.match(f.doc.body.textContent,/所属地图已变化/)
   assert.equal(f.get('接续草稿'),null)
   assert.equal(f.button('填入当前聊天'),undefined)
+})
+
+test('board prefill binds each checklist row to its source and closed dependencies', async t=>{
+  const f=await mount(t)
+  await f.render({selection:{map:'42',title:'更新插件',dependencies:[{number:11}],
+    specification:'- [ ] 追加草稿\n- [ ] 恢复草稿'}})
+  assert.equal(f.get('验收条件 1').value,'追加草稿')
+  assert.equal(f.get('验收条件 2').value,'恢复草稿')
+  assert.equal(f.get('c1 · 来源').value,'#42 ← #11')
+  for(const host of ['codex','dsh']) assert.ok(f.get('c1 '+(host==='codex'?'Codex':'DSH')).checked)
+})
+
+test('a rejected remote verification leaves no copyable draft',async t=>{
+  const initial={...base,runs:[{...run,runId:'run-42',nodes:['node']}]}
+  const f=await mount(t,initial,{async read(map){if(map) throw Error('依赖变化'); return initial}})
+  assert.match(f.doc.body.textContent,/依赖变化/)
+  assert.equal(f.get('接续草稿'),null)
+  assert.ok(f.button('填入当前聊天').disabled)
+})
+
+test('missing run identity cannot produce an implementation draft',async t=>{
+  const f=await mount(t,{...base,runs:[{...run,runId:undefined}]})
+  assert.equal(f.get('接续草稿'),null)
+  assert.match(f.doc.body.textContent,/缺少运行身份/)
 })

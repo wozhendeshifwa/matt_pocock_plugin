@@ -240,7 +240,14 @@ test('a planning run accepts definitions and planning progress, never execution 
   const check = { op: 'counter', criterion: 'a', caseId: 'flash', head }
   await apply(root, { ...check, action: 'define', input: 'slow load', expected: 'no flash' })
   await apply(root, { op: 'record', section: 'experiment', entry: { type: 'plan' } })
-  const planning = await apply(root, progress('a', 'running', 'Plan a slow-load test'))
+  const planning = await apply(root, progress('a', 'ready', 'Plan a slow-load test'))
+  await assert.rejects(apply(root, progress('a','running')), /planning/i)
+  for (const state of ['running', 'ready', 'waiting', 'blocked']) {
+    const disguised = { ...progress('a', state, 'Planning'), head }
+    await assert.rejects(apply(root, { ...disguised, task: 'implementation' }), /planning/i)
+    await assert.rejects(apply(root, { ...disguised, inputs: { modules: [], dependencies: [] } }), /planning/i)
+  }
+  assert.equal((await readFactory(root)).revision, planning.revision)
   const trial = { op: 'record', section: 'experiment', entry: { type: 'trial', result: 'pass' } }
   for (const action of [
     { ...check, action: 'verify', actor: 'tester', result: 'pass', actual: 'No flash', proof: 'clip:1' },
@@ -430,6 +437,7 @@ test('a started dependent can record a wait or blocker after code changes, but c
   await accept(root, 'a')
   await apply(root, progress('b', 'running'))
   await writeFile(join(root, 'b.js'), 'updated')
+  await assert.rejects(apply(root, progress('a','running')), /stale head/i)
   const waiting = await apply(root, progress('b', 'waiting', 'CI #21 pending, checkpoint 3'))
   assert.equal(waiting.runs[0].criteria[1].status, 'waiting')
   assert.deepEqual(waiting.runs[0].criteria[1].blockedBy, ['a'])
@@ -1033,4 +1041,24 @@ test('archive command reads paused legacy runs without importing or mutating the
   await writeFile(path,bytes)
   assert.deepEqual(read(),archive)
   assert.equal((await readFactory(root)).runs[0].paused,false)
+})
+
+test('a saved plan survives readback and missing checks, stale progress and promotion fail before append', async t => {
+  const root = await project(t)
+  const plan = {source:'#23',negative:'缺少依赖不得开工',test:'移除依赖后检查入口',regression:'auto'}
+  const item = {...criterion('a'),plan}
+  const {head}=await readFactory(root)
+  const missing = {...item,plan:{...plan,test:''}}
+  await assert.rejects(apply(root,{...create([missing]),head}),/测试步骤/)
+  await apply(root,{...create([missing]),head,scope:'stage'})
+  await assert.rejects(apply(root,{op:'promote',confirmed:true,head}),/测试步骤/)
+  await apply(root,{op:'revise',criteria:[item],confirmed:true,head})
+  const planning = await apply(root,{...progress('a','ready','规划建议'),head})
+  assert.equal(planning.runs[0].progressSummary.counts.implemented,0)
+  const promoted = await apply(root,{op:'promote',confirmed:true,head})
+  assert.equal(promoted.runs[0].progressSummary.counts.implemented,0)
+  await assert.rejects(apply(root,progress('a','running')),/stale head/i)
+  const result=await readFactory(root)
+  assert.equal(result.revision,4)
+  assert.deepEqual(result.runs[0].criteria[0].plan,plan)
 })

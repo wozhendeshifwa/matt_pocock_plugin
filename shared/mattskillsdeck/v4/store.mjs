@@ -1,3 +1,4 @@
+import {compactPlan,checkRegressions} from './acceptance-plan.mjs'
 import {checkRemoteTarget} from './issue-identity.mjs'
 import {matchImprovements} from './improvement-match.mjs'
 import {progressTracker,capture,summarize} from './progress-summary.mjs'
@@ -303,6 +304,12 @@ async function scheduled(state, command) {
       await writeFile(path,seal,{flag:'wx',mode:0o600}).catch(e=>{if(e.code!=='EEXIST')throw e})
     }
     summarize(run,state.head)
+    for (const item of run.criteria) {
+      item.acceptance = {
+        ...item.plan ?? compactPlan(run,item),
+        checks:run.schedule.requests.filter(r=>r.check.criteria.includes(item.id)).map(r=>r.check.id),
+      }
+    }
     attempts.push(...records)
   }
   result.applications = applicationReport(result,attempts,state.log)
@@ -361,6 +368,24 @@ export async function writeFactory(root, command, verify) {
     if (command.confirmed !== true) throw new Error('Preview and explicitly confirm changes first (confirmed: true)')
   }
   const prior=snapshot(state).runs.find(r=>r.map===command.map)
+  if (command.op === 'revise' && prior?.criteria.some(item =>
+      item.counters.some(c=>c.round || c.failureRevision || c.status==='failed') &&
+      !command.criteria?.some(next=>next.id===item.id))) {
+    throw Error('Retain failed criteria and their original IDs when revising')
+  }
+  // Planning notes remain valid. Never bind execution inputs or assign a task
+  // before promotion, even on a waiting or blocked checkpoint.
+  if (prior?.scope === 'stage' && command.op === 'progress' &&
+      (command.state === 'running' || command.task !== undefined || command.inputs !== undefined || command.workerId !== undefined)) {
+    throw new Error('Planning only: confirm workflow scope before assigning tasks or binding execution inputs')
+  }
+  const bindingWork = command.task !== undefined || command.inputs !== undefined || command.workerId !== undefined
+  const explicitPlan = Array.isArray(command.criteria) ? command.criteria.some(item=>item?.plan) :
+    prior?.criteria.some(item=>item.plan)
+  const requireHead = bindingWork || (command.op==='progress' && ['running','ready'].includes(command.state) && prior?.head!==state.head) ||
+    (explicitPlan && ['progress','create','resume'].includes(command.op))
+  if (requireHead && command.head !== state.head) throw Error('Missing or stale head; refresh before execution')
+  if (prior?.paused && command.op === 'revise' && explicitPlan) throw Error('Map is paused')
   if (command.workerId !== undefined && (command.op !== 'progress' || command.state !== 'running' ||
       !/^[a-f0-9]{64}$/.test(command.workerId) || !prior || prior.scope !== 'workflow')) throw new Error('Invalid worktree assignment')
   if (state.workerId) {
@@ -394,9 +419,16 @@ export async function writeFactory(root, command, verify) {
   const needsProofGate = result.runs.some(run => run.events.some(event => event.rejectedAtFormat === 5))
   entry.format = Math.max(state.log.at(-2)?.format ?? 1, entry.basis||entry.measurement||command.task ? 8 : pausedControl ? 6 : needsProofGate ? 5 : 4)
   try {
-    if (!['pause','retire'].includes(command.op) && command.result !== 'fail' && !['waiting','blocked'].includes(command.state)) {
+    if (!['pause','retire'].includes(command.op) && command.result !== 'fail' && (explicitPlan || bindingWork || !['waiting','blocked'].includes(command.state))) {
       const run = result.runs.find(item => item.map === command.map)
-      const nodes = await checkRemoteTarget(state.root,run.target,run.createdAt,run.nodes)
+      const implementation = ['create','promote','revise','resume','progress','evidence'].includes(command.op) ||
+        (command.op==='counter' && command.action!=='define') ||
+        (command.op==='record' && command.section==='experiment' && command.entry?.type!=='plan')
+      if (implementation && run.scope==='workflow' && result.improvements.entries.some(entry=>entry.status==='active')) {
+        const planned = (await scheduled(state)).runs.find(r=>r.map===command.map)
+        checkRegressions(planned.schedule,['create','revise'].includes(command.op))
+      }
+      const nodes = await checkRemoteTarget(state.root,run.target,run.createdAt,run.nodes,run)
       if (!run.nodes) entry.nodes = nodes
     }
     await append(state.dir, entry, state.inventory, state.size, async () => {
@@ -404,6 +436,7 @@ export async function writeFactory(root, command, verify) {
       if (verify) await verify()
       const current = await project(root)
       if (current.workerId !== state.workerId || (state.workerId && command.workerHead !== await fingerprint(state.workerRoot))) throw new Error('Changed worktree')
+      if (command.op!=='pause' && await fingerprint(current.root)!==state.head) throw Error('Workspace changed while verifying plan')
       if (current.projectId !== state.projectId) throw new Error('Factory projectId changed')
     })
   } catch (error) {

@@ -1,3 +1,5 @@
+import {checkPlan} from './acceptance-plan.mjs'
+
 export function verifyIssue(repo, target, issue) {
   const url = number => 'https://github.com/' + repo.toLowerCase() + '/issues/' + number
   const check = ok => {
@@ -17,11 +19,13 @@ export function verifyIssue(repo, target, issue) {
       issue.parent.url?.toLowerCase() === url(target.parent))
   } else check(issue.parent === null)
   const deps = issue.blockedBy
+  check(Array.isArray(deps?.nodes) && new Set(deps.nodes.map(d=>d?.number)).size===deps.nodes.length &&
+    !deps.nodes.some(d=>d?.number===target.number))
   check(Array.isArray(deps?.nodes) && deps.totalCount === deps.nodes.length &&
     deps.nodes.every(d=>d?.state === 'CLOSED' && Number.isSafeInteger(d.number) && d.url?.toLowerCase() === url(d.number)))
 }
 
-export async function checkRemoteTarget(root,target,createdAt,expectedNodes) {
+export async function checkRemoteTarget(root,target,createdAt,expectedNodes,run) {
   const {githubRead,githubRepository} = await import('./github-read.mjs')
   const repo = await githubRepository(root)
 
@@ -30,7 +34,7 @@ export async function checkRemoteTarget(root,target,createdAt,expectedNodes) {
     let issue
     try {
       const {stdout} = await githubRead(root,['issue','view',String(expected.number),'--repo',repo,
-        '--json','id,number,url,state,labels,parent,blockedBy'])
+        '--json','id,number,url,state,labels,parent,blockedBy,title,body'])
       issue = JSON.parse(stdout)
     } catch { throw new Error('无法读取 GitHub 工单或前置关系，已停止本次写入。') }
     verifyIssue(repo,expected,issue)
@@ -47,6 +51,7 @@ export async function checkRemoteTarget(root,target,createdAt,expectedNodes) {
         (history.totalCount && !(Date.parse(history.nodes?.[0]?.createdAt) < Date.parse(createdAt)))) {
       throw new Error('工单曾在运行期间重开或身份未知，停止使用旧运行。')
     }
+    if (run && expected === target) checkPlan(run,issue,repo)
     return issue.id
   }
   const nodes = [await inspect(target)]

@@ -182,7 +182,7 @@ for (const host of ['codex', 'dsh']) test(host + ' keeps previews and local edit
   } }], state.head)
   await until(() => doc.querySelector('[data-mattskills-tab="factory"]'))
   doc.querySelector('[data-mattskills-tab="factory"]').click()
-  await until(() => button('填入当前聊天'))
+  await until(() => doc.querySelector('[aria-label="接续草稿"]'))
   assert.equal(button('填入当前聊天').disabled, true)
   assert.match(doc.querySelector('[aria-label="接续草稿"]').value, /wayfinder/)
   button('录屏').click()
@@ -232,6 +232,7 @@ for (const host of ['codex', 'dsh']) test(host + ' assembled client opens a map,
   }
   button('验收').click()
   await until(() => doc.querySelector('.msd-v4 article'))
+  await until(() => field('接续草稿'))
   const preview = field('接续草稿').value
   button('填入当前聊天').click()
   await until(() => messages.length === 1 && !button('填入当前聊天').disabled)

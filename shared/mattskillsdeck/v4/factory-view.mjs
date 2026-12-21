@@ -1,3 +1,4 @@
+import {goals,seed,editPlan,describe,planProblem} from './acceptance-plan.mjs'
 import {progressView} from './progress-view.mjs'
 import { capturedChecks } from './native-observation.mjs'
 import { useDraftVersion } from './draft-version.mjs'
@@ -63,8 +64,16 @@ function createPreparation(React) {
     const [title, setTitle] = React.useState(existing?.title ?? selection?.title ?? '')
     const version = useDraftVersion(React, snapshot, null, null, existing?.base)
     const conflict = snapshot.runs.some(item => item.map === map)
-    const empty = i => ({ id: 'c' + (i + 1), text: '', needs: ['test'], dependsOn: [] })
-    const [criteria, setCriteria] = React.useState(existing?.criteria ?? [empty(0)])
+    const empty = i => selection ? {...seed(key,'',i,selection.title,selection.dependencies),
+      plan:{...seed(key,'',i,selection.title,selection.dependencies).plan,negative:'',test:''}} :
+      { id: 'c' + (i + 1), text: '', needs: ['test'], dependsOn: [] }
+    const [criteria, setCriteria] = React.useState(() => {
+      if (existing) return existing.criteria
+      const checks = goals(selection?.specification)
+      if (!checks.length && selection?.title) checks.push(selection.title)
+      if (checks.length>100) return [empty(0)]
+      return checks.length ? checks.map((goal,index)=>seed(key,goal,index,[selection.title,selection.specification].join('\n'),selection.dependencies)) : [empty(0)]
+    })
     const resize = items => { version.touch(); setCriteria(items) }
     const update = (index, patch) => setCriteria(items => items.map((item, i) => i === index ? { ...item, ...patch } : item))
     function toggle(i, field, id, label) {
@@ -116,6 +125,7 @@ function createPreparation(React) {
       h('div', { className: 'v4-meta' }, t('每项验收都需反例实测、测试和独立的规格、质量审查。另勾选要求原生验证的宿主。', 'Acceptance requires a verified counterexample, tests and independent specification and quality reviews per goal. Select required native checks.')),
       criteria.map((item, i) => h('div', { key: item.id, className: 'v4-stack' },
         input(t('验收条件 ', 'Criterion ') + (i + 1), item.text, text => update(i, { text }), { maxLength: 2000 }),
+        editPlan(h,item,patch=>update(i,patch),disabled,t),
         h('div', { className: 'v4-row' }, toggle(i, 'needs', 'codex', 'Codex'), toggle(i, 'needs', 'dsh', 'DSH')),
         i > 0 && h('div', { className: 'v4-row' }, criteria.slice(0, i).map(prior =>
           toggle(i, 'dependsOn', prior.id, t('依赖 ', 'After ') + prior.id))))),
@@ -202,6 +212,8 @@ export function createFactoryView(React, extensions = {}) {
         t('读取时版本 ', 'Last read version '), snapshot.head),
       run.criteria.map(item => h('article', { key: item.id, className: 'v4-card' },
         h('strong', null, item.id + ' · ' + item.text),
+        item.acceptance && h('div',null,describe({plan:item.acceptance}), ' · ',item.needs.map(t.term).join(' / '),
+          ' · ',item.acceptance.checks.join(', ')),
         h('div', null, [stale ? t('待核对', 'Unverified') : t.term(item.status), item.actor, item.note].filter(Boolean).join(' · ')),
         item.dependsOn?.length > 0 && h('div', null, t('依赖 ', 'Depends on '), item.dependsOn.join(', ')),
         run.scope !== 'stage' && item.missing.length > 0 && h('div', null, t('缺少 ', 'Missing ') + item.missing.map(key => key === 'counter' ? t('登记并实测反例', 'Define and verify a counterexample') : t.term(key)).join(' · ')),
@@ -228,13 +240,35 @@ export function createFactoryView(React, extensions = {}) {
     const mismatch = run && incoming && (incoming.kind !== (run.target?.kind ?? 'map') ||
       incoming.parent !== (run.target?.parent ?? null) || incoming.number !== Number(map))
     const paused = run?.paused || run?.status === 'paused'
+    const [checked, setChecked] = React.useState(null)
+    const needsCheck = Boolean(run)
+    React.useEffect(() => {
+      if (!needsCheck || !active || stale || mismatch || paused || run.status==='accepted') return
+      let disposed = false
+      setChecked(null)
+      if (!run.runId) {
+        setChecked({run,error:t('缺少运行身份，请刷新核实。','Missing run identity. Refresh to verify.')})
+        return
+      }
+      port.read(run.map).then(next=>{
+        if (disposed) return
+        const currentRun=checkSnapshot(next).runs.find(r=>r.runId===run.runId)
+        if (!currentRun || currentRun.paused || next.revision!==snapshot.revision || next.head!==snapshot.head)
+          throw Error('运行已变化，请刷新核对。')
+        setChecked({run})
+      }).catch(error=>{ if (!disposed) setChecked({run,error:String(error.message || error)}) })
+      return ()=>{disposed=true}
+    },[run,port,active,stale,mismatch,paused,needsCheck,snapshot])
+    const verified = !needsCheck || (active && !stale && checked?.run===run && !checked?.error)
     let prompt, unavailable
     if (run) {
-      try { prompt = factoryPrompt(snapshot, run, { host, language }) }
+      unavailable = planProblem(run) || (run.head && run.head !== snapshot.head ? t('版本已变化，请重新核对计划。','Version changed. Recheck the plan.') : '')
+      if (!verified && !paused && run.status!=='accepted') unavailable = checked?.run===run && checked.error || t('正在核对工单及计划…','Checking issue and plan…')
+      try { if (verified) prompt = factoryPrompt(snapshot, run, { host, language }) }
       catch (err) { unavailable = err.message }
     }
     const mayDraft = Boolean(prompt && !stale)
-    const canPrefill = port.canPrefill !== false && typeof port.prefill === 'function' && !paused && !stale
+    const canPrefill = verified && port.canPrefill !== false && typeof port.prefill === 'function' && !paused && !stale
     React.useLayoutEffect(() => {
       current.current = { active, snapshot, map }
       return () => { current.current = null }
@@ -407,7 +441,7 @@ export function createFactoryView(React, extensions = {}) {
         !stale && h(Progress, { t, run, language }),
         h(Adoptions, { t, snapshot, run, disabled, stale,
           control: (source, entry) => handled(writeTo({ op:'record', section:'retro', entry }, source)) }),
-        unavailable && h('div', { role: 'alert' }, unavailable),
+        unavailable && h('div', { role: !verified && !checked?.error ? 'status' : 'alert' }, unavailable),
         mayDraft && !canPrefill &&
           h('div', { className: 'v4-meta' }, t('草稿接口不可用，可在下方查看并手动复制。', 'Draft transport unavailable. Preview and copy the text below.')),
         mayDraft && h('details', null,
@@ -419,6 +453,6 @@ export function createFactoryView(React, extensions = {}) {
           h('button', { type: 'button', disabled: disabled || run.status === 'accepted',
             onClick: () => save({ op: paused ? 'resume' : 'pause', map: run.map }) }, t.term(paused ? 'resume' : 'pause'))),
         h('div', { className: 'v4-meta' }, t('只追加草稿，不发送。暂停会记录在项目中，执行者下次检查时生效。', 'Appends a draft without sending. Pause takes effect when the executor checks status.')),
-        h(RunSections, { key: run.map, t, run, snapshot, host, language, active, stale, write, prefill, canPrefill })))
+        h(RunSections, { key: run.map, t, run, snapshot:verified ? snapshot : {...snapshot,draftBlocked:true}, host, language, active, stale, write, prefill, canPrefill })))
   }
 }

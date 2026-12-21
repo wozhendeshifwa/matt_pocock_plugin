@@ -90,6 +90,12 @@ export async function getPrompt(args, project, readIssue) {
     const run = snapshot.runs.find(item => item.map === args.factoryMap);
     const text = run && factoryPrompt(snapshot, run, options);
     if (!text) throw new Error('未找到可接续的运行，请核对地图编号和暂停或验收状态。');
+    const { checkRemoteTarget } = await import('../../shared/mattskillsdeck/v4/issue-identity.mjs');
+    const { checkRegressions } = await import('../../shared/mattskillsdeck/v4/acceptance-plan.mjs');
+    if (run.scope==='workflow') checkRegressions(run.schedule);
+    await checkRemoteTarget(project, run.target, run.createdAt, run.nodes, run);
+    const latest = await readFactory(project);
+    if (latest.head!==snapshot.head || latest.revision!==snapshot.revision) throw Error('核验期间版本变化，请刷新。');
     return { ...result, factoryMap: run.map, kind: 'factory', skill: 'wayfinder', text };
   }
   if (key) {

@@ -28,7 +28,7 @@ function definitions(criteria) {
   check(Array.isArray(criteria) && criteria.length && criteria.length <= 100, 'Expected 1–100 criteria')
   const items = new Map()
   for (const definition of criteria) {
-    fields(definition, ['id', 'text', 'needs', 'dependsOn'])
+    fields(definition, ['id', 'text', 'needs', 'dependsOn', 'plan'])
     const { id, text: goal, needs, dependsOn } = definition
     slug(id, 'criterion id')
     check(!items.has(id), 'Duplicate criterion ' + id)
@@ -38,7 +38,14 @@ function definitions(criteria) {
     check(Array.isArray(dependsOn) && dependsOn.length <= 100 && new Set(dependsOn).size === dependsOn.length,
       'Invalid dependsOn')
     const required = kinds.filter(k => needs.includes(k) || k === 'spec' || k === 'quality')
-    items.set(id, { id, text: goal, needs: required, dependsOn, missing: [...required],
+    const { plan } = definition
+    if (plan !== undefined) {
+      fields(plan, ['source','negative','test','regression'])
+      for (const key of Object.keys(plan)) {
+        check(typeof plan[key] === 'string' && plan[key].length <= 2000 && !plan[key].includes('\0'), 'Invalid plan ' + key)
+      }
+    }
+    items.set(id, { id, text: goal, ...(plan !== undefined && {plan}), needs: required, dependsOn, missing: [...required],
       evidence: [], counters: [], contributors: [], status: 'prepared' })
   }
   const visited = new Set()
@@ -292,7 +299,7 @@ function invalidateBranch(run, item) {
   for (const c of run.criteria) if (affected.has(c.id)) invalidate(c)
 }
 
-export const criterionDefinition = ({ id, text, needs, dependsOn }) => ({ id, text, needs, dependsOn })
+export const criterionDefinition = ({ id, text, needs, dependsOn, plan }) => ({ id, text, needs, dependsOn, ...(plan !== undefined && {plan}) })
 
 // Shared by the preview and commit paths. Include removals in the preview.
 export function affectedCriteria(previous, next, counterChanges) {
@@ -320,7 +327,7 @@ export function revisionImpact(previous, next, counterChanges = []) {
   const changed = []
   for (const item of before) {
     const match = after.find(c => c.id === item.id)
-    if (byCriterion.has(item.id) || !match || match.text !== item.text || match.needs.join() !== item.needs.join() ||
+    if (byCriterion.has(item.id) || !match || match.text !== item.text || ['source','negative','test','regression'].some(key=>match.plan?.[key] !== item.plan?.[key]) || match.needs.join() !== item.needs.join() ||
         match.dependsOn.slice().sort().join() !== item.dependsOn.slice().sort().join()) changed.push(item.id)
   }
   for (const item of after) if (!before.some(c => c.id === item.id)) changed.push(item.id)
@@ -343,6 +350,7 @@ function revise(run, event) {
   run.criteria = next.map(item => {
     const previous = run.criteria.find(c => c.id === item.id)
     if (!previous) return item
+    if (previous.plan && !item.plan) throw new Error('Retain the acceptance plan when revising')
     Object.assign(previous, criterionDefinition(item))
     // A changed expectation is not a repair. Preserve failure, budget and
     // original records. Invalidate all previous passes for this target.
