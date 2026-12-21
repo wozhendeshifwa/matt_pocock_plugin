@@ -38,7 +38,7 @@ assert(
   'DSH bundle must carry the exact Codex plugin theme overrides',
 )
 assert.match(builtClient, /className: 'mattskills-shell'/)
-assert.match(builtClient, /function DirectIssueActions/)
+assert.match(builtClient, /function BoardNavigation/)
 assert.match(builtClient, /nativeDraftRequest: true/)
 assert.match(builtClient, /reliableDraft: true/)
 assert.doesNotMatch(builtClient, /className: 'msd-/)

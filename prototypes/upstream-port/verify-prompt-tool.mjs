@@ -1,3 +1,4 @@
+import '../../shared/mattskillsdeck/v4/github-read.fixture.mjs'
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
 import path from 'node:path';
@@ -11,8 +12,8 @@ import { getPrompt } from './prompt-tool.mjs';
 import { writeFactory, readFactory } from '../../shared/mattskillsdeck/v4/store.mjs';
 import { factoryPrompt } from '../../shared/mattskillsdeck/v4/factory-prompt.mjs';
 
-// Exercise the real MCP handler and SQLite-backed project resolver. The only
-// fake is the project worker, to avoid live GitHub credentials and quotas.
+// Exercise the real MCP handler and SQLite-backed project resolver. The
+// project worker and GitHub reads use fixtures to avoid live requests.
 const threadId = '15555555-5555-4555-8555-555555555555';
 const outsideId = '25555555-5555-4555-8555-555555555555';
 const siblingId = '35555555-5555-4555-8555-555555555555';
@@ -104,7 +105,7 @@ try {
   }
   await writeFactory(project, { projectId, head, revision: current.revision, requestId: 'hold', op: 'pause', map: '42' });
   assert.equal((await call({ factoryMap: '42' })).isError, true);
-  assert.deepEqual(calls, [], 'Local factory prompts never look up or change a remote issue');
+  assert.deepEqual(calls, [], 'Factory lookup does not use the issue draft worker');
   const issue = await prompt({ key: '21', effortId: 'demo' });
   assert.equal(issue.text, issueActionRequest({ title: 'Evidence', labels: ['wayfinder:research'] }, '#21', { host: 'codex' }).text);
   assert.equal(issue.skill, 'research');

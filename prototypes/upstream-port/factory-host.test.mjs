@@ -144,6 +144,12 @@ test('both host endpoints share a registered project and reject stale identities
   const draft={...update,op:'draft',action:'request',runId:prepared.runs[0].runId,requestId:'request-1'}
   const codexEvent=action=>codex('write',{command:{...draft,action}})
   const dshEvent=action=>dsh('factoryWrite',{command:{...draft,action}})
+  for (const read of [verifyTarget=>codex('read',{verifyTarget}),verifyTarget=>dsh('factoryRead',{verifyTarget})]) {
+    const result=await read('board:fixture-team/fixture-project:42')
+    assert.deepEqual(result.lookup.target,{number:42,kind:'map',parent:null})
+    await assert.rejects(read('board:other/repo:42'))
+    await assert.rejects(read('board:fixture-team/fixture-project:0'))
+  }
   const detail=await codex('read',{verifyTarget:'lookup:map:42:0'})
   assert.equal(detail.lookup.title,'Fixture')
   await codexEvent('preview')

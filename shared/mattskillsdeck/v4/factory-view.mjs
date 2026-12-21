@@ -366,7 +366,9 @@ export function createFactoryView(React, extensions = {}) {
       }))
     }
     const [checked, setChecked] = React.useState(null)
-    const needsCheck = Boolean(run)
+    const [dismissed, setDismissed] = React.useState(null)
+    const acceptance = selection?.acceptance && selection !== dismissed && selection.map === map
+    const needsCheck = Boolean(run && !acceptance)
     React.useEffect(() => {
       if (!needsCheck || !active || stale || mismatch || paused || run.status==='accepted') return
       let disposed = false
@@ -388,7 +390,7 @@ export function createFactoryView(React, extensions = {}) {
     },[run,port,active,stale,mismatch,paused,needsCheck,snapshot])
     const verified = !needsCheck || (active && !stale && checked?.run===run && !checked?.error)
     let prompt, unavailable
-    if (run) {
+    if (run && !acceptance) {
       unavailable = planProblem(run) || (run.head && run.head !== snapshot.head ? t('版本已变化，请重新核对计划。','Version changed. Recheck the plan.') : '')
       if (!verified && !paused && run.status!=='accepted') unavailable = checked?.run===run && checked.error || t('正在核对工单及计划…','Checking issue and plan…')
       try { if (verified) prompt = factoryPrompt(snapshot, run, { host, language }) }
@@ -580,12 +582,14 @@ export function createFactoryView(React, extensions = {}) {
       error && h('div', { role: 'alert' }, error),
       busy && h('div', { role: 'status' }, t('正在核对项目记录…', 'Checking project records…')),
       notice && h('div', { role: 'status' }, notice),
+      acceptance && h('button',{type:'button',onClick:()=>setDismissed(selection)},t('前往工厂','Open factory')),
       snapshot && snapshot.runs.length > 0 && h('select', {
         'aria-label': t('选择运行', 'Select run'), value: run?.map || '', disabled: busy,
-        onChange: e => { setMap(e.target.value); setNotice('') },
+        onChange: e => { setDismissed(selection); setMap(e.target.value); setNotice('') },
       }, snapshot.runs.map(item => h('option', { key: item.map, value: item.map }, '#' + item.map + ' · ' + item.title)),
       h('option', { value: '' }, t('＋ 新建运行', '+ New run'))),
-      snapshot && !run && h(Preparation, {
+      snapshot && !run && acceptance && h('div',{role:'status'},t('该工单暂无验收记录。','No acceptance record for this issue.')),
+      snapshot && !run && !acceptance && h(Preparation, {
         t, save, disabled, key: draft?.map || '', selection: draft, drafts, snapshot, locate:setMap,
         lookup:async key=>{
           const currentSnapshot=checkSnapshot(await port.read(key))
@@ -595,7 +599,8 @@ export function createFactoryView(React, extensions = {}) {
         },
       }),
       mismatch && h('div',{role:'alert'},t('工单类型或所属地图已变化，请重新核对。','Issue type or parent changed. Review required.')),
-      run && !mismatch && h('section', { className: 'v4-stack' },
+      run && !mismatch && acceptance && h(Evidence, {t, run, snapshot, stale}),
+      run && !mismatch && !acceptance && h('section', { className: 'v4-stack' },
         h('strong', null, '#' + run.map + ' · ' + run.title),
         h('div',{className:'v4-meta'},run.target?.kind==='child' ? t('图内单票 · 父图 #','Child of #')+run.target.parent :
           run.target?.kind==='standalone' ? t('独立工单','Standalone issue') : t('整图','Map')),

@@ -83,7 +83,7 @@ try {
   findRow(83).click();
   await until(() => w.document.querySelector('[data-parent-spec]'));
   assert.match(w.document.querySelector('[data-parent-spec]').textContent, /所属规格.*#80/);
-  assert.ok(w.document.querySelector('[data-bottom-action-bar] button[aria-label="填入当前聊天"]'), 'child retains its own direct fill action');
+  assert.ok(w.document.querySelector('[data-bottom-action-bar] [data-open-factory]'), 'child retains its own factory navigation');
   w.document.querySelector('[data-parent-spec] a').click();
   await until(() => w.document.querySelector('[data-spec-children]'));
   console.log('PASS spec list folding and bidirectional detail navigation');

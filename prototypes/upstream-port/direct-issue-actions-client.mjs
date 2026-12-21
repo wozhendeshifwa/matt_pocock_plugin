@@ -29,168 +29,46 @@ export function ExecutionChoices({ en, mode, setMode, executionScope, setExecuti
   ]);
 }
 
-export function MapExecutionModeDialog({ target, isMap, onConfirm, onCancel, disabled }) {
-  const h = React.createElement;
-  const en = promptLang() === 'en';
-  const [mode, setMode] = React.useState(isMap ? 'autonomous' : 'interactive');
-  const [executionScope, setExecutionScope] = React.useState(isMap ? 'workflow' : 'stage');
-  const ref = React.useRef(null);
-  const titleId = React.useId();
-  React.useEffect(() => {
-    const previous = document.activeElement;
-    ref.current?.querySelector('input:checked')?.focus();
-    return () => { if (previous?.isConnected) previous.focus(); };
-  }, []);
-  return portalTop(h('div', { 'data-map-mode-overlay': '', onClick: e => e.stopPropagation(), style: { position: 'fixed', inset: 0, zIndex: 1100, background: '#0006', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 } },
-    h('div', { ref, role: 'dialog', 'aria-modal': true, 'aria-labelledby': titleId, 'data-map-mode-dialog': '', onKeyDown: e => {
-      e.stopPropagation();
-      if (e.key === 'Escape') { e.preventDefault(); onCancel(); }
-      if (e.key === 'Tab') {
-        const controls = [...ref.current.querySelectorAll('input:checked, button:not(:disabled)')];
-        const first = controls[0], last = controls[controls.length - 1];
-        if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last?.focus(); }
-        else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first?.focus(); }
-      }
-    }, style: { width: '100%', maxWidth: 420, maxHeight: 'calc(100vh - 32px)', overflow: 'auto', boxSizing: 'border-box', padding: 20, borderRadius: 12, background: 'var(--dsw-alias-bg-layer-2)', color: 'var(--foreground, inherit)', border: '1px solid var(--dsw-alias-border-l1)', boxShadow: '0 8px 32px #0004', whiteSpace: 'normal', textAlign: 'left' } }, [
-      h('h2', { key: 'title', id: titleId, style: { fontSize: 16, margin: '0 0 12px' } }, isMap ? (en ? 'Map execution' : '选择地图执行模式') : (en ? 'Spec execution' : '选择规格执行模式')),
-      h('p', { key: 'target', style: { fontSize: 12, margin: '0 0 12px' } }, target === 'new'
-        ? (en ? 'Fill a draft in a new chat without sending.' : '确认后填入新聊天，不会自动发送。')
-        : (en ? 'Fill a draft in this chat without sending.' : '确认后填入当前聊天，不会自动发送。')),
-      h(ExecutionChoices, { key: 'choices', en, mode, setMode, executionScope, setExecutionScope }),
-      h('p', { key: 'boundary', style: { fontSize: 12 } }, en ? 'Publishing, deployment and destructive actions require separate authorization.' : '发布、部署和破坏性操作仍需单独授权。'),
-      h('div', { key: 'buttons', style: { display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 16 } }, [
-        h('button', { key: 'cancel', type: 'button', className: 'dsws-btn', onClick: onCancel }, en ? 'Cancel' : '取消'),
-        h('button', { key: 'confirm', type: 'button', className: 'dsws-btn primary', disabled, onClick: () => onConfirm(mode, executionScope) }, en ? 'Fill draft' : '确认填入'),
-      ]),
-    ])));
-}
-
-export function DirectIssueActions({ st, issue, colorHex, narrow, toolbar = false }) {
-  const state = actionDraftState(st, issue?.number || '', issue?.effortId || '');
+export function BoardNavigation({ st, issue, map = false }) {
+  const navigation = ctx.get('factoryNavigation');
   const scope = actionDraftKey(st, '', '');
-  const [modeSelection, setModeSelection] = React.useState(null);
-  const [ticketChoice, setTicketChoice] = React.useState(null);
-  const actions = ctx.get('codexActions');
-  const language = promptLang();
-  const host = actions?.host || 'codex';
-  const url = issue && (issueUrlFor(st, issue.number, issue.effortId || '') || '#' + issue.number);
-  const choiceKey = JSON.stringify([scope, host, url, issue?.number, issue?.effortId, issue?.labels]);
-  const buildRequest = (mode, executionScope) => issueActionRequest(issue, url, { host, language, mode, executionScope });
-  const request = React.useMemo(() => issue ? buildRequest() : null, [choiceKey, issue?.title, language]);
-  React.useEffect(() => {
-    setModeSelection(previous => previous?.choiceKey === choiceKey ? previous : null);
-    setTicketChoice(previous => previous?.choiceKey === choiceKey ? previous : null);
-  }, [choiceKey]);
-  const operations = ctx.get('draftOperations');
-  React.useSyncExternalStore(operations.subscribe, operations.getSnapshot);
-  const pending = operations.pending;
-  const update = next => {
-    state.directFeedback = { ...(state.directFeedback || {}), ...next };
-    operations.notice = { feedback: state.directFeedback, run, issueNumber: issue?.number, scope };
-    operations.changed();
-  };
-  const available = canFillIssueActionDraft(actions, 'active');
-  const newAvailable = canFillIssueActionDraft(actions, 'new');
-  const run = async (target, requestOverride, pinnedIdentity) => {
-    if (scope !== actionDraftKey(st, '', '')) {
-      update({ status: '项目或仓库已切换，原请求已停止。', retry: null });
-      return;
-    }
-    const token = operations.begin();
-    if (!token) return;
-    let expectedIdentity;
+  const number = Number(issue.number);
+  const row = specIndex(st).byId.get(specIdentity(issue));
+  const labels = (issue.labels?.nodes || issue.labels || []).map(label => String(label.name || label).toLowerCase());
+  const isMap = map || labels.includes('wayfinder:map');
+  const raw = issue.parentKey !== undefined ? issue.parentKey : row?.parentKey;
+  const parent = raw == null ? raw : Number(raw);
+  const project = st.snapshot?.workspaceRoot || st.cwd;
+  const [error, setError] = React.useState('');
+  const en = tr('nav.handoff') === 'Handoff';
+  const invalid = !Number.isSafeInteger(number) || number < 1 ||
+    labels.filter(label => label.startsWith('wayfinder:')).length > 1 ||
+    (row?.parentKey !== undefined && String(row.parentKey) !== String(raw)) ||
+    (parent != null && (isMap || !Number.isSafeInteger(parent) || parent < 1 || parent === number));
+  async function open(event, acceptance) {
+    event.stopPropagation();
+    const origin = event.currentTarget;
+    if (invalid) return setError(en ? 'Check parent and role' : '请核对父工单和角色');
+    const repo = st.snapshot?.repo;
+    const repository = repo?.owner && repo?.name ? repo.owner + '/' + repo.name : st.snapshot?.repository?.name;
+    const current = () => origin.isConnected && !origin.closest('[hidden]') && scope === actionDraftKey(st, '', '');
+    if (!project || !repository || st.snapshot?.selection?.backendId !== 'github' || !navigation || !current())
+      return setError(en ? 'Check project access' : '请核对 GitHub 项目和访问权限');
+    setError('');
     try {
-      expectedIdentity = pinnedIdentity || actions?.captureTarget?.();
-      const text = requestOverride.text;
-      state.directRequest = { baseText: text, text };
-      update({ status: '正在填入…', retry: null, retryConfirmed: false });
-      const result = await sendIssueActionDraft(st, target, text, { expectedIdentity, operationToken: token });
-      update({ status: result.status === 'filled' ? '已填入' : '已请求填入', retry: null });
-    } catch (error) {
-      update({ status: error.code === 'draft-result-unknown' ? '无法确认是否填入，请先检查输入框。' : '填入失败：' + String(error.message || error), retry: { target, requestOverride, expectedIdentity, unknown: error.code === 'draft-result-unknown' } });
-    } finally { operations.end(token); }
-  };
-  const h = React.createElement;
-  const notice = operations.notice?.scope === actionDraftKey(st, '', '') ? operations.notice : null;
-  React.useEffect(() => {
-    if (!toolbar || !notice || notice.feedback.retry || notice.feedback.status === '正在填入…') return;
-    const timer = setTimeout(() => { if (operations.notice === notice) { operations.notice = null; operations.changed(); } }, 3500);
-    return () => clearTimeout(timer);
-  }, [toolbar, notice]);
-  if (toolbar) {
-    const current = notice?.feedback;
-    return h('span', { 'data-issue-toolbar-actions': '', style: { display: 'inline-flex', alignItems: 'center', flexWrap: 'wrap', gap: 4, minWidth: 0, maxWidth: '100%' } }, [
-      current?.status ? h('span', { key: 'toast', 'data-draft-toast': '', style: { position: 'fixed', bottom: 16, right: 16, zIndex: 1000, maxWidth: 'min(360px, calc(100vw - 32px))', boxSizing: 'border-box', padding: '8px 12px', borderRadius: 8, background: 'var(--dsw-alias-bg-layer-2)', color: 'var(--foreground, inherit)', border: '1px solid var(--dsw-alias-border-l1)', boxShadow: '0 2px 12px #0002', display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 } }, [
-      current?.status ? h('span', { key: 'notice', role: 'status', 'aria-live': 'polite', style: { fontSize: 11, minWidth: 0, maxWidth: '100%', overflowWrap: 'anywhere' } }, (notice?.issueNumber ? '#' + notice.issueNumber + ' · ' : '') + current.status) : null,
-      current?.retry ? h('button', { key: 'retry', type: 'button', className: 'dsws-btn', disabled: pending, onClick: e => {
-        e.stopPropagation();
-        if (current.retry.unknown && !current.retryConfirmed) {
-          current.retryConfirmed = true; current.status = '请先检查原目标输入框，避免重复填入。'; operations.changed(); return;
-        }
-        notice.run(current.retry.target, current.retry.requestOverride, current.retry.expectedIdentity);
-      } }, current.retry.unknown && current.retryConfirmed ? '已检查输入框，重试' : '重试') : null,
-      h('button', { key: 'close', className: 'dsws-btn ghost', 'aria-label': '关闭提示', onClick: () => { operations.notice = null; operations.changed(); } }, '×'),
-      ]) : null,
-    ]);
+      await navigation.open({number, project, repository, parent, isMap, acceptance, origin, current});
+    } catch (err) { if (current()) setError(err.message); }
   }
-  const isMap = request.skill === 'wayfinder' && request.target.labels.includes('wayfinder:map');
-  const parent = issue.parentKey === null ? null : Number(issue.parentKey);
-  const targetKind = isMap ? 'map' : parent === null ? 'standalone' :
-    Number.isSafeInteger(parent) && parent > 0 ? 'child' : 'unknown';
-  const factoryNavigation = ctx.get('factoryNavigation');
-  const showDialog = request.kind === 'execute' && (isMap || request.skill === 'implement-spec');
-  const ticketOptions = !showDialog && (request.kind === 'fix' ||
-    (request.kind === 'execute' && request.target.labels.includes('ready-for-agent')));
-  const selected = ticketChoice?.choiceKey === choiceKey ? ticketChoice.value : 'interactive-stage';
-  const en = language === 'en';
-  const choose = target => {
-    if (!showDialog) {
-      const [mode, executionScope] = selected.split('-');
-      run(target, ticketOptions ? buildRequest(mode, executionScope) : request);
-      return;
-    }
-    try {
-      setModeSelection({ target, choiceKey, identity: actions?.captureTarget?.() });
-    } catch (error) { update({ status: '无法确认目标聊天：' + String(error.message || error), retry: null }); }
-  };
-  return h('span', { 'data-issue-direct-actions': true, style: { display: 'inline-flex', alignItems: 'center', flexWrap: 'wrap', gap: 4, minWidth: 0, maxWidth: '100%' } }, [
-    factoryNavigation && !request.roleConflict ? h('button', {
-      key: 'factory', type: 'button', className: 'dsws-btn', 'data-open-factory': '', disabled: pending,
-      title: en ? 'Run progress, acceptance, recordings, experiments and review' : '运行进度、验收中心、录屏、试验与复盘',
-      onClick: event => {
-        event.stopPropagation();
-        if (scope !== actionDraftKey(st, '', '')) return;
-        factoryNavigation.open(issue.number, issue.title, st.snapshot?.workspaceRoot || st.cwd, {
-          number: Number(issue.number), kind: targetKind, parent: isMap ? null : parent,
-        }, issue.body, issue.blockedBy?.nodes ?? issue.blockedBy);
-      },
-    }, en ? 'Open in factory' : '在工厂打开') : null,
-    modeSelection?.choiceKey === choiceKey ? h(MapExecutionModeDialog, { key: 'mode', target: modeSelection.target, isMap, disabled: pending, onCancel: () => setModeSelection(null), onConfirm: (mode, executionScope) => {
-      const { target, identity } = modeSelection;
-      setModeSelection(null);
-      run(target, buildRequest(mode, executionScope), identity);
-    } }) : null,
-    ticketOptions ? h('select', {
-      key: 'options', 'data-ticket-execution': '', 'aria-label': en ? 'Ticket decision mode and scope' : '本票执行模式与范围',
-      title: en ? 'Applies to this ticket only' : '仅作用于本票，不扩大到整张地图',
-      value: selected, disabled: pending || (!available && !newAvailable),
-      onClick: e => e.stopPropagation(), onChange: e => setTicketChoice({ choiceKey, value: e.target.value }),
-      style: { fontSize: 11, padding: '2px 4px', maxWidth: '100%', borderRadius: 4, background: 'var(--dsw-alias-bg-layer-2)', color: 'inherit', border: '1px solid var(--dsw-alias-border-l1)' },
-    }, [
-      ['interactive-stage', en ? 'Ask · Stage' : '交互 · 单阶段'],
-      ['autonomous-stage', en ? 'Auto · Stage' : '静默 · 单阶段'],
-      ['interactive-workflow', en ? 'Ask · Workflow' : '交互 · 全流程'],
-      ['autonomous-workflow', en ? 'Auto · Workflow' : '静默 · 全流程'],
-    ].map(([value, label]) => h('option', { key: value, value }, label))) : null,
-    h('button', { key: 'active', type: 'button', className: 'dsws-btn primary', 'aria-label': '填入当前聊天', disabled: pending || !available, title: available ? '填入当前聊天，不会自动发送' : actions?.capabilities?.reason || '当前聊天不可用', onClick: e => { e.stopPropagation(); choose('active'); }, style: { background: colorHex, fontSize: 11, padding: '2px 6px' } }, pending ? '填入中…' : '填入当前聊天'),
-    h('button', { key: 'new', type: 'button', className: 'dsws-btn', 'aria-label': '填入新聊天', disabled: pending || !newAvailable, title: newAvailable ? '填入新聊天，沿用来源项目及实际目录，不会自动发送' : actions?.capabilities?.newReason || actions?.capabilities?.reason || '新聊天不可用', onClick: e => { e.stopPropagation(); choose('new'); }, style: { fontSize: 11, padding: '2px 6px' } }, '填入新聊天'),
-  ]);
+  return h('span', { style: { display:'inline-flex', flexWrap:'wrap', gap:4 } },
+    h('button', { type:'button', className:'dsws-btn primary', 'data-open-factory':'', title:en?'Run progress, acceptance and experiments':'运行进度、验收中心与试验', onClick:e=>open(e,false) }, en?'Factory':'前往工厂'),
+    h('button', { type:'button', className:'dsws-btn', 'data-open-acceptance':'', onClick:e=>open(e,true) }, en?'Acceptance':'查看验收'),
+    error && h('span',{role:'alert'},error));
 }
 
 export function adaptDirectIssueActions(source) {
   const insert = 'const IssueDetail = function (props) {';
   if (source.split(insert).length !== 2) throw new Error('Direct Issue detail boundary changed');
-  source = source.replace(insert, ExecutionChoices.toString() + '\n' + MapExecutionModeDialog.toString() + '\n' + DirectIssueActions.toString() + '\n' + insert);
+  source = source.replace(insert, ExecutionChoices.toString() + '\n' + BoardNavigation.toString() + '\n' + insert);
   // Let the two compact draft buttons wrap when a narrow row needs it.
   for (const before of [
     "h('div', { style: { display: 'flex', alignItems: 'center', gap: 3, flex: 'none', marginLeft: 'auto' } }, [",
@@ -199,11 +77,15 @@ export function adaptDirectIssueActions(source) {
     if (source.split(before).length !== 2) throw new Error('Direct Issue row sizing boundary changed');
     source = source.replace(before, before.replace("flex: 'none'", "flex: '0 1 auto', minWidth: 0, maxWidth: '100%', whiteSpace: 'normal'"));
   }
-  const rowStart = source.indexOf('const mkRowAction = function');
-  const rowReturn = source.indexOf('return h(Tip, { content: tipByLabel }', rowStart);
-  const rowEnd = source.indexOf('      // v21：技能命令', rowReturn);
-  if (rowStart < 0 || rowReturn < 0 || rowEnd < 0) throw new Error('Direct Issue row boundary changed');
-  source = source.slice(0, rowReturn) + "return h(DirectIssueActions, { st: st, issue: x, colorHex: colorHex, narrow: narrow })\n      }\n" + source.slice(rowEnd);
+  function replaceBlock(start, end, replacement) {
+    const first = source.indexOf(start), last = source.indexOf(end, first);
+    if (first < 0 || last < 0 || source.indexOf(start, first + 1) >= 0) throw Error('Board boundary changed: ' + start);
+    source = source.slice(0, first) + replacement + '\n' + source.slice(last);
+  }
+  replaceBlock('const rowActionText =', '// #506 拉取请求', 'const mkRowAction = (st,x) => h(BoardNavigation,{st,issue:x})');
+  replaceBlock('const primaryBtn = (effStats', "return h('div', { ref: topBarRef", 'const primaryBtn = h(BoardNavigation,{st,issue:m,map:true})');
+  replaceBlock('// v1.4：底部按钮与顶部同语义', '(function(){ const _u=issueUrlFor(st, m.number)', 'h(BoardNavigation,{st,issue:m,map:true}),');
+  replaceBlock('// #763 顶栏主动作按钮', 'const actColor =', '');
   const lines = source.split('\n');
   // Remove the retired preview controls from every upstream list/detail variant.
   let retiredEntries = 0, retiredMapEntries = 0;
@@ -224,11 +106,38 @@ export function adaptDirectIssueActions(source) {
   if (detail < 0) throw new Error('Direct Issue primary boundary changed');
   lines[detail] = "";
   if (lines.filter(line => line.includes("tr('tip.copyLink')")).length !== 3) throw new Error('Issue link clipboard boundary changed');
-  source = lines.filter(line => !line.includes("tr('tip.copyLink')")).join('\n');
+  source = lines.join('\n');
   const legacyStart = source.indexOf('const openInNewSession = function (st, x) {');
   const legacyEnd = source.indexOf('// 彻底移除：extractIssueRefs', legacyStart);
   if (legacyStart < 0 || legacyEnd < 0) throw new Error('Retired Issue preview boundary changed');
   source = source.slice(0, legacyStart) + source.slice(legacyEnd);
-  // The old shim is not exposed; all Issue entry points use DirectIssueActions.
+  // The old shim is not exposed; all Issue entry points use BoardNavigation.
+  return source;
+}
+
+// Apply last, after upstream toolbar and menu adaptations.
+export function retireBoardCommands(source) {
+  function remove(start, end, inclusive = false) {
+    const i = source.indexOf(start), j = source.indexOf(end,i);
+    if (i < 0 || j < 0 || source.lastIndexOf(start) !== i) throw Error('Board command boundary changed: ' + start);
+    source = source.slice(0,i) + source.slice(inclusive ? j + end.length : j);
+  }
+  remove('// v1.5 T6 修订（V2 描边紫', '// T2 #2 那颗');
+  remove('s.takeMenuOpen ? PortalOverlay', "]) : null,", true);
+  remove('s.bugMenuOpen ? PortalOverlay', "]) : null,", true);
+  remove("h(Tip, { content: tr('nav.fixateTitle')", "h(Tip, { content: tr('nav.envTitle'");
+  remove('// #685：「体检」按钮 —— 贴这一行', '// T2 #2：刷新按钮已上移');
+  remove('h("button", { key: "m", className: "cd-abtn label"', 'h("button", { key: "c", className: "cd-abtn paper icon"');
+  remove('onMain: p.onMain || null,', 'onCopy: p.onCopy');
+  remove('if (s.requirementChoice) items.push(', '\n');
+  remove('// #255 · 详情页评论提交', '// #690 · 历史票按页取');
+  remove('const cmtErrTextOf = function', 'return [\n        // #693');
+  remove('// #255 评论输入区：位于评论列表后', '* views/issueDetailFold.js');
+  source = source.replace('* views/issueDetailFold.js', '] } /**\n * views/issueDetailFold.js');
+  remove('let canComment = !!rawComments', '// #506 首版只读');
+  source = source.replace('// #506 首版只读', 'let canComment = false; // #506 首版只读');
+  remove('const NoRepoCard = function', '* views/SetupCard.js');
+  source = source.replace('* views/SetupCard.js', '/**\n * views/SetupCard.js');
+  remove('h(SkillFloatList, { s: s }),', '\n');
   return source;
 }

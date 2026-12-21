@@ -1,5 +1,3 @@
-import { mapExecutionRequest } from './map-execution-prompt.mjs';
-import { ISSUE_ACTION_COMMON } from '../../shared/mattskillsdeck/prompts.mjs';
 import {
   issueActionRequest,
   renderIssueActionRequest,
@@ -54,17 +52,7 @@ export function adaptIssueActions(source) {
     if (source.split(anchor).length !== 2) throw new Error('Issue action boundary changed: ' + anchor.slice(0, 80));
     source = source.replace(anchor, () => replacement);
   };
-  const replaceFunction = (start, end, replacement) => {
-    const first = source.indexOf(start), last = source.indexOf(end, first);
-    if (first < 0 || last < 0) throw new Error('Issue action function boundary changed');
-    source = source.slice(0, first) + replacement + '\n    ' + source.slice(last);
-  };
-  replaceFunction('const rowActionKind = function (x) {', 'const actionColorOf =', 'const rowActionKind = x => issueActionRequest(x, "").kind;');
-  replaceFunction('const rowActionText = function (st, x) {', '// v19：共享 —— 行级动作', `const rowActionText = (st, x) => issueActionRequest(x, issueUrlFor(st, x.number) || '#' + x.number).text;`);
-  // Empty/done map shortcuts must not bypass an unresolved role conflict.
-  replaceOnce('const mapDone=!!(isMap&&', 'const mapDone=!!(!issueActionRequest(x, "").roleConflict&&isMap&&');
-  replaceOnce('const mapEmpty=!!(isMap&&', 'const mapEmpty=!!(!issueActionRequest(x, "").roleConflict&&isMap&&');
   const anchor = '    // 1. 技能目录 + 场景推荐映射';
-  replaceOnce(anchor, mapExecutionRequest.toString() + '\nconst ISSUE_ACTION_COMMON = ' + JSON.stringify(ISSUE_ACTION_COMMON) + ';\nconst SUPPLEMENTAL_ACTIONS = ' + JSON.stringify(SUPPLEMENTAL_ACTIONS) + ';\nconst ACTION_CONTEXT_LABELS = ' + JSON.stringify(ACTION_CONTEXT_LABELS) + ';\n' + renderIssueActionRequest.toString() + '\n' + supplementalRequirements.toString() + '\n' + issueActionRequest.toString() + '\n' + supplementalActionRequest.toString() + '\n' + canFillIssueActionDraft.toString() + '\n' + sendIssueActionDraft.toString() + '\n' + anchor);
+  replaceOnce(anchor, canFillIssueActionDraft.toString() + '\n' + sendIssueActionDraft.toString() + '\n' + anchor);
   return source;
 }

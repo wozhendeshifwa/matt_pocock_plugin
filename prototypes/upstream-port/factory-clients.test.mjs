@@ -45,7 +45,7 @@ test('both packaged clients have the same bytes from the repository root and ada
   assert.equal((await inspectBuild(dir)).built, false)
 })
 
-async function client(t, host, draftsAvailable = true, delayedSnapshots) {
+async function client(t, host, draftsAvailable = true, delayedSnapshots, extra = []) {
   const dom = new JSDOM('<main id="root"></main>', { url: 'https://local.invalid', runScripts: 'outside-only', pretendToBeVisual: true })
   const w = dom.window
   w.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} }
@@ -54,7 +54,7 @@ async function client(t, host, draftsAvailable = true, delayedSnapshots) {
   const issue = { number: 42, key: '42', title: 'First linked map', state: 'OPEN', type: 'issue', labels: ['wayfinder:map'], assignees: [], blockedBy: [] }
   const board = {
     ok: true, workspaceRoot: route.projectRoot, repoRoot: route.projectRoot, repo: { owner: 'fixture', name: 'repo' },
-    repository: { name: 'fixture/repo', refId: 'fixture/repo' }, issues: [issue], labels: [], maps: [],
+    repository: { name: 'fixture/repo', refId: 'fixture/repo' }, issues: [issue,...extra], labels: [], maps: [],
     selection: { backendId: 'github' }, backendModules: [{ id: 'github' }],
   }
   const state = { projectId: 'project-A', head: 'abc', revision: 0, runs: [], cliPath: 'C:\\Deck\\cli.mjs' }
@@ -66,6 +66,15 @@ async function client(t, host, draftsAvailable = true, delayedSnapshots) {
       assert.equal(payload.workspaceId, 'workspace-a')
       assert.equal(payload.expectedWorkspace, 'c:/project/repo')
     }
+    if (payload.verifyTarget?.startsWith('board:fixture/repo:') && extra.length) {
+      const number = Number(payload.verifyTarget.split(':').at(-1))
+      const row = extra.find(item=>item.number===number)
+      if (row?.denied) return {binding:'test-project'}
+      const parent = row?.actualParent ?? null
+      return {binding:'test-project',lookup:{target:{number,parent,kind:parent===null?'standalone':'child'},title:row.title}}
+    }
+    if (payload.verifyTarget === 'board:fixture/repo:42') return {binding:'test-project',
+      lookup:{target:{number:42,kind:'map',parent:null},title:issue.title,specification:'Map body'}}
     if (write) {
       changes.push(payload.command)
       state.revision++
@@ -89,6 +98,7 @@ async function client(t, host, draftsAvailable = true, delayedSnapshots) {
       const { name, arguments: input } = request.params
       if (request.method === 'ui/message') messages.push(request.params)
       if (name === 'deck_upstream_read') boardRequests.push(input.method)
+      else if (name && !['deck_current_project','deck_factory_read','deck_factory_write'].includes(name)) boardRequests.push(name)
       const result = request.method === 'ui/initialize' ? { hostCapabilities: draftsAvailable ? { experimental: { 'openai/message': { draft: {} } } } : {} }
         : name === 'deck_current_project' ? { structuredContent: { ...route } }
         : name === 'deck_factory_read' || name === 'deck_factory_write' ? { structuredContent: snapshot(input, name === 'deck_factory_write') }
@@ -126,7 +136,7 @@ async function client(t, host, draftsAvailable = true, delayedSnapshots) {
         :
       ['factoryRead', 'factoryWrite'].includes(request.method)
         ? { ok: true, value: snapshot(request.payload, request.method === 'factoryWrite') }
-        : upstream(request)
+        : (boardRequests.push(request.method), upstream(request))
     w.eval(buildSync({ write: false, bundle: true, platform: 'browser', define: { 'process.env.NODE_ENV': '"production"' }, stdin: {
       resolveDir: fileURLToPath(new URL('.', import.meta.url)),
       contents: 'window.React = require("react"); window.createRoot = require("react-dom/client").createRoot;',
@@ -195,6 +205,73 @@ for (const host of ['codex', 'dsh']) test(host + ' keeps previews and local edit
   assert.equal(messages.length, 0)
 })
 
+function assertBoardReads(requests) {
+  const permitted = new Set(['bindings','chain','cwd','deck_host_context_probe','deck_sandbox_read','focus','handoffLatest',
+    'issueDetail','listLabels','logBatch','logGetSwitch','namingPlan','portSnapshotCache','registry','selection','snapshot','updateStatus'])
+  assert.deepEqual(requests.filter(method=>!permitted.has(method)),[])
+}
+
+for (const host of ['codex','dsh']) test(host + ' board searches, checks parent and refuses mismatched or unreadable targets', async t => {
+  const extra = [51,52,53,54].map(number=>({number,key:String(number),title:'Target '+number,state:'OPEN',type:'issue',
+    labels:['ready-for-agent'],assignees:[],blockedBy:[],parentKey:number===52?'42':null,
+    actualParent:[52,53].includes(number)?42:null,denied:number===54}))
+  const {doc,w,messages,changes,boardRequests,until} = await client(t,host,true,undefined,extra)
+  await until(()=>doc.querySelector('[data-spec-search]'))
+  const search = doc.querySelector('[data-spec-search]')
+  const board = doc.querySelector('[data-mattskills-panel="board"]')
+  for (const number of [51,52,53,54]) {
+    search.value='Target '+number
+    search.dispatchEvent(new w.Event('input',{bubbles:true}))
+    const selector='[aria-label="#'+number+' Target '+number+'"]'
+    await until(()=>doc.querySelector(selector+' [data-open-acceptance]'))
+    const row=doc.querySelector(selector)
+    const link=row.querySelector('[data-open-acceptance]')
+    board.scrollTop=75
+    link.click()
+    if (number>52) {
+      await until(()=>row.querySelector('[role="alert"]'))
+      assert.equal(board.hidden,false)
+    } else {
+      await until(()=>board.hidden && doc.querySelector('.msd-v4')?.textContent.includes('暂无验收记录'))
+      doc.querySelector('[data-mattskills-tab="board"]').click()
+      await until(()=>doc.activeElement===link)
+      assert.equal(board.scrollTop,75)
+      assert.equal(search.value,'Target '+number)
+    }
+  }
+  assert.deepEqual(messages,[])
+  assert.deepEqual(changes,[])
+  assertBoardReads(boardRequests)
+})
+
+for (const host of ['codex','dsh']) test(host + ' board opens read-only acceptance and restores detail focus', async t => {
+  const { doc, w, messages, changes, until, boardRequests } = await client(t,host)
+  const row = '[aria-label="#42 First linked map"]'
+  await until(()=>doc.querySelector(row))
+  doc.querySelector(row).click()
+  const selector = '[data-bottom-action-bar] [data-open-acceptance]'
+  await until(()=>doc.querySelector(selector))
+  const origin = doc.querySelector(selector)
+  const board = doc.querySelector('[data-mattskills-panel="board"]')
+  assert.equal(board.querySelector('[data-board-action],[data-issue-direct-actions],[data-architecture-action],.cd-abtn.label'),null)
+  assert.equal(board.querySelector('textarea'), null)
+  origin.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Enter',ctrlKey:true,bubbles:true}))
+  origin.focus()
+  origin.click()
+  await until(()=>doc.querySelector('.msd-v4')?.textContent.includes('暂无验收记录'))
+  assert.equal(doc.querySelector('.msd-v4 textarea'),null)
+  doc.querySelector('[data-mattskills-tab="board"]').click()
+  await until(()=>!board.hidden && doc.activeElement===origin)
+  const skills = [...board.querySelectorAll('button')].find(button=>button.textContent.trim()==='技能')
+  skills.click()
+  await until(()=>board.querySelector('.pixel-skillrow'))
+  assert.equal(board.querySelector('[data-skill-auto]'),null)
+  assert.ok(![...board.querySelectorAll('.pixel-skillrow button')].some(b=>b.textContent.trim()==='加载'))
+  assert.deepEqual(messages,[])
+  assert.deepEqual(changes,[])
+  assertBoardReads(boardRequests)
+})
+
 for (const host of ['codex', 'dsh']) test(host + ' assembled client opens a map, saves locally, appends a draft and refuses a stale target', async t => {
   const { doc, w, messages, reads, changes, switchProject, roundTrip, until } = await client(t, host)
   const button = text => [...doc.querySelectorAll('.msd-v4 button')].find(b => b.textContent === text)
@@ -223,6 +300,16 @@ for (const host of ['codex', 'dsh']) test(host + ' assembled client opens a map,
   assert.equal(changes[0].map, '42')
   assert.equal(changes[0].strategy, 'parallel')
   assert.equal(messages.length, 0)
+  doc.querySelector('[data-mattskills-tab="board"]').click()
+  await until(()=>!doc.querySelector('[data-mattskills-panel="board"]').hidden)
+  doc.querySelector('[data-bottom-action-bar] [data-open-acceptance]').click()
+  await until(()=>button('前往工厂') && doc.querySelector('.msd-v4 article'))
+  assert.equal(field('接续草稿'),null)
+  assert.equal(button('填入当前聊天'),undefined)
+  assert.equal(messages.length,0)
+  assert.equal(changes.length,1)
+  button('前往工厂').click()
+  await until(()=>button('填入当前聊天') && !button('填入当前聊天').disabled)
   for (const [view, name] of [['反例与修订', '输入与操作'], ['录屏', '素材位置'], ['试验', '试验条件'], ['复盘', '纠正内容']]) {
     assert.ok(button(view), view)
     button(view).click()

@@ -116,13 +116,30 @@ export function createPanelShell(React) {
     if (Run) tabs.push({ id: 'run', label: labels.run, component: Run })
     const [active, setActive] = React.useState('board')
     const [selection, setSelection] = React.useState(null)
-    React.useEffect(() => factory?.navigation.subscribe(target => {
-      const path = value => String(value || '').replace(/\\/g, '/').replace(/\/+$/, '')
-        .replace(/^[A-Za-z]:.*/, text => text.toLowerCase())
-      if (!target.project || path(target.project) !== path(factory.project)) return
-      setSelection({ ...target, project: factory.project })
-      setActive('factory')
-    }), [factory?.navigation, factory?.project])
+    React.useEffect(() => {
+      if (!factory?.navigation) return
+      let sequence = 0
+      const unsubscribe = factory.navigation.subscribe(async request => {
+        const path = value => String(value || '').replace(/\\/g, '/').replace(/\/+$/, '')
+          .replace(/^[A-Za-z]:.*/, text => text.toLowerCase())
+        if (!request.project || path(request.project) !== path(factory.project)) throw Error('项目不匹配，请刷新。')
+        const token = ++sequence
+        const { number, repository, acceptance, origin } = request
+        const { lookup } = await factory.port.read('board:' + repository + ':' + number)
+        if (token !== sequence || !request.current()) return
+        const target = lookup?.target
+        if (target?.number !== number || request.isMap !== (target.kind === 'map') ||
+            (request.parent !== undefined && request.parent !== target.parent))
+          throw Error('工单角色或父关系不一致，请刷新。')
+        setSelection({ ...lookup, map:String(number), project:factory.project, acceptance, origin })
+        setActive('factory')
+      })
+      return () => { sequence++; unsubscribe() }
+    }, [factory?.navigation, factory?.project, factory?.port])
+    React.useEffect(() => {
+      if (active === 'board' && selection?.project === factory?.project && selection?.origin?.isConnected)
+        selection.origin.focus({preventScroll:true})
+    }, [active, selection, factory?.project])
     return React.createElement('div', { className: 'mattskills-shell' },
       tabs.length > 1
         ? React.createElement('div', { className: 'mattskills-tabs', role: 'tablist' },

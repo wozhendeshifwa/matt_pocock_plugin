@@ -24,9 +24,8 @@ export function adaptContextRequests(source) {
     }
     const promptTextFor = function (st, id, params) { return promptText(id, backendParamsFor(st, codexRequestParams(st, params))) }
     const codexSkillRequest = function (st, name, mode = 'interactive') {
-      const nav = typeof peekNav === 'function' ? peekNav(st) : null;
-      const related = nav && typeof issueUrlFor === 'function' ? issueUrlFor(st, nav.n, nav.effortId) : '';
-      return promptTextFor(st, 'skill', {skill:name, related, mode, executionScope:'stage'});
+      // The catalog never carries a board selection into a skill request.
+      return promptTextFor(st, 'skill', {skill:name, related:'', mode, executionScope:'stage'});
     };`);
   once("    const tplText = (id, st) => templates[id] || (TPL_DEFAULT[id] ? TPL_DEFAULT[id](st) : '')", "    const tplText = (id, st) => TPL_DEFAULT[id] ? TPL_DEFAULT[id](st) : ''");
   // Keep configuration bytes intact as recovery material. Do not migrate old
@@ -49,7 +48,7 @@ export function adaptContextRequests(source) {
   // supplies them, while all direct calls get project data from their store.
   once("inject(s, '$' + sk.name)", "inject(s, codexSkillRequest(s, sk.name))");
   once('onLoad: function(name) {\n      inject(st, "$" + name);',
-    'onLoad: function(name, mode) {\n      inject(st, codexSkillRequest(st, name, mode));');
+    'onLoad: peekNav(st) ? null : function(name, mode) {\n      if (!peekNav(st)) inject(st, codexSkillRequest(st, name, mode));');
   // The new button affects only this draft. Load and the shortcut menu keep
   // their interactive default, even immediately after an autonomous draft.
   const load = '    }, tr("act.load")) : null,';

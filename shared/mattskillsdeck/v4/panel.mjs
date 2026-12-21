@@ -9,8 +9,9 @@ export function createFactoryPanel(React) {
       listeners.add(callback)
       return () => listeners.delete(callback)
     },
-    open(map, title, project, target, specification, dependencies) {
-      for (const listener of listeners) listener({ map: String(map), title: String(title || ''), project, target, ...(specification && {specification}), ...(dependencies?.length && {dependencies}) })
+    async open(request) {
+      if (listeners.size !== 1) throw Error('请重新打开当前项目侧栏。')
+      return [...listeners][0](request)
     },
   }
   function bind(host, project, transport, actions, operations) {
