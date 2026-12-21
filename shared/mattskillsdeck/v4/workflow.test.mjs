@@ -103,7 +103,15 @@ test('resume a paused rehearsal, repair a counterexample and verify a correction
   const repaired = apply({ ...check, action: 'repair', actor, diagnosis: 'Every child was hidden',
     fix: 'Check the parent first, as described in change.txt' })
   assert.equal(repaired.runs[0].criteria[1].counters[0].status, 'retest')
-  const result = apply({ ...verify, result: 'pass', actual: 'Independent child remains visible', proof: 'fixture-after.json#case-1' })
+  const proof=(criterion,kind)=>'.scratch/mattskillsdeck-v6/0000000001.rev/'+criterion+'-'+kind+'.md:1'
+  for(const name of ['preview','ci','integration']){
+    for(const kind of ['counter','test','spec','quality']){
+      const actual=kind==='counter' ? name==='preview'?'Independent child remains visible':name+' stale CI rejected':
+        name+' '+kind+' observed missing parent and stale CI results on current revision'
+      await writeFile(join(cwd,proof(name,kind).slice(0,-2)),actual)
+    }
+  }
+  const result = apply({ ...verify, result: 'pass', actual: 'Independent child remains visible', proof:proof('preview','counter') })
   const followed = await record('retro', {
     type: 'verify', suggestion: card.id, decisionId, evidenceId: result.runs[0].records.at(-1).requestId,
     application: 'Replayed the missing-parent case after change.txt',
@@ -112,11 +120,11 @@ test('resume a paused rehearsal, repair a counterexample and verify a correction
   assert.notEqual(followed.runs[0].status, 'accepted')
   const verifyCriterion = criterion => {
     if (criterion !== 'preview') apply({ op: 'counter', action: 'verify', criterion, actor,
-      caseId: 'wrong-head', actual: 'Stale CI rejected', proof: 'fixture/' + criterion + '/ci.log:2', result: 'pass' })
+      caseId: 'wrong-head', actual: criterion+' stale CI rejected', proof:proof(criterion,'counter'), result: 'pass' })
     let state
     for (const kind of ['test', 'spec', 'quality']) {
       state = apply({ op: 'evidence', criterion, kind, actor: kind + '-reviewer', result: 'pass',
-        proof: 'fixture/' + criterion + '/' + kind + '.log:12' })
+        proof:proof(criterion,kind) })
     }
     return state.runs[0]
   }

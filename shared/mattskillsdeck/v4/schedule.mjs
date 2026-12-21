@@ -208,7 +208,7 @@ export async function schedule(snapshot, run, state) {
     const fixed=['proof-base','proof-variants','host-disposal'].includes(shared.runner)
     const scopes=fixed || shared.criteria.length===1 ? [shared] : shared.criteria.map(id=>scopeCheck(shared,id))
     for (const check of scopes) {
-      if (!check.sources.length && !(check.stage === 'native' && check.criteria.some(id => paired.has(id)))) continue
+      if (!check.sources.length && !(check.stage === 'native' && check.criteria.some(id => paired.has(id) || run.execution?.[id]))) continue
       const { fingerprint } = check
       const id = digest([taskId,head,check.id,fingerprint])
       const criterion = check.criteria.includes(state.command?.criterion) ? state.command.criterion :

@@ -94,7 +94,7 @@ test('linked worktree starts independently and its candidate must belong to the 
     return writeFactory(path,{projectId,revision,head,map:'42',requestId:'step-'+revision,...fields},undefined,actor && (()=>actor))
   }
   await apply(root,null,{op:'create',title:'Map',mode:'interactive',strategy:'standard',scope:'workflow',
-    criteria:[{id:'a',text:'#43 check',needs:['test'],dependsOn:[]}]})
+    criteria:[{id:'a',text:'#43 草稿保持一致',needs:['test','codex'],dependsOn:[]}]})
   const item={criterion:'a'}
   const check={...item,op:'counter',caseId:'case'}
   await apply(root,null,{...check,action:'define',input:'x',expected:'y'})
@@ -115,8 +115,50 @@ test('linked worktree starts independently and its candidate must belong to the 
   const verify={...check,action:'verify',result:'pass',actual:'visible',proof:'sample.log:7'}
   await assert.rejects(apply(root,owner,verify),/集成/)
   git(root,'merge','--ff-only',commit)
+  await assert.rejects(apply(root,owner,verify),/原始观察/)
+  const folder='.scratch/mattskillsdeck-v6/0000000001.rev/'
+  const source=folder+'actual.md'
+  await writeFile(join(root,source),['反例输入 x 输出 y，未采纳错误实现','回归运行 17 项断言无差异','逐条核实需求 43 的输入和输出','无','核查提交差异后确认未写入工作区外文件'].join('\n'))
+  verify.proof=source+':1'
+  await assert.rejects(apply(root,owner,verify),/原始观察/)
+  verify.actual='反例输入 x 输出 y，未采纳错误实现'
   const integrated=await apply(root,owner,verify)
   assert.equal(integrated.runs[0].execution.a.integration,commit)
+  await apply(root,owner,{...verify,result:'fail',actual:'错误实现被采纳',proof:'观察到反例失败，输出错误'})
+  await apply(root,owner,{...check,action:'repair',diagnosis:'预期值选择有误',fix:'修正夹具并重跑'})
+  await assert.rejects(apply(root,owner,verify),/复用/)
+  await writeFile(join(root,folder+'retest.md'),'第 2 轮复测\n'+verify.actual)
+  await apply(root,owner,{...verify,proof:folder+'retest.md:2'})
+  const sign=(actor,kind,n)=>apply(root,actor,{...item,op:'evidence',kind,result:'pass',proof:source+':'+n})
+  const tested=await sign(owner,'test',2)
+  const request=tested.runs[0].schedule.requests.find(r=>r.check.host==='codex' && r.check.stage==='native')
+  assert.ok(request)
+  const {bindObservation,expectedHosts}=await import('./native-check.mjs')
+  const {refreshObservation}=await import('./native-observation.mjs')
+  const loaded={...(await expectedHosts()).codex,projectId:tested.projectId,map:'42',head:tested.head}
+  const row=bindObservation(request,{...refreshObservation(request,loaded),result:'pass',sent:false,draftPreserved:true},
+    {actor:owner,field:'draftDigest',before:tree,value:tree,location:'desktop.png#frame7'})
+  await writeFile(join(root,folder+'desktop.md'),row.actual)
+  const reported=await apply(root,owner,{...item,op:'evidence',kind:'codex',result:'pass',
+    proof:folder+'desktop.md:1',observation:{checks:[row]}})
+  assert.equal(reported.runs[0].schedule.requests.find(r=>r.id===request.id)?.status,'passed')
+  await assert.rejects(sign(other,'spec',2),/复用/)
+  await sign(other,'spec',3)
+  const fourth='codex-'+'5'.repeat(64)
+  await assert.rejects(sign(fourth,'quality',3),/复用/)
+  await assert.rejects(sign(fourth,'quality',4),/原始观察/)
+  await assert.rejects(sign(worker,'quality',5),/独立/)
+  const passed=await sign(fourth,'quality',5)
+  assert.equal(passed.runs[0].status,'accepted')
+  assert.equal(passed.runs[0].criteria[0].acceptance.sources.length,5)
+  await writeFile(join(root,folder+'desktop.md'),'修改后的记录')
+  assert.notEqual((await readFactory(root)).runs[0].status,'accepted')
+  await writeFile(join(root,folder+'desktop.md'),row.actual)
+  assert.equal((await readFactory(root)).runs[0].status,'accepted')
+  git(root,'commit','--allow-empty','-qm','same tree')
+  const changed=await readFactory(root)
+  assert.notEqual(changed.runs[0].status,'accepted')
+  assert.notEqual(changed.runs[0].execution.a.phase,'accepted')
 })
 
 test('deployment readback needs current acceptance, latest success and exact integration',async()=>{

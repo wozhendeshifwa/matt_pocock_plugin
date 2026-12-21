@@ -1,3 +1,4 @@
+import {hasObservation,normalizedText} from './observation.mjs'
 import {isOccupied,authorizeExecution,executionFacts,verifyExecutionTicket} from './execution.mjs'
 import {compactPlan,checkRegressions} from './acceptance-plan.mjs'
 import {checkRemoteTarget,checkDispatchTarget} from './issue-identity.mjs'
@@ -123,7 +124,7 @@ export async function readFactoryRevision(root) {
 
 // Never interpret a free-form proof as a path. Only a text file directly
 // inside this map's verified creation revision may certify reuse.
-async function proofDigest(dir,start,proof,archive=false){
+async function proofDigest(dir,start,proof,archive=false,observe){
   const prefix=(archive?'.scratch/mattskillsdeck-v4/':'.scratch/mattskillsdeck-v6/')+revisionName(start)+'/'
   if(typeof proof!=='string'||!proof.startsWith(prefix))return null
   const match=/^([a-zA-Z0-9_-]+\.(?:log|txt|md)):(\d+)(?:\s|$)/.exec(proof.slice(prefix.length))
@@ -132,14 +133,61 @@ async function proofDigest(dir,start,proof,archive=false){
     const folder=join(dir,revisionName(start))
     if(!await directory(folder))return null
     const text=await readLocal(join(folder,match[1]),1024**2)
-    if(!text.split('\n')[Number(match[2])-1]?.trim())return null
+    const line=text.split('\n')[Number(match[2])-1]?.trim()
+    if(!line)return null
+    if(observe)observe(line)
     return hash(text)
   }catch{return null}
 }
 
+function criterionRevision(run,item) {
+  return run.events.findLast(e=>e.op==='revise' && e.affected?.includes(item.id))?.revision ?? run.events[0].revision
+}
+
+// Bind evidence at admission. Never infer a host session from the author's label.
+function bindSource(state,run,command,line,measurement) {
+  if (!hasObservation(line,4096) ||
+      /^(?:构建成功|录屏采样|测试替身|界面预览|人工反馈|npm run build|build (?:passed|succeeded)|preview|mock|screenshot)[。.！!]*$/iu.test(line) ||
+      (command.op==='counter' && line!==command.actual) ||
+      !command.integration || !command.ticketNode)
+    throw Error('缺少当前运行的原始观察，请在创建修订目录记录实测并提供 文件名:行号。')
+  const item=run.criteria.find(i=>i.id===command.criterion)
+  const kind=command.kind ?? 'counter:'+command.caseId
+  const rows=command.observation?.checks
+  if (['codex','dsh'].includes(kind) && (!Array.isArray(rows) || !rows.length ||
+      rows.some(row=>!hasObservation(row?.actual) || !line.includes(row.actual) || row.host!==kind ||
+        row.head!==state.head || row.loaded?.projectId!==state.projectId || row.loaded.map!==run.map ||
+        row.sent!==false || row.draftPreserved!==true))) throw Error('缺少当前宿主实测观察或草稿保护记录。')
+  const observation=hash(normalizedText(line))
+  const counter=item.counters.find(c=>c.caseId===command.caseId)
+  const scenario=counter?.input ?? item.text
+  const expected=counter?.expected ?? item.plan?.test ?? item.text
+  const revision=criterionRevision(run,item)
+  const repairRevision=run.events.findLast(e=>e.criterion===item.id &&
+    (e.action==='repair' || e.result==='fail' || e.op==='progress'))?.revision ?? 0
+  const binding={repairRevision,scenario,expected,projectId:state.projectId,runId:run.runId,ticket:command.ticketNode,
+    criterion:item.id,revision,kind,head:state.head,integration:command.integration,actor:command.actor}
+  for(const {command:prior,measurement:previousDigest} of state.log) {
+    const old=prior.certification
+    if(old?.observation===observation && (previousDigest===measurement ||
+        old.binding.kind!==kind || old.binding.runId!==run.runId || old.binding.ticket!==command.ticketNode ||
+        old.binding.criterion!==item.id || old.binding.actor!==command.actor))
+      throw Error('不能跨票、跨版本、跨执行身份或跨检查复用原始观察。')
+  }
+  if (['spec','quality'].includes(kind)) {
+    const prior=reports(run,item).filter(e=>e && !['spec','quality'].includes(e.kind) && e.result==='pass')
+    if(prior.some(e=>!e.certification || e.integration!==command.integration || e.head!==state.head ||
+        e.certification.binding.revision!==revision || !state.log[e.revision-1].measurement || state.log[e.revision-1].measurement!==state.log[e.revision-1].currentDigest))
+      throw Error('集成版本或原始凭据变化，请重新实测。')
+  }
+  return {binding,observation}
+}
+
 function reports(run,item){
   const checks=item.counters.map(c=>run.events.findLast(e=>e.criterion===item.id&&e.caseId===c.caseId&&e.action==='verify'))
-  return [...checks,...item.evidence]
+  const supplemental=['codex','dsh'].filter(k=>!item.needs.includes(k)).map(kind=>
+    run.events.findLast(e=>e.op==='evidence' && e.criterion===item.id && e.kind===kind && e.execution && e.head===run.head))
+  return [...checks,...item.evidence,...supplemental.filter(Boolean)]
 }
 
 function damaged(log,run,item){
@@ -278,6 +326,7 @@ async function scheduled(state, command) {
     await fingerprint(state.root) === state.head
   const hosts = result.runs.length ? await expectedHosts(state.root) : {}
   const attempts = []
+  const integration=result.runs.some(r=>r.execution) ? await integratedCommit(state.root).catch(()=>null) : null
   for (const run of result.runs) {
     const start = state.log.findLast(e => e.command.op === 'create' && e.command.map === run.map)
     const folder = join(state.dir, revisionName(start.command.revision + 1))
@@ -299,7 +348,28 @@ async function scheduled(state, command) {
       sealed:!!entry?.measurement && entry.command.requestId===selected.requestId && entry.measurement===entry.currentDigest,
     })
     const records = await applicationRecords(folder)
+    if (run.execution) for (const item of run.criteria) {
+      const fact=run.execution[item.id]
+      const terminal=!run.criteria.some(c=>c.dependsOn.includes(item.id))
+      const sources=reports(run,item).filter(e=>e?.result==='pass')
+      for(const e of sources) {
+        const b=e.certification?.binding
+        const entry=state.log[e.revision-1]
+        const native=['codex','dsh'].includes(e.kind)
+        const gap=!fact || !e.execution || !b || !entry.measurement || entry.measurement!==entry.currentDigest ||
+          b.projectId!==state.projectId || b.runId!==run.runId || b.ticket!==e.ticketNode ||
+          b.revision!==criterionRevision(run,item) || b.criterion!==item.id || b.kind!==(e.kind ?? 'counter:'+e.caseId) || b.actor!==e.actor ||
+          b.head!==e.head || b.integration!==e.integration || (terminal && (!integration || integration!==e.integration)) ||
+          (native && !run.schedule.requests.some(r=>r.check.stage==='native' && r.check.host===e.kind &&
+            r.check.criteria.includes(item.id) && r.status==='passed' && r.actor===e.actor && r.revision===e.revision))
+        if(gap) (item.sourceGaps??=[]).push(b?.kind ?? e.kind ?? e.caseId)
+      }
+    }
     applyGate(run, records)
+    if(run.execution) for(const item of run.criteria) {
+      const fact=run.execution[item.id]
+      if(fact?.phase==='accepted' && item.status!=='accepted') fact.phase='review'
+    }
     if(selected?.op==='evidence'&&run.criteria.some(i=>i.id===selected.criterion&&i.status==='accepted')&&await current()){
       const path=join(state.dir,revisionName(result.revision),'accepted.log')
       const seal=hash('accepted:'+hash(JSON.stringify(state.log.at(-1))))
@@ -309,6 +379,12 @@ async function scheduled(state, command) {
     for (const item of run.criteria) {
       item.acceptance = {
         ...item.plan ?? compactPlan(run,item),
+        sources:reports(run,item).filter(e=>e?.certification).map(e=>{
+          const entry=state.log[e.revision-1]
+          return {...e.certification.binding,proof:e.proof,digest:entry.measurement,
+            intact:!!entry.measurement && entry.measurement===entry.currentDigest,
+            baseline:run.baseline,loaded:e.observation?.checks?.map(c=>c.loaded).filter(Boolean) ?? []}
+        }),
         checks:run.schedule.requests.filter(r=>r.check.criteria.includes(item.id)).map(r=>r.check.id),
       }
     }
@@ -340,7 +416,7 @@ export async function writeFactory(root, command, verify, identify) {
   const state = await load(root)
   if (command.projectId !== state.projectId) throw new Error('projectId mismatch')
   if (command.sourceWorker !== undefined || command.workerHead !== undefined) throw new Error('Reserved worktree fields')
-  if (command.execution!==undefined || command.ticketNode!==undefined || command.commit!==undefined || command.integration!==undefined) throw Error('Reserved execution identity')
+  if (command.certification!==undefined || command.execution!==undefined || command.ticketNode!==undefined || command.commit!==undefined || command.integration!==undefined) throw Error('Reserved execution identity')
   if (identify) {
     command.actor=await identify()
     command.execution=true
@@ -353,7 +429,7 @@ export async function writeFactory(root, command, verify, identify) {
   }
   const previous = state.log.find(e => e.command.requestId === command.requestId)
   if (previous) {
-    if (identify) for (const key of ['ticketNode','commit','integration']) if(previous.command[key]) command[key]=previous.command[key]
+    if (identify) for (const key of ['ticketNode','commit','integration','certification']) if(previous.command[key]) command[key]=previous.command[key]
     if (!isDeepStrictEqual(previous.command, command)) throw new Error('requestId was used for another command')
     return scheduled(state, command.revision + 1 === state.log.length && previous.version === state.head ? command : null)
   }
@@ -382,6 +458,12 @@ export async function writeFactory(root, command, verify, identify) {
     throw Error('先暂停并由执行者确认停止，不能替在途任务签收。')
   if (identify) {
     if (command.head!==state.head) throw Error('Missing or stale head')
+    // A stale integration can be re-measured without impersonating a new executor.
+    if (command.op!=='progress' && prior?.execution?.[command.criterion]?.phase==='accepted') {
+      const live=(await scheduled(state)).runs.find(r=>r.runId===prior.runId)
+      if(live.criteria.find(i=>i.id===command.criterion)?.status!=='accepted')
+        prior.criteria.find(i=>i.id===command.criterion).status='ready'
+    }
     authorizeExecution(runs,prior,command)
     if (prior.execution?.[command.criterion]?.phase==='stopPending' && command.state==='blocked') command.ticketNode=prior.events.find(e=>e.criterion===command.criterion && e.execution)?.ticketNode
     else command.ticketNode=await verifyExecutionTicket(state.root,prior,command)
@@ -424,7 +506,9 @@ export async function writeFactory(root, command, verify, identify) {
   const moved=prior&&prior.head!==state.head&&['progress','counter','evidence'].includes(command.op)&&prior.events.some(e=>e.inputs)
   if(moved)entry.basis={...capture(prior,state.inventory),approved:verified(state.log,prior)}
   if(prior&&['evidence','counter'].includes(command.op)&&command.result==='pass'){
-    const value=await proofDigest(state.dir,prior.events[0].revision,command.proof)
+    let line
+    const value=await proofDigest(state.dir,prior.events[0].revision,command.proof,false,text=>{line=text})
+    if(identify)command.certification=bindSource(state,prior,command,line,value)
     if(value){
       entry.measurement=value
       Object.defineProperty(entry,'currentDigest',{value})
@@ -460,6 +544,8 @@ export async function writeFactory(root, command, verify, identify) {
     }
     await append(state.dir, entry, state.inventory, state.size, async () => {
 
+      if (command.certification && (await proofDigest(state.dir,prior.events[0].revision,command.proof)!==entry.measurement ||
+          await integratedCommit(state.root)!==command.integration)) throw Error('集成版本或原始凭据变化。')
       if (verify) await verify()
       if (identify && await identify()!==command.actor) throw Error('Execution session changed')
       const current = await project(root)

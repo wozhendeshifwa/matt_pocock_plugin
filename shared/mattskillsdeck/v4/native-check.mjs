@@ -128,10 +128,11 @@ export async function executeNative(request, { snapshot, command, sealed=false }
     const trace = row.trace
     // The store already checked the map-specific revision, file and line.
     // Keep an adopted review tied to that same sealed document.
-    const localReview = !native && sealed && command.proof===row.proof &&
-      /^\.scratch\/mattskillsdeck-v6\/\d{10}\.rev\/[\w-]+\.md:[1-9]\d*$/.test(row.proof) &&
-      locator(row.proof.split('/').at(-1).replace(':','#L'),kind)
-    if ((!localReview && (!locator(command.proof,kind) || !locator(row.proof,kind))) || !trace ||
+    const localReport = sealed &&
+      /^\.scratch\/mattskillsdeck-v6\/\d{10}\.rev\/[\w-]+\.md:[1-9]\d*$/.test(command.proof) &&
+      locator(command.proof.split('/').at(-1).replace(':','#L'),kind)
+    if ((!localReport && !locator(command.proof,kind)) ||
+        (!(localReport && !native && command.proof===row.proof) && !locator(row.proof,kind)) || !trace ||
         trace.location !== row.proof || trace.actor !== actor || trace.kind !== kind ||
         trace.id !== id || trace.fingerprint !== fingerprint || trace.head !== head ||
         trace.input !== check.scenario || row.input !== trace.input || row.observed !== trace.value ||

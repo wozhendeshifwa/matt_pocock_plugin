@@ -183,3 +183,12 @@ test('evidence belongs to the reported actor, revision, scenario and measured fi
     }
   }
 })
+
+test('sealed local host report still requires a separate frame location',async()=>{
+  const f=fixture()
+  f.command.proof='.scratch/mattskillsdeck-v6/0000000001.rev/actual.md:7'
+  assert.equal((await executeNative(f.req,{...f,sealed:true})).status,'passed')
+  assert.equal((await f.run()).status,'blocked')
+  f.row.proof=f.command.proof
+  assert.equal((await executeNative(f.req,{...f,sealed:true})).status,'blocked')
+})

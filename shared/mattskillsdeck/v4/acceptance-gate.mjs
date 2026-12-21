@@ -86,6 +86,8 @@ export function applyGate(run, history) {
   for (const item of run.criteria) {
     const related=requests.filter(r=>r.check.criteria.includes(item.id))
     const issues=related.map(r=>problem(item,r,related)).filter(Boolean)
+    for(const kind of item.sourceGaps??[]) issues.push({id:'source-'+kind,status:'blocked',
+      reason:kind+' · 当前集成提交、执行身份或实测来源未核实，请重新取证'})
     for (const d of decisions) if (d.criterion===item.id && d.status==='uncertain') {
       issues.push({id:d.id,status:'blocked',reason:d.reason})
     }
