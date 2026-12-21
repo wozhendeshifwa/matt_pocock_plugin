@@ -408,6 +408,7 @@ function createDshPlugin(React, upstreamPlugin, PACKAGE_ID) {
             return result.value
           }
           return factoryPanel.bind('dsh', identity?.workspacePath, {
+            knowledge: knowledge => call('factoryRead', { knowledge }),
             read: verifyTarget => call('factoryRead', {verifyTarget}),
             revision: () => call('factoryRead', { revisionOnly: true }),
             write: command => call('factoryWrite', { command }),
@@ -442,7 +443,17 @@ function createDshPlugin(React, upstreamPlugin, PACKAGE_ID) {
         codexActions,
         draftOperations,
         requestPreparation: null,
-        snapshotCache: null,
+        snapshotCache: { async get(key) {
+          const current = captureTarget()
+          if (!current?.cwd || normalizePath(key) !== normalizePath(current.cwd)) return null
+          const reply = await ctx.get('connection').rpc.call('/api', 'dsws', {
+            method: 'boardCache', payload: { cwd: current.cwd },
+          })
+          const active = captureTarget()
+          if (active?.sessionId !== current.sessionId || active?.workspaceId !== current.workspaceId ||
+            normalizePath(active?.cwd) !== normalizePath(current.cwd)) return null
+          return reply?.ok && reply.value?.ok ? { snapshot: reply.value, ts: reply.value.generatedMs } : null
+        } },
         slots,
         locale,
       }

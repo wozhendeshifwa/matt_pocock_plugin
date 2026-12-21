@@ -1,7 +1,10 @@
-import { lstat, readdir, realpath } from 'node:fs/promises'
+import { lstat, readdir, realpath, mkdir, readFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { createHash } from 'node:crypto'
 import path from 'node:path'
 import { createVersionControlAdapter } from './version-control.mjs'
 import { VENDOR_SKILL_NAMES, SUPPLEMENTAL_SKILL_NAMES } from './skill-catalog.mjs'
+import { commentWindow, parseCommentPage, firstCommentPage } from './github-comments.mjs'
 import { dshSkillText } from './skill-invocation.mjs'
 import { recordHandoffDraft } from './handoff-tool.mjs'
 import { readContextPressure } from './context-pressure.mjs'
@@ -26,7 +29,7 @@ function promptOptions(payload) {
 }
 
 const RPC_ID = /^[A-Za-z0-9_-]{1,128}$/
-const ENDPOINT = /^(snapshot|refresh|detect|chain|selection|bindings|registry|cwd|probe|issuesPage|mapTickets|listLabels|setupLayout|openFolder|openPath|logExport|logClear|namingPlan|namingResult|handoffLatest|handoffResolve|focus|issueDetail|issueComments|issueAction|contextRequest|gitRead|gitStatus|gitDiff|gitLog|skillsList|skillsGet|status|settingsGet|settingsUpdate|writeRequest|writeConfirm|refreshSkills|factoryRead|factoryWrite|handoffDraft)$/
+const ENDPOINT = /^(boardCache|snapshot|refresh|detect|chain|selection|bindings|registry|cwd|probe|issuesPage|mapTickets|listLabels|setupLayout|openFolder|openPath|logExport|logClear|namingPlan|namingResult|handoffLatest|handoffResolve|focus|issueDetail|issueComments|issueAction|contextRequest|gitRead|gitStatus|gitDiff|gitLog|skillsList|skillsGet|skill\.readDoc|status|settingsGet|settingsUpdate|writeRequest|writeConfirm|refreshSkills|factoryRead|factoryWrite|handoffDraft)$/
 
 function failure(message) {
   return { ok: false, error: { code: 'internal', message: String(message), details: {} } }
@@ -263,7 +266,7 @@ export function createReadRpc({ ctx, run, logger, service, lifetime } = {}) {
   }
 
   async function factory(payload, write) {
-    const allowed = ['sessionId', 'workspaceId', 'expectedWorkspace', 'expectedBinding', ...(write ? ['command'] : ['revisionOnly','verifyTarget'])]
+    const allowed = ['sessionId', 'workspaceId', 'expectedWorkspace', 'expectedBinding', ...(write ? ['command'] : ['revisionOnly','verifyTarget','knowledge'])]
     if (Object.keys(payload).some(key => !allowed.includes(key))) {
       throw new Error('Unexpected factory argument')
     }
@@ -274,7 +277,7 @@ export function createReadRpc({ ctx, run, logger, service, lifetime } = {}) {
     const snapshot = await boundFactoryOperation(root, write, payload, async () => {
       await verifyBinding(sessionId, workspaceId, expectedWorkspace, ctx.get('workspaceRegistry')?.list?.())
     })
-    if (write || payload.revisionOnly) return snapshot
+    if (write || payload.revisionOnly || payload.knowledge !== undefined) return snapshot
     // This is session telemetry, never part of the persisted factory document.
     return { ...snapshot, contextPressure: await readContextPressure(ctx, sessionId) }
   }
@@ -312,6 +315,42 @@ export function createReadRpc({ ctx, run, logger, service, lifetime } = {}) {
     return recordHandoffDraft(ctx, sessionId, text)
   }
 
+  const boards = new Map()
+  async function board(method, payload) {
+    const peek = method === 'peek'
+    if (!payload?.cwd || backendIdOf(service) !== 'github') return peek ? null : snapshot(payload)
+    const { cwd, repo } = await target(payload.cwd)
+    const key = createHash('sha256').update(JSON.stringify([cwd, repo])).digest('hex')
+    if (!boards.has(key)) {
+      const directory = path.join(homedir(), '.dsh', 'cache', 'mattskillsdeck', key)
+      try { await mkdir(directory, {recursive:true, mode:0o700}) }
+      catch { return peek ? null : snapshot(payload) }
+      const { createProjectSnapshotCache } = await sharedModule('board-cache.mjs')
+      if (!boards.has(key)) boards.set(key, createProjectSnapshotCache({
+        directory, workspaceRoot: cwd,
+        async identity() {
+          const gh = process.env.GH_CONFIG_DIR || (process.env.APPDATA
+            ? path.join(process.env.APPDATA, 'GitHub CLI') : path.join(homedir(), '.config', 'gh'))
+          const digest = createHash('sha256').update(JSON.stringify([key, backendIdOf(service),
+            process.env.GH_TOKEN, process.env.GITHUB_TOKEN, process.env.GH_HOST, gh]))
+          for (const file of ['hosts.yml', 'config.yml']) {
+            try { digest.update(await readFile(path.join(gh, file))) }
+            catch (error) { if (error.code !== 'ENOENT') throw error }
+          }
+          return digest.digest('hex')
+        },
+        async call(_, args) {
+          const value = await snapshot(args)
+          if (value.repo !== repo) throw new Error('GitHub repository changed during sync')
+          return { ok: true, value }
+        },
+      }))
+    }
+    const cache = boards.get(key)
+    const reply = peek ? await cache.peek() : await cache.read(method, { cwd })
+    return reply?.value || null
+  }
+
   async function snapshot(payload) {
     if (!String(payload?.cwd || '').trim()) {
       return {
@@ -342,19 +381,23 @@ export function createReadRpc({ ctx, run, logger, service, lifetime } = {}) {
     const countsPromise = githubModule('counts.js').then(module =>
       module.countIssues(repositoryRef(repo), {}, githubContext(cwd)))
       .catch(error => ({ ok: false, error: { kind: 'internal', message: String(error?.message || error) } }))
-    const issueJson = output(await read('gh', [
+    const [issueResult, pullResult] = await Promise.all([
+      read('gh', [
       'issue', 'list', '--repo', repo, '--state', 'all', '--limit', '200',
       '--json', 'number,title,state,body,url,labels,assignees,author,createdAt,updatedAt,closedAt,parent,blockedBy',
-    ], cwd), 'gh issue list')
-    const pullJson = output(await read('gh', [
+      ], cwd),
+      read('gh', [
       'pr', 'list', '--repo', repo, '--state', 'all', '--limit', '100',
       '--json', 'number,title,state,body,url,labels,assignees,author,createdAt,updatedAt,closedAt,mergedAt',
-    ], cwd), 'gh pr list')
-    const rawIssues = JSON.parse(issueJson)
-    const rawPulls = JSON.parse(pullJson)
+      ], cwd),
+    ])
+    const rawIssues = JSON.parse(output(issueResult, 'gh issue list'))
+    const rawPulls = JSON.parse(output(pullResult, 'gh pr list'))
     const tracker = await sharedModule('tracker.mjs')
     const map = await sharedModule('map.mjs')
     const normalizedIssues = rawIssues.map(issue => withIssueNumber(tracker.normalizeIssue(issue), issue))
+    const counts = await countsPromise
+    const partial = counts.ok !== true || counts.data.total !== normalizedIssues.length
     const childrenByParent = new Map()
     for (const issue of normalizedIssues) {
       const parent = String(issue.parentKey || '')
@@ -373,10 +416,11 @@ export function createReadRpc({ ctx, run, logger, service, lifetime } = {}) {
         blockedBy: child.blockedBy || [],
         dependenciesRead: child.dependenciesRead || null,
       }))
-      issue.childrenRead = {
-        state: 'complete',
-        total: issue.children.length,
-      }
+      // Only a complete repository snapshot can prove this reverse index
+      // contains every child. Later pages can still contribute parent edges.
+      issue.childrenRead = partial
+        ? { state: 'partial', total: null }
+        : { state: 'complete', total: issue.children.length }
     }
     const issueByKey = new Map(normalizedIssues.map(issue => [issue.key, issue]))
     const normalizedPulls = rawPulls.map(pull => ({
@@ -388,13 +432,19 @@ export function createReadRpc({ ctx, run, logger, service, lifetime } = {}) {
     const domainMaps = []
     const mapTicketKeys = new Set()
     const mapIssues = normalizedIssues.filter(candidate => candidate.type === 'map')
-    const mapPayloads = await mapLimit(mapIssues, 3, issue => read('gh', [
-        'issue', 'view', String(issue.key), '--repo', repo,
+    const issueByNumber = new Map(rawIssues.map(issue => [Number(issue.number), issue]))
+    const { syncMaps } = await sharedModule('board-cache.mjs')
+    const details = await syncMaps(mapIssues.map(issue => issueByNumber.get(Number(issue.key))), rawIssues, async changed => {
+      const rows = await mapLimit(changed, 3, issue => read('gh', [
+        'issue', 'view', String(issue.number), '--repo', repo,
         '--json', 'number,title,state,stateReason,body,url,labels,assignees,author,comments,createdAt,updatedAt,closedAt,subIssues',
       ], cwd))
+      return { ok: true, issues: Object.fromEntries(rows.map((row, i) =>
+        ['m' + i, JSON.parse(output(row, 'gh issue view'))])) }
+    })
     for (let mapIndex = 0; mapIndex < mapIssues.length; mapIndex += 1) {
       const issue = mapIssues[mapIndex]
-      const rawMap = JSON.parse(output(mapPayloads[mapIndex], 'gh issue view'))
+      const rawMap = details.issues['m' + mapIndex]
       const nodes = rawMap?.subIssues?.nodes || []
       const tickets = []
       for (const node of nodes) {
@@ -435,8 +485,7 @@ export function createReadRpc({ ctx, run, logger, service, lifetime } = {}) {
     }
     const standaloneIssues = normalizedIssues.filter(issue => issue.type !== 'map' && !mapTicketKeys.has(issue.key))
     const deck = tracker.deriveDeck({ maps: domainMaps, issues: standaloneIssues })
-    const counts = await countsPromise
-    deck.partial = counts.ok !== true || counts.data.total !== normalizedIssues.length
+    deck.partial = partial
     if (counts.ok === true) deck.counts = counts.data
     else logger?.warn?.('github-counts-unavailable', { kind: counts.error?.kind || 'unknown' })
     const issues = normalizedIssues.map(viewIssue).concat(pullRequests)
@@ -512,6 +561,8 @@ export function createReadRpc({ ctx, run, logger, service, lifetime } = {}) {
       parsed = JSON.parse(raw)
     }
     const issue = viewIssue(withIssueNumber(tracker.normalizeIssue(parsed), parsed))
+    issue.comments = firstCommentPage(parsed.comments, issue.comments)
+      ?? await loadComments(repo, cwd, number, commentWindow({ after: null }))
     if (Array.isArray(parsed?.subIssues?.nodes)) {
       issue.subIssues = parsed.subIssues.nodes.map(node => ({
         key: String(node.number),
@@ -527,35 +578,21 @@ export function createReadRpc({ ctx, run, logger, service, lifetime } = {}) {
     }
   }
 
+  async function loadComments(repo, cwd, number, window) {
+    const { page, pageSize } = window
+    const path = `repos/${repo}/issues/${number}/comments?per_page=${pageSize}&page=${page}`
+    const response = output(await read('gh', ['api', '--method', 'GET', '--include', path], cwd), 'gh api comments')
+    const { normalizeIssue } = await sharedModule('tracker.mjs')
+    return parseCommentPage(response, window, rows => normalizeIssue({ number, comments: rows }).comments)
+  }
+
   async function issueComments(payload) {
     const { repo, cwd } = await target(payload?.cwd)
     const number = Number(payload?.number)
-    const page = Number(payload?.page || 1)
-    const pageSize = Number(payload?.pageSize || 20)
     if (!Number.isSafeInteger(number) || number <= 0) throw new Error('issue number is required')
-    if (!Number.isSafeInteger(page) || page <= 0) throw new Error('comment page is required')
-    if (!Number.isSafeInteger(pageSize) || pageSize < 1 || pageSize > 100) throw new Error('comment page size is invalid')
-    const raw = JSON.parse(output(await read('gh', [
-      'api', `repos/${repo}/issues/${number}/comments`,
-      '-f', `per_page=${pageSize + 1}`,
-      '-f', `page=${page}`,
-    ], cwd), 'gh api comments'))
-    const comments = raw.slice(0, pageSize).map(comment => ({
-        id: String(comment.id || ''),
-        body: String(comment.body || ''),
-        author: { login: String(comment.user?.login || ''), ...(comment.user?.avatar_url ? { avatarUrl: comment.user.avatar_url } : {}) },
-      }))
-    return {
-      comments,
-      nodes: comments,
-      page,
-      pageSize,
-      hasMore: raw.length > pageSize,
-      pageInfo: {
-        hasNextPage: raw.length > pageSize,
-        endCursor: String(page * pageSize + comments.length),
-      },
-    }
+    const window = commentWindow(payload)
+    const { nodes, pageInfo } = await loadComments(repo, cwd, number, window)
+    return { ok: true, nodes, pageInfo, ...window, comments: nodes, hasMore: pageInfo.hasNextPage }
   }
 
   async function chain(payload) {
@@ -761,14 +798,26 @@ export function createReadRpc({ ctx, run, logger, service, lifetime } = {}) {
     }
   }
 
+  async function loadSkill(payload, options) {
+    const name = payload?.name
+    if (typeof name !== 'string' || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name)) throw new Error('invalid skill name')
+    try {
+      const result = await service.skillCatalog.list()
+      const candidate = result.candidates.find(item => item.name === name)
+      if (!candidate) return null
+      const loaded = await service.skillCatalog.get(candidate, options)
+      if (loaded) return loaded
+    } catch (error) {
+      // A file can disappear after discovery. Other filesystem errors are
+      // retryable, and must not expose the path in the response or RPC log.
+      if (error?.code === 'ENOENT') return null
+    }
+    throw new Error('skill could not be loaded')
+  }
+
   async function skillsGet(payload) {
-    const name = String(payload?.name || '')
-    if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name)) throw new Error('invalid skill name')
-    const result = await service.skillCatalog.list()
-    const candidate = result.candidates.find(item => item.name === name)
-    if (!candidate) throw new Error('skill not found')
-    const loaded = await service.skillCatalog.get(candidate)
-    if (!loaded) throw new Error('skill could not be loaded')
+    const loaded = await loadSkill(payload)
+    if (!loaded) throw new Error('skill not found')
     return {
       name: loaded.name,
       description: loaded.description,
@@ -779,9 +828,25 @@ export function createReadRpc({ ctx, run, logger, service, lifetime } = {}) {
     }
   }
 
+  // The shared detail dialog reads { ok, md } inside the transport envelope.
+  // Never send catalog locators or claim this session executed the skill.
+  async function readSkillDoc(payload) {
+    const skill = await loadSkill(payload, { includeTranslation: true })
+    if (!skill?.content) return { ok: false, missing: true }
+    const label = skill.source === 'custom' ? '本机补充技能' : '随包参考'
+    const notice = `${label} · 当前会话是否加载此技能尚未核实。\n\n---\n\n`
+    return {
+      ok: true,
+      source: { kind: skill.source, actualLoad: 'unknown' },
+      md: notice + skill.content,
+      mdZh: skill.contentZh ? notice + skill.contentZh : null,
+    }
+  }
+
   const handlers = new Map([
-    ['snapshot', snapshot],
-    ['refresh', snapshot],
+    ['boardCache', payload => board('peek', payload)],
+    ['snapshot', payload => board('snapshot', payload)],
+    ['refresh', payload => board('refresh', payload)],
     ['detect', detect],
     ['chain', chain],
     ['selection', selection],
@@ -818,6 +883,7 @@ export function createReadRpc({ ctx, run, logger, service, lifetime } = {}) {
     ['gitLog', versionControl.gitLog],
     ['skillsList', skillsList],
     ['skillsGet', skillsGet],
+    ['skill.readDoc', readSkillDoc],
     ['status', () => service.status()],
     ['settingsGet', () => service.getSettings()],
     ['settingsUpdate', (payload, signal) => service.updateSettings(payload?.patch, { signal })],
@@ -842,7 +908,15 @@ export function createReadRpc({ ctx, run, logger, service, lifetime } = {}) {
     const endpoint = String(call.method || '').replace(/^wf\./, '')
     if (!ENDPOINT.test(endpoint)) return envelope(rpcId, failure('unknown endpoint'))
     try {
-      return envelope(rpcId, { ok: true, value: await handlers.get(endpoint)(call.payload || {}, request.signal) })
+      const invoke = () => handlers.get(endpoint)(call.payload || {}, request.signal)
+      if (['writeConfirm', 'settingsUpdate'].includes(endpoint)) {
+        const finishes = []
+        try {
+          for (const cache of boards.values()) finishes.push(await cache.beginMutation())
+          return envelope(rpcId, { ok: true, value: await invoke() })
+        } finally { await Promise.allSettled(finishes.map(finish => finish())) }
+      }
+      return envelope(rpcId, { ok: true, value: await invoke() })
     } catch (error) {
       logger?.warn?.('read-rpc-failed', { endpoint, error: String(error?.message || error) })
       return envelope(rpcId, failure(error?.message || error))

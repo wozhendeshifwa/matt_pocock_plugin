@@ -211,6 +211,13 @@ export function createFactoryView(React, extensions = {}) {
   function RunSections({ t, ...props }) {
     const [section, setSection] = React.useState('acceptance')
     const [visited, setVisited] = React.useState([])
+    React.useEffect(() => {
+      const id = props.sectionRequest?.id
+      if (id === 'acceptance' || Object.hasOwn(extensions, id)) {
+        setSection(id)
+        setVisited(old => old.includes(id) ? old : [...old, id])
+      }
+    }, [props.sectionRequest])
     return h('div', { className: 'v4-stack' },
       sections.length > 0 && h('nav', { className: 'v4-row v4-sections', 'aria-label': t('运行工具', 'Run tools') },
         ['acceptance', ...Object.keys(extensions)].map(id => h('button', {
@@ -302,7 +309,7 @@ export function createFactoryView(React, extensions = {}) {
         h('summary', null, t('运行历史', 'Run history') + ' (' + run.events.length + ')'),
         [...run.events].reverse().map(entry => report(t, entry, entry.revision))))
   }
-  return function FactoryView({ port, host, active, buildId, selection, language = 'zh' }) {
+  return function FactoryView({ port, host, active, buildId, selection, sectionRequest, openKnowledge, language = 'zh' }) {
     const t = wording(language)
     const [snapshot, setSnapshot] = React.useState(null)
     const [map, setMap] = React.useState(null)
@@ -397,7 +404,9 @@ export function createFactoryView(React, extensions = {}) {
     const owner=focus&&!run&&snapshot?.runs.find(r=>r.runId===focus.runId&&r.map===focus.map&&
       r.target.kind==='map'&&r.target.number===selection.target.parent&&r.criteria.some(c=>c.id===focus.criterion))
     const locked=board?.readOnly||selection?.map===map&&selection?.status?.readOnly
-    const acceptance = locked || selection?.acceptance && selection !== dismissed && selection.map === map
+    const [closedSection, closeSection] = React.useState(null)
+    const requestedAcceptance = sectionRequest?.id === 'acceptance' && sectionRequest !== closedSection
+    const acceptance = locked || requestedAcceptance || selection?.acceptance && selection !== dismissed && selection.map === map
     const remoteInvalid=original&&(original.current===false||original.focus?.current===false||original.readOnly)&&
       (selection?.map===map||original.focus?.map===map)
     const unsure=!!(stale||remoteInvalid||run?.status==='accepted'&&
@@ -639,6 +648,7 @@ export function createFactoryView(React, extensions = {}) {
       notice && h('div', { role: 'status' }, notice),
       snapshot && (acceptance||run) && h(Quality,{t,snapshot,selection,remote:original?.current??original?.focus?.current,unavailable:!!(locked||stale||busy||error||outdated),
         key:snapshot.projectId,onPlan:(selected,item)=>{
+          closeSection(sectionRequest)
           setPlan({id:selected.runId,map:selected.map,criterion:item.id})
           setMap(selected.map)
           setDismissed(selection)
@@ -653,10 +663,10 @@ export function createFactoryView(React, extensions = {}) {
           h('div',{key:i},p.method,' · ',p.host,' · ',p.blocked.join(', '))),
         h(Evidence,{t,run,snapshot,criterion:plan.criterion,stale:!!(planStale||unsure||error||busy||paused)})),
       owner && h('div',null,t('所属地图 ','Map '),'#',owner.map,' · ',focus.criterion),
-      acceptance && !locked && !owner && h('button',{type:'button',onClick:()=>setDismissed(selection)},t('前往工厂','Open factory')),
+      acceptance && !locked && !owner && h('button',{type:'button',onClick:()=>{closeSection(sectionRequest);setDismissed(selection)}},t('前往工厂','Open factory')),
       snapshot && snapshot.runs.length > 0 && h('select', {
         'aria-label': t('选择运行', 'Select run'), value: run?.map || '', disabled: busy,
-        onChange: e => { setDismissed(selection); setMap(e.target.value); setNotice('') },
+        onChange: e => { closeSection(sectionRequest); setDismissed(selection); setMap(e.target.value); setNotice('') },
       }, snapshot.runs.map(item => h('option', { key: item.map, value: item.map }, '#' + item.map + ' · ' + item.title)),
       h('option', { value: '' }, t('＋ 新建运行', '+ New run'))),
       owner && h(Evidence,{t,run:owner,snapshot,criterion:focus.criterion,stale:stale||locked||!focus.current||owner.paused}),
@@ -682,6 +692,8 @@ export function createFactoryView(React, extensions = {}) {
           run.status==='stale' ? t('版本已变化，请核对重验清单。','Version changed. Review the recheck list.') :
           t('查看下方缺口。保存和填入草稿均不会开始执行。','Review gaps below. Saving or drafting does not start work.')),
         h('div', null, [unsure ? t('待核对', 'Unverified') : t.term(run.status), ...[run.strategy, run.mode, run.scope].map(t.term)].join(' · ')),
+        openKnowledge && h('button', { type: 'button', onClick: () => openKnowledge(run.map) },
+          t('领域文档审查', 'Domain document review')),
         run.scope === 'stage' && !paused && !stale && h(ConfirmWorkflow, {
           key: [run.map, snapshot.revision, snapshot.head].join('/'), t, run, snapshot, save, disabled,
         }),
@@ -715,6 +727,6 @@ export function createFactoryView(React, extensions = {}) {
           h('button', { type: 'button', disabled: disabled || run.status === 'accepted',
             onClick: () => save({ op: paused ? 'resume' : 'pause', map: run.map }) }, t.term(paused ? 'resume' : 'pause'))),
         h('div', { className: 'v4-meta' }, t('只追加草稿，不发送。暂停会记录在项目中，执行者下次检查时生效。', 'Appends a draft without sending. Pause takes effect when the executor checks status.')),
-        h(RunSections, { key: run.map, t, run, snapshot:verified && !unresolved ? snapshot : {...snapshot,draftBlocked:true}, host, language, active, stale:unsure, write, prefill, canPrefill })))
+        h(RunSections, { key: run.map, sectionRequest, t, run, snapshot:verified && !unresolved ? snapshot : {...snapshot,draftBlocked:true}, host, language, active, stale:unsure, write, prefill, canPrefill })))
   }
 }

@@ -2,6 +2,25 @@ import {overviewRows} from './quality.mjs'
 export {overviewRows}
 // Project resolution belongs to the host. A browser can edit the local plan
 // and append material, but progress and evidence come from the actual executor.
+async function readDomain(projectRoot, knowledge) {
+  if (!['documents', 'changes', 'reviews'].includes(knowledge)) {
+    throw new Error('Invalid project knowledge request')
+  }
+  if (knowledge === 'reviews') {
+    const { readFactory } = await import('./store.mjs')
+    const { domainReviews, domainReviewCount } = await import('./knowledge-changes.mjs')
+    const snapshot = await readFactory(projectRoot)
+    const maps = snapshot.runs.map(({ map, title }) => ({ map, title }))
+    return { revision: snapshot.revision, head: snapshot.head, maps,
+      reviews: domainReviews(snapshot), total: domainReviewCount(snapshot) }
+  }
+  const { readKnowledge, readKnowledgeFiles } = await import('./knowledge-docs.mjs')
+  if (knowledge === 'documents') return readKnowledge(projectRoot)
+  const { knowledgeChanges } = await import('./knowledge-changes.mjs')
+  const scan = await readKnowledgeFiles(projectRoot)
+  const diff = await knowledgeChanges(projectRoot, scan)
+  return { ...diff, revision: scan.revision, warnings: [...new Set([...scan.warnings, ...diff.warnings])] }
+}
 export async function boundFactoryOperation(root, write, args, verifyHost) {
   const { repositoryBinding } = await import('./workspace.mjs')
   const binding = await repositoryBinding(root, write)
@@ -14,6 +33,12 @@ export async function boundFactoryOperation(root, write, args, verifyHost) {
     if (await repositoryBinding(root) !== binding) throw new Error('工作区或远端已变更，请在原项目核对。')
   }
   await verifyHost()
+  if (args.knowledge !== undefined) {
+    if (write || args.command !== undefined || args.verifyTarget !== undefined || args.revisionOnly) throw Error('Invalid knowledge mode')
+    const result = await readDomain(root, args.knowledge)
+    await check()
+    return { ...result, binding }
+  }
   const draft=write && args.command?.op==='draft'
   const snapshot = await factoryOperation(root, write&&!draft, draft?undefined:args.command, args.revisionOnly, check)
   if (!write && args.verifyTarget?.startsWith('overview:')) {

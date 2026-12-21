@@ -21,7 +21,7 @@ const factoryTools = [false, true].map(write => ({
   inputSchema: {
     type: 'object', additionalProperties: false,
     required: write ? ['expectedThreadId', 'command', 'expectedBinding'] : ['expectedThreadId'],
-    properties: { expectedThreadId: { type: 'string' }, expectedBinding: {type:'string'}, ...(write ? { command: { type: 'object' } } : { revisionOnly: { type: 'boolean' }, verifyTarget: {type:'string'} }) },
+    properties: { expectedThreadId: { type: 'string' }, expectedBinding: {type:'string'}, ...(write ? { command: { type: 'object' } } : { revisionOnly: { type: 'boolean' }, verifyTarget: {type:'string'}, knowledge: {type:'string', enum:['documents','changes','reviews']} }) },
   },
   annotations: { readOnlyHint: !write, destructiveHint: false, openWorldHint: false },
   _meta: { ui: { visibility: ['app'] } },
@@ -45,7 +45,20 @@ const [themeCss, ...scripts] = await Promise.all(["theme.css", "dist/client.js",
 // Host-side resource caches must not reuse an older client after deployment.
 const resourceRevision = createHash('sha256').update([themeCss, ...scripts, JSON.stringify(resourceMeta)].join('\n')).digest('hex').slice(0,16);
 const uri = 'ui://deck-sidebar/board-' + resourceRevision + '.html';
-const uris = new Set([uri, 'ui://deck-sidebar/board.html', 'ui://deck-sidebar/board-v3.html', 'ui://deck-sidebar/board-v4.html']);
+// Codex can restore an existing tab using the URI from the last installed
+// compatibility release. Serve the current page there, but advertise only uri.
+const uris = new Set([
+  'ui://deck-sidebar/board-05e5c4d1b9182371.html',
+  'ui://deck-sidebar/board-378f97cda39f4f96.html', 'ui://deck-sidebar/board-5f64e54d625a4016.html',
+  uri,
+  'ui://deck-sidebar/board-306acbfff9c3076c.html',
+  'ui://deck-sidebar/board-507a2537a143458a.html',
+  'ui://deck-sidebar/board-756159eba400a43d.html',
+  'ui://deck-sidebar/board-77768bebeba9d337.html',
+  'ui://deck-sidebar/board.html',
+  'ui://deck-sidebar/board-v3.html',
+  'ui://deck-sidebar/board-v4.html',
+]);
 const html = '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="media-src blob:"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>MattSkillsDeck</title><style>' +
   themeCss.replace(/<\/style/gi, '<\\/style') + '</style></head><body><main id="root"></main>' +
   // The write-method list is injected by the server so the bridge never keeps a
@@ -95,7 +108,7 @@ async function handle(request) {
     }));
   }
   switch (request.method) {
-    case "initialize": return { protocolVersion: request.params.protocolVersion, capabilities: { tools: {}, resources: {} }, serverInfo: { name: "deck-sidebar-probe", version: "1.8.0-rc.7-codex.4" } };
+    case "initialize": return { protocolVersion: request.params.protocolVersion, capabilities: { tools: {}, resources: {} }, serverInfo: { name: "deck-sidebar-probe", version: "2.0.0-local.1" } };
     case "ping": return {};
     case "tools/list": return { tools: [
       ...sandboxTools,
@@ -151,7 +164,7 @@ async function handle(request) {
             }
           };
           const value = await boundFactoryOperation(projectKey(project), factoryTool.name === 'deck_factory_write', args, verifyHost);
-          if (factoryTool.name === 'deck_factory_read' && !args.revisionOnly) {
+          if (factoryTool.name === 'deck_factory_read' && !args.revisionOnly && args.knowledge === undefined) {
             value.contextPressure = await codexPressure(projectKey(project), project.threadId);
           }
           return { content: [{ type: 'text', text: 'Factory revision ' + value.revision }], structuredContent: value };

@@ -341,6 +341,7 @@
           sessions,
           factory: {
             read: verifyTarget => factoryCall('deck_factory_read', {verifyTarget}),
+            knowledge: knowledge => factoryCall('deck_factory_read', { knowledge }),
             revision: () => factoryCall('deck_factory_read', { revisionOnly: true }),
             write: command => factoryCall('deck_factory_write', { command }),
           },

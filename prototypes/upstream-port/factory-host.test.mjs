@@ -68,6 +68,13 @@ test('both host endpoints share a registered project and reject stale identities
   const snapshot = await codex('read')
   expectedBinding = snapshot.binding
   assert.match(expectedBinding, /^[a-f0-9]{64}$/)
+  for (const read of [args => codex('read', args), args => dsh('factoryRead', args)]) {
+    for (const knowledge of ['documents', 'changes', 'reviews']) {
+      assert.equal((await read({ knowledge })).binding, expectedBinding)
+      await assert.rejects(read({ knowledge, expectedBinding: 'stale' }), /binding changed/)
+      await assert.rejects(read({ knowledge, verifyTarget: '42' }), /knowledge mode/)
+    }
+  }
   for (const bad of [undefined, 'old']) {
     await assert.rejects(codex('write',{expectedBinding:bad,command:{op:'pause'}}),/binding/)
     await assert.rejects(dsh('factoryWrite',{expectedBinding:bad,command:{op:'pause'}}),/binding/)

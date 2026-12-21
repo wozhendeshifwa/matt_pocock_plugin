@@ -1,5 +1,4 @@
-import { LIST_PAGE_QUERY, LIST_PAGE_QUERY_WITH_LABELS, PAGE_ISSUE_FRAGMENT } from '../../vendor/mattskills-1.8.0-rc.7/lib/tracker/backends/github/queries.js'
-import { normalizeIssue } from './tracker.mjs'
+import { LIST_PAGE_QUERY, LIST_PAGE_QUERY_WITH_LABELS, normalizeIssue } from './issue-page-queries.mjs'
 
 const fail = (kind, message) => ({ ok: false, error: { kind, message } })
 
@@ -11,10 +10,7 @@ export async function listIssuePage({ repo, cwd, state, labels: rawLabels, limit
   const states = state === 'open' ? ['OPEN'] : state === 'closed' ? ['CLOSED'] : ['OPEN', 'CLOSED']
   const first = Number.isInteger(limit) && limit > 0 ? Math.min(limit, 200) : 50
   const after = typeof cursor === 'string' ? cursor.trim() : ''
-  const base = labels.length ? LIST_PAGE_QUERY_WITH_LABELS : LIST_PAGE_QUERY
-  const fragment = `nodes{ ${PAGE_ISSUE_FRAGMENT} }`
-  if (!base.includes(fragment)) return fail('parse', 'GitHub page query shape changed')
-  const query = base.replace(fragment, `nodes{ ${PAGE_ISSUE_FRAGMENT} parent{number} }`)
+  const query = labels.length ? LIST_PAGE_QUERY_WITH_LABELS : LIST_PAGE_QUERY
   const [owner, name] = String(repo || '').split('/')
   if (!owner || !name) return fail('not-found', 'GitHub repository is missing')
   const args = ['api', 'graphql', '-f', `query=${query}`, '-F', `owner=${owner}`, '-F', `name=${name}`, '-F', `first=${first}`, '-F', `after=${after}`]

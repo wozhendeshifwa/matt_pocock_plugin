@@ -66,6 +66,13 @@ async function client(t, host, draftsAvailable = true, delayedSnapshots, extra =
       assert.equal(payload.workspaceId, 'workspace-a')
       assert.equal(payload.expectedWorkspace, 'c:/project/repo')
     }
+    if (payload.knowledge === 'documents') {
+      assert.equal(write, false)
+      reads.push(payload)
+      return { binding:'test-project', revision: 'd'.repeat(64), terms: ['linked', 'unrelated'].map(name => ({
+        name, id: name, definition: name + ' definition', avoid: [], related: [], file: 'GLOSSARY.md', line: 7,
+      })), adrs: [], warnings: [] }
+    }
     if(payload.verifyTarget==='overview:fixture/repo'){
       boardRequests.push('overview')
       if(offline)throw Error('offline')
@@ -216,7 +223,7 @@ for (const host of ['codex', 'dsh']) test(host + ' keeps previews and local edit
 
 function assertBoardReads(requests) {
   const permitted = new Set(['overview','bindings','chain','cwd','deck_host_context_probe','deck_sandbox_read','focus','handoffLatest',
-    'issueDetail','listLabels','logBatch','logGetSwitch','namingPlan','portSnapshotCache','registry','selection','snapshot','updateStatus'])
+    'issueDetail','listLabels','logBatch','logGetSwitch','namingPlan','portSnapshotCache','boardCache','registry','selection','snapshot','updateStatus'])
   assert.deepEqual(requests.filter(method=>!permitted.has(method)),[])
 }
 
@@ -539,4 +546,74 @@ for(const host of ['codex','dsh'])test(host+' unavailable overview and incomplet
   await until(()=>pending.querySelector('[role="alert"]'))
   assert.deepEqual([messages,changes],[[],[]])
   assertBoardReads(boardRequests)
+})
+
+for (const host of ['codex', 'dsh']) test(host + ' project knowledge follows a map and only fills a verified preview', async t => {
+  const { doc, reads, messages, changes, until } = await client(t, host)
+  const q = selector => doc.querySelector(selector)
+  const button = text => [...doc.querySelectorAll('.dk button')].find(b => b.textContent === text)
+  await until(() => q('[aria-label="#42 First linked map"]'))
+  q('[data-aurora-action="aurora"]').click()
+  await until(() => q('[data-aurora-view="home"]'))
+  q('[data-mattskills-tab="board"]').click()
+  await until(() => !q('[data-mattskills-panel="board"]').hidden)
+  q('[aria-label="#42 First linked map"]').click()
+  await until(() => q('[aria-label="相关术语与决策"]'))
+  q('[aria-label="相关术语与决策"]').click()
+  await until(() => button('查看全部') && button('请 AI 核对这条记录'))
+  assert.equal(doc.querySelectorAll('.dk article').length, 1)
+  assert.match(q('.dk').textContent, /linked definition/)
+  assert.doesNotMatch(q('.dk').textContent, /unrelated/)
+  button('请 AI 核对这条记录').click()
+  await until(() => q('.dk-draft'))
+  const preview = q('.dk-draft').value
+  assert.match(preview, /严格只读/)
+  assert.ok(preview.startsWith(host === 'codex' ? '$domain-modeling' : '/domain-modeling'))
+  assert.equal(messages.length, 0)
+  button('填入当前聊天').click()
+  await until(() => messages.length === 1)
+  const result = messages[0]
+  assert.equal(host === 'codex' ? result.content[0].text : result.prompt, preview)
+  if (host === 'codex') assert.equal(result._meta['openai/message'].send, false)
+  else assert.equal(result.whenDraftExists, 'append')
+  assert.equal(reads.filter(x => x.knowledge === 'documents').length, 2)
+  await until(() => !button('返回文档').disabled)
+  button('返回文档').click()
+  await until(() => button('地图 #42 · First linked map') || button('工单 #42 · First linked map'))
+  q('.dk summary').click()
+  ;(button('地图 #42 · First linked map') || button('工单 #42 · First linked map')).click()
+  await until(() => !q('[data-mattskills-panel="board"]').hidden)
+  assert.equal(messages.length, 1)
+  assert.deepEqual(changes, [])
+})
+
+for (const host of ['codex', 'dsh']) test(host + ' Aurora uses live navigation, keeps the board mounted and never dispatches work', async t => {
+  const { doc, w, state, until, reads, changes, messages } = await client(t, host)
+  const q = selector => doc.querySelector(selector)
+  const tab = id => q('[data-mattskills-tab="' + id + '"]')
+  const action = id => q('[data-aurora-action="' + id + '"]')
+  const home = () => q('[data-aurora-view="home"]')
+  await until(() => q('[aria-label="#42 First linked map"]'))
+  q('[data-aurora-action="aurora"]').click()
+  await until(() => q('[data-aurora-view="home"]'))
+  assert.ok(home())
+  await until(() => home().textContent.includes('First linked map'))
+  assert.match(home().textContent, /暂无运行记录/)
+  assert.equal(home().querySelectorAll('[data-aurora-actor]').length, 0)
+  assert.ok(q('[data-mattskills-panel="board"]').hidden)
+  assert.equal(reads.length, 1)
+  const original = q('[aria-label="#42 First linked map"]')
+  tab('board').click()
+  await until(() => !q('[data-mattskills-panel="board"]').hidden)
+  assert.equal(original, q('[aria-label="#42 First linked map"]'))
+  assert.equal(reads.length, 1, 'board does not read the hidden factory')
+  action('menu').click()
+  await until(() => action('classic'))
+  assert.equal(doc.querySelectorAll('[data-aurora-route]').length, 20)
+  assert.match(q('[data-aurora-route="knowledge"]').textContent, /项目知识/)
+  action('classic').click()
+  await until(() => action('aurora'))
+  assert.equal(original, q('[aria-label="#42 First linked map"]'))
+  assert.equal(tab('board').getAttribute('aria-selected'), 'true')
+  assert.deepEqual([changes, messages], [[], []])
 })

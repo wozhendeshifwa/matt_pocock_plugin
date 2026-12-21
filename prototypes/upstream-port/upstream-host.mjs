@@ -5,7 +5,10 @@ const disabledGuardian = new URL("disabled-naming-guardian.mjs", import.meta.url
 const snapshotComposer = new URL("../../vendor/mattskills-1.8.0-rc.7/lib/tracker/snapshot.js", import.meta.url).href;
 const githubPreflight = new URL("../../vendor/mattskills-1.8.0-rc.7/lib/tracker/backends/github/preflight.js", import.meta.url).href;
 
-// Replace only the host's naming service dependency, not the vendor source.
+const githubPage = new URL("../../vendor/mattskills-1.8.0-rc.7/lib/tracker/backends/github/page.js", import.meta.url).href;
+const pageQueries = new URL("../../shared/mattskillsdeck/issue-page-queries.mjs", import.meta.url).href;
+
+// Scope each adaptation to its consumer and keep the frozen vendor intact.
 // Keep this hook for the worker lifetime: index.js imports the service lazily
 // from startup, refresh wiring and tools, not only through the public RPC.
 registerHooks({ load(url, context, nextLoad) {
@@ -36,6 +39,9 @@ ${start}`);
   source = source.replace(counts, '      const counts = await (portCounts || countsFromBackend(tracker, ref, ctx))');
   return { ...result, source };
 }, resolve(specifier, context, nextResolve) {
+  if (context.parentURL === githubPage && (specifier === "./queries.js" || specifier === "./normalize.js")) {
+    return { url: pageQueries, shortCircuit: true };
+  }
   if (context.parentURL === upstreamEntry && specifier === "./namingGuardian.js") {
     return { url: disabledGuardian, shortCircuit: true };
   }

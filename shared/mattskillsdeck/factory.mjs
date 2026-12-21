@@ -106,7 +106,7 @@ export function factoryPolicy(options, { compact = false, single = false, readOn
 
 export function domainPolicy(en) {
   return en
-    ? 'When updating ADRs, review currency and redundancy first, simplify, and delete or deprecate superseded or invalid decisions. For GLOSSARY.md (any case), check domain relevance first, consolidate duplicates and move non-domain material elsewhere.'
+    ? 'When updating ADRs, review currency and redundancy first, simplify, and delete or deprecate superseded or invalid ADRs. For GLOSSARY.md (any case), check domain relevance first, consolidate duplicates and move non-domain details elsewhere.'
     : '更新 ADR 先审视时效与冗余，优先精简，删除或标记弃用失效及被取代的记录。更新 GLOSSARY.md（任意大小写）先审视领域归属，合并重复冗余词条，把非领域内容移至合适文档。'
 }
 
