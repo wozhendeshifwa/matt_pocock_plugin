@@ -470,3 +470,49 @@ for(const host of ['codex','dsh'])test(host+' deep path, conflicting ownership, 
   await until(()=>item(52)&&!item(51))
   assert.deepEqual([messages,changes],[[],[]])
 })
+
+for(const host of ['codex','dsh'])test(host+' quality filters survive refresh and locate a recheck without dispatch',async t=>{
+  const {doc,w,until,state,messages,changes}=await client(t,host)
+  const item={id:'i51',text:'#51 Missing quality',missing:['quality'],status:'ready',evidence:[],counters:[],dependsOn:[],needs:['quality']}
+  const summary={rows:[{id:'i51',status:'ready',blocked:[],issues:[],triggers:[]}],tasks:[],removed:[],
+    plan:[{level:1,criteria:['i51'],method:'quality',blocked:[],host:'shared'}],
+    counts:{tasks:1,implemented:1,historical:1,total:1,current:0}}
+  const run={runId:'local',nodes:['map'],map:'42',target:{kind:'map',number:42,parent:null},strategy:'standard',
+    mode:'interactive',scope:'workflow',head:'abc',title:'Parent',status:'waiting',events:[{criterion:'i51',ticketNode:'ticket'}],
+    records:[],schedule:{requests:[]},progressSummary:summary,criteria:[item],next:[]}
+  state.runs=[run]
+  await until(()=>doc.querySelector('[data-board-item="42"] [data-open-acceptance]'))
+  doc.querySelector('[data-board-item="42"] [data-open-acceptance]').click()
+  const center=()=>doc.querySelector('[data-quality-center]')
+  await until(()=>center()?.querySelector('[data-quality-state="pending"]'))
+  center().open=true
+  const choose=(name,value)=>{
+    const el=center().querySelector('[aria-label="'+name+'"]')
+    el.value=value
+    el.dispatchEvent(new w.Event('change',{bubbles:true}))
+  }
+  choose('全部地图','42')
+  choose('全部票据','51')
+  choose('全部状态','failed')
+  await until(()=>center().textContent.includes('没有匹配记录'))
+  choose('全部状态','pending')
+  await until(()=>center().querySelector('button'))
+  center().querySelector('button').click()
+  await until(()=>doc.querySelector('[data-recheck-plan]')?.textContent.includes('quality'))
+  assert.match(doc.querySelector('[data-recheck-plan]').textContent,/i51/)
+  const back=[...doc.querySelectorAll('.msd-v4 button')].find(b=>b.textContent==='返回原验收')
+  back.click()
+  await until(()=>!doc.querySelector('[data-recheck-plan]')&&center()?.querySelector('[data-quality-state="pending"]'))
+  assert.equal(center().querySelector('[aria-label="全部票据"]').value,'51')
+  Object.assign(item,{missing:[],status:'accepted'})
+  summary.rows[0].status='accepted'
+  summary.counts.current=1
+  state.revision++
+  const refresh=()=>[...doc.querySelectorAll('.msd-v4 button')].find(b=>b.textContent==='刷新').click()
+  refresh()
+  await until(()=>doc.querySelector('.msd-v4')?.textContent.includes('r1'))
+  assert.equal(center().querySelector('[aria-label="全部票据"]').value,'51')
+  choose('全部状态','passed')
+  await until(()=>center().querySelector('[data-quality-state="passed"]'))
+  assert.deepEqual([messages,changes],[[],[]])
+})

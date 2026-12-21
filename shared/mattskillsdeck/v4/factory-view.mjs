@@ -1,3 +1,4 @@
+import {qualityView,overviewRows,qualityState,qualityLabel} from './quality.mjs'
 import {goals,seed,editPlan,describe,planProblem} from './acceptance-plan.mjs'
 import {progressView} from './progress-view.mjs'
 import { capturedChecks } from './native-observation.mjs'
@@ -203,6 +204,7 @@ function createPreparation(React) {
 import { createAdoptions } from './adoptions-view.mjs'
 export function createFactoryView(React, extensions = {}) {
   const h = React.createElement
+  const Quality=qualityView(React)
   const Adoptions = createAdoptions(React)
   const Preparation = createPreparation(React)
   const sections = Object.entries(extensions).map(([key, create]) => [key, create(React)])
@@ -238,14 +240,15 @@ export function createFactoryView(React, extensions = {}) {
           t('确认转入全流程', 'Confirm full workflow')),
         h('button', { type: 'button', onClick: () => review(false) }, t('取消', 'Cancel'))))
   }
-  function Progress({ t, run, language }) {
+  function Progress({ t, run, language,snapshot }) {
+    const counts=overviewRows(snapshot).find(r=>r.number===Number(run.map))?.counts
     const steps = language === 'en' ? run.nextEn ?? run.next : run.next
     const count = status => run.criteria.filter(item => item.status === status).length
     const label = t('下一步', 'Next steps')
     return h('div', { className: 'v4-progress' },
       h('div', { className: 'v4-row' },
         h('strong', null, t('运行进度', 'Progress')),
-        run.scope === 'stage' ? h('span', null, t('仅规划', 'Planning only')) : h('span', null, t('已验收 ', 'Accepted '), count('accepted'), ' / ', run.criteria.length),
+        run.scope === 'stage' ? h('span', null, t('仅规划', 'Planning only')) : h('span', null, t('已验收 ', 'Accepted '), counts?.current??'—', ' / ', run.criteria.length),
         !run.paused && ['running', 'waiting', 'blocked', 'rework'].map(status => count(status) > 0 &&
           h('span', { className: 'v4-meta', key: status }, t.term(status), ' ', count(status)))),
       steps.length > 0 && h('details', { 'aria-label': label },
@@ -264,10 +267,12 @@ export function createFactoryView(React, extensions = {}) {
         h('pre', null, JSON.stringify(entry, null, 2))))
   }
   function Evidence({ t, run, snapshot, stale, criterion }) {
+    const projected=overviewRows(snapshot).find(r=>r.number===Number(run.map))
+    const unsafe=stale||run.paused||run.head!==snapshot.head||projected?.counts.current==null
     return h('div', { className: 'v4-stack' },
       h('strong', null, t('验收中心', 'Acceptance center')),
       run.paused && h('div',null,t('运行已暂停','Paused')),
-      !criterion && progressView(h,t,run,stale),
+      !criterion && !stale && progressView(h,t,run,unsafe),
       h('details', { className: 'v4-meta' },
         h('summary', null, t('基线与版本', 'Baseline and version'), ' · r', snapshot.revision),
         t('基线 ', 'Baseline '), run.baseline, h('br'),
@@ -277,7 +282,7 @@ export function createFactoryView(React, extensions = {}) {
         h('strong', null, item.id + ' · ' + item.text),
         item.acceptance && h('div',null,describe({plan:item.acceptance}), ' · ',item.needs.map(t.term).join(' / '),
           ' · ',item.acceptance.checks.join(', ')),
-        !stale && !!item.acceptance?.sources?.length && h('details',null,
+        !unsafe && !!item.acceptance?.sources?.length && h('details',null,
           h('summary',null,t('证据来源与适用版本','Evidence and version')),
           item.acceptance.sources.map(source=>h('div',{key:source.kind,className:'v4-meta'},
             source.kind,' · ',source.actor,' · ',source.proof,
@@ -285,15 +290,15 @@ export function createFactoryView(React, extensions = {}) {
             t('工作区 ','Workspace '),source.head.slice(0,12),t(' · 本地集成 ',' · Local integration '),
             source.integration.slice(0,12),' · ',source.ticket,' · r',source.revision,
             source.loaded.map((row,index)=>h('div',{key:index},String(row.source),' · ',String(row.build)))))),
-        Object.entries(run.execution ?? {}).filter(([id])=>id===item.id && !stale).map(([id,fact]) => h('div',{key:'execution-'+id},
+        Object.entries(run.execution ?? {}).filter(([id])=>id===item.id && !unsafe).map(([id,fact]) => h('div',{key:'execution-'+id},
           id+' · '+({queued:t('已排队，未开始','Queued, not started'),stopPending:t('待执行者确认停止','Stop pending'),
             revoked:t('排队已撤销','Queue revoked'),stopped:t('已确认停止','Stopped'),review:t('待验收','Awaiting acceptance')}[fact.phase] ?? t.term(fact.phase)),
           ' · '+fact.at, fact.commit && ' · '+fact.commit.slice(0,12), fact.integration && t(' → 本地集成 ',' → integrated locally ')+fact.integration.slice(0,12), t(' · 交付未核实',' · Delivery unverified'))),
-        h('div', null, [stale ? t('待核对', 'Unverified') : !run.execution?.[item.id] && t.term(item.status), item.actor, item.note].filter(Boolean).join(' · ')),
+        h('div', null, [unsafe && item.status==='accepted' ? t('待核对', 'Unverified') : qualityLabel(t,qualityState(snapshot,run,item)), item.actor, !stale&&item.note].filter(Boolean).join(' · ')),
         item.dependsOn?.length > 0 && h('div', null, t('依赖 ', 'Depends on '), item.dependsOn.join(', ')),
         run.scope !== 'stage' && item.missing.length > 0 && h('div', null, t('缺少 ', 'Missing ') + item.missing.map(key => key === 'counter' ? t('登记并实测反例', 'Define and verify a counterexample') : t.term(key)).join(' · ')),
-        item.evidence?.map((entry, i) => report(t, entry, i)))),
-      !criterion && h('details', null,
+        !stale && item.evidence?.map((entry, i) => report(t, entry, i)))),
+      !stale && !criterion && h('details', null,
         h('summary', null, t('运行历史', 'Run history') + ' (' + run.events.length + ')'),
         [...run.events].reverse().map(entry => report(t, entry, entry.revision))))
   }
@@ -301,6 +306,7 @@ export function createFactoryView(React, extensions = {}) {
     const t = wording(language)
     const [snapshot, setSnapshot] = React.useState(null)
     const [map, setMap] = React.useState(null)
+    const [plan,setPlan]=React.useState(null)
     const [busy, setBusy] = React.useState(false)
     const [error, setError] = React.useState('')
     const [notice, setNotice] = React.useState('')
@@ -382,14 +388,22 @@ export function createFactoryView(React, extensions = {}) {
     }
     const [checked, setChecked] = React.useState(null)
     const [dismissed, setDismissed] = React.useState(null)
-    const board=selection?.map===map?selection.status:null
+    const [updatedBoard,updateBoard]=React.useState(null)
+    const original=updatedBoard?.selection===selection?updatedBoard?.value:selection?.status
+    const board=selection?.map===map?original:null
     const outdated=board&&(stale||error||busy||board.projectId!==snapshot?.projectId||
       board.head!==snapshot?.head||board.revision!==snapshot?.revision)
     const focus=!outdated&&board?.focus
     const owner=focus&&!run&&snapshot?.runs.find(r=>r.runId===focus.runId&&r.map===focus.map&&
       r.target.kind==='map'&&r.target.number===selection.target.parent&&r.criteria.some(c=>c.id===focus.criterion))
-    const locked=board?.readOnly
+    const locked=board?.readOnly||selection?.map===map&&selection?.status?.readOnly
     const acceptance = locked || selection?.acceptance && selection !== dismissed && selection.map === map
+    const remoteInvalid=original&&(original.current===false||original.focus?.current===false||original.readOnly)&&
+      (selection?.map===map||original.focus?.map===map)
+    const unsure=!!(stale||remoteInvalid||run?.status==='accepted'&&
+      overviewRows(snapshot).find(r=>r.number===Number(map))?.state!=='passed')
+    const planned=run&&plan?.id===run.runId&&plan?.map===run.map&&run.criteria.find(c=>c.id===plan.criterion)
+    const planStale=planned&&planned.status==='accepted'&&qualityState(snapshot,run,planned)!=='passed'
     const needsCheck = Boolean(run && !acceptance)
     React.useEffect(() => {
       if (!needsCheck || !active || stale || mismatch || paused || run.status==='accepted') return
@@ -425,6 +439,8 @@ export function createFactoryView(React, extensions = {}) {
       return () => { current.current = null }
     }, [active, snapshot, map])
     React.useLayoutEffect(() => {
+      updateBoard(null)
+      setPlan(null)
       if (selection) setMap(selection.map)
       setNotice('')
     }, [selection])
@@ -468,6 +484,16 @@ export function createFactoryView(React, extensions = {}) {
       return handled(perform(async verify => {
         const next = checkSnapshot(await port.read())
         verify()
+        if(event?.type==='click'&&original&&(board||plan)&&!original.readOnly){
+          const result=await port.read('board:'+original.repo+':'+selection.map)
+          verify()
+          const {target,status}=result?.lookup??{}
+          if(!status||status.projectId!==next.projectId||status.repo!==original.repo||
+            target?.number!==selection.target.number||target.kind!==selection.target.kind||target.parent!==selection.target.parent)
+            throw Error(t('目标已变化，请返回看板。','Target changed. Return to the board.'))
+          updateBoard({selection,value:status})
+        }
+        if(next.revision!==snapshot?.revision||next.head!==snapshot?.head)setPlan(null)
         setSnapshot(next)
         if (marker && run) {
           const rows = capturedChecks(snapshot,next,run,next.runs.find(r=>r.map===map),host,buildId,JSON.parse(marker))
@@ -603,22 +629,29 @@ export function createFactoryView(React, extensions = {}) {
       board && !outdated &&
         h('details',{open:!owner,className:'v4-card',style:{overflowWrap:'anywhere'}},
           h('summary',null,t('看板只读快照 · 关闭或合并不代表验收','Board snapshot · closure or merge does not establish acceptance')),
-          h('div',null,selection.status.repo,' #',map,' · ',selection.status.at),
+          h('div',null,board.repo,' #',map,' · ',board.at),
           h('div',null,t('缓存仅供参考，返回看板重新进入可复查。','Cached for reference. Reopen from the board to recheck.')),
-          ...selection.status.lines.map((line,index)=>h('div',{key:index},line))),
+          ...board.lines.map((line,index)=>h('div',{key:index},line))),
       snapshot && h('div',{className:'v4-meta'},t('项目 ','Project '),snapshot.projectId.slice(0,12),
         ' · r',snapshot.revision,' · ',snapshot.head.slice(0,12)),
       error && h('div', { role: 'alert' }, error),
       busy && h('div', { role: 'status' }, t('正在核对项目记录…', 'Checking project records…')),
       notice && h('div', { role: 'status' }, notice),
-      acceptance && snapshot && h('details',null,
-        h('summary',null,t('项目质量 · 本地运行','Project quality · local runs')),
-        ...snapshot.runs.map(r=>{
-          const c=r.progressSummary?.counts
-          const unknown=stale||r.head!==snapshot.head||r.criteria.some(i=>i.sourceGaps?.length)
-          return h('div',{key:r.map},'#',r.map,' · ',r.title,' · ',r.paused?t('暂停','Paused'):t.term(r.status),
-            c&&(' · '+t('历史 ','Past ')+c.historical+'/'+c.total+' · '+t('当前 ','Current ')+(unknown?'?':c.current)+'/'+c.total))
-        })),
+      snapshot && (acceptance||run) && h(Quality,{t,snapshot,selection,remote:original?.current??original?.focus?.current,unavailable:!!(locked||stale||busy||error||outdated),
+        key:snapshot.projectId,onPlan:(selected,item)=>{
+          setPlan({id:selected.runId,map:selected.map,criterion:item.id})
+          setMap(selected.map)
+          setDismissed(selection)
+        }}),
+      selection?.acceptance && dismissed===selection && h('button',{type:'button',disabled:busy,onClick:()=>{
+        setDismissed(null);setPlan(null);setMap(selection.map)
+      }},t('返回原验收','Return to acceptance')),
+      planned && !acceptance && !mismatch && h('section',{className:'v4-card','data-recheck-plan':''},
+        h('strong',null,t('工厂复验计划 ','Factory recheck plan '),'#',run.map,' · ',plan.criterion),
+        h('div',null,t('仅定位，不启动。','Navigation only. No work started.')),
+        ...(run.progressSummary?.plan??[]).filter(p=>p.criteria.includes(plan.criterion)).map((p,i)=>
+          h('div',{key:i},p.method,' · ',p.host,' · ',p.blocked.join(', '))),
+        h(Evidence,{t,run,snapshot,criterion:plan.criterion,stale:!!(planStale||unsure||error||busy||paused)})),
       owner && h('div',null,t('所属地图 ','Map '),'#',owner.map,' · ',focus.criterion),
       acceptance && !locked && !owner && h('button',{type:'button',onClick:()=>setDismissed(selection)},t('前往工厂','Open factory')),
       snapshot && snapshot.runs.length > 0 && h('select', {
@@ -626,7 +659,7 @@ export function createFactoryView(React, extensions = {}) {
         onChange: e => { setDismissed(selection); setMap(e.target.value); setNotice('') },
       }, snapshot.runs.map(item => h('option', { key: item.map, value: item.map }, '#' + item.map + ' · ' + item.title)),
       h('option', { value: '' }, t('＋ 新建运行', '+ New run'))),
-      owner && h(Evidence,{t,run:owner,snapshot,criterion:focus.criterion,stale:stale||locked||!focus.current}),
+      owner && h(Evidence,{t,run:owner,snapshot,criterion:focus.criterion,stale:stale||locked||!focus.current||owner.paused}),
       snapshot && !run && !owner && acceptance && h('div',{role:'status'},t('该工单暂无验收记录。','No acceptance record for this issue.')),
       snapshot && !run && !owner && !acceptance && h(Preparation, {
         t, save, disabled, key: draft?.map || '', selection: draft, drafts, snapshot, locate:setMap,
@@ -638,21 +671,21 @@ export function createFactoryView(React, extensions = {}) {
         },
       }),
       mismatch && h('div',{role:'alert'},t('工单类型或所属地图已变化，请重新核对。','Issue type or parent changed. Review required.')),
-      run && !mismatch && acceptance && h(Evidence, {t, run, snapshot, stale:stale||!!locked}),
+      run && !mismatch && acceptance && h(Evidence, {t, run, snapshot, stale:!!(stale||locked||outdated||paused||board?.current===false)}),
       run && !mismatch && !acceptance && h('section', { className: 'v4-stack' },
         h('strong', null, '#' + run.map + ' · ' + run.title),
         h('div',{className:'v4-meta'},run.target?.kind==='child' ? t('图内单票 · 父图 #','Child of #')+run.target.parent :
           run.target?.kind==='standalone' ? t('独立工单','Standalone issue') : t('整图','Map')),
-        h('div',null,stale ? t('当前状态待核对，请刷新。','Refresh to check current status.') : paused ? t('已暂停。核对在途操作后手动恢复。','Paused. Check pending work before resuming.') :
+        h('div',null,unsure ? t('当前状态待核对，请刷新。','Refresh to check current status.') : paused ? t('已暂停。核对在途操作后手动恢复。','Paused. Check pending work before resuming.') :
           run.status==='accepted' ? t('已验收，请核对实际交付记录。','Accepted. Check delivery records.') :
           run.status==='rework' ? t('返工前核对失败反例与剩余次数。','Review failed checks and remaining attempts.') :
           run.status==='stale' ? t('版本已变化，请核对重验清单。','Version changed. Review the recheck list.') :
           t('查看下方缺口。保存和填入草稿均不会开始执行。','Review gaps below. Saving or drafting does not start work.')),
-        h('div', null, [stale ? t('待核对', 'Unverified') : t.term(run.status), ...[run.strategy, run.mode, run.scope].map(t.term)].join(' · ')),
+        h('div', null, [unsure ? t('待核对', 'Unverified') : t.term(run.status), ...[run.strategy, run.mode, run.scope].map(t.term)].join(' · ')),
         run.scope === 'stage' && !paused && !stale && h(ConfirmWorkflow, {
           key: [run.map, snapshot.revision, snapshot.head].join('/'), t, run, snapshot, save, disabled,
         }),
-        !stale && h(Progress, { t, run, language }),
+        !unsure && h(Progress, { t, run, language,snapshot }),
         h(Adoptions, { t, snapshot, run, disabled, stale,
           control: (source, entry) => handled(writeTo({ op:'record', section:'retro', entry }, source)) }),
         unavailable && h('div', { role: !verified && !checked?.error ? 'status' : 'alert' }, unavailable),
@@ -682,6 +715,6 @@ export function createFactoryView(React, extensions = {}) {
           h('button', { type: 'button', disabled: disabled || run.status === 'accepted',
             onClick: () => save({ op: paused ? 'resume' : 'pause', map: run.map }) }, t.term(paused ? 'resume' : 'pause'))),
         h('div', { className: 'v4-meta' }, t('只追加草稿，不发送。暂停会记录在项目中，执行者下次检查时生效。', 'Appends a draft without sending. Pause takes effect when the executor checks status.')),
-        h(RunSections, { key: run.map, t, run, snapshot:verified && !unresolved ? snapshot : {...snapshot,draftBlocked:true}, host, language, active, stale, write, prefill, canPrefill })))
+        h(RunSections, { key: run.map, t, run, snapshot:verified && !unresolved ? snapshot : {...snapshot,draftBlocked:true}, host, language, active, stale:unsure, write, prefill, canPrefill })))
   }
 }

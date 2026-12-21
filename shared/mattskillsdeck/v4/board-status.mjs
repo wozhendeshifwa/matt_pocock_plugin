@@ -1,3 +1,4 @@
+import {overviewRows} from './quality.mjs'
 import {checkCompletion} from './completion.mjs'
 import {githubRead} from './github-read.mjs'
 
@@ -60,14 +61,10 @@ function localLines(snapshot,item,repo,commits){
   const {run,criteria,child,fresh}=evidence(snapshot,item,repo)
   const key='#'+item.number
   if(!run)return [key+' 无唯一匹配的工厂记录 · 实现、历史、当前验收与交付未知，请核对运行身份']
-  const summary=run.progressSummary
-  const counts=summary?.counts
-  const row=summary?.rows.find(r=>r.id===criteria[0]?.id)
-  const task=summary?.tasks.find(t=>t.criteria.includes(criteria[0]?.id))
-  const progress=child&&row&&task?{implemented:Number(!!task.proof),tasks:1,historical:Number(!!row.prior),
-    current:Number(row.status==='accepted'),total:1}:child?null:counts
+  const projection=overviewRows(snapshot).find(r=>r.number===item.number&&(r.parent??null)===(item.parent?.number??null))
+  const progress=projection?.counts?.total!=null?projection.counts:null
   const gaps=c=>[...c.missing??[],...c.blockedBy??[],...c.sourceGaps??[]]
-  const current=fresh&&!criteria.some(c=>c.status==='accepted'&&gaps(c).length)
+  const current=fresh&&progress?.current!=null
   const lines=[key+' 工厂 #'+run.map+' r'+snapshot.revision+' '+run.status+(run.paused?' · 暂停':'')+
     (progress?' · 实现任务 '+progress.implemented+'/'+progress.tasks+' · 历史验收 '+progress.historical+'/'+progress.total+
     ' · 读取时本地验收 '+(current?progress.current:'?')+'/'+progress.total:' · 进度未知')+
@@ -76,7 +73,7 @@ function localLines(snapshot,item,repo,commits){
     const fact=run.execution?.[c.id]
     if(fact?.integration)commits.add(fact.integration)
     lines.push(c.id+' · '+(c.actor||'负责人未知')+' · 集成 '+(fact?.integration??'未知')+
-      (c.status==='accepted'&&fresh&&!gaps(c).length?'':' · 待复核 '+c.status+' '+gaps(c).join(', ')))
+      (c.status==='accepted'&&current&&!gaps(c).length?'':' · 待复核 '+c.status+' '+gaps(c).join(', ')))
   }
   return lines
 }
@@ -146,13 +143,14 @@ export async function readBoardStatus(root,repo,target,snapshot){
     issue(number:$n){${fields} ${target.kind==='map'?'subIssues(first:30){totalCount nodes{'+fields+'}}':''}}}}`
   const at=new Date().toISOString()
   const {projectId,head,revision}=snapshot
-  let lines,dependencies,focus,readOnly=true
+  let lines,dependencies,focus,current,readOnly=true
   try{
     const {stdout}=await githubRead(root,['api','graphql','-f','query='+query,'-f','owner='+owner,'-f','name='+name,'-F','n='+target.number])
     const data=JSON.parse(stdout)
     if(!data.data?.repository?.issue) throw Error()
     const issue=data.data.repository.issue
     const match=evidence(snapshot,issue,repo)
+    current=!!match.fresh&&!match.run?.paused
     if(match.child)focus={runId:match.run.runId,map:match.run.map,criterion:match.criteria[0].id,
       current:!!match.fresh&&!match.criteria[0].sourceGaps?.length}
     const commits=new Set()
@@ -168,5 +166,5 @@ export async function readBoardStatus(root,repo,target,snapshot){
     return unavailable(snapshot,repo,target.number,/rate limit/i.test(error.stderr??'')?'GitHub 限流':'GitHub 读取不全，检查网络、权限或离线状态')
   }
   lines.push('交付需独立核实 · 请用工厂 delivery 按部署编号核对环境、集成版本和时间')
-  return {repo,projectId,head,revision,at,readOnly,dependencies,focus,lines}
+  return {repo,projectId,head,revision,at,readOnly,dependencies,focus,current,lines}
 }

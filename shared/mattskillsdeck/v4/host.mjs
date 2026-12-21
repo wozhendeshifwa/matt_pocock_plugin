@@ -1,3 +1,5 @@
+import {overviewRows} from './quality.mjs'
+export {overviewRows}
 // Project resolution belongs to the host. A browser can edit the local plan
 // and append material, but progress and evidence come from the actual executor.
 export async function boundFactoryOperation(root, write, args, verifyHost) {
@@ -110,27 +112,4 @@ export async function factoryOperation(projectRoot, write, command, revisionOnly
   } else if (command !== undefined) throw new Error('Factory reads do not accept commands')
   if (revisionOnly) return readFactoryRevision(projectRoot)
   return write ? writeFactory(projectRoot, command, verify) : readFactory(projectRoot)
-}
-
-export function overviewRows(snapshot){
-  return snapshot.runs.flatMap(run=>{
-      const summary=run.progressSummary
-      if(!summary||!run.nodes?.[0])return []
-      const incomplete=c=>c.sourceGaps?.length||c.blockedBy?.length||c.missing?.length||c.status!=='accepted'
-      const project=(number,parent,criteria,counts)=>({
-        number,parent,paused:run.paused,counts:{...counts,current:run.head===snapshot.head&&
-          !criteria.some(c=>c.sourceGaps?.length||c.blockedBy?.length||c.status==='accepted'&&c.missing?.length)?counts.current:null},
-        first:criteria.find(incomplete)?.id,
-        blocked:criteria.filter(incomplete).length
-      })
-      const items=[project(run.target.number,run.target.parent,run.criteria,summary.counts)]
-      if(run.target.kind==='map')for(const c of run.criteria){
-        const number=Number(/^#([1-9]\d*)(?:\s|$)/.exec(c.text.trim())?.[1])
-        const row=summary.rows.find(r=>r.id===c.id)
-        const task=summary.tasks.find(t=>t.criteria.includes(c.id))
-        if(number&&row&&task)items.push(project(number,run.target.number,[c],{
-          implemented:Number(!!task.proof),tasks:1,historical:Number(!!row.prior),current:run.events.some(e=>e.criterion===c.id&&e.ticketNode)?Number(row.status==='accepted'):null,total:1}))
-      }
-      return items
-    })
 }

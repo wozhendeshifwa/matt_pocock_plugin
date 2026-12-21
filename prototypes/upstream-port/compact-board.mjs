@@ -90,8 +90,12 @@ function CompactBoard({st,h,rows,render,fold,sort,include}){
     const owners=list(row.assignees).map(a=>a.login||a.name||(typeof a==='string'?a:'?')).join(', ')
     const blocks=[...new Set([...list(row.blockedBy).map(d=>d?.number??d?.key??d),...row.dependenciesRead?.openKeys||[]])].filter(n=>typeof n!=='object')
     const uncertain=specDependenciesUnknown(st,row)||row.blockedBy?.totalCount>list(row.blockedBy).length
+    const label={conflict:t('归属冲突','Conflict'),failed:t('失败','Failed'),stale:t('已过期','Expired'),
+      pending:t('待验证','Pending'),blocked:t('阻塞','Blocked'),unknown:t('证据不全','Unverified')}[run?.state]
     const warning=run?.paused?t('已暂停','Paused'):uncertain?t('依赖未知','Unknown dependencies'):blocks.length?t('核对前置 ','Check dependencies ')+blocks.map(n=>'#'+n).join(', '):
-      run?.blocked?t('待核验 ','Check ')+(run.first||run.blocked):!c||c.current==null?t('缺少可核实证据','Evidence unavailable'):null
+      label?label+' '+(run.first||''):run?.blocked?t('待核验 ','Check ')+(run.first||run.blocked):
+      overview&&!match?.length&&!row.effortId?t('未进入工厂','Not in factory'):!c||c.current==null?t('缺少可核实证据','Evidence unavailable'):
+      run.state==='passed'?t('本地通过','Locally passed'):null
     return h('article',{key:id,'data-board-item':row.number,style:{minWidth:0,padding:'10px 0',borderBottom:'1px solid var(--dsw-alias-border-l1)',overflowWrap:'anywhere'}},
       render(row),
       h('div',{className:'msd-measures'},
@@ -100,7 +104,7 @@ function CompactBoard({st,h,rows,render,fold,sort,include}){
         metric(t('历史验收','Past'),c?.historical,c?.total),
         metric(t('当前验收','Current'),c?.current,c?.total)),
       h('div',{className:'msd-measures'},
-        owners&&h('span',null,owners),warning&&h('strong',null,warning),
+        owners&&h('span',null,owners),label&&warning&&!warning.includes(label)&&h('strong',null,label),warning&&h('strong',null,warning),
         nested.length>0&&h('button',{type:'button','aria-expanded':open,disabled:!!auto,className:'dsws-btn',
           onClick:()=>toggle(id)},(open?t('收起','Collapse'):t('展开','Expand'))+' · '+nested.length)),
       (row.childrenRead&&row.childrenRead.state!=='complete'||map&&stats?.total>all.length)&&

@@ -74,3 +74,41 @@ test('local overview never promotes a text-only mapping or missing evidence to c
   assert.equal(overviewRows(snapshot)[1].first,'i2')
   assert.equal(overviewRows(snapshot)[1].counts.historical,1)
 })
+
+test('shared quality index masks old results and collapses overlapping ticket scopes in either order',async()=>{
+  const {qualityIndex,overviewRows}=await import('./quality.mjs')
+  const {snapshot,run}=fixture()
+  for(const [change,status] of [[{},'passed'],[{paused:true},'paused'],[{head:'old'},'stale']]){
+    const s={...snapshot,runs:[{...run,...change}]}
+    assert.equal(qualityIndex(s)[0].state,status)
+    assert.ok(overviewRows(s).every(row=>row.state===status))
+  }
+  for(const [change,state] of [[{status:'rework'},'failed'],[{blockedBy:['i1']},'blocked'],[{missing:['quality']},'pending']]){
+    const s={...snapshot,runs:[{...run,criteria:[{...run.criteria[0],...change}]}]}
+    assert.equal(qualityIndex(s)[0].state,state)
+    assert.ok(overviewRows(s).every(row=>row.counts.current===null))
+  }
+  const own={...run,map:'2',target:{kind:'child',number:2,parent:1},nodes:['B','A']}
+  for(const runs of [[own,run],[run,own]]){
+    const s={...snapshot,runs}
+    assert.deepEqual(qualityIndex(s).map(row=>row.state),['conflict'])
+    assert.ok(overviewRows(s).every(row=>row.state==='conflict'&&row.counts.current===null))
+  }
+  run.progressSummary.counts.total=0
+  assert.equal(qualityIndex(snapshot)[0].state,'unknown')
+})
+
+test('paused and incomplete runs remain distinct from absent records on every projection',async()=>{
+  const {qualityIndex,overviewRows}=await import('./quality.mjs')
+  const {run,snapshot,read}=fixture()
+  run.paused=true
+  assert.equal(qualityIndex(snapshot)[0].state,'paused')
+  assert.ok(overviewRows(snapshot).every(row=>row.counts.current===null))
+  assert.doesNotMatch(read(),/读取时本地验收 1\/1/)
+  run.paused=false
+  delete run.progressSummary
+  assert.equal(qualityIndex(snapshot)[0].state,'unknown')
+  assert.ok(overviewRows(snapshot).every(row=>row.counts.current===null))
+  assert.equal(overviewRows(snapshot).length,2)
+  assert.match(read(),/进度未知/)
+})
