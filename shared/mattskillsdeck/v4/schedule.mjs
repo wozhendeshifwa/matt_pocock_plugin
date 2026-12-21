@@ -135,7 +135,10 @@ async function dispatch(request, snapshot, {command, folder, root, current, seal
   if (!await current()) return
   if (!info) await mkdir(directory, {mode:0o700,recursive:true})
   if (!(await inspect(directory))?.isDirectory()) throw new Error('Unsafe check directory')
-  const actor = command.actor ?? request.actor
+  // Resume has no human signer. Attribute only the built-in worker's own run.
+  const automated = command.op === 'resume' && stage === 'regression' &&
+    ['proof-base','proof-variants','host-disposal'].includes(runner)
+  const actor = automated ? 'factory:regression' : command.actor ?? request.actor
   const options = { root, snapshot, command, directory, sealed }
   let receipt
   try {

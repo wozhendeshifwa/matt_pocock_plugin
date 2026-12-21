@@ -199,7 +199,7 @@ test('application distinguishes dispatch from observation and never revives old 
   assert.equal((await decision('resume')).applications.metrics.passed.count,0)
 })
 for (const ids of [['list'],['list','other']]) test('base and extension runs retain separate evidence for '+ids.join(','),async t=>{
-  const {add,read}=await fixture(t)
+  const {add,read,root}=await fixture(t)
   for(const [map,input,expected] of [
     ['31','以占位文字充当 DSH 凭据，或将测试者、两名审查人重复登记。另设一条有效对照。',
       '10 条无效记录均不能解锁下游。证据齐备且审查独立的有效对照可以解锁。'],
@@ -232,6 +232,19 @@ for (const ids of [['list'],['list','other']]) test('base and extension runs ret
     assert.ok(rows.filter(r=>r.map==='12' && r.runner===runner).every(r=>r.id===target.id))
     assert.equal(history.find(a=>a.id===target.id).receipt.measured,total)
   }
+  await add({op:'pause'})
+  await writeFile(join(root,'changed.js'),'new input during pause')
+  const resumed=await add({op:'resume'})
+  const updated=resumed.runs.find(r=>r.map==='12')
+  const checks=updated.schedule.requests.filter(r=>r.check.runner.startsWith('proof-'))
+  assert.equal(checks.length,2)
+  for(const request of checks){
+    assert.equal(request.revision,resumed.revision)
+    assert.equal(request.status,'passed')
+    assert.equal(request.actor,'factory:regression')
+  }
+  assert.ok(updated.schedule.gate.every(g=>g.status==='passed'))
+  assert.deepEqual((await read()).runs.find(r=>r.map==='12').schedule.gate,updated.schedule.gate)
 })
 test('gate reuse retains the measured revision and requires identical proof',async()=>{
   const {applicationReport}=await import('./application.mjs')
