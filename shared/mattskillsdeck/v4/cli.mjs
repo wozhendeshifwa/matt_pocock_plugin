@@ -7,7 +7,7 @@ import { planHandoff } from './handoff.mjs'
 const help = [
   'MattSkillsDeck V4 · 在已核对的项目根目录执行 node "<cliPath>" status | archive | wait | handoff | preview | apply | help',
   '主树 progress waiting 指定 workerId、criterion 排队。独立会话在对应隔离树 progress running 确认开始，再报 ready。暂停恢复后先报 blocked 确认停止。并行需声明互不重叠的 inputs.modules。每步带当前 head，actor 由宿主核实，不接受代签。',
-  '明确获准并停止在途工作后，主树 retire 要求 runId、confirmed:true、reason 和当前 head。保留历史，重新准备时从零开始。archive 只读旧版。',
+  '明确获准并停止在途工作后，主树 retire 要求 runId、confirmed:true、reason 和当前 head。保留历史，重新准备时从零开始。archive 只读旧版，archivedDecisions 供追溯，不参与新运行匹配。',
   'child <map> <child> <runId> <revision> [zh|en] 只读核实工厂计划中以 #子票号 开头的可接项，返回单票草稿，不认领。',
   'status 只读项目和地图。apply 从标准输入读取一个 UTF-8 JSON 对象，成功输出同格式快照。',
   'delivery 地图号 验收项 GitHub部署编号 只读回查已验收集成版本的实际环境、成功状态和时间，不触发部署。',

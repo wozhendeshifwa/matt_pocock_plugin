@@ -397,13 +397,19 @@ async function scheduled(state, command) {
 export async function readArchive(root) {
   const {log,previous} = await load(root,true)
   // Never expose a live reporter, draft target or transferable approval.
-  const runs = runsFrom(log,log.at(-1)?.version).map(({map,title,paused,events}) =>
+  const historical=runsFrom(log,log.at(-1)?.version)
+  const snapshot={projectId:log[0]?.command.projectId, head:log.at(-1)?.version, runs:historical}
+  const {entries,issues}=improvementLibrary(snapshot)
+  // The directory identity predates repository binding. Keep these decisions
+  // out of the live library, including when issue numbers happen to match.
+  const archivedDecisions=entries.map(({status,...entry})=>({...entry,historicalStatus:status,readOnly:true}))
+  const runs = historical.map(({map,title,paused,events}) =>
     ({map,title,paused,events:events.length,status:'archived'}))
   const history = log.map(({command,version,at,format,measurement,currentDigest}) => ({
     revision:command.revision+1, map:command.map, version, at, format, action:command.op,
     material:command, proofStatus:measurement ? (measurement===currentDigest?'intact':'missing-or-changed') : 'unverified'
   }))
-  return {readOnly:true,revision:log.length,checksum:previous,runs,history}
+  return {readOnly:true,revision:log.length,checksum:previous,runs,history,archivedDecisions,archiveIssues:issues}
 }
 
 export async function readFactory(root) {

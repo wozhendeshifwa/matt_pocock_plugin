@@ -264,6 +264,10 @@ test('gate reuse retains the measured revision and requires identical proof',asy
   assert.equal(report().metrics.passed.count,1)
   assert.equal(report().rows[0].revision,3)
   assert.equal(report().history.length,1)
+  snapshot.runs[0].schedule.gate=[{criterion:'list',issues:[{id:'source-counter:slow',status:'blocked'}]}]
+  assert.equal(report().metrics.passed.count,0)
+  assert.equal(report().rows[0].invalidated,true)
+  snapshot.runs[0].schedule.gate=[]
   reuse.proof='unknown'
   assert.equal(report().metrics.passed.count,0)
 })
@@ -609,3 +613,33 @@ for(const count of [0,1,2])test('terminal signoff is independent of adoption cou
   assert.ok(restored.criteria[0].evidence.every(e=>e.head===before.head))
   assert.equal(restored.events.filter(e=>e.op==='evidence'&&e.kind==='test').length,3)
 })
+
+for (const [kind,number,parent] of [['map',42,null],['child',43,42],['standalone',53,null]]) {
+  test('current adoption is scheduled once and revoked across restart for '+kind,async t=>{
+    const {mkdir}=await import('node:fs/promises')
+    const base=await mkdtemp(join(await realpath(tmpdir()),'scope-'))
+    t.after(()=>rm(base,{recursive:true,force:true}))
+    const root=join(base,'child-routing')
+    await mkdir(root)
+    const add=async (action,map='50')=>{
+      const {projectId,head,revision}=await readFactory(root)
+      return writeFactory(root,{projectId,head,revision,map,requestId:randomUUID(),...action})
+    }
+    await add({...create,target:{kind:'standalone',number:50,parent:null}})
+    const counter={...report,op:'counter',caseId:'flash'}
+    await add({...counter,action:'define',input:'慢加载子票',expected:'首帧至末帧都不闪现'})
+    const [card]=reviewImprovements(await add({...counter,action:'verify',actual:'首帧闪现',result:'fail',proof:'before.webm 100ms'}))
+    const decide=type=>add({op:'record',section:'retro',entry:{type,suggestion:card.id}})
+    await decide('adopt')
+    const map=String(number)
+    const first=await add({...create,target:{kind,number,parent}},map)
+    assert.equal(requests(first).length,1)
+    assert.equal(requests(first)[0].check.sources[0].id,card.id)
+    await add(progress,map)
+    const read=()=>readFactory(root)
+    assert.equal(requests(await read()).length,1)
+    await decide('revoke')
+    assert.equal(requests(await read()).length,0)
+    assert.equal((await read()).applications.metrics.passed.count,0)
+  })
+}

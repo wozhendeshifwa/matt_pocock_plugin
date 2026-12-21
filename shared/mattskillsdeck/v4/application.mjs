@@ -146,7 +146,7 @@ export function applicationReport(snapshot,records,log) {
           reuse.revision === a.revision && reuse.proof === a.receipt.proof) && a.fingerprint === fingerprint &&
           a.revision > origin.revision && a.sources.some(s=>s.id === origin.id && s.revision === origin.revision))
         const last = current.at(-1)
-        const issue = run.schedule.gate?.find(g=>g.criterion === criterion)?.issues.find(i=>i.id === id)
+        const issue = run.schedule.gate?.find(g=>g.criterion === criterion)?.issues.find(i=>i.id === id || i.id.startsWith('source-'))
         const valid = last?.measured && request.status === last.status && (!issue || last.status === 'failed')
         const status = valid ? last.status : last ? 'blocked' : 'planned'
         rows.push({sourceId:origin.id,sourceMap:source.map,sourceCriterion:source.criterion,
