@@ -312,7 +312,7 @@ test('interrupted publication and two clients retrying one decision preserve the
   const [first] = reviewImprovements(await add(correction))
   const original = await read()
   const command = await prepare(decision(first.id, 'adopt'))
-  const interrupted = join(root, '.scratch', 'mattskillsdeck-v4', randomUUID() + '.tmp')
+  const interrupted = join(root, '.scratch', 'mattskillsdeck-v6', randomUUID() + '.tmp')
   await mkdir(interrupted)
   await writeFile(join(interrupted, 'command.json'), '{"format":4,')
   assert.deepEqual(await read(), original)

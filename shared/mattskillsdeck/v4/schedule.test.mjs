@@ -427,7 +427,7 @@ test('legacy history survives an unrelated prior adoption and a changed head',as
     for(const kind of ['test','spec','quality']){
       const {revision}=await add({...submission,criterion,kind,actor:kind+'-reviewer'})
       if(kind==='quality'){
-        const folder=join(root,'.scratch','mattskillsdeck-v4',String(revision).padStart(10,'0')+'.rev')
+        const folder=join(root,'.scratch','mattskillsdeck-v6',String(revision).padStart(10,'0')+'.rev')
         await rm(join(folder,'accepted.log'))
       }
     }
@@ -453,7 +453,7 @@ test('only sealed intermediate adopted reviews survive unrelated changes, never 
   await writeFile(join(root,'readme.txt'),'original')
   const initial=await add({...bill,criteria:[...bill.criteria,
     {id:'help',text:'文档排版',needs:['test'],dependsOn:[]}]})
-  const base='.scratch/mattskillsdeck-v4/'+String(initial.revision).padStart(10,'0')+'.rev/'
+  const base='.scratch/mattskillsdeck-v6/'+String(initial.revision).padStart(10,'0')+'.rev/'
   const inputs={modules:['amount.txt'],unrelated:['readme.txt'],dependencies:[]}
   await writeFile(join(root,'help.txt'),'help')
   await add({...progress,criterion:'help',inputs:{modules:['help.txt'],dependencies:[]},note:'文档排版'})
@@ -560,7 +560,7 @@ for(const count of [0,1,2])test('terminal signoff is independent of adoption cou
   await writeFile(join(root,'readme.txt'),'initial')
   for(const c of criteria)await writeFile(join(root,c.id+'.txt'),c.text)
   const initial=await add({...create,criteria})
-  const base='.scratch/mattskillsdeck-v4/'+String(initial.revision).padStart(10,'0')+'.rev/'
+  const base='.scratch/mattskillsdeck-v6/'+String(initial.revision).padStart(10,'0')+'.rev/'
   const proof=async name=>{
     const path=base+name+'.md'
     await writeFile(join(root,path),name+' · 3.10 USD')

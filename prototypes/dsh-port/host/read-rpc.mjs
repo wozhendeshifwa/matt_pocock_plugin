@@ -263,15 +263,17 @@ export function createReadRpc({ ctx, run, logger, service, lifetime } = {}) {
   }
 
   async function factory(payload, write) {
-    const allowed = ['sessionId', 'workspaceId', 'expectedWorkspace', ...(write ? ['command'] : ['revisionOnly'])]
+    const allowed = ['sessionId', 'workspaceId', 'expectedWorkspace', 'expectedBinding', ...(write ? ['command'] : ['revisionOnly'])]
     if (Object.keys(payload).some(key => !allowed.includes(key))) {
       throw new Error('Unexpected factory argument')
     }
     const { sessionId, workspaceId, expectedWorkspace, command } = payload
-    const { factoryOperation } = await sharedModule('v4/host.mjs')
+    const { boundFactoryOperation } = await sharedModule('v4/host.mjs')
     const registered = ctx.get('workspaceRegistry')?.list?.()
     const root = await verifyBinding(sessionId, workspaceId, expectedWorkspace, registered)
-    const snapshot = await factoryOperation(root, write, command, payload.revisionOnly)
+    const snapshot = await boundFactoryOperation(root, write, payload, async () => {
+      await verifyBinding(sessionId, workspaceId, expectedWorkspace, ctx.get('workspaceRegistry')?.list?.())
+    })
     if (write || payload.revisionOnly) return snapshot
     // This is session telemetry, never part of the persisted factory document.
     return { ...snapshot, contextPressure: await readContextPressure(ctx, sessionId) }
@@ -292,6 +294,11 @@ export function createReadRpc({ ctx, run, logger, service, lifetime } = {}) {
     const owners = registered.filter(item => Array.isArray(item?.sessionIds) && item.sessionIds.includes(sessionId))
     if (matches.length !== 1 || paths.length !== 1 || owners.length !== 1 ||
         matches[0] !== paths[0] || matches[0] !== owners[0]) throw new Error('Session or Workspace unavailable or changed')
+    const session = ctx.get('agents')?.get?.(sessionId)?.session ?? ctx.get('sessions')?.get?.(sessionId)
+    const header = session?.header
+    if (header?.id !== sessionId || !header.cwd || !samePath(header.cwd, expectedWorkspace)) {
+      throw new Error('Session or Workspace directory changed')
+    }
     return matches[0].path
   }
 

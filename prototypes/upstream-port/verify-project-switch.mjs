@@ -5,6 +5,7 @@ import {createNativeDraftOutputs} from './native-draft-outputs.mjs';
 const dom=new JSDOM('<main id="root"></main>',{runScripts:'outside-only'});
 const w=dom.window;
 let active={threadId:'project-a-1',projectId:'project-a',projectRoot:'C:/a',cwd:'C:/a'};
+let repo='a/repo';
 let poll;
 let disposed=0;
 let lastPayload=null;
@@ -21,7 +22,7 @@ w.postMessage=message=>{
  if(message.params?.name==='deck_upstream_read')lastPayload=message.params.arguments?.payload;
  if(message.params?.arguments?.method==='skill.prepare')preparations.push(message.params);
  const result=message.method==='ui/initialize'?{hostContext:{},hostCapabilities:{openLinks:{},experimental:{'openai/message':{draft:{}}}}}:
- message.params.name==='deck_current_project'?{structuredContent:active}:
+ message.params.name==='deck_current_project'?{structuredContent:active && {...active,repo}}:
  message.params.arguments?.method==='skill.prepare'?{structuredContent:{ok:true,value:{status:'source-unbound',bindings:[]}}}:
  {structuredContent:{ok:true,value:{}}};
  const respond=()=>w.dispatchEvent(new w.MessageEvent('message',{source:w,data:{jsonrpc:'2.0',id:message.id,result}}));
@@ -48,6 +49,11 @@ for (const target of ['active', 'new']) {
   assert.equal((await mounts[0].services.codexActions.prefill(target,'same-project draft')).status,'requested');
 }
 assert.equal(messages.length,2,'native draft requests restore the original append path');
+const captured = mounts[0].services.codexActions.captureTarget();
+repo='b/repo';
+await assert.rejects(mounts[0].services.codexActions.prefill('active','old',{expectedIdentity:captured}),/切换/);
+assert.equal(messages.length,2);
+repo='a/repo';
 assert.equal(messages[0]._meta['openai/message'].send,false);
 assert.equal(new URL(messages[1].url).searchParams.get('projectId'),'project-a');
 const preparation=await mounts[0].services.skillPreparation.prepare('tdd');
@@ -81,6 +87,11 @@ active={threadId:'project-a-4',projectId:'project-a',projectRoot:'C:/a',cwd:'C:/
 await poll();
 assert.equal(disposed,2);
 assert.equal(mounts[2].props.sessionId,'C:/a');
+await assert.rejects(mounts[0].services.connection.rpc.call('/api','dsws',{method:'snapshot'}),/已切换/);
+await assert.rejects(mounts[0].services.factory.read(),/已切换/);
+const posted = messages.length;
+for (const target of ['active','new']) await assert.rejects(mounts[0].services.codexActions.prefill(target,'stale'));
+assert.equal(messages.length,posted);
 const backResult=await mounts[2].services.connection.rpc.call('/api','dsws',{method:'snapshot'});
 assert.deepEqual(backResult,{ok:true,value:{}});
 

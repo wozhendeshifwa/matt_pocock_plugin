@@ -23,7 +23,7 @@ test('eight checks retain history and scope revalidation to changed inputs',asyn
     assert.equal(new Set(plan.flatMap(p=>p.criteria)).size,8-count)
     if(phase===2)assert.equal(rows.find(r=>r.id==='170').impact.type,'unaffected')
     if(phase===0||phase===2){
-      const path=join(dir,'demo','.scratch','mattskillsdeck-v4','0000000001.rev','fixture-170-0.log')
+      const path=join(dir,'demo','.scratch','mattskillsdeck-v6','0000000001.rev','fixture-170-0.log')
       const {readFile}=await import('node:fs/promises')
       const original=await readFile(path)
       await writeFile(path,'changed')
@@ -127,7 +127,7 @@ for(const [scenario,recheck] of [
       const read=async name=>Number(await readFile(join(root,name+'.txt'),'utf8'))
       const value=await read(id)*(id==='consumer'?await read('shared'):2)
       const result=value===4?'pass':'fail'
-      const path='.scratch/mattskillsdeck-v4/'+String(run(map).events[0].revision).padStart(10,'0')+'.rev/'+id+state.revision+'.md'
+      const path='.scratch/mattskillsdeck-v6/'+String(run(map).events[0].revision).padStart(10,'0')+'.rev/'+id+state.revision+'.md'
       const actual='计算结果 '+value
       executions.push(id)
       await writeFile(join(root,path),actual)

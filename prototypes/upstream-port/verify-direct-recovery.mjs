@@ -11,7 +11,7 @@ async function fixture({ detail = false } = {}) {
   const w = dom.window;
   w.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
   const rows = [10, 11].map(number => ({ key: String(number), number, type: 'issue', title: 'Recovery ' + number, state: 'OPEN', labels: ['needs-triage'], assignees: [], comments: { nodes: [] }, blockedBy: [], url: 'https://github.com/fixture/repo/issues/' + number }));
-  const controls = { source: 'A', allowed: true, sourceGate: null, hostGate: null, hostFailure: null, navigate: false, current: { threadId: 'thread-a', projectRoot: '/project', projectId: 'project-a', cwd: '/project/sub' } };
+  const controls = { source: 'A', allowed: true, sourceGate: null, hostGate: null, hostFailure: null, navigate: false, current: { repo: 'fixture-binding', threadId: 'thread-a', projectRoot: '/project', projectId: 'project-a', cwd: '/project/sub' } };
   const writes = [], copies = [];
   const actions = createNativeDraftOutputs({ capabilities: { openLinks: {}, experimental: { 'openai/message': { draft: {} } } }, getIdentity: () => controls.current, readIdentity: async () => { if (controls.identityGate) await controls.identityGate.promise; return controls.current; }, async request(method, params) {
     writes.push({ method, params });

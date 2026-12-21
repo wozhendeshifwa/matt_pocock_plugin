@@ -3,7 +3,7 @@ import {progressTracker,capture,summarize} from './progress-summary.mjs'
 import { applyGate } from './acceptance-gate.mjs'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, open, readFile, readdir, realpath, rename, rmdir, unlink, writeFile } from 'node:fs/promises'
-import { fingerprint, inspect, storage } from './workspace.mjs'
+import { fingerprint, inspect, storage, repositoryBinding } from './workspace.mjs'
 import { currentFormat, runsFrom } from './run.mjs'
 import { improvementLibrary } from './retro.mjs'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
@@ -68,7 +68,7 @@ async function project(root) {
   const actual = await realpath(root)
   const stat = await directory(root)
   if (!stat || canonical(actual) !== canonical(root)) throw new Error('Unsafe project directory or link')
-  const projectId = hash(JSON.stringify([canonical(actual), stat.dev, stat.ino]))
+  const projectId = hash(JSON.stringify([canonical(actual), stat.dev, stat.ino, await repositoryBinding(actual)]))
   return { root: actual, projectId, dir: storage(actual) }
 }
 
@@ -111,7 +111,7 @@ export async function readFactoryRevision(root) {
 // Never interpret a free-form proof as a path. Only a text file directly
 // inside this map's verified creation revision may certify reuse.
 async function proofDigest(dir,start,proof){
-  const prefix='.scratch/mattskillsdeck-v4/'+revisionName(start)+'/'
+  const prefix='.scratch/mattskillsdeck-v6/'+revisionName(start)+'/'
   if(typeof proof!=='string'||!proof.startsWith(prefix))return null
   const match=/^([a-zA-Z0-9_-]+\.(?:log|txt|md)):(\d+)(?:\s|$)/.exec(proof.slice(prefix.length))
   if(!match)return null
@@ -221,7 +221,7 @@ function snapshot({ projectId, head, log, inventory },pending) {
 
 // Publish complete bytes with create-if-absent semantics across host processes.
 // Interrupted writes leave only unreferenced temp files, never a lock to break.
-async function append(dir, entry, inventory, historySize) {
+async function append(dir, entry, inventory, historySize, verify) {
   const raw = JSON.stringify({ ...entry, checksum: hash(JSON.stringify(entry)) })
   checkCapacity(entry.command.revision + 1, historySize + Buffer.byteLength(raw))
   if (!await exists(dir, true)) throw new Error('Missing storage directory')
@@ -246,6 +246,7 @@ async function append(dir, entry, inventory, historySize) {
     }
     // Nonempty revision directories cannot be replaced by rename.
     if (!await exists(dir)) throw new Error('Missing storage directory')
+    if (verify) await verify()
     await rename(temp, target)
   } catch (error) {
     await unlink(join(temp, 'baseline.json')).catch(e => { if (e.code !== 'ENOENT') throw e })
@@ -299,7 +300,7 @@ export async function readFactory(root) {
   return scheduled(await load(root))
 }
 
-export async function writeFactory(root, command) {
+export async function writeFactory(root, command, verify) {
   command = ownCommand(command)
   const state = await load(root)
   if (command.projectId !== state.projectId) throw new Error('projectId mismatch')
@@ -354,11 +355,14 @@ export async function writeFactory(root, command) {
   const needsProofGate = result.runs.some(run => run.events.some(event => event.rejectedAtFormat === 5))
   entry.format = Math.max(state.log.at(-2)?.format ?? 1, entry.basis||entry.measurement||command.task ? 8 : pausedControl ? 6 : needsProofGate ? 5 : 4)
   try {
-    await append(state.dir, entry, state.inventory, state.size)
+    await append(state.dir, entry, state.inventory, state.size, async () => {
+      if (verify) await verify()
+      if ((await project(root)).projectId !== state.projectId) throw new Error('Factory projectId changed')
+    })
   } catch (error) {
     if (!['EEXIST', 'EPERM', 'ENOTEMPTY'].includes(error.code) ||
         (await load(root)).log.length <= command.revision) throw error
-    return writeFactory(root, command)
+    return writeFactory(root, command, verify)
   }
   if (['evidence', 'counter', 'revise', 'promote'].includes(command.op)) {
     const now = await fingerprint(state.root)

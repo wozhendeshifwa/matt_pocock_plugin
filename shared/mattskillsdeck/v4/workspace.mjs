@@ -1,11 +1,11 @@
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { lstat, open, readdir, readlink } from 'node:fs/promises'
-import { dirname, join, relative, resolve, sep } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
 
 const run = promisify(execFile)
-const data = '.scratch/mattskillsdeck-v4'
+const data = '.scratch/mattskillsdeck-v6'
 export const storage = root => join(root, data)
 
 export async function inspect(path) {
@@ -34,6 +34,34 @@ async function git(root, ...args) {
   return stdout
 }
 
+// Do not expose remote URLs (which can contain credentials) to the panel.
+// Keep this separate from the historic project ID and content fingerprint.
+export async function repositoryBinding(root, requireRemote = false) {
+  const digest = createHash('sha256').update(root)
+  const tracked = await inGit(root)
+  if (tracked) {
+    try {
+      const [dir, remotes] = await Promise.all([
+        git(root, 'rev-parse', '--absolute-git-dir'),
+        git(root, 'remote', '-v'),
+      ])
+      if (requireRemote && !/^origin\s+\S+\s+\(fetch\)$/m.test(remotes)) throw new Error('Missing origin')
+      digest.update(JSON.stringify([dir, remotes]))
+    } catch {
+      throw new Error('无法核实 Git 工作区及远端，请检查项目后重新打开工厂。')
+    }
+  }
+  if (requireRemote && !tracked) throw new Error('缺少 Git 仓库绑定。')
+  return digest.digest('hex')
+}
+
+export async function verifyProjectDirectory(root, cwd) {
+  if (!root || !cwd || !isAbsolute(cwd) || isAbsolute(relative(root, cwd)) || relative(root, cwd).split(sep)[0] === '..' ||
+      (await inGit(cwd) && await git(cwd, 'rev-parse', '--absolute-git-dir') !== await git(root, 'rev-parse', '--absolute-git-dir'))) {
+    throw new Error('项目目录与当前工作区不匹配。')
+  }
+}
+
 async function gitFiles(root, digest) {
   const [head, index, extra] = await Promise.all([
     git(root, 'rev-parse', '--verify', '--quiet', 'HEAD').catch(error => {
@@ -57,7 +85,7 @@ async function gitFiles(root, digest) {
 
 function internal(path) {
   if (process.platform === 'win32') path = path.toLowerCase()
-  return path === data || path.startsWith(data + '/')
+  return [data, '.scratch/mattskillsdeck-v4'].some(dir => path === dir || path.startsWith(dir + '/'))
 }
 
 async function plainFiles(root, paths, prefix = '') {

@@ -222,6 +222,8 @@
     // Show a neutral loading state until the host's thread identity resolves.
     document.getElementById("root").textContent = "正在识别当前聊天的项目…";
     let current = null;
+    let projectEpoch = 0, mountEpoch = 0;
+    const sameTarget = (a, b) => a && b && ['threadId','projectId','projectRoot','cwd','repo'].every(key => a[key] === b[key]);
     let dispose = null;
     let checking = false;
     // The board is scoped to the Codex project root, not to an individual chat.
@@ -262,6 +264,7 @@
         if (message && root.textContent !== message) root.textContent = message;
         return;
       }
+      projectEpoch++;
       current = null;
       dispose?.();
       dispose = null;
@@ -273,15 +276,20 @@
       try {
         const project = await readProject();
         if (!project) return;
-        if (current?.projectRoot === project.projectRoot) {
+        if (current?.projectRoot === project.projectRoot && current?.projectId === project.projectId) {
           // Same project, different chat: keep the mounted board and its state.
           // Only the identity used for the next request moves to the new thread.
+          if (!sameTarget(current, project)) projectEpoch++;
           current = project;
           return;
         }
         clearPanel("");
         current = project;
         const mountedProject = project;
+        const instance = ++mountEpoch;
+        const valid = (epoch, target) => instance === mountEpoch && epoch === projectEpoch &&
+          sameTarget(current, target) && current.projectRoot === mountedProject.projectRoot;
+        let expectedBinding;
         const session = sessionOf(project);
         const useSessions = selector => {
           const active = current ? sessionOf(current) : null;
@@ -301,27 +309,32 @@
           run: language === "en" ? "Run" : "运行",
         };
         async function callForProject(channel, endpoint, request) {
+          const epoch = projectEpoch;
           if (channel !== "/api" || endpoint !== "dsws") throw new Error("Unknown upstream channel");
           const atCall = current;
-          if (!atCall || atCall.projectRoot !== mountedProject.projectRoot) throw new Error("项目已切换，旧请求已丢弃。");
+          if (!valid(epoch, atCall) || !sameTarget(atCall, await readProject()) || !valid(epoch, atCall)) throw new Error("项目已切换，旧请求已丢弃。");
           const tool = isWriteCall(request.method, request.payload) ? "deck_upstream_write" : "deck_upstream_read";
           const reply = await rpc("tools/call", { name: tool, arguments: { ...request, payload: { ...request.payload, expectedThreadId: atCall.threadId } } });
-          if (!current || current.threadId !== atCall.threadId || current.projectRoot !== atCall.projectRoot) throw new Error("项目已切换，旧请求已丢弃。");
+          if (!sameTarget(atCall, await readProject()) || !valid(epoch, atCall)) throw new Error("项目已切换，旧请求已丢弃。");
           if (reply.isError) throw new Error(reply.content?.[0]?.text ?? (tool === "deck_upstream_write" ? "操作未完成。" : "项目数据读取失败。"));
           return reply.structuredContent ?? JSON.parse(reply.content[0].text);
         }
         async function factoryCall(name, args = {}) {
           const expected = current;
+          const epoch = projectEpoch;
           function same(project) {
-            return project && expected && project.threadId === expected.threadId &&
+            return valid(epoch, expected) && sameTarget(project, expected) &&
               project.projectRoot === mountedProject.projectRoot && expected.projectRoot === mountedProject.projectRoot;
           }
           if (!same(await readProject()) || !same(current)) throw new Error('聊天或项目已切换，请重新打开工厂。');
           const reply = await rpc('tools/call', { name, arguments: {
-            expectedThreadId: expected.threadId, ...args,
+            ...args, expectedThreadId: expected.threadId, expectedBinding,
           } });
           if (!same(await readProject()) || !same(current)) throw new Error('项目已切换，请在原项目核对工厂记录。');
           if (reply.isError) throw new Error(reply.content?.[0]?.text || '工厂记录不可用。');
+          const token = reply.structuredContent?.binding;
+          if (!token || (expectedBinding && expectedBinding !== token)) throw new Error('工厂绑定已失效，请重新打开侧栏。');
+          expectedBinding = token;
           return reply.structuredContent;
         }
         dispose = window.MattSkillsCodex.mount(document.getElementById("root"), {
@@ -332,12 +345,13 @@
             write: command => factoryCall('deck_factory_write', { command }),
           },
           skillPreparation: { async prepare(name) {
+            const epoch = projectEpoch;
             const atCall = current;
             const active = await readProject();
-            if (!atCall || !active || atCall.projectRoot !== mountedProject.projectRoot || active.projectRoot !== atCall.projectRoot || active.threadId !== atCall.threadId) throw new Error('聊天或项目已切换，旧技能准备已停止。');
+            if (!valid(epoch, atCall) || !sameTarget(active, atCall)) throw new Error('聊天或项目已切换，旧技能准备已停止。');
             const reply = await rpc('tools/call', { name: 'deck_upstream_write', arguments: { method: 'skill.prepare', payload: { name, expectedThreadId: atCall.threadId } } });
             const after = await readProject();
-            if (!current || !after || current.threadId !== atCall.threadId || current.projectRoot !== atCall.projectRoot || after.threadId !== atCall.threadId || after.projectRoot !== atCall.projectRoot) throw new Error('聊天或项目已切换，旧技能准备已停止。');
+            if (!valid(epoch, atCall) || !sameTarget(after, atCall)) throw new Error('聊天或项目已切换，旧技能准备已停止。');
             if (reply.isError) throw new Error(reply.content?.[0]?.text ?? '技能更新状态无法核验。');
             const result = reply.structuredContent ?? JSON.parse(reply.content[0].text);
             return result.value ?? result;
@@ -349,10 +363,10 @@
             async loadIssue(number) {
               const issue = number ? { number } : this.currentIssue;
               if (!issue?.number) throw new Error('请先在看板打开当前Issue，或填写Issue编号。');
-              const atCall = await readProject();
-              if (!atCall || atCall.projectRoot !== mountedProject.projectRoot) throw new Error('项目已切换。');
+              const epoch = projectEpoch, atCall = await readProject();
+              if (!valid(epoch, atCall)) throw new Error('项目已切换。');
               const reply = await rpc('tools/call', { name: 'deck_upstream_read', arguments: { method: 'issueDetail', payload: { ...issue, expectedThreadId: atCall.threadId } } });
-              if (!current || current.projectRoot !== atCall.projectRoot || current.threadId !== atCall.threadId) throw new Error('聊天已切换，请重试。');
+              if (!sameTarget(atCall, await readProject()) || !valid(epoch, atCall)) throw new Error('聊天已切换，请重试。');
               if (reply.isError) throw new Error(reply.content?.[0]?.text ?? 'Issue读取失败。');
               const result = reply.structuredContent ?? JSON.parse(reply.content[0].text);
               const value = result.value ?? result;
@@ -360,11 +374,11 @@
               return value.issue ?? value;
             },
             async call(method, input = {}) {
-              const atCall = await readProject();
-              if (!atCall || !current || atCall.projectRoot !== mountedProject.projectRoot || current.projectRoot !== atCall.projectRoot) throw new Error('项目已切换，旧操作已丢弃。');
+              const epoch = projectEpoch, atCall = await readProject();
+              if (!valid(epoch, atCall)) throw new Error('项目已切换，旧操作已丢弃。');
               const read = ['list', 'prepare', 'detail', 'mergePreview', 'cleanPreview', 'shutdownPreview'].includes(method);
               const reply = await rpc('tools/call', { name: read ? 'deck_sandbox_read' : 'deck_sandbox_write', arguments: { method, input, expectedThreadId: atCall.threadId } });
-              if (!current || current.projectRoot !== atCall.projectRoot || current.threadId !== atCall.threadId) throw new Error('聊天已切换，请核对任务列表；不会自动重发启动。');
+              if (!sameTarget(atCall, await readProject()) || !valid(epoch, atCall)) throw new Error('聊天已切换，请核对任务列表；不会自动重发启动。');
               if (reply.isError) throw new Error(reply.content?.[0]?.text ?? '沙箱操作未完成。');
               return reply.structuredContent ?? JSON.parse(reply.content[0].text);
             },
@@ -381,8 +395,8 @@
           // atomic replacement or verified composer readback.
           codexActions: window.MattSkillsCodex.createNativeDraftOutputs({
             capabilities: initialization.hostCapabilities,
-            getIdentity: () => current?.projectRoot === mountedProject.projectRoot ? current : null,
-            readIdentity: readProject,
+            getIdentity: () => valid(projectEpoch, current) ? { ...current, projectEpoch } : null,
+            readIdentity: async () => ({ ...await readProject(), projectEpoch }),
             request: rpc,
           }),
           connection: { rpc: { call: callForProject } },

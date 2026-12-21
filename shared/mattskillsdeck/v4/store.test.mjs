@@ -211,7 +211,7 @@ test('history capacity includes measurement and checksum before a revision is pu
   while (state.revision < 32) {
     state = await writeFactory(root, command(state, progress('a', 'running', 'step ' + state.revision)))
   }
-  const dir = '.scratch/mattskillsdeck-v4'
+  const dir = '.scratch/mattskillsdeck-v6'
   const proof = dir + '/0000000001.rev/result.log'
   await writeFile(join(root, proof), 'passed')
   const verify = command(state, { ...check, action: 'verify', actor: 'tester', result: 'pass', actual: '无闪烁', proof: proof + ':1' })
@@ -233,6 +233,8 @@ test('history capacity includes measurement and checksum before a revision is pu
 
 test('a planning run accepts definitions and planning progress, never execution or acceptance reports', async t => {
   const root = await project(t)
+  execFileSync('git', ['init','-q'], {cwd:root, windowsHide:true})
+  execFileSync('git', ['remote','add','origin','https://example.invalid/team/project.git'], {cwd:root, windowsHide:true})
   const { head } = await apply(root, { ...create(), scope: 'stage' })
   const check = { op: 'counter', criterion: 'a', caseId: 'flash', head }
   await apply(root, { ...check, action: 'define', input: 'slow load', expected: 'no flash' })
@@ -517,7 +519,7 @@ test('project storage rejects junctions instead of following data through links'
   const root = await project(t)
   const outside = await project(t)
   const scratch = join(root, '.scratch')
-  const dir = join(scratch, 'mattskillsdeck-v4')
+  const dir = join(scratch, 'mattskillsdeck-v6')
   const rev = join(dir, '0000000001.rev')
   const initial = await readFactory(root)
   for (const level of [scratch, dir, rev, join(rev, 'command.json')]) {
@@ -540,7 +542,7 @@ test('project storage rejects foreign and corrupted history instead of silently 
   const outside = await project(t)
   const scratch = join(root, '.scratch')
   const good = await apply(root, create())
-  const data = join(scratch, 'mattskillsdeck-v4')
+  const data = join(scratch, 'mattskillsdeck-v6')
   await cp(scratch, join(outside, '.scratch'), { recursive: true })
   await assert.rejects(readFactory(outside), /projectId/)
   const first = join(data, '0000000001.rev', 'command.json')
@@ -574,11 +576,16 @@ test('CLI receives exactly one JSON command from stdin and can recover a lost re
     assert.match(bad.stderr, /help/)
   }
   assert.deepEqual(await readdir(root), [])
-  const first = cli(['apply'], request)
+  assert.match(cli(['apply'], request).stderr, /Git/)
+  execFileSync('git', ['init','-q'], {cwd:root,windowsHide:true})
+  assert.match(cli(['apply'], JSON.stringify(command(await readFactory(root),create()))).stderr, /远端/)
+  execFileSync('git', ['remote','add','origin','https://example.invalid/team/project.git'], {cwd:root,windowsHide:true})
+  const boundRequest = JSON.stringify(command(await readFactory(root),create()))
+  const first = cli(['apply'], boundRequest)
   assert.equal(first.status, 0, first.stderr)
   const saved = JSON.parse(first.stdout)
   assert.equal(saved.revision, 1)
-  assert.deepEqual(JSON.parse(cli(['apply'], request).stdout), saved)
+  assert.deepEqual(JSON.parse(cli(['apply'], boundRequest).stdout), saved)
   const waiting = JSON.stringify(command(saved, progress('a', 'waiting', 'CI #23 仍在排队')))
   assert.equal(cli(['apply'], waiting).status, 0)
   const resumed = JSON.parse(cli(['status']).stdout)
@@ -613,7 +620,7 @@ test('simultaneous initial retries recover one committed event even with an inte
   const replies = await Promise.all(Array.from({ length: 10 }, () => writeFactory(root, first)))
   for (const reply of replies) assert.deepEqual(reply, replies[0])
   assert.equal(replies[0].revision, 1)
-  await mkdir(join(root, '.scratch', 'mattskillsdeck-v4', randomUUID() + '.tmp'))
+  await mkdir(join(root, '.scratch', 'mattskillsdeck-v6', randomUUID() + '.tmp'))
   const paused = await apply(root, { op: 'pause' })
   assert.equal(paused.revision, 2)
   assert.deepEqual(await writeFactory(root, first), paused)
@@ -691,7 +698,7 @@ async function historicalProject(t, actions) {
   const { projectId, head } = await readFactory(root)
   let previous = projectId
   for (const [revision, { format = 1, ...action }] of actions.entries()) {
-    const dir = join(root, '.scratch', 'mattskillsdeck-v4', String(revision + 1).padStart(10, '0') + '.rev')
+    const dir = join(root, '.scratch', 'mattskillsdeck-v6', String(revision + 1).padStart(10, '0') + '.rev')
     await mkdir(dir, { recursive: true })
     const entry = { format, previous, command: command({ projectId, revision }, { head, ...action }),
       version: head, at: '2026-12-14T10:00:00.000Z' }
@@ -882,7 +889,7 @@ test('a previously missed trial conflict revokes only its branch after replaying
 // On-disk compatibility contract with the other host while updating both clients.
 async function storedFormat(root, revision) {
   const dir = String(revision).padStart(10, '0') + '.rev'
-  const path = join(root, '.scratch', 'mattskillsdeck-v4', dir, 'command.json')
+  const path = join(root, '.scratch', 'mattskillsdeck-v6', dir, 'command.json')
   return JSON.parse(await readFile(path, 'utf8')).format
 }
 
@@ -974,4 +981,19 @@ test('cannot return to relaxed legacy validation after a new-format command', as
     const downgrade = await historicalProject(t, [valid, { op: 'pause', format: format - 1 }])
     await assert.rejects(readFactory(downgrade), /format/i)
   }
+})
+
+test('V6 leaves legacy revisions untouched and starts the same map without inherited credit', async t => {
+  const root = await project(t)
+  const before = await readFactory(root)
+  const dir = join(root, '.scratch', 'mattskillsdeck-v4', '0000000001.rev')
+  await mkdir(dir, { recursive: true })
+  const legacy = join(dir, 'command.json')
+  const raw = JSON.stringify({command:{map:'23',op:'pause'},format:4})
+  await writeFile(legacy, raw)
+  assert.deepEqual(await readFactory(root), before)
+  const current = await apply(root, create())
+  assert.equal(current.revision, 1)
+  assert.equal(current.runs[0].status, 'prepared')
+  assert.equal(await readFile(legacy, 'utf8'), raw)
 })

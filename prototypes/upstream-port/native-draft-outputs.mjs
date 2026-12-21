@@ -20,9 +20,9 @@ export function createNativeDraftOutputs({ capabilities, getIdentity, readIdenti
       if (!['active', 'new'].includes(target)) throw new Error('未知草稿出口，不会自动改投。');
       if (typeof text !== 'string') throw new Error('缺少可见草稿文本。');
       const expected = { ...(expectedIdentity || getIdentity()) };
-      if (!expected.threadId || !expected.projectRoot) throw new Error('无法确认目标项目或聊天。');
+      if (!expected.threadId || !expected.projectRoot || typeof expected.repo !== 'string' || !expected.repo.trim()) throw new Error('无法确认目标项目或聊天。');
       if (target === 'new' && newReason()) throw new Error(newReason());
-      const same = value => value?.threadId === expected.threadId && value?.projectRoot === expected.projectRoot && value?.projectId === expected.projectId && value?.cwd === expected.cwd;
+      const same = value => value?.threadId === expected.threadId && value?.projectRoot === expected.projectRoot && value?.projectId === expected.projectId && value?.cwd === expected.cwd && value?.projectEpoch === expected.projectEpoch && value?.repo === expected.repo;
       const active = await readIdentity();
       if (!same(active) || !same(getIdentity())) throw new Error('聊天或项目已切换，旧注入已停止；请重新确认目标。');
       let response;

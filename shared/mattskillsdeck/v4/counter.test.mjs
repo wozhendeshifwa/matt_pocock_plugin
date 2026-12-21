@@ -4,13 +4,15 @@ import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { spawnSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { readFactory, writeFactory } from './store.mjs'
 import { factoryOperation } from './host.mjs'
 
 const ui = { id: 'ui', text: '待办可见', needs: ['test'], dependsOn: [] }
 async function project(t, criteria = [ui]) {
   const root = await mkdtemp(join(await realpath(tmpdir()), 'msd-counter-'))
+  execFileSync('git', ['init','-q'], {cwd:root, windowsHide:true})
+  execFileSync('git', ['remote','add','origin','https://example.invalid/team/project.git'], {cwd:root, windowsHide:true})
   t.after(() => rm(root, { force: true, recursive: true }))
   const read = () => readFactory(root)
   async function apply(action) {

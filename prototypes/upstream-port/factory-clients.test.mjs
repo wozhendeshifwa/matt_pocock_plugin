@@ -50,7 +50,7 @@ async function client(t, host, draftsAvailable = true, delayedSnapshots) {
   const w = dom.window
   w.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} }
   const doc = w.document
-  const route = { threadId: 'thread-A', projectId: 'desktop-A', projectRoot: 'C:/Project/Repo', cwd: 'C:/Project/Repo' }
+  const route = { repo: 'fixture-binding', threadId: 'thread-A', projectId: 'desktop-A', projectRoot: 'C:/Project/Repo', cwd: 'C:/Project/Repo' }
   const issue = { number: 42, key: '42', title: 'First linked map', state: 'OPEN', type: 'issue', labels: ['wayfinder:map'], assignees: [], blockedBy: [] }
   const board = {
     ok: true, workspaceRoot: route.projectRoot, repoRoot: route.projectRoot, repo: { owner: 'fixture', name: 'repo' },
@@ -71,14 +71,14 @@ async function client(t, host, draftsAvailable = true, delayedSnapshots) {
       state.revision++
       state.runs = runsFrom(changes.map(command => ({ command, version: state.head, at: '2026-12-14T10:00:00.000Z' })), state.head)
     } else reads.push(payload)
-    return structuredClone(state)
+    return { ...structuredClone(state), binding: 'test-project' }
   }
   const upstream = ({ method }) => ({
     ok: true, value: ['snapshot', 'refresh'].includes(method) ? board
       : method === 'issueDetail' ? { ok: true, issue: { ...issue, body: 'Map body', comments: { nodes: [] } } }
       : { ok: true, cwd: route.cwd, workspaceRoot: route.projectRoot },
   })
-  let switchProject
+  let switchProject, roundTrip
   if (host === 'codex') {
     const dir = await mkdtemp(join(tmpdir(), 'msd-factory-client-'))
     t.after(() => rm(dir, { recursive: true, force: true }))
@@ -102,6 +102,15 @@ async function client(t, host, draftsAvailable = true, delayedSnapshots) {
     t.after(() => w.dispatchEvent(new w.Event('pagehide')))
   } else {
     const f = fixtureContext()
+    const listeners = new Set()
+    f.services.sessions.list.subscribe = fn => { listeners.add(fn); return () => listeners.delete(fn) }
+    roundTrip = () => {
+      const original = f.session.cwd
+      for (const cwd of ['C:/other', original]) {
+        f.session.cwd = cwd
+        for (const fn of listeners) fn()
+      }
+    }
     for (const store of [f.services.locale, f.services.sessions.list, f.services.workspaces.list]) {
       const stable = store.getSnapshot()
       store.getSnapshot = () => stable
@@ -112,6 +121,9 @@ async function client(t, host, draftsAvailable = true, delayedSnapshots) {
       return 'applied'
     } } : undefined
     f.services.connection.rpc.call = async (channel, endpoint, request) =>
+      delayedSnapshots && request.method === 'factoryRead' && !request.payload.revisionOnly
+        ? new Promise(resolve => delayedSnapshots.push(() => resolve({ok:false,error:{message:'STALE-SESSION-A'}})))
+        :
       ['factoryRead', 'factoryWrite'].includes(request.method)
         ? { ok: true, value: snapshot(request.payload, request.method === 'factoryWrite') }
         : upstream(request)
@@ -137,7 +149,7 @@ async function client(t, host, draftsAvailable = true, delayedSnapshots) {
     }
     assert.fail('Timed out: ' + (doc.querySelector('.msd-v4')?.outerHTML || doc.body.textContent).slice(-2000))
   }
-  return { doc, w, messages, reads, changes, switchProject, until, state, boardRequests }
+  return { doc, w, messages, reads, changes, switchProject, roundTrip, until, state, boardRequests }
 }
 
 test('Codex discards a delayed board snapshot after pagehide without an unhandled rejection', async t => {
@@ -184,7 +196,7 @@ for (const host of ['codex', 'dsh']) test(host + ' keeps previews and local edit
 })
 
 for (const host of ['codex', 'dsh']) test(host + ' assembled client opens a map, saves locally, appends a draft and refuses a stale target', async t => {
-  const { doc, w, messages, reads, changes, switchProject, until } = await client(t, host)
+  const { doc, w, messages, reads, changes, switchProject, roundTrip, until } = await client(t, host)
   const button = text => [...doc.querySelectorAll('.msd-v4 button')].find(b => b.textContent === text)
   const field = name => doc.querySelector('.msd-v4 [aria-label="' + name + '"]')
   await until(() => doc.querySelector('[aria-label="#42 First linked map"]'))
@@ -288,4 +300,18 @@ for (const host of ['codex', 'dsh']) test(host + ' assembled client opens a map,
   assert.equal(button('填入草稿').disabled, true)
   assert.equal(changes.length, writes)
   assert.equal(messages.length, 4)
+})
+
+test('DSH discards a late factory response after leaving and returning to a session directory', async t => {
+  const delayed = []
+  const {doc, until, roundTrip, messages, changes} = await client(t, 'dsh', true, delayed)
+  const tab = () => doc.querySelector('[data-mattskills-tab="factory"]')
+  await until(tab)
+  tab().click()
+  await until(() => delayed.length)
+  roundTrip()
+  delayed.shift()()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.doesNotMatch(doc.body.textContent, /STALE-SESSION-A/)
+  assert.deepEqual([messages, changes], [[], []])
 })

@@ -133,7 +133,11 @@ async function execute(root, action, args) {
     if (request.previewId !== previewId(request)) throw new Error('Preview the exact revision before confirming')
     delete request.previewId
   }
-  return writeFactory(root, request)
+  const { repositoryBinding } = await import('./workspace.mjs')
+  const binding = await repositoryBinding(root, true)
+  return writeFactory(root, request, async () => {
+    if (await repositoryBinding(root, true) !== binding) throw new Error('项目远端已变更，请重新核对。')
+  })
 }
 
 try {

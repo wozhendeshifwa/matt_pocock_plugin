@@ -13,6 +13,8 @@ import { reviewImprovements } from './retro.mjs'
 // exercises restarts and the installed command-line contract.
 test('resume a paused rehearsal, repair a counterexample and verify a correction across restarts', async t => {
   const cwd = await mkdtemp(join(await realpath(tmpdir()), 'factory-flow-'))
+  execFileSync('git', ['init','-q'], {cwd:cwd, windowsHide:true})
+  execFileSync('git', ['remote','add','origin','https://example.invalid/team/project.git'], {cwd:cwd, windowsHide:true})
   t.after(() => rm(cwd, { force: true, recursive: true }))
   const initial = await factoryOperation(cwd, false)
   const map = '42'

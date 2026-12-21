@@ -1,6 +1,23 @@
 // Project resolution belongs to the host. A browser can edit the local plan
 // and append material, but progress and evidence come from the actual executor.
-export async function factoryOperation(projectRoot, write, command, revisionOnly = false) {
+export async function boundFactoryOperation(root, write, args, verifyHost) {
+  const { repositoryBinding } = await import('./workspace.mjs')
+  const binding = await repositoryBinding(root, write)
+  if ((write || args.expectedBinding !== undefined) && args.expectedBinding !== binding) {
+    throw new Error('Project binding changed. 工作区或远端已变更，请重新打开工厂。')
+  }
+  async function check() {
+    if (await repositoryBinding(root) !== binding) throw new Error('工作区或远端已变更，请在原项目核对。')
+    await verifyHost()
+    if (await repositoryBinding(root) !== binding) throw new Error('工作区或远端已变更，请在原项目核对。')
+  }
+  await verifyHost()
+  const snapshot = await factoryOperation(root, write, args.command, args.revisionOnly, check)
+  await check()
+  return { ...snapshot, binding }
+}
+
+export async function factoryOperation(projectRoot, write, command, revisionOnly = false, verify) {
   const { readFactory, readFactoryRevision, writeFactory } = await import('./store.mjs')
   if (typeof revisionOnly !== 'boolean' || (write && revisionOnly)) throw new Error('Invalid factory read mode')
   if (write) {
@@ -10,5 +27,5 @@ export async function factoryOperation(projectRoot, write, command, revisionOnly
     }
   } else if (command !== undefined) throw new Error('Factory reads do not accept commands')
   if (revisionOnly) return readFactoryRevision(projectRoot)
-  return write ? writeFactory(projectRoot, command) : readFactory(projectRoot)
+  return write ? writeFactory(projectRoot, command, verify) : readFactory(projectRoot)
 }
