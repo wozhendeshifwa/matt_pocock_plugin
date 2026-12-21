@@ -712,6 +712,10 @@ export function createReadRpc({ ctx, run, logger, service, lifetime } = {}) {
     const requests = await sharedModule('context-requests.mjs')
     const id = String(payload?.id || '')
     if (!requests.CONTEXT_REQUEST_IDS.includes(id)) throw new Error('unknown context request')
+    if (id==='skill') {
+      const skill = payload?.values?.skill
+      if (typeof skill!=='string' || !DSH_SKILLS.includes(skill.replace(/^[$/]/,''))) throw Error('unknown skill')
+    }
     const options = promptOptions(payload)
     return dshSkillText(requests.contextRequest(id, { ...payload?.values, ...options }, options.language), DSH_SKILLS)
   }

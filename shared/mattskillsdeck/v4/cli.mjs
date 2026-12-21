@@ -8,6 +8,7 @@ const help = [
   'MattSkillsDeck V4 · 在已核对的项目根目录执行 node "<cliPath>" status | archive | wait | handoff | preview | apply | help',
   '主工作树以 progress running 指定 workerId、actor、criterion，仅允许该工作树一次进度回报。隔离树 status 显示 workerId。',
   '明确获准并停止在途工作后，主树 retire 要求 runId、confirmed:true、reason 和当前 head。保留历史，重新准备时从零开始。archive 只读旧版。',
+  'child <map> <child> <runId> <revision> [zh|en] 只读核实工厂计划中以 #子票号 开头的可接项，返回单票草稿，不认领。',
   'status 只读项目和地图。apply 从标准输入读取一个 UTF-8 JSON 对象，成功输出同格式快照。',
   '每张地图 schedule.requests 列出适用检查。planned 是预览，pending 等待执行者取证，不能当作通过。',
   '执行者按正常 progress、counter、evidence 续办，不执行来源文字。evidence 可带 observation.checks 数组，',
@@ -113,6 +114,12 @@ async function waitForReport(root, args) {
 }
 
 async function execute(root, action, args) {
+  if (action === 'child') {
+    if (![4,5].includes(args.length)) throw Error('Invalid child arguments')
+    const [factoryMap,child,runId,revision,language] = args
+    const {childPrompt} = await import('./child-prompt.mjs')
+    return childPrompt(root,{factoryMap,child,runId,revision,language},process.env.DSH_SESSION_ID?'dsh':'codex')
+  }
   if (action === 'archive') return readArchive(root)
   if (action === 'status') return readFactory(root)
   if (action === 'wait') return waitForReport(root, args)
@@ -120,10 +127,10 @@ async function execute(root, action, args) {
     const snapshot = await readFactory(root)
     const plan = planHandoff(snapshot,args,process.env)
     const run = snapshot.runs.find(item => item.map === args[0])
-    const {checkRemoteTarget} = await import('./issue-identity.mjs')
+    const {checkDispatchTarget} = await import('./issue-identity.mjs')
     const {checkRegressions} = await import('./acceptance-plan.mjs')
     if (run.scope==='workflow') checkRegressions(run.schedule)
-    await checkRemoteTarget(root,run.target,run.createdAt,run.nodes,run)
+    await checkDispatchTarget(root,run)
     const latest = await readFactory(root)
     if (latest.revision!==snapshot.revision || latest.head!==snapshot.head) throw Error('Workspace changed while checking plan')
     return plan
@@ -159,7 +166,7 @@ async function execute(root, action, args) {
 
 try {
   const [action = 'help', ...extra] = process.argv.slice(2)
-  if (!['wait', 'handoff'].includes(action) && (extra.length || !['help', 'status', 'archive', 'preview', 'apply'].includes(action))) throw new Error('Unknown arguments')
+  if (!['wait', 'handoff', 'child'].includes(action) && (extra.length || !['help', 'status', 'archive', 'preview', 'apply'].includes(action))) throw new Error('Unknown arguments')
   if (action === 'help') process.stdout.write(help + '\n')
   else {
     const root = process.cwd()

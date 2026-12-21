@@ -48,7 +48,7 @@ test('continuation anchors actual version, counterexample repair, local waits an
     }
     const stage = factoryPrompt(snapshot, { ...run, scope: 'stage' }, { host, language })
     const prefix = host === 'codex' ? '$' : '/'
-    assert.ok(text.includes(prefix + 'implement-spec') && text.includes(prefix + 'implement '))
+    assert.ok(text.includes(prefix + 'implement-spec') && text.includes('CLI child') && !text.includes(prefix + 'implement '))
     assert.match(text, language === 'zh' ? /合并前.*最新.*PR/ : /latest PR.*before merg/i)
     assert.match(text, language === 'zh' ? /发布.*部署.*破坏性.*授权/ : /permission.*release.*deploy.*destructive/i)
     assert.doesNotMatch(stage, /[/$]implement\b/)

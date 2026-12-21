@@ -27,7 +27,7 @@ for (const language of ['zh', 'en']) for (const host of ['codex', 'dsh']) {
     assert.doesNotMatch(text, dsh ? /create_thread/ : /deck_handoff_start/)
   }
   test(host + ' ' + language + ' production routes retain context, mode and narrower scope', () => {
-    for (const skill of ['implement', 'implement-spec', 'diagnosing-bugs', 'wayfinder', 'code-review']) {
+    for (const skill of ['diagnosing-bugs', 'wayfinder', 'code-review']) {
       const text = request('skill', { skill })
       if (text.includes('🎯')) {
         assert.equal(text.match(/^\$[\w-]+$/gm)?.length,1)
@@ -38,22 +38,22 @@ for (const language of ['zh', 'en']) for (const host of ['codex', 'dsh']) {
       assert.match(text, scope)
       assert.doesNotMatch(request('skill', { skill, mode: 'interactive' }), automated)
     }
-    for (const id of ['mapExecute', 'newBugWayfinder', 'tpl.fix', 'tpl.execute', 'newWayfinder', 'newArchitectureReview']) {
+    for (const id of ['newBugWayfinder', 'newWayfinder', 'newArchitectureReview']) {
       checkRelay(request(id))
       assert.doesNotMatch(request(id, { mode: 'interactive' }), automated)
     }
-    for (const labels of [['wayfinder:map'], ['spec'], ['bug', 'ready-for-agent'], ['wayfinder:task', 'ready-for-agent']]) {
-      checkRelay(issue(labels))
-      checkRelay(issue(labels, { executionScope: 'stage' }))
-      assert.doesNotMatch(issue(labels, { mode: 'interactive' }), automated)
+    // Without a run, preparation is not a relay-capable task.
+    const unbound = [
+      ...['mapExecute','tpl.fix','tpl.execute'].map(id=>request(id)),
+      ...['implement','implement-spec','tdd'].map(skill=>request('skill',{skill})),
+      ...[['wayfinder:map'],['spec'],['bug','ready-for-agent'],['wayfinder:task','ready-for-agent']]
+        .flatMap(labels=>[issue(labels),issue(labels,{executionScope:'stage'})]),
+    ]
+    for (const text of unbound) {
+      assert.match(text,en ? /software factory/ : /软件工厂/)
+      assert.doesNotMatch(text,automated)
+      assert.doesNotMatch(text,/deck_handoff_save|[$/]implement|deck_issue_report/)
     }
-    for (const text of [request('mapExecute'), issue(['spec'])])
-      assert.match(text, en ? /one ticket at a time/ : /按依赖逐票调度/)
-    assert.match(request('tpl.execute'), en ? /working diff/ : /未提交改动/)
-    assert.match(issue(['bug', 'ready-for-agent']), en ? /rejected hypotheses/ : /已排除假设/)
-    assert.match(issue(['wayfinder:task', 'ready-for-agent']), en ? /Only this ticket/ : /仅处理本票/)
-    const stage = issue(['bug', 'ready-for-agent'], { executionScope: 'stage' })
-    assert.match(stage, en ? /^Autonomous: .*Single stage:.*Only this ticket\./m : /^完全自主、静默输入：.*单阶段执行：.*仅处理本票，/m)
   })
   test(host + ' ' + language + ' review transfer cannot confer implementation or tracker authority', () => {
     for (const text of [

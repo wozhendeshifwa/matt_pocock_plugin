@@ -71,14 +71,16 @@ const policies = ['zh','en'].map(language => handoffPolicy({host:'codex',languag
 function managed(text) {
   text=text.replaceAll('\r\n','\n')
   const name=/^\$([a-z][a-z0-9-]*)\r?\n/.exec(text)?.[1]
+  // Retired standalone implementation drafts cannot activate automatic relay.
+  if (['implement','implement-spec','tdd'].includes(name)) return false
   if (name && !['handoff','setup-matt-pocock-skills'].includes(name)) {
-    for(const scope of ['stage','workflow'])for(const lang of ['zh','en']){
-      const prefix=compactSkillPrefix(name,'codex','autonomous',scope,lang)
+    for(const lang of ['zh','en']){
+      const prefix=compactSkillPrefix(name,'codex','autonomous','stage',lang)
       if(prefix && (text===prefix || text.startsWith(prefix+'\n')))return true
     }
   }
   if (!text.includes('deck_context_pressure')) return false
-  if (/^\$wayfinder #[1-9]\d* · /.test(text)) {
+  if (/^\$(?:wayfinder|implement) #[1-9]\d* · /.test(text)) {
     return /^projectId=".*" mode=autonomous scope=(?:stage|workflow) strategy=(?:standard|persistent|parallel)$/m.test(text) &&
       /CLI handoff [1-9]\d*/.test(text)
   }
@@ -87,7 +89,7 @@ function managed(text) {
     try { return JSON.parse(data).mode === 'autonomous' && text.includes('deck_handoff_save') }
     catch { return false }
   }
-  return /^\$[\w-]+\r?\n/.test(text) && /^(?:完全自主、静默输入：|Autonomous: decide routine matters)/m.test(text) &&
+  return /(?:单阶段执行：|Single stage:)/.test(text) && /^\$[\w-]+\r?\n/.test(text) && /^(?:完全自主、静默输入：|Autonomous: decide routine matters)/m.test(text) &&
     !/^(?:按需交互：|Interactive: investigate)/m.test(text) && policies.some(policy => text.includes(policy))
 }
 

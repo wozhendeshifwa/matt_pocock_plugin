@@ -13,7 +13,10 @@ const fields = Object.fromEntries([
 ].map(key => [key, line]));
 const list = { anyOf: [line, { type: 'array', items: line, minItems: 1, maxItems: 50 }] };
 const properties = {
-  factoryMap: { type: 'string', pattern: '^[1-9][0-9]{0,15}$', description: '本项目已保存的工厂运行。只可另选 language，沿用保存的模式、范围和策略。' },
+  child: { type:'string',pattern:'^[1-9][0-9]{0,15}$' },
+  runId: line,
+  revision: { type:'string',pattern:'^[0-9]+$' },
+  factoryMap: { type: 'string', pattern: '^[1-9][0-9]{0,15}$', description: '本项目已保存的工厂运行。单票须同时提供 child、runId、revision，可另选 language，沿用保存的模式、范围和策略。' },
   key: { type: 'string', pattern: '^[0-9]{1,16}$', description: '当前项目的 Issue 编号，不带 #。' },
   effortId: { type: 'string', pattern: '^[\\p{L}\\p{N}_-][\\p{L}\\p{N}_.-]{0,127}$', description: '仅本地票使用，单个目录名。' },
   id: { type: 'string', enum: CONTEXT_REQUEST_IDS.filter(id => id !== 'skill') },
@@ -43,8 +46,10 @@ function checkObject(value, allowed) {
 
 function validate(args) {
   checkObject(args, properties);
+  const binding = ['child','runId','revision'];
+  if (binding.some(k=>Object.hasOwn(args,k)) && (!args.factoryMap || !binding.every(k=>Object.hasOwn(args,k)))) throw Error('子票须绑定运行和修订。');
   if (['key', 'id', 'skill', 'factoryMap'].filter(key => Object.hasOwn(args, key)).length !== 1 ||
-      (Object.hasOwn(args, 'factoryMap') && Object.keys(args).some(key => !['factoryMap', 'language'].includes(key))) ||
+      (Object.hasOwn(args, 'factoryMap') && Object.keys(args).some(key => !['factoryMap', 'language', ...binding].includes(key))) ||
       (args.key !== undefined ? args.values !== undefined : args.effortId !== undefined)) {
     throw new Error('请提供 key、id、skill、factoryMap 中的一项，不能混用参数。');
   }
@@ -84,19 +89,23 @@ export async function getPrompt(args, project, readIssue) {
   const { key, id, skill, mode, executionScope, language = 'zh' } = args;
   const options = { mode, executionScope, language, host: 'codex' };
   const result = { status: 'ok', version: CONTEXT_REQUEST_VERSION };
+  if (args.child) {
+    const { childPrompt } = await import('../../shared/mattskillsdeck/v4/child-prompt.mjs');
+    return { ...result, ...await childPrompt(project,args,'codex') };
+  }
   if (args.factoryMap) {
     const { readFactory } = await import('../../shared/mattskillsdeck/v4/store.mjs');
     const snapshot = await readFactory(project).catch(() => { throw new Error('无法核对项目工厂记录，请在侧栏刷新。'); });
     const run = snapshot.runs.find(item => item.map === args.factoryMap);
     const text = run && factoryPrompt(snapshot, run, options);
     if (!text) throw new Error('未找到可接续的运行，请核对地图编号和暂停或验收状态。');
-    const { checkRemoteTarget } = await import('../../shared/mattskillsdeck/v4/issue-identity.mjs');
+    const { checkDispatchTarget } = await import('../../shared/mattskillsdeck/v4/issue-identity.mjs');
     const { checkRegressions } = await import('../../shared/mattskillsdeck/v4/acceptance-plan.mjs');
     if (run.scope==='workflow') checkRegressions(run.schedule);
-    await checkRemoteTarget(project, run.target, run.createdAt, run.nodes, run);
+    await checkDispatchTarget(project,run);
     const latest = await readFactory(project);
     if (latest.head!==snapshot.head || latest.revision!==snapshot.revision) throw Error('核验期间版本变化，请刷新。');
-    return { ...result, factoryMap: run.map, kind: 'factory', skill: 'wayfinder', text };
+    return { ...result, factoryMap: run.map, kind: 'factory', skill: /^\$([\w-]+)\b/.exec(text)?.[1] || null, text };
   }
   if (key) {
     const issue = await readTicket(args, project, readIssue);

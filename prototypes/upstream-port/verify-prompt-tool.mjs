@@ -1,4 +1,6 @@
 import '../../shared/mattskillsdeck/v4/github-read.fixture.mjs'
+import {execFileSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
 import path from 'node:path';
@@ -18,7 +20,7 @@ const threadId = '15555555-5555-4555-8555-555555555555';
 const outsideId = '25555555-5555-4555-8555-555555555555';
 const siblingId = '35555555-5555-4555-8555-555555555555';
 const temp = await realpath(await mkdtemp(path.join(tmpdir(), 'deck-prompt-project-')));
-const project = path.join(temp, 'project');
+const project = path.join(temp, 'child-routing');
 const sibling = project + (process.platform === 'win32' ? '-other' : ' ');
 const { home } = await createTestCodexHome({
   prefix: 'deck-prompt-home-', projectRoots: [project],
@@ -85,12 +87,32 @@ try {
   const prepared = await writeFactory(project, {
     projectId, head, revision: 0, requestId: 'prepare', op: 'create', map: '42', title: 'USER_TITLE',
     mode: 'interactive', strategy: 'persistent', scope: 'workflow',
-    criteria: [{ id: 'list', text: 'PRIVATE_CRITERION', needs: ['test'], dependsOn: [] }],
+    criteria: [{ id: 'list', text: '#43 PRIVATE_CRITERION', needs: ['test'], dependsOn: [] }, {id:'claimed',text:'#44 claimed',needs:['test'],dependsOn:[]}],
   });
+  const bound = {factoryMap:'42',child:'43',runId:prepared.runs[0].runId,revision:String(prepared.revision)};
+  for (const language of ['zh','en']) {
+    const single = await prompt({...bound,language});
+    assert.equal(single.skill,'implement');
+    assert.match(single.text,/^\$implement #43/);
+    assert.doesNotMatch(single.text,/implement-spec|PRIVATE_/);
+    assert.ok(single.text.includes(bound.runId));
+  }
+  for (const extra of [{child:'44'},{child:'45'},{child:'42'},{runId:'fake'},{revision:'0'},{mode:'interactive'},{key:'43'}])
+    assert.equal((await call({...bound,...extra})).isError,true);
+  const cli = fileURLToPath(new URL('../../shared/mattskillsdeck/v4/cli.mjs',import.meta.url));
+  const fixture = new URL('../../shared/mattskillsdeck/v4/github-read.fixture.mjs',import.meta.url).href;
+  const runChild = child => JSON.parse(execFileSync(process.execPath,
+    ['--import',fixture,cli,'child','42',child,bound.runId,bound.revision,'en'],
+    {cwd:project,env:{...process.env,DSH_SESSION_ID:'fixture'},stdio:'pipe'}));
+  assert.match(runChild('43').text,/^\/implement #43/);
+  assert.throws(()=>runChild('44'));
+  assert.deepEqual(await readFactory(project),prepared);
   const current = await writeFactory(project, {
     projectId, head, revision: prepared.revision, requestId: 'started', op: 'progress', map: '42',
     state: 'running', criterion: 'list', actor: 'USER_ACTOR', note: 'PRIVATE_EVIDENCE',
   });
+  assert.equal((await call(bound)).isError,true);
+  assert.equal((await call({...bound,revision:String(current.revision)})).isError,true);
   for (const language of ['zh', 'en']) {
     const saved = await prompt({ factoryMap: '42', language });
     assert.equal(saved.text, factoryPrompt(current, current.runs[0], { host: 'codex', language }));
@@ -105,6 +127,22 @@ try {
   }
   await writeFactory(project, { projectId, head, revision: current.revision, requestId: 'hold', op: 'pause', map: '42' });
   assert.equal((await call({ factoryMap: '42' })).isError, true);
+  const paused = await readFactory(project);
+  assert.equal((await call({...bound,revision:String(paused.revision)})).isError,true);
+  for (const number of [50,51,52,53]) {
+    const map = String(number);
+    await writeFactory(project, {projectId,head,revision:(await readFactory(project)).revision,
+      requestId:'direct'+map,op:'create',map,title:'Direct',target:{kind:'standalone',number,parent:null},
+      mode:'interactive',strategy:'standard',scope:number===53?'stage':'workflow',
+      criteria:[{id:'direct',text:'Direct',needs:['test'],dependsOn:[]}]});
+    if ([51,52].includes(number)) {
+      assert.equal((await call({factoryMap:map})).isError,true);
+    } else {
+      const result = await prompt({factoryMap:map});
+      assert.equal(result.skill,number===53?null:'implement');
+      assert.doesNotMatch(result.text,/\$(?:implement-spec|wayfinder)\b/);
+    }
+  }
   assert.deepEqual(calls, [], 'Factory lookup does not use the issue draft worker');
   const issue = await prompt({ key: '21', effortId: 'demo' });
   assert.equal(issue.text, issueActionRequest({ title: 'Evidence', labels: ['wayfinder:research'] }, '#21', { host: 'codex' }).text);

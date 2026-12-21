@@ -1,9 +1,9 @@
-import { ISSUE_ACTION_COMMON } from './prompts.mjs'
-import { mapExecutionRequest } from './map-execution-prompt.mjs'
-import { factoryOptions, factoryPolicy, deliveryPolicy, domainPolicy, factoryWorkflow } from './factory.mjs'
+import { factoryPreparation, factoryOptions, factoryPolicy, domainPolicy } from './factory.mjs'
 
 export function renderIssueActionRequest({ skill, target, goal, missing = [], facts = '', options = {}, readOnly = false }) {
-  if (skill === 'wayfinder' && !missing.length) return goal
+  if (skill && (typeof skill!=='string' || !/^[a-z][a-z0-9-]*$/.test(skill))) throw Error('Invalid skill')
+  const preparation = factoryPreparation(skill, options.language)
+  if (preparation) return preparation
   const en = options.language === 'en'
   const prefix = missing.length
     ? (en ? 'Resolve missing prerequisites before acting: ' : '先查证补齐：') + missing.join('、') + (en ? '. Ask only when unavailable.' : '；只能询问无法自行取得的信息，补齐前不执行本补充动作。')
@@ -13,16 +13,12 @@ export function renderIssueActionRequest({ skill, target, goal, missing = [], fa
     (en ? '\nLabels: ' : '\n标签事实：') + (target.labels.map(quote).join(', ') || (en ? 'none' : '无标签'))
   const single = skill !== 'implement-spec'
   const inspect = readOnly || missing.length > 0 || ['pr', 'retro', 'code-review'].includes(skill)
-  const policy = factoryOptions(!inspect && options.executionScope === 'workflow' ? 'issue' : 'stage', options)
+  const policy = factoryOptions('stage', options)
   return [
     prefix, header, facts, goal,
     factoryPolicy(policy, { single, readOnly: inspect, skill, transfer: !missing.length && skill !== 'handoff' }),
-    inspect ? '' : en
-      ? 'Review current details, comments, dependencies and claims. Verify the actual skill source. Prefer deck_ tools. Claim only available work and report via deck_issue_report. Record evidence and next steps. Close only after acceptance and update the map index.'
-      : ISSUE_ACTION_COMMON,
     skill === 'grill-with-docs' || skill === 'domain-modeling' ? domainPolicy(en) : '',
-    inspect ? '' : policy.executionScope === 'workflow' ? factoryWorkflow(policy, single)
-      : skill === 'implement' || skill === 'implement-spec' ? deliveryPolicy(policy, single) : '',
+    factoryPreparation('implement', options.language),
   ].filter(Boolean).join('\n\n')
 }
 
@@ -37,14 +33,15 @@ export function issueActionRequest(issue, url, options = {}) {
   const roleConflict = has('wayfinder:map') && types.length > 1 || has('wayfinder:task') && types.some(type => ['wayfinder:grilling', 'wayfinder:research', 'wayfinder:prototype'].includes(type))
   const en = options.language === 'en'
   const say = (zh, english) => en ? english : zh
-  const codePreparation = say(
-    '缺规格先 $to-spec，缺实施票先 $to-tickets，只补缺项并复用有效产物。核对范围、就绪与依赖，缺前置不得开工。单票由 $implement 执行，整图调度归 $implement-spec，禁止从本票扩展到整图。',
-    'Check scope, readiness and blockers. Resolve missing prerequisites with $to-spec or $to-tickets within authority. Use $implement for this ticket. Only the coordinator uses $implement-spec for a whole spec. Never expand the target.')
+  const analysisOnly = ['wayfinder:research','wayfinder:prototype','wayfinder:grilling','wontfix','needs-info','needs-triage'].some(has)
+  if (!analysisOnly && !roleConflict && ['ready-for-agent','wayfinder:map','wayfinder:task','spec'].some(has)) {
+    const goal = factoryPreparation('implement', options.language)+'\n'+JSON.stringify(url)
+    return {kind:'factory', skill:null, goal, text:goal, roleConflict, target:{title:String(issue.title || ''),url,labels}}
+  }
   let skill = 'triage'
   let kind = 'diagnose'
   let goal = say('查证当前工作类型及就绪条件，完成分流；不默认实施。', 'Verify type and readiness. Triage only.')
   let readOnly = false
-  let canContinue = false
   if (roleConflict) {
     skill = 'grilling'
     kind = 'discuss'
@@ -63,7 +60,10 @@ export function issueActionRequest(issue, url, options = {}) {
     kind = 'supplement'
     goal = say('先查证可取得的事实，只用 $grilling 补齐必要信息，补齐前不实施，之后回到 $triage。', 'Investigate facts first. Use $grilling for essential gaps and return to $triage. No implementation.')
   } else {
-    if (has('wayfinder:grilling')) {
+    if (has('bug') && types.length===0) {
+      skill = 'diagnosing-bugs'
+      goal = say('复现问题，定位根因并提出回归场景，止于诊断。','Reproduce, identify the cause and propose regression cases. Diagnosis only.')
+    } else if (has('wayfinder:grilling')) {
       skill = 'grill-with-docs'
       kind = 'discuss'
       goal = options.mode === 'autonomous'
@@ -77,26 +77,6 @@ export function issueActionRequest(issue, url, options = {}) {
       skill = 'prototype'
       kind = 'prototype'
       goal = say('制作抛弃式原型验证取舍，区分实测、推断和真实用户反馈。不当作产品交付，不触发自动修复。', 'Build a disposable prototype. Distinguish measurements, inferences and actual feedback. No product delivery or automatic fix.')
-    } else if (has('wayfinder:map') && !has('ready-for-human')) {
-      skill = 'wayfinder'
-      kind = 'execute'
-      goal = mapExecutionRequest(url, options.mode, options)
-    } else if (has('spec') && !has('wayfinder:map') && !has('ready-for-human')) {
-      skill = 'implement-spec'
-      kind = 'execute'
-      canContinue = true
-      goal = say('核实本规格、实施票图和实际就绪状态。缺项或存在阻塞先查证，不自动扩大范围。', 'Check this specification, its ticket graph and readiness. Resolve gaps and blockers before implementation. Stay within scope.')
-    } else if (has('bug')) {
-      skill = 'diagnosing-bugs'
-      kind = 'fix'
-      canContinue = has('ready-for-agent')
-      goal = say('复现故障，定位根因和影响范围，记录回归场景。仅在获准全流程时进入修复。', 'Reproduce, identify cause and impact, and record a regression case. Fix only in an authorized workflow.')
-      if (canContinue && options.executionScope === 'workflow') goal += codePreparation
-    } else if (has('wayfinder:task')) {
-      kind = 'execute'
-      canContinue = has('ready-for-agent')
-      if (canContinue && has('architecture:improvement')) skill = 'implement'
-      goal = say('先核实任务类型。非代码任务按对应技能交付。', 'Verify the task type. Use the appropriate skill for non-code work. ') + codePreparation
     }
     if (has('ready-for-human')) {
       kind = 'takeover'
@@ -109,6 +89,6 @@ export function issueActionRequest(issue, url, options = {}) {
   }
   const target = { title: String(issue.title || ''), url, labels }
   const request = { kind, skill, roleConflict, target, goal }
-  const policy = factoryOptions(canContinue ? 'issue' : 'stage', options)
+  const policy = factoryOptions('stage', options)
   return { ...request, text: renderIssueActionRequest({ ...request, options: policy, readOnly }) }
 }

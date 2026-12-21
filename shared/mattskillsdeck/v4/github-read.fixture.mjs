@@ -15,6 +15,20 @@ registerHooks({
              state:'OPEN',parent:null,labels:[{name:'spec'},{name:'wayfinder:map'}],
              blockedBy:{totalCount:0,nodes:[]}}
           : {data:{repository:{issue:{id:'fixture',timelineItems:{totalCount:0,nodes:[]}}}}}
+        if (root.endsWith('child-routing')) {
+          const id = args[0]==='issue' ? number : Number(args.at(-1).split('=').pop())
+          if (args[0]!=='issue') issue.data.repository.issue.id='id'+id
+          else {
+            issue.id='id'+id
+            if (id>=50) Object.assign(issue,{
+              labels:[{name:id===51?'wontfix':'ready-for-agent'}],assignees:id===52?[{login:'owner'}]:[]
+            })
+            else if (id!==42) Object.assign(issue,{
+              parent:{number:42,state:'OPEN',url:'https://github.com/'+repo+'/issues/42'},
+              labels:[{name:'wayfinder:task'},{name:'ready-for-agent'}],assignees:id===44?[{login:'owner'}]:[]
+            })
+          }
+        }
         return {stdout:JSON.stringify(issue)}
       }`}
   }

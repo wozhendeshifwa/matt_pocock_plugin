@@ -34,7 +34,7 @@ export async function checkRemoteTarget(root,target,createdAt,expectedNodes,run,
     let issue
     try {
       const {stdout} = await githubRead(root,['issue','view',String(expected.number),'--repo',repo,
-        '--json','id,number,url,state,labels,parent,blockedBy,title,body'])
+        '--json','id,number,url,state,labels,parent,blockedBy,title,body,assignees'])
       issue = JSON.parse(stdout)
     } catch { throw new Error('无法读取 GitHub 工单或前置关系，已停止本次写入。') }
     verifyIssue(repo,expected,issue)
@@ -54,6 +54,11 @@ export async function checkRemoteTarget(root,target,createdAt,expectedNodes,run,
     if (run && expected === target) checkPlan(run,issue,repo)
     if (details && expected===target) {
       if (!issue.title?.trim() || typeof issue.body!=='string') throw Error('工单规格不完整')
+      if (expected.kind!=='map') {
+        const labels = issue.labels.map(label=>label.name.toLowerCase())
+        details.availableTask = (expected.kind==='standalone' ? !labels.some(label=>label.startsWith('wayfinder:')) : labels.includes('wayfinder:task')) && labels.includes('ready-for-agent') &&
+          Array.isArray(issue.assignees) && issue.assignees.length===0
+      }
       Object.assign(details,{title:issue.title,specification:issue.body,dependencies:issue.blockedBy.nodes.map(d=>d.number)})
     }
     return issue.id
@@ -62,4 +67,12 @@ export async function checkRemoteTarget(root,target,createdAt,expectedNodes,run,
   if (target.kind === 'child') nodes.push(await inspect({kind:'map',number:target.parent,parent:null}))
   if (expectedNodes && JSON.stringify(expectedNodes) !== JSON.stringify(nodes)) throw new Error('工单节点发生变化，停止旧运行。')
   return nodes
+}
+
+// Recheck before issuing an execution draft. Progress reports remain possible
+// after the ticket has been claimed.
+export async function checkDispatchTarget(root, run) {
+  const details = run.scope==='workflow' && run.target.kind!=='map' ? {} : null
+  await checkRemoteTarget(root,run.target,run.createdAt,run.nodes,run,details)
+  if (details && !details.availableTask) throw Error('目标未就绪或已有负责人，停止取词。')
 }

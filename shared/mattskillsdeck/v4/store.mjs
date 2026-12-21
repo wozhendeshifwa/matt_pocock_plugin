@@ -1,5 +1,5 @@
 import {compactPlan,checkRegressions} from './acceptance-plan.mjs'
-import {checkRemoteTarget} from './issue-identity.mjs'
+import {checkRemoteTarget,checkDispatchTarget} from './issue-identity.mjs'
 import {matchImprovements} from './improvement-match.mjs'
 import {progressTracker,capture,summarize} from './progress-summary.mjs'
 import { applyGate } from './acceptance-gate.mjs'
@@ -493,7 +493,7 @@ export async function draftJournal(root,snapshot,run,source,command,verify) {
         throw Error('草稿待核对或运行已变化。')
       if (action!=='preview') {
         if (run.scope==='workflow') checkRegressions(run.schedule)
-        await checkRemoteTarget(root,run.target,run.createdAt,run.nodes,run)
+        await checkDispatchTarget(root,run)
       }
     }
     const e={op:'draft',action,requestId,source:owner,runId:run.runId,revision:events.length,

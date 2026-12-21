@@ -9,8 +9,8 @@ import { contextRequest } from './context-requests.mjs'
 for (const [id, values] of [['mapExecute', { url: 'https://github.com/fixture/repo/issues/10' }]]) {
   const text = contextRequest(id, values);
   assert.ok(text.includes('https://github.com/fixture/repo/issues/10'));
-  assert.ok(text.includes('每批完成及结束前刷新'));
-  assert.ok(text.includes('局部暂停只阻塞实际依赖它的工作'));
+  assert.match(text,/软件工厂/);
+  assert.doesNotMatch(text,/\$implement|deck_issue_report/);
 }
 for (const values of [{ skill: '$wayfinder' }, { skill: 'wayfinder', related: 'https://github.com/fixture/repo/issues/20' }]) {
   const text = contextRequest('skill', values);
@@ -31,7 +31,7 @@ for (const language of ['zh', 'en']) {
     assert.ok(text.includes('/project'));
     assert.ok(!text.includes('UNRELATED-ISSUE'));
     assert.ok(text.length < (language === 'zh' ? 400 : 1000), 'keep new requirement prompts concise');
-    assert.match(text, language === 'zh' ? /用户确认共同理解并授权后再实施/ : /user confirms shared understanding and authorizes/);
+    assert.match(text, language === 'zh' ? /止于需求澄清/ : /Stop after clarification/);
     assert.ok(text.includes('ADR') && text.includes('GLOSSARY.md'));
   }
 }

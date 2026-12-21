@@ -55,8 +55,7 @@ export function factoryPrompt(snapshot, run, { host, language = 'zh' }) {
       ? t('仅记录规划进展（ready）、登记反例（counter define）并建议下一步。禁止实施、实测、返工、合并或关图。仅用户可在面板确认扩大范围。',
         'Report planning progress only. Use ready. Define cases (counter define) and propose next steps. No implementation, trials, repairs, acceptance, merge or closure. Only the user can use the panel to confirm scope changes.')
       : single ? t('仅限本票，依赖不满足时停止。','Only this issue. Stop if blocked.')
-      : t('获准 ', 'If authorized, ') + skill + 'implement-spec' + t('、', ' coordinates ') +
-        skill + 'implement ' + t('逐票隔离。', 'in fresh contexts per ticket.'),
+      : t('获准 ', 'If authorized, ') + skill + 'implement-spec' + t('隔离。仅CLI child 图 票 runId revision，失败停。', ' isolate. CLI child map ticket runId revision only. Fail closed.'),
     !planning && t('实施前每项反例counter define，原样verify。查因修复报repair复测，两轮停止，人工manualProof续。',
       'Before coding use counter define, one counterexample per target. Run verify unchanged. Diagnose, fix, report repair, retest. Stop at two until human manualProof.'),
     !planning && t('测试和反例通过后集成，两位独立分审spec/quality，实施和测试者回避。按需原生测附head/proof。',

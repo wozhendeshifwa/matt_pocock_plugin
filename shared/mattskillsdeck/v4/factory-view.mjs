@@ -194,6 +194,7 @@ function createPreparation(React) {
           t('添加验收条件', 'Add criterion')),
         criteria.length > 1 && h('button', { type: 'button', disabled, onClick: () => resize(criteria.slice(0, -1)) },
           t('移除最后一项', 'Remove last'))),
+      hostKind==='map' && h('p',null,t('调度子票时，为每张子票添加一项以「#票号 空格」开头的验收条件，保留原规格条件。','For each child add a criterion beginning with its #number and a space. Keep the original specification criteria.')),
       version.warning(t, t('已按当前版本重新核对运行计划', 'Rechecked plan against current version'), disabled),
       h('button', { className: 'v4-primary', type: 'submit', disabled: disabled || conflict || version.changed }, t('保存运行', 'Save run')))
   }

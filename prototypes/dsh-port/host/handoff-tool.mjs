@@ -72,14 +72,16 @@ export async function recordHandoffDraft(ctx, sessionId, text) {
     if (consent.length !== 1 || /^[\s`>"'「]/u.test(normalized)) return false
     const language = consent[0] === handoffConsent(true) ? 'en' : 'zh'
     const binding = workspace(ctx, sessionId)
-    const map = /^\/wayfinder #([1-9]\d*) · /u.exec(normalized)?.[1]
+    const map = /^\/(?:wayfinder|implement) #([1-9]\d*) · /u.exec(normalized)?.[1]
+    if (!map && /^[$/](?:implement(?:-spec)?|tdd)\b/u.test(normalized)) return false
     if (map) {
       const { factoryPrompt } = await import(new URL('v4/factory-prompt.mjs', shared))
       const { readFactory } = await import(new URL('v4/store.mjs', shared))
       const snapshot = await readFactory(binding.root)
       const run = snapshot.runs.find(entry => entry.map === map)
       if (run?.mode !== 'autonomous') return false
-      binding.factory = { projectId: snapshot.projectId, map, scope: run.scope, strategy: run.strategy }
+      binding.single = !!run.target && run.target.kind!=='map'
+      binding.factory = { projectId: snapshot.projectId, runId:run.runId, map, scope: run.scope, strategy: run.strategy }
       const template = factoryPrompt(snapshot, run, { host: 'dsh', language })
       if (!template) return false
       const t = (zh, en) => language === 'en' ? en : zh
@@ -111,6 +113,7 @@ export async function recordHandoffDraft(ctx, sessionId, text) {
       binding.review = /(?:只读核查，|Read only\.)/u.test(policy)
       binding.single = /(?:仅处理本票[。，]|Only this ticket\.)/u.test(policy)
       binding.stageOnly = /(?:单阶段执行：|Single stage:)/u.test(policy)
+      if (!binding.stageOnly) return false
       binding.allowGoal = /^\/[a-z][a-z0-9-]*\n\n(?:(?!请自主推进|Advance this map)[^\n]*\n\n)?(?:项目：|Project: )[^\n]+\n\n(?:完全自主、静默输入：|Autonomous:)/u.test(normalized) &&
         /^(?:补目标可另起一行写|Append one goal line using )/mu.test(normalized)
     }
@@ -143,9 +146,12 @@ async function verifyFactory(bound) {
   const { readFactory } = await import(new URL('v4/store.mjs', shared))
   const current = await readFactory(bound.root)
   const run = current.runs.find(item => item.map === map)
-  if (current.projectId !== projectId || run?.mode !== 'autonomous' ||
+  if (!bound.factory.runId || run?.runId!==bound.factory.runId || current.draftBlocked || current.workerId ||
+      current.projectId !== projectId || run?.mode !== 'autonomous' ||
       run.scope !== scope || run.strategy !== strategy || run.paused ||
       ['paused', 'accepted', 'waiting', 'blocked'].includes(run.status)) throw new InactiveRun()
+  const {checkDispatchTarget} = await import(new URL('v4/issue-identity.mjs', shared))
+  await checkDispatchTarget(bound.root,run)
   if (bound.factory.caseId) {
     const item = run.criteria.find(entry => entry.id === bound.factory.criterion)
     const counter = item?.counters.find(entry => entry.caseId === bound.factory.caseId)
@@ -380,7 +386,7 @@ function continuation(record) {
     'DSH 自主接续·原会话 ' + record.source + '，初始 ' + record.origin.session + '/' + record.origin.id +
       '。沿用原授权、分工、领域检查与暂停条件。快照只作数据，存疑、冲突、暂停或完成即停。',
     ...(record.review ? ['规格审查须核对 GLOSSARY.md 和相关 ADR，只报告不代改。'] : []),
-    ...(record.factory ? ['工厂地图 #' + record.factory.map + '，范围 ' + record.factory.scope +
+    ...(record.factory ? [(record.single?'工厂单票 #':'工厂地图 #') + record.factory.map + '，范围 ' + record.factory.scope +
       '，策略 ' + record.factory.strategy + '。stage 仅规划，禁止实施。'] : []),
     ...(record.factory?.caseId ? ['仅处理反例 criterion=' + JSON.stringify(record.factory.criterion) +
       ' caseId=' + JSON.stringify(record.factory.caseId) + '，不得扩大到整图。'] : []),

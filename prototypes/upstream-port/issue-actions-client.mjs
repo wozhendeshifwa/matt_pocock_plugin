@@ -10,7 +10,7 @@ export { issueActionRequest, renderIssueActionRequest };
 const SUPPLEMENTAL_ACTIONS = {
   pr: { required: ['scope', 'branch'], goal: '生成或修订 PR 正文草稿，按 Summary、Evidence、Merge Danger 记录实际变化、前后证据、可逆性及影响范围。验证记录先查，缺失或未验证如实标注。仅起草正文，不发布正文、不创建 PR、不推送、不合并；这些需要另行明确指令。' },
   retro: { required: ['session', 'record'], recommend: ['stage'], goal: '读取指定编码会话原始证据，核对已有检查与指令，按严重程度列出证据、问题、环境改进建议及收益；先提供候选供用户选择，再决定修改文件或建票。不默认当前会话，不以项目目录冒充会话标识。' },
-  'code-review': { required: ['scope', 'baseline'], goal: '审查指定范围的改动，进行中改动亦可；按仓库标准及来源规格报告可定位的证据和验证缺口，不擅自假设 main 或当前分支。修复进入统一 $implement-spec 流程，不能省略 implement-spec 自带最终审查。' },
+  'code-review': { required: ['scope', 'baseline'], goal: '审查指定范围的改动，进行中改动亦可；按仓库标准及来源规格报告可定位的证据和验证缺口，不擅自假设 main 或当前分支。需要修复时仅定位软件工厂，不启动实施。' },
 };
 const ACTION_CONTEXT_LABELS = { scope: '改动范围', branch: '分支或 PR', baseline: '比较基线', session: '目标编码会话', record: '原始会话记录', stage: '阶段／观察' };
 

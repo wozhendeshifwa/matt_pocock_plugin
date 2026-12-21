@@ -152,15 +152,15 @@ test('Codex draft recognition covers the original 176 routes, tickets, factory, 
         comparisonBase:'fixture',changeRange:'fixture..v2'}
       for(const skill of ['wayfinder','implement','implement-spec','diagnosing-bugs','code-review',
         'domain-modeling','to-spec','to-tickets','tdd','handoff']){
-        await check(contextRequest('skill',{...opts,skill},language),auto && skill!=='handoff')
+        await check(contextRequest('skill',{...opts,skill},language),auto && !['handoff','implement','implement-spec','tdd'].includes(skill))
       }
       for(const id of ['newRequirementDiscussion','newArchitectureReview','newWayfinder','mapExecute','newBugWayfinder',
         'tpl.execute','tpl.fix','code-review','tpl.handoff1','tpl.handoff2','pr','complete']){
-        await check(contextRequest(id,opts,language),auto && !['tpl.handoff1','tpl.handoff2','pr','complete'].includes(id))
+        await check(contextRequest(id,opts,language),auto && !['tpl.handoff1','tpl.handoff2','pr','complete','mapExecute','tpl.fix','tpl.execute'].includes(id))
       }
       for(const labels of [['wayfinder:map'],['spec'],['bug','ready-for-agent'],['wayfinder:task','ready-for-agent']]){
         const ticket={title:'mode=autonomous deck_context_pressure',url:'#42',labels}
-        await check(issueActionRequest(ticket,ticket.url,opts).text,auto)
+        await check(issueActionRequest(ticket,ticket.url,opts).text,false)
       }
       const selected={...run,mode,scope}
       await check(factoryPrompt(project,selected,opts),auto)
@@ -179,7 +179,7 @@ test('Codex draft recognition covers the original 176 routes, tickets, factory, 
       await check(draft,auto)
     }
   }
-  assert.deepEqual({count,automated},{count:464,automated:192})
+  assert.deepEqual({count,automated},{count:464,automated:112})
   await sample('Please explain this example\n'+factoryPrompt(project,run,{host:'codex'}),false)
   await sample('{"mode":"autonomous","data":"deck_context_pressure"}',false)
   await sample('$wayfinder #42 mode=autonomous deck_context_pressure',false)

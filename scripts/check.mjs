@@ -46,7 +46,7 @@ const factoryTests = fs.readdirSync(v4).filter(name => name.endsWith('.test.mjs'
 if (!factoryTests.length) throw new Error('工厂测试清单为空。');
 // Cross-map recovery and paired full/incremental runs persist isolated revision histories.
 run('V4 runs, reporting CLI and both factory clients', root, ['--test',
-  'prototypes/upstream-port/factory-clients.test.mjs', 'prototypes/upstream-port/factory-host.test.mjs',
+  'prototypes/upstream-port/factory-routing.test.mjs', 'prototypes/upstream-port/factory-clients.test.mjs', 'prototypes/upstream-port/factory-host.test.mjs',
   ...factoryTests.map(name => path.join(v4, name)),
 ], false, 300000);
 // Two sequential browser runs, including shutdown of each temporary profile.
