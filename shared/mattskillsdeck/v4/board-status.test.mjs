@@ -1,0 +1,63 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {boardLines,deploymentLines,unavailable} from './board-status.mjs'
+
+const repo='org/project'
+const repository={nameWithOwner:repo}
+const page=(...nodes)=>({nodes,totalCount:nodes.length})
+const target={number:1,kind:'map',parent:null}
+function fixture(){
+  const map={id:'A',number:1,state:'OPEN',repository,parent:null,labels:page({name:'wayfinder:map'}),
+    assignees:page(),timelineItems:page(),blockedBy:page(),closedByPullRequestsReferences:page()}
+  const child={...map,id:'B',number:2,parent:{id:'A',number:1,repository},state:'CLOSED',stateReason:'COMPLETED',
+    labels:page({name:'wayfinder:task'}),assignees:page({login:'owner'})}
+  map.subIssues=page(child)
+  const criterion={id:'i2',text:'#2 child',status:'accepted',dependsOn:[],contributors:[],
+    evidence:['spec','quality'].map(kind=>({kind,result:'pass',actor:kind}))}
+  const run={map:'1',runId:'run',target,nodes:['A'],scope:'workflow',createdAt:'2025-01-01',head:'h',status:'running',
+    criteria:[criterion],events:[{criterion:'i2',ticketNode:'B'}],execution:{i2:{phase:'accepted',integration:'sha'}},
+    progressSummary:{rows:[{id:'i2',status:'accepted',prior:{}}],tasks:[{criteria:['i2'],proof:'done'}],
+      counts:{implemented:1,tasks:1,historical:1,current:1,total:1}}}
+  const snapshot={projectId:'p',head:'h',revision:3,runs:[run]}
+  return {map,child,run,snapshot,read:()=>boardLines(repo,target,snapshot,map).join('\n')}
+}
+
+test('all closed, external merge and administrative closure never supply missing acceptance',()=>{
+  const {child,snapshot,read}=fixture()
+  snapshot.runs=[]
+  child.stateReason='NOT_PLANNED'
+  child.closedByPullRequestsReferences=page({url:'pr',state:'MERGED',mergeCommit:{oid:'external'}})
+  const before=structuredClone(snapshot)
+  assert.match(read(),/关闭 1\/1.*行政关闭.*@owner.*MERGED.*external.*当前验收与交付未知/s)
+  assert.deepEqual(snapshot,before)
+})
+test('map criterion history survives stale code and reopening while dependency blocks',()=>{
+  const {map,child,snapshot,read,run}=fixture()
+  map.blockedBy=page(child)
+  assert.match(read(),/#2 工厂 #1.*历史验收 1\/1.*本地验收 1\/1/)
+  assert.doesNotMatch(read(),/等待/)
+  child.timelineItems=page({createdAt:'2026-01-01'})
+  assert.match(read(),/等待 org\/project#2.*重开.*历史验收 1\/1.*本地验收 \?\/1/s)
+  child.timelineItems=page()
+  run.criteria[0].sourceGaps=['review']
+  assert.match(read(),/等待.*本地验收 \?\/1.*待复核 accepted review/s)
+  snapshot.head='changed'
+  assert.match(read(),/历史验收 1\/1.*本地验收 \?\/1/)
+})
+test('pagination and missing dependency pages stay unknown, conflicts cannot bind',()=>{
+  const {map,child,read,snapshot}=fixture()
+  map.subIssues.totalCount=9
+  child.blockedBy=null
+  assert.match(read(),/关闭数未知.*前置未知/s)
+  child.parent.number=5
+  assert.match(read(),/关系冲突/)
+  const cached=unavailable(snapshot,repo,1,'限流')
+  assert.ok(cached.readOnly)
+  assert.match(cached.lines.join(' '),/限流.*当前验收未知.*历史验收 1\/1/)
+})
+test('deployment is distinct from integration, environment and timestamp stay attached',()=>{
+  const rows=deploymentLines(page({commitOid:'other'},{commitOid:'sha',environment:'dev',
+    latestStatus:{state:'FAILURE',createdAt:'yesterday'}}),new Set(['sha']))
+  assert.equal(rows.length,2)
+  assert.match(rows[1],/sha.*dev.*FAILURE.*yesterday/)
+})

@@ -74,7 +74,7 @@ async function client(t, host, draftsAvailable = true, delayedSnapshots, extra =
       return {binding:'test-project',lookup:{target:{number,parent,kind:parent===null?'standalone':'child'},title:row.title}}
     }
     if (payload.verifyTarget === 'board:fixture/repo:42') return {binding:'test-project',
-      lookup:{target:{number:42,kind:'map',parent:null},title:issue.title,specification:'Map body'}}
+      lookup:{status:{projectId:state.projectId,revision:state.revision,head:state.head,repo:'fixture/repo',at:'2026-12-20',lines:['关闭 2/2 · 本地验收 0/2']},target:{number:42,kind:'map',parent:null},title:issue.title,specification:'Map body'}}
     if (write) {
       changes.push(payload.command)
       state.revision++
@@ -260,6 +260,7 @@ for (const host of ['codex','dsh']) test(host + ' board opens read-only acceptan
   origin.click()
   await until(()=>doc.querySelector('.msd-v4')?.textContent.includes('暂无验收记录'))
   assert.equal(doc.querySelector('.msd-v4 textarea'),null)
+  assert.match(doc.querySelector('.msd-v4').textContent,/关闭 2\/2 · 本地验收 0\/2/)
   doc.querySelector('[data-mattskills-tab="board"]').click()
   await until(()=>!board.hidden && doc.activeElement===origin)
   const skills = [...board.querySelectorAll('button')].find(button=>button.textContent.trim()==='技能')

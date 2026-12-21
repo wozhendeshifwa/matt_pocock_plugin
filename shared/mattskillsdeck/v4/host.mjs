@@ -22,28 +22,36 @@ export async function boundFactoryOperation(root, write, args, verifyHost) {
       throw Error('看板仓库与工厂项目不一致。')
     const number = Number(match[2])
     if (!Number.isSafeInteger(number)) throw Error('工单编号无效。')
+    const {readBoardStatus,unavailable}=await import('./board-status.mjs')
+    const fallback=async reason=>{
+      await check()
+      return {binding,lookup:{target:{number,kind:'unknown',parent:null},status:unavailable(snapshot,repo,number,reason)}}
+    }
     let issue
     try {
       const {stdout} = await githubRead(root,['issue','view',match[2],'--repo',repo,'--json','number,url,title,body,labels,parent,blockedBy'])
       issue = JSON.parse(stdout)
-    } catch { throw Error('无法读取工单，请核对权限或网络。') }
+    } catch(error) { return fallback(/rate limit/i.test(error.stderr??'')?'GitHub 限流':'无法读取工单，请核对权限或网络') }
     const url = id => 'https://github.com/' + repo.toLowerCase() + '/issues/' + id
     const parent = issue.parent === null ? null : issue.parent?.number
     const roles = issue.labels?.filter(label => label.name.toLowerCase().startsWith('wayfinder:'))
     const map = roles?.[0]?.name.toLowerCase() === 'wayfinder:map'
     if (issue.number !== number || issue.url?.toLowerCase() !== url(number) || !roles || roles.length > 1 ||
         (parent !== null && (map || !Number.isSafeInteger(parent) || parent <= 0 || parent === number ||
-          issue.parent.url?.toLowerCase() !== url(parent)))) throw Error('无法确认工单角色或父关系。')
+          issue.parent.url?.toLowerCase() !== url(parent)))) return fallback('无法确认工单角色或父关系')
     if (parent !== null) {
-      const {stdout} = await githubRead(root,['issue','view',String(parent),'--repo',repo,'--json','number,url,labels,parent'])
-        .catch(()=>{ throw Error('无法读取父图，请核对权限。') })
-      const owner = JSON.parse(stdout)
+      const response = await githubRead(root,['issue','view',String(parent),'--repo',repo,'--json','number,url,labels,parent'])
+        .catch(()=>null)
+      if(!response)return fallback('无法读取父图，请核对权限')
+      const owner = JSON.parse(response.stdout)
       if (owner.number !== parent || owner.url?.toLowerCase() !== url(parent) || owner.parent !== null ||
-          !owner.labels?.some(label=>label.name.toLowerCase()==='wayfinder:map')) throw Error('所属父票不是可核对的规格地图。')
+          !owner.labels?.some(label=>label.name.toLowerCase()==='wayfinder:map')) return fallback('所属父票不是可核对的规格地图')
     }
+    const target={number,parent,kind:map?'map':parent===null?'standalone':'child'}
+    const status=await readBoardStatus(root,repo,target,snapshot)
     await check()
-    return {binding, lookup:{target:{number,parent,kind:map?'map':parent===null?'standalone':'child'},
-      title:issue.title,specification:issue.body,dependencies:issue.blockedBy?.nodes?.map(node=>node.number)}}
+    return {binding, lookup:{target,status,
+      title:issue.title,specification:issue.body,dependencies:status.dependencies}}
   }
   if (!write && args.verifyTarget?.startsWith('lookup:')) {
     const match=/^lookup:(map|child|standalone):([1-9]\d{0,15}):(0|[1-9]\d{0,15})$/.exec(args.verifyTarget)

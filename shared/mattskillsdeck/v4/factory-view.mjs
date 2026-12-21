@@ -380,7 +380,11 @@ export function createFactoryView(React, extensions = {}) {
     }
     const [checked, setChecked] = React.useState(null)
     const [dismissed, setDismissed] = React.useState(null)
-    const acceptance = selection?.acceptance && selection !== dismissed && selection.map === map
+    const board=selection?.map===map?selection.status:null
+    const outdated=board&&(stale||error||busy||board.projectId!==snapshot?.projectId||
+      board.head!==snapshot?.head||board.revision!==snapshot?.revision)
+    const locked=board?.readOnly
+    const acceptance = locked || selection?.acceptance && selection !== dismissed && selection.map === map
     const needsCheck = Boolean(run && !acceptance)
     React.useEffect(() => {
       if (!needsCheck || !active || stale || mismatch || paused || run.status==='accepted') return
@@ -590,12 +594,19 @@ export function createFactoryView(React, extensions = {}) {
         h('span', { className: 'v4-meta' }, host === 'codex' ? 'Codex' : 'DSH', ' · V4 ', buildId),
         h('button', { type: 'button', onClick: refresh, disabled: busy }, t('刷新', 'Refresh'))),
       contextStatus(h, t, language, snapshot?.contextPressure),
+      outdated && h('div',{role:'status'},t('看板快照失效，请从原项目重新进入。','Board snapshot expired. Reopen from the original project.')),
+      board && !outdated &&
+        h('details',{open:true,className:'v4-card',style:{overflowWrap:'anywhere'}},
+          h('summary',null,t('看板只读快照 · 关闭或合并不代表验收','Board snapshot · closure or merge does not establish acceptance')),
+          h('div',null,selection.status.repo,' #',map,' · ',selection.status.at),
+          h('div',null,t('缓存仅供参考，返回看板重新进入可复查。','Cached for reference. Reopen from the board to recheck.')),
+          ...selection.status.lines.map((line,index)=>h('div',{key:index},line))),
       snapshot && h('div',{className:'v4-meta'},t('项目 ','Project '),snapshot.projectId.slice(0,12),
         ' · r',snapshot.revision,' · ',snapshot.head.slice(0,12)),
       error && h('div', { role: 'alert' }, error),
       busy && h('div', { role: 'status' }, t('正在核对项目记录…', 'Checking project records…')),
       notice && h('div', { role: 'status' }, notice),
-      acceptance && h('button',{type:'button',onClick:()=>setDismissed(selection)},t('前往工厂','Open factory')),
+      acceptance && !locked && h('button',{type:'button',onClick:()=>setDismissed(selection)},t('前往工厂','Open factory')),
       snapshot && snapshot.runs.length > 0 && h('select', {
         'aria-label': t('选择运行', 'Select run'), value: run?.map || '', disabled: busy,
         onChange: e => { setDismissed(selection); setMap(e.target.value); setNotice('') },
@@ -612,7 +623,7 @@ export function createFactoryView(React, extensions = {}) {
         },
       }),
       mismatch && h('div',{role:'alert'},t('工单类型或所属地图已变化，请重新核对。','Issue type or parent changed. Review required.')),
-      run && !mismatch && acceptance && h(Evidence, {t, run, snapshot, stale}),
+      run && !mismatch && acceptance && h(Evidence, {t, run, snapshot, stale:stale||!!locked}),
       run && !mismatch && !acceptance && h('section', { className: 'v4-stack' },
         h('strong', null, '#' + run.map + ' · ' + run.title),
         h('div',{className:'v4-meta'},run.target?.kind==='child' ? t('图内单票 · 父图 #','Child of #')+run.target.parent :

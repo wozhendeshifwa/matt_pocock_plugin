@@ -323,7 +323,7 @@ try {
   // --- Map actions reuse the upstream prompt and the draft boundary --------
   const sticky = window.document.querySelector(".dsws-stickybar");
   assert.ok(sticky, "Map detail must render its action bar");
-  const primaryLabel = expected.total === 0 ? "体检" : (expected.closed === expected.total ? "完成" : "执行");
+  const primaryLabel = expected.total === 0 ? "体检" : (expected.closed === expected.total ? "核验" : "执行");
   const primary = [...sticky.querySelectorAll("button")].find(button => (button.textContent ?? "").trim() === primaryLabel);
   assert.ok(primary, "Map action bar must offer " + primaryLabel);
   primary.click();

@@ -128,6 +128,13 @@ export function createPanelShell(React) {
         const { lookup } = await factory.port.read('board:' + repository + ':' + number)
         if (token !== sequence || !request.current()) return
         const target = lookup?.target
+        if(lookup?.status && target?.number===number && (lookup.status.readOnly || request.isMap!==(target.kind==='map') ||
+            request.parent!==undefined && request.parent!==target.parent)){
+          const status={...lookup.status,readOnly:true,lines:['关系冲突或数据不完整，仅供查阅',...lookup.status.lines]}
+          setSelection({target,status,map:String(number),project:factory.project,acceptance:true,origin})
+          setActive('factory')
+          return
+        }
         if (target?.number !== number || request.isMap !== (target.kind === 'map') ||
             (request.parent !== undefined && request.parent !== target.parent))
           throw Error('工单角色或父关系不一致，请刷新。')

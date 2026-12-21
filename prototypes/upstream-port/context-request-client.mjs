@@ -8,6 +8,10 @@ export function adaptContextRequests(source) {
     if (source.split(before).length !== 2) throw new Error('Context request boundary changed: '+before.slice(0,100));
     source=source.replace(before,()=>after);
   }
+  once("'act.done': '完成'", "'act.done': '核验'")
+  once("'act.done': 'Complete'", "'act.done': 'Verify'")
+  once('汇总子票并归档地图，注入收尾确认','子票关闭不代表已验收，起草核验请求')
+  once('Summarize children and archive, inject wrap-up confirmation','Draft a verification request. Closure does not establish acceptance.')
   const start=source.indexOf('    const PROMPTS = {');
   const end=source.indexOf('    // 当前语言',start);
   if(start<0 || end<0)throw new Error('Context request catalog boundary changed');
