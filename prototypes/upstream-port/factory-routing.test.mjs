@@ -80,7 +80,7 @@ for (const skill of MANAGED_SKILL_NAMES) test('T32 K01–K07 '+skill, async()=>{
 test('implementation shortcuts share the same unsent preparation across hosts', async()=>{
   for (const language of ['zh','en']) {
     const {text}=await getPrompt({skill:'implement',language},project)
-    assert.match(text,language==='zh'?/全流程范围与授权。草稿不自动发送/:/authorized full workflow.*Never send/)
+    assert.match(text,language==='zh'?/运行允许实施且已获授权。草稿不自动发送/:/Unsent draft.*verified, authorized software factory workflow/)
     for (const skill of ['implement','implement-spec','tdd']) {
       assert.equal(contextRequest('skill',{host:'dsh',skill,project},language),text)
     }

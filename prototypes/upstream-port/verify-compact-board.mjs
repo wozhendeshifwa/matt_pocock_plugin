@@ -38,10 +38,15 @@ async function scenario(host) {
     state:number===43?'CLOSED':'OPEN',type:'issue',labels:number===42?['wayfinder:map']:[],
     assignees:[{login:'owner'}],blockedBy:number===44?[43,45]:[],parentKey:[43,44].includes(number)?'42':null}))
   const state={binding:'layout-fixture',overview:{repo:'fixture/repo',at:'2026-12-21',rows:[
-    {number:42,parent:null,counts:{implemented:2,tasks:2,historical:2,current:1,total:2},blocked:1}]}}
+    {number:42,parent:null,counts:{implemented:1,tasks:2,historical:1,current:null,total:2},blocked:2,state:'unknown'},
+    {number:43,parent:42,state:'unknown',counts:{implemented:0,tasks:1,historical:0,current:null,total:1}},
+    {number:44,parent:42,state:'blocked',counts:{implemented:1,tasks:1,historical:1,current:0,total:1}},
+    {number:45,parent:null,state:'stale',counts:{implemented:1,tasks:1,historical:1,current:null,total:1}}]}}
+  const calls=[]
   const rpc=fixture.services.connection.rpc
   const original=rpc.call
   rpc.call=async(c,e,r)=>{
+    calls.push(r.method)
     const result=await original(c,e,r)
     if(['snapshot','refresh'].includes(r.method))Object.assign(result.value,{
       issues,repo:{owner:'fixture',name:'repo'},labels:[],maps:[{number:42,key:'42',title:issues[0].title,
@@ -63,13 +68,19 @@ async function scenario(host) {
   const row=n=>document.querySelector('[data-board-item="'+n+'"]')
   await wait(()=>document.querySelector('[aria-label^="#42 "]'))
   const first=performance.now()-start
+  if(!window.baseline)for(const en of [false,true]){
+    const draft=window.testConflict({ai:{kind:'conflict',summary:'fixture'},screen:{unstaged:[{conflict:true,path:'sample.txt'}]},
+      t:key=>key==='vc.ai.midopNone'&&en?'none':key})
+    if(!draft.body.includes('sample.txt')||!draft.body.startsWith(en?'Read-only diagnosis':'只读诊断')||
+      !draft.body.includes(en?'software factory':'软件工厂'))throw Error('Git conflict missing read-only factory guard')
+  }
   if(window.baseline){
     const before=performance.now()
     document.querySelector('[aria-label^="#42 "]').click()
     await wait(()=>!document.querySelector('[data-spec-search]'))
     return {first,switchMs:performance.now()-before}
   }
-  await wait(()=>row(42)?.textContent.includes(window.english?'Current 1/2':'当前验收 1/2'))
+  await wait(()=>row(42)?.textContent.includes(window.english?'Current —/2':'当前验收 —/2'))
   if(document.querySelectorAll('[data-board-section]').length!==2||row(43)||!row(45))throw Error('Wrong groups')
   row(42).querySelector('button[aria-expanded]').focus()
   await new Promise(resolve=>{window.__keyboardRequest={enter:true};window.__keyboardDone=resolve})
@@ -81,6 +92,18 @@ async function scenario(host) {
     document.documentElement.style.colorScheme=theme
     await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))
     await new Promise(resolve=>{window.__screenshotRequest=host+(window.english?'-en':'')+'-'+width+'-'+theme;window.__screenshotDone=resolve})
+    const measures=[
+      ['已关票 1/2','已实现 1/2','历史验收 1/2','当前验收 —/2'],
+      ['已关票','已实现 0/1','历史验收 0/1','当前验收 —/1','证据不全'],
+      ['开放','已实现 1/1','历史验收 1/1','当前验收 0/1','阻塞'],
+      ['开放','已实现 1/1','历史验收 1/1','当前验收 —/1','已过期']
+    ]
+    if(!window.english)measures.forEach((labels,i)=>{
+      const text=Array.from(row(42+i).querySelectorAll(':scope > .msd-measures')).map(el=>el.textContent).join(' ')
+      for(const label of labels)if(!text.includes(label))throw Error('Missing '+label+' in '+text)
+    })
+    if(document.querySelector('[data-issue-action-draft],[data-map-mode-dialog],[data-board-action]')||
+      /优先处理|Priority queue/.test(document.body.innerText))throw Error('Unexpected board action')
     const title=row(42).querySelector('.dsws-tt-wrap')
     const range=document.createRange()
     range.selectNodeContents(title)
@@ -94,7 +117,8 @@ async function scenario(host) {
   const before=performance.now()
   document.querySelector('[aria-label^="#42 "]').click()
   await wait(()=>!document.querySelector('[data-spec-search]'))
-  return {first,switchMs:performance.now()-before}
+  if(calls.some(method=>!['snapshot','refresh','detect','chain','logGetSwitch','namingPlan','registry','updateStatus','bindings','handoffLatest','focus','cwd','selection','listLabels','issueDetail'].includes(method)))throw Error('Unexpected RPC '+calls.join(','))
+  return {first,switchMs:performance.now()-before,calls}
 }
 
 const candidates = [process.env.DECK_TEST_BROWSER, 'C:/Program Files/Google/Chrome/Application/chrome.exe',
@@ -124,6 +148,11 @@ for (const host of ['codex', 'dsh']) {
       source=host==='codex'?prior:source.slice(0,source.indexOf('window.loadDsh = function () {'))+'window.loadDsh = function () {\n'+prior+'\n}'
     }
 
+    if(!process.env.MSD_BASELINE){
+      const anchor='const vcAiHandoffOf = function'
+      assert.equal(source.split(anchor).length,2)
+      source=source.replace(anchor,'const vcAiHandoffOf = window.testConflict = function')
+    }
     const html = join(dir, 'layout.html')
     const css = await readFile(new URL('theme.css', import.meta.url), 'utf8')
     const script = 'window.english='+Boolean(process.env.MSD_EN)+';window.baseline='+Boolean(process.env.MSD_BASELINE)+';'+source + '\n;' + fixtureContext.toString() + '\n;(' + scenario.toString() + ')("' + host + '")' +

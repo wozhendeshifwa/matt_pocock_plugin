@@ -116,7 +116,13 @@ test('select an existing map from the board, read history and pause or resume on
   assert.deepEqual(writes.map(x => [x.op, x.revision, x.map]), [['pause', 3, '76'], ['resume', 4, '76']])
   assert.equal(f.drafts.length, 0)
   await f.change('选择运行', '42')
-  assert.equal(f.doc.body.textContent.includes('output.log:72'), false)
+  // The project index retains #76. The selected run must not inherit its evidence.
+  const history = f.doc.querySelector('[data-quality-state]')
+  assert.ok(history)
+  assert.match(history.parentElement.textContent, /#76.*output\.log:72/)
+  const selected = f.doc.body.cloneNode(true)
+  selected.querySelectorAll('[data-quality-state]').forEach(row=>row.remove())
+  assert.doesNotMatch(selected.textContent, /output\.log:72|tried locally/)
   await f.render({ selection: { map: '81', title: 'Prepare from board' } })
   assert.equal(f.get('地图编号').value, '81')
   assert.equal(f.get('交付目标').value, 'Prepare from board')
@@ -288,6 +294,17 @@ test('only a visible panel checks revision hints, disables stale controls and pr
   assert.equal(f.writes.length, 0)
 })
 
+function withCurrentSummary(value) {
+  return {...value, target:{kind:'map',number:Number(value.map),parent:null},
+    nodes:['node-42'], head:base.head, schedule:{requests:[]},
+    progressSummary:{
+      counts:{implemented:0,tasks:value.criteria.length,historical:0,total:value.criteria.length,current:value.criteria.filter(c=>c.status==='accepted').length},
+      rows:value.criteria.map(({id,status,blockedBy})=>({id,status,head:base.head,
+        blocked:blockedBy??[],issues:[],triggers:[]})),
+      tasks:value.criteria.map(({id})=>({id,criteria:[id]})),plan:[],removed:[]
+    }}
+}
+
 test('progress summarizes actual state and keeps all steps and evidence gaps reachable in English', async t => {
   const first = run.criteria[0]
   const current = {
@@ -298,7 +315,7 @@ test('progress summarizes actual state and keeps all steps and evidence gaps rea
       { ...first, id: 'c2', text: 'Baseline', status: 'blocked', dependsOn: ['c1'], blockedBy: ['c1'] },
     ],
   }
-  const f = await mount(t, { ...base, runs: [current] }, { canPrefill: false })
+  const f = await mount(t, { ...base, runs: [withCurrentSummary(current)] }, { canPrefill: false })
   assert.match(f.doc.body.textContent, /运行进度.*0\s*\/\s*2/)
   assert.equal(f.doc.querySelector('[role=alert]'), null)
   assert.equal(f.get('下一步').open, false)
@@ -333,6 +350,12 @@ test('a missing reporter or a failed refresh cannot show an unqualified acceptan
   assert.equal(f.button('填入当前聊天').disabled, true)
   assert.match(f.doc.body.textContent, /回报入口/)
   f.api.snapshot = { ...base, runs: [{ ...run, status: 'accepted' }] }
+  await f.click('刷新')
+  assert.doesNotMatch(f.doc.body.textContent, /已验收/)
+  assert.match(f.doc.body.textContent, /待核对/)
+  const accepted = withCurrentSummary({...run,status:'accepted',
+    criteria:run.criteria.map(c=>({...c,status:'accepted',missing:[]}))})
+  f.api.snapshot = {...base,runs:[accepted]}
   await f.click('刷新')
   assert.match(f.doc.body.textContent, /已验收/)
   f.api.read = async () => { throw new Error('offline') }

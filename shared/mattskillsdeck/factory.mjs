@@ -131,6 +131,6 @@ export function factoryPreparation(action, language = 'zh') {
   const key = String(action || '').trim().replace(/^[$/]/,'').toLowerCase()
   if (!['implement','implement-spec','tdd','migrate-to-shoehorn','scaffold-exercises','mapexecute','tpl.execute','tpl.fix','fix','execute'].includes(key)) return null
   return language === 'en'
-    ? 'Confirm project and target. Find the verified software factory run or plan only. No filing, claims or implementation. Only a verified, authorized full workflow can proceed. Never send this draft automatically.'
-    : '先明确项目与目标，到软件工厂定位已核实的运行。没有运行时仅准备计划，不建票、不认领、不实施。正式实施须核实全流程范围与授权。草稿不自动发送。'
+    ? 'Unsent draft. No filing or claims. Implement only in a verified, authorized software factory workflow.'
+    : '先明确项目与目标，到软件工厂定位已核实的运行。没有运行时仅准备计划，不建票、不认领、不实施。正式实施须核实运行允许实施且已获授权。草稿不自动发送。'
 }

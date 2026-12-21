@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, writeFile, readFile, readdir, realpath } from "node:fs/promises";
+import { mkdtemp, writeFile, readFile, realpath } from "node:fs/promises";
 import path from "node:path";
 import { tmpdir } from "node:os";
 import { createOriginalHost } from "./node-host.mjs";
@@ -81,17 +81,20 @@ try {
   assert.equal(noRemote.ok, false); assert.match(JSON.stringify(noRemote), /remote/);
   git(project, "remote", "add", "origin", remote);
   const beforeConfig = await readFile(path.join(project, ".git/config"), "utf8");
-  const pushed = await checked("push");
-  assert.equal(pushed.result.ok, true, JSON.stringify(pushed));
-  assert.equal(git(root, "--git-dir", remote, "rev-parse", "refs/heads/test-write"), git(project, "rev-parse", "HEAD"));
-  const backups = await readdir(path.join(data, "git-config-backups"));
-  assert.ok(backups.length > 0);
-  assert.equal(await readFile(path.join(data, "git-config-backups", backups[0]), "utf8"), beforeConfig);
+  await assert.rejects(checked("push"), /旧推送或发布入口/)
+  assert.equal(git(remote, "for-each-ref"), "")
+  assert.equal(await readFile(path.join(project, ".git/config"), "utf8"),beforeConfig)
+  // Seed a private upstream from the other side, independently of the denied operation.
+  git(remote,"fetch",project,"refs/heads/test-write:refs/heads/test-write")
+  git(project,"fetch","origin")
+  git(project,"branch","--set-upstream-to=origin/test-write")
   assert.equal((await checked("fetch")).result.ok, true);
   assert.equal((await checked("pull")).result.ok, true);
-  console.log("PASS stale index denied, missing remote readable, first push/fetch/pull and recoverable config backup");
+  console.log("PASS stale index denied, missing remote readable, legacy push denied without config changes, fetch/pull");
   await verifyGitWriteUi({ host, project, git, remote });
 
+  git(remote,"fetch",project,"refs/heads/test-write:refs/heads/test-write")
+  git(project,"fetch","origin")
   const peer = path.join(root, "peer");
   git(root, "clone", "-b", "test-write", remote, peer);
   git(peer, "config", "user.name", "Peer"); git(peer, "config", "user.email", "peer@example.test");

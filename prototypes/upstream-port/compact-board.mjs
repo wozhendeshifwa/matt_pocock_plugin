@@ -41,6 +41,9 @@ function CompactBoard({st,h,rows,render,fold,sort,include}){
     link(key(child),key(map))
   }
   for(const [child,parent] of parents){
+    const owner=index.byId.get(parent)
+    if(owner?.childrenRead?.state==='complete'&&Array.isArray(owner.children)&&
+       !owner.children.some(row=>key(row)===child))conflict.add(child)
     if(conflict.has(child))continue
     if(!children.has(parent))children.set(parent,[])
     const row=index.byId.get(child)
@@ -54,8 +57,9 @@ function CompactBoard({st,h,rows,render,fold,sort,include}){
       (!query||('#'+row.number+' '+row.title).toLowerCase().includes(query)))visible.add(key(row))
   }
   const roots=new Map()
-  let pending=0
+  const pending=new Map()
   for(let row of rows.concat(index.pool.filter(row=>visible.has(key(row))&&parents.has(key(row))))){
+    const source=row
     const seen=new Set()
     while(row&&parents.has(key(row))){
       if(seen.has(key(row))||conflict.has(key(row))){row=null;break}
@@ -64,7 +68,7 @@ function CompactBoard({st,h,rows,render,fold,sort,include}){
       if(row)paths.add(key(row))
     }
     if(row)roots.set(key(row),row)
-    else pending++
+    else pending.set(key(source),source)
   }
   const expanded=st.compactExpanded?.scope===scope?st.compactExpanded.ids:new Set()
   function toggle(id){
@@ -121,7 +125,8 @@ function CompactBoard({st,h,rows,render,fold,sort,include}){
   return h('div',{'data-compact-board':'',style:{minWidth:0}},
     h('style',null,'[data-head-tier]{flex-wrap:wrap}[data-compact-board] .msd-measures{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;font-size:12px;line-height:1.65;margin-top:4px;font-variant-numeric:tabular-nums}[data-compact-board] .dsws-aggrow{height:auto!important;max-height:none!important;flex-wrap:wrap;min-width:0}[data-compact-board] .dsws-aggrow>div{flex-wrap:wrap!important;min-width:0}[data-compact-board] .dsws-aggrow>div:first-child>span:nth-child(2){flex:1 1 65%!important}[data-compact-board] .dsws-tt-wrap{white-space:normal!important;overflow-wrap:anywhere!important;max-height:none!important;-webkit-line-clamp:unset!important;overflow:visible!important;display:block!important}[data-compact-board] button{max-width:100%;white-space:normal}'),
     h('small',null,repository||project,overview?' · '+t('本地快照，远端待核 · ','Local only · ')+overview.at:t(' · 本地进度未知',' · Local progress unknown')),
-    (pending>0||conflict.size>0)&&h('div',{role:'status'},t('部分父票待核实，暂不归类','Waiting for parent issues')),
+    (pending.size>0||conflict.size>0)&&h('div',{role:'status'},t('部分父票待核实，暂不归类','Waiting for parent issues'),
+      ...Array.from(pending,([id,row])=>h('div',{key:id,'data-pending-parent':''},render(row)))),
     group(true,t('规格地图','Spec maps')),group(false,t('独立工单','Standalone issues')),fold)
 }
 

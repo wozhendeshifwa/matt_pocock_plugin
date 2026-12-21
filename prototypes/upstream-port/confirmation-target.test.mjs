@@ -35,6 +35,6 @@ test('Codex rejects a mixed or batch close before resolving or mutating a ticket
     assert.equal(await host.callTool('deck_issue_patch',{key:'42',close:true}),'sent')
     await assert.rejects(host.callTool('deck_issue_patch',{key:'43',close:true}),/回执未知/)
     assert.equal(writes,1)
-    await assert.rejects(host.call('gitPush',{}),/旧推送/)
+    for(const method of ['gitPush','initPublish','retryPush']) await assert.rejects(host.call(method,{}),/旧推送/)
   } finally { host.dispose() }
 })

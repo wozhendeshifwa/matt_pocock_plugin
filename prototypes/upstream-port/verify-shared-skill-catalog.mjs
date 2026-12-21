@@ -11,7 +11,7 @@ import { MANAGED_SKILL_NAMES, ADDITIONAL_SKILLS } from './managed-skill-catalog.
 import { createSkillsService } from './skills-service.mjs';
 import { createSharedSkillHost } from './shared-skills.mjs';
 
-const client=await fs.readFile(new URL('dist/client.js',import.meta.url),'utf8');
+const client=await fs.readFile(process.env.MSD_BOARD_CLIENT || new URL('dist/client.js',import.meta.url),'utf8');
 const dshClient=await renderDshClient();
 const react=buildSync({ write:false, bundle:true, platform:'browser', define:{'process.env.NODE_ENV':'"production"'},
   stdin:{ resolveDir:fileURLToPath(new URL('.',import.meta.url)),

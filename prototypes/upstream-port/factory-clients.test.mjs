@@ -45,7 +45,7 @@ test('both packaged clients have the same bytes from the repository root and ada
   assert.equal((await inspectBuild(dir)).built, false)
 })
 
-async function client(t, host, draftsAvailable = true, delayedSnapshots, extra = []) {
+async function client(t, host, draftsAvailable = true, delayedSnapshots, extra = [], offline = false) {
   const dom = new JSDOM('<main id="root"></main>', { url: 'https://local.invalid', runScripts: 'outside-only', pretendToBeVisual: true })
   const w = dom.window
   w.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} }
@@ -68,6 +68,7 @@ async function client(t, host, draftsAvailable = true, delayedSnapshots, extra =
     }
     if(payload.verifyTarget==='overview:fixture/repo'){
       boardRequests.push('overview')
+      if(offline)throw Error('offline')
       return {binding:'test-project',overview:{repo:'fixture/repo',at:'2026-12-21',rows:[{number:42,parent:null,
         counts:{tasks:2,implemented:2,total:2,historical:2,current:1},blocked:1}]}}
     }
@@ -443,7 +444,7 @@ for(const host of ['codex','dsh'])test(host+' deep path, conflicting ownership, 
   const rows=[51,52,53,54,55].map(number=>({number,key:String(number),title:'Node '+number,state:number===52?'CLOSED':'OPEN',
     type:'issue',labels:[],assignees:[],blockedBy:[],parentKey:number===53?'51':'42',focus:number===51}))
   rows[3].children=[{...rows[4]}]
-  const {doc,w,until,state,messages,changes}=await client(t,host,true,undefined,rows)
+  const {doc,w,until,state,messages,changes,boardRequests}=await client(t,host,true,undefined,rows)
   const item=n=>doc.querySelector('[data-board-item="'+n+'"]')
   const search=()=>doc.querySelector('[data-spec-search]')
   const find=value=>{search().value=value;search().dispatchEvent(new w.Event('input',{bubbles:true}))}
@@ -456,6 +457,12 @@ for(const host of ['codex','dsh'])test(host+' deep path, conflicting ownership, 
   item(42).querySelector('button[aria-expanded]').click()
   await until(()=>item(51))
   assert.ok(!item(55))
+  const disputed=doc.querySelector('[data-pending-parent] [aria-label^="#55 "]')
+  assert.ok(disputed)
+  disputed.querySelector('[data-open-factory]').click()
+  await until(()=>disputed.querySelector('[role="alert"]'))
+  assert.deepEqual([messages,changes],[[],[]])
+  assertBoardReads(boardRequests)
   state.runs=[{runId:'map-run',map:'42',target:{kind:'map',number:42},status:'waiting',title:'Parent',events:[],
     criteria:[{id:'i51',text:'#51 Child proof',status:'waiting',missing:['test'],evidence:[]},
       {id:'i52',text:'#52 Other proof',status:'waiting',missing:[],evidence:[]}]}]
@@ -515,4 +522,21 @@ for(const host of ['codex','dsh'])test(host+' quality filters survive refresh an
   choose('全部状态','passed')
   await until(()=>center().querySelector('[data-quality-state="passed"]'))
   assert.deepEqual([messages,changes],[[],[]])
+})
+
+for(const host of ['codex','dsh'])test(host+' unavailable overview and incomplete parent remain visible without dispatch',async t=>{
+  const orphan={number:67,key:'67',title:'Unresolved',type:'issue',labels:[],state:'OPEN',parentKey:'999'}
+  const {doc,until,boardRequests,messages,changes}=await client(t,host,true,undefined,[orphan],true)
+  await until(()=>boardRequests.includes('overview')&&doc.querySelector('[data-compact-board]'))
+  const board=doc.querySelector('[data-compact-board]')
+  assert.match(board.textContent,/本地进度未知/)
+  assert.match(board.textContent,/部分父票待核实/)
+  assert.match(board.querySelector('[data-pending-parent]').textContent,/Unresolved/)
+  assert.match(board.textContent,/当前验收 —\/—/)
+  assert.equal(board.querySelector('[data-board-item="67"]'),null)
+  const pending=board.querySelector('[data-pending-parent]')
+  pending.querySelector('[data-open-acceptance]').click()
+  await until(()=>pending.querySelector('[role="alert"]'))
+  assert.deepEqual([messages,changes],[[],[]])
+  assertBoardReads(boardRequests)
 })
