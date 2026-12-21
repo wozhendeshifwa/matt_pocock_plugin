@@ -221,7 +221,9 @@ function snapshot({ projectId, head, log, inventory },pending) {
 
 // Publish complete bytes with create-if-absent semantics across host processes.
 // Interrupted writes leave only unreferenced temp files, never a lock to break.
-async function append(dir, entry, inventory) {
+async function append(dir, entry, inventory, historySize) {
+  const raw = JSON.stringify({ ...entry, checksum: hash(JSON.stringify(entry)) })
+  checkCapacity(entry.command.revision + 1, historySize + Buffer.byteLength(raw))
   if (!await exists(dir, true)) throw new Error('Missing storage directory')
   await writeFile(join(dir, '.gitignore'), '*\n', { flag: 'wx' }).catch(error => {
     if (error.code !== 'EEXIST') throw error
@@ -234,7 +236,7 @@ async function append(dir, entry, inventory) {
   const file = await open(path, 'wx', 0o600)
   try {
     try {
-      await file.writeFile(JSON.stringify({ ...entry, checksum: hash(JSON.stringify(entry)) }))
+      await file.writeFile(raw)
       await file.sync()
     } finally {
       await file.close()
@@ -327,7 +329,6 @@ export async function writeFactory(root, command) {
   }
   const prior=snapshot(state).runs.find(r=>r.map===command.map)
   const entry = { format: currentFormat, previous: state.previous, command, version: state.head, at: new Date().toISOString() }
-  checkCapacity(state.log.length + 1, state.size + Buffer.byteLength(JSON.stringify(entry)) + 100)
   const moved=prior&&prior.head!==state.head&&['progress','counter','evidence'].includes(command.op)&&prior.events.some(e=>e.inputs)
   if(moved)entry.basis={...capture(prior,state.inventory),approved:verified(state.log,prior)}
   if(prior&&['evidence','counter'].includes(command.op)&&command.result==='pass'){
@@ -343,7 +344,6 @@ export async function writeFactory(root, command) {
     if(!moved)entry.basis=capture(result.runs.find(r=>r.map===command.map),state.inventory)
     const bytes=Buffer.byteLength(JSON.stringify(entry))
     if(bytes>maxCommandBytes)throw Error('Input mapping too large')
-    checkCapacity(state.log.length,state.size+bytes+100)
   }
   // Keep the earliest compatible on-disk format. Older hosts cannot replay
   // project controls on paused runs, so require a format boundary for them.
@@ -354,7 +354,7 @@ export async function writeFactory(root, command) {
   const needsProofGate = result.runs.some(run => run.events.some(event => event.rejectedAtFormat === 5))
   entry.format = Math.max(state.log.at(-2)?.format ?? 1, entry.basis||entry.measurement||command.task ? 8 : pausedControl ? 6 : needsProofGate ? 5 : 4)
   try {
-    await append(state.dir, entry, state.inventory)
+    await append(state.dir, entry, state.inventory, state.size)
   } catch (error) {
     if (!['EEXIST', 'EPERM', 'ENOTEMPTY'].includes(error.code) ||
         (await load(root)).log.length <= command.revision) throw error

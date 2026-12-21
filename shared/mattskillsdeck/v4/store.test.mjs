@@ -203,6 +203,34 @@ const report = async (root, criterion, kind, actor, result = 'pass', proof = '�
   return writeFactory(root, command(snapshot, { op: 'evidence', head: snapshot.head, criterion, kind, actor, result, proof }))
 }
 
+test('history capacity includes measurement and checksum before a revision is published', async t => {
+  const root = await project(t)
+  let state = await apply(root, create())
+  const check = { op: 'counter', caseId: 'flash', criterion: 'a', head: state.head }
+  state = await writeFactory(root, command(state, { ...check, action: 'define', input: 'slow load', expected: 'no flash' }))
+  while (state.revision < 32) {
+    state = await writeFactory(root, command(state, progress('a', 'running', 'step ' + state.revision)))
+  }
+  const dir = '.scratch/mattskillsdeck-v4'
+  const proof = dir + '/0000000001.rev/result.log'
+  await writeFile(join(root, proof), 'passed')
+  const verify = command(state, { ...check, action: 'verify', actor: 'tester', result: 'pass', actual: '无闪烁', proof: proof + ':1' })
+  const digest = '0'.repeat(64)
+  const bytes = Buffer.byteLength(JSON.stringify({ format: 8, previous: digest, command: verify,
+    version: state.head, at: new Date().toISOString(), measurement: digest, checksum: digest }))
+  // JSON whitespace counts on disk without changing checksums. Leave one byte too little.
+  for (let i = 1; i <= 32; i++) {
+    const path = join(root, dir, String(i).padStart(10, '0') + '.rev', 'command.json')
+    const raw = await readFile(path)
+    await writeFile(path, Buffer.concat([raw, Buffer.alloc(1024 ** 2 - raw.length - (i === 32 ? bytes - 1 : 0), 32)]))
+  }
+  await assert.rejects(writeFactory(root, verify), /history limit/)
+  assert.equal((await readFactory(root)).revision, 32)
+  verify.actual = 'no flash'
+  assert.equal((await writeFactory(root, verify)).revision, 33)
+  assert.equal((await readFactory(root)).revision, 33)
+})
+
 test('a planning run accepts definitions and planning progress, never execution or acceptance reports', async t => {
   const root = await project(t)
   const { head } = await apply(root, { ...create(), scope: 'stage' })
