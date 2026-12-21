@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { lstat, mkdir, open, realpath } from 'node:fs/promises'
 import path from 'node:path'
-import { isHandoffCandidate, resolvePressureTask, savePressureCheckpoint, validatePressureTask } from './handoff-tool.mjs'
+import { nestedSnapshot, isHandoffCandidate, resolvePressureTask, savePressureCheckpoint, validatePressureTask } from './handoff-tool.mjs'
 
 const shared = new URL(import.meta.url.includes('/prototypes/dsh-port/host/')
   ? '../../../shared/mattskillsdeck/' : '../shared/mattskillsdeck/', import.meta.url)
@@ -210,10 +210,10 @@ export function registerContextPressure(ctx, owner = ctx) {
       const state = sample(agent.session, agent, task, { predicted: args.predicted })
       return { ...state, notice: pressureNotice(state) }
     })
-  const save = tool(saveTool, 'Save and verify one private handoff in this workspace. Summarize scope, limits, pending writes, progress, evidence, blockers and next step. Does not send.',
+  const save = tool(saveTool, 'Save and verify one private handoff in this workspace. Current snapshot only. Aim for 2000 characters, preserve critical constraints. No previous prompts. Summarize scope, limits, pending writes, progress, evidence, blockers and next step. Does not send.',
     { required: ['summary'], properties: { summary: { type: 'string' } } }, async (args, { agent, signal }) => {
       try {
-        if (typeof args?.summary !== 'string' || !args.summary.trim() || Buffer.byteLength(args.summary) > 60_000 ||
+        if (typeof args?.summary !== 'string' || !args.summary.trim() || nestedSnapshot(args.summary) || Buffer.byteLength(args.summary) > 60_000 ||
             Object.keys(args).length !== 1) return { status: 'denied' }
         const task = await validatePressureTask(owner, agent)
         if (!task || task.monitoring || task.undelivered) return { status: 'denied' }
@@ -226,7 +226,8 @@ export function registerContextPressure(ctx, owner = ctx) {
         const result = await savePressureCheckpoint(owner, task, args.summary,
           () => saveDocument(task, agent, args.summary, check))
         check()
-        return result
+        const characters = Array.from(args.summary.trim()).length
+        return characters > 2000 ? { ...result, characters, warning: "超过 2000 字符软预算，已完整保存。下次只保留当前状态和证据指针。" } : result
       } catch { return { status: 'denied' } }
     })
   const disposers = [projections.onChanged(changed), ctx.on('session/event', event),

@@ -29,7 +29,12 @@ for (const language of ['zh', 'en']) for (const host of ['codex', 'dsh']) {
   test(host + ' ' + language + ' production routes retain context, mode and narrower scope', () => {
     for (const skill of ['implement', 'implement-spec', 'diagnosing-bugs', 'wayfinder', 'code-review']) {
       const text = request('skill', { skill })
-      checkRelay(text)
+      if (text.includes('🎯')) {
+        assert.equal(text.match(/^\$[\w-]+$/gm)?.length,1)
+        assert.ok(text.length<450)
+        assert.match(text,en?/Autonomous · Single stage, within authority/:/自主 · 单阶段执行，限已授权范围/)
+        assert.ok(text.includes(dsh?handoffConsent(en):'deck_handoff_save'))
+      } else checkRelay(text)
       assert.match(text, scope)
       assert.doesNotMatch(request('skill', { skill, mode: 'interactive' }), automated)
     }
@@ -55,7 +60,12 @@ for (const language of ['zh', 'en']) for (const host of ['codex', 'dsh']) {
       request('code-review'), request('skill', { skill: 'code-review' }),
       renderIssueActionRequest({ skill: 'code-review', target, options }),
     ]) {
-      checkRelay(text)
+      if (text.includes('🎯')) {
+        assert.equal(text.match(/^\$[\w-]+$/gm)?.length,1)
+        assert.ok(text.length<450)
+        assert.match(text,en?/Autonomous · Single stage, within authority/:/自主 · 单阶段执行，限已授权范围/)
+        assert.ok(text.includes(dsh?handoffConsent(en):'deck_handoff_save'))
+      } else checkRelay(text)
       assert.match(text, scope)
       assert.match(text, /base\/head/)
       assert.match(text, en ? /reviewer independence/ : /审查独立/)

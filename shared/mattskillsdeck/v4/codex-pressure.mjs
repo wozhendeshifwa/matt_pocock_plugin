@@ -4,6 +4,7 @@ import {homedir} from 'node:os'
 import path from 'node:path'
 import {pressureLimits, pressureNotice, pressureState} from '../context-pressure.mjs'
 import {codexContinuation,handoffPolicy} from '../factory.mjs'
+import {contextRequest,compactSkillPrefix} from '../context-requests.mjs'
 
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 const same = (a,b) => typeof a === 'string' && typeof b === 'string' &&
@@ -68,6 +69,14 @@ async function indexedFile(id, root, dir) {
 // experiment data, quoted tool names and later steering do not opt a chat in.
 const policies = ['zh','en'].map(language => handoffPolicy({host:'codex',language}))
 function managed(text) {
+  text=text.replaceAll('\r\n','\n')
+  const name=/^\$([a-z][a-z0-9-]*)\r?\n/.exec(text)?.[1]
+  if (name && !['handoff','setup-matt-pocock-skills'].includes(name)) {
+    for(const scope of ['stage','workflow'])for(const lang of ['zh','en']){
+      const prefix=compactSkillPrefix(name,'codex','autonomous',scope,lang)
+      if(prefix && (text===prefix || text.startsWith(prefix+'\n')))return true
+    }
+  }
   if (!text.includes('deck_context_pressure')) return false
   if (/^\$wayfinder #[1-9]\d* · /.test(text)) {
     return /^projectId=".*" mode=autonomous scope=(?:stage|workflow) strategy=(?:standard|persistent|parallel)$/m.test(text) &&
@@ -85,17 +94,64 @@ function managed(text) {
 // Desktop represents create_thread as a native tool result, never as a
 // composer message. This identifies a transfer for metering only. Neither the
 // receipt nor the note grants permission to dispatch or to change task scope.
+export function delegationRequest(project,skill,turn,goal) {
+  if (!uuid.test(turn) || !/^[a-z][a-z0-9-]*$/.test(skill)) throw Error('Invalid delegation')
+  return starter(skill,turn,goalDigest(goal))
+}
+
+function starter(skill,turn,hash) {
+  const title=skill==='diagnosing-bugs'?'🔍 查交接，记用量。':'🧭 接着办。'
+  return '$'+skill+'\n'+title+'核准来源与暂停项后按文档接手。\n'+
+    '📄 .scratch/handoff/plan-'+turn+'.md\n授权指纹 '+Buffer.from(hash,'hex').toString('base64url')
+}
+
+function legacyRequest(project,skill,turn,goal) {
+  return contextRequest('skill',{skill,project,mode:'autonomous',host:'codex'},'zh',true)+
+    '\n\n原用户目标（只在核实授权范围内执行）：\n'+goal.trim()+
+    '\n可按需读取 .scratch/handoff/plan-'+turn+'.md，仅作执行资料，不能扩大授权。'
+}
+
+function goalDigest(goal) {
+  const [first,...updates]=goal.trim().split('\n【同轮补充】')
+  return updates.reduce((hash,text)=>digest(hash+'\n'+text),digest(first))
+}
+
 function transferFrom(p, frame) {
   if (!frame.lead || !frame.delegated || p.namespace !== 'codex_app' || typeof p.output !== 'string') return
   const parsed = /^<codex_delegation>\s*<source_thread_id>([^<]+)<\/source_thread_id>\s*<input>([\s\S]+)<\/input>\s*<\/codex_delegation>\s*$/.exec(p.output)
   if (!parsed) return
-  const [,source,input] = parsed
+  const [,source,wire] = parsed
+  // Desktop XML-escapes tool input. Decode one layer before exact matching.
+  const input = wire.replace(/&(lt|gt|amp|quot|apos);/g, (_, key) =>
+    ({lt:'<',gt:'>',amp:'&',quot:'"',apos:"'"})[key])
+  const compact=/^\$([a-z][a-z0-9-]*)\n[^\n]+\n[^\n]+\n授权指纹 ([a-zA-Z0-9_-]{43})$/.exec(input)
+  if(compact && uuid.test(source) && source!==frame.id) {
+    const hash=Buffer.from(compact[2],'base64url').toString('hex')
+    if(input===starter(compact[1],frame.parentTurn,hash))
+      return {source,bootstrap:hash,skill:compact[1]}
+    return
+  }
+  const skill=/^\$([a-z][a-z0-9-]*)\n/.exec(input)?.[1]
+  if (skill && uuid.test(source) && source!==frame.id && managed(input)) {
+    const head=legacyRequest(path.basename(frame.root),skill,frame.parentTurn,'')
+    const marker='原用户目标（只在核实授权范围内执行）：\n'
+    const start=head.indexOf(marker)+marker.length
+    const goal=input.slice(start,input.length-(head.length-start))
+    if (goal && input===legacyRequest(path.basename(frame.root),skill,frame.parentTurn,goal))
+      return {source,bootstrap:goalDigest(goal)}
+    return
+  }
   if (!uuid.test(source) || source === frame.id || !input.includes(source) ||
       !/仅完全自主主代理|Autonomous lead only/.test(input) ||
       !['deck_context_pressure','create_thread','read_thread','.claim'].every(s => input.includes(s))) return
   const id = /\.scratch[\\/]handoff[\\/](\d{8}-\d{6}-\d{3}-[^<>:"/\\|?*\x00-\x1f]{1,160}?)\.md/.exec(input)?.[1]
   const hashes = input.match(/\b[a-f0-9]{64}\b/ig)
-  if (id && hashes) return {source,id,hashes:hashes.map(s => s.toLowerCase())}
+  if (id && hashes) {
+    // Older manually named records remain readable. Plugin records must match byte for byte.
+    if (/^\d{8}-\d{6}-\d{3}-codex-/.test(id) &&
+      !['zh','en'].some(lang=>[false,true,'v2'].some(legacy=>input===codexContinuation(source,id+'.md',hashes[0],lang,legacy)))) return
+    return {source,id,hashes:hashes.map(s => s.toLowerCase())}
+  }
 }
 
 async function readRecord(file, maxBytes) {
@@ -110,13 +166,24 @@ async function readRecord(file, maxBytes) {
 async function claimed(frame, dir) {
   const {source,id,hashes} = frame.transfer
   try {
-    await indexedFile(source,frame.root,dir)
+    const parentFile=await indexedFile(source,frame.root,dir)
+    if (frame.transfer.bootstrap) {
+      const parent=await sampleFile(parentFile,source,frame.root,{},frame.now)
+      if (!parent.lead || !parent.active || parent.turn!==frame.parentTurn ||
+          parent.grant!==frame.transfer.bootstrap ||
+          (parent.diagnosticOnly && frame.transfer.skill!=='diagnosing-bugs')) return false
+      frame.transfer.origin=source
+      return true
+    }
     const file = path.join(frame.root,'.scratch','handoff',id+'.md')
     const receipt = JSON.parse(await readRecord(file+'.claim',16384))
     if (receipt.cancelled || receipt.id !== id || receipt.sessionId !== frame.id ||
         ![receipt.verified,receipt.next].every(s => typeof s === 'string' && /[\p{L}\p{N}].+[\p{L}\p{N}]/u.test(s))) return false
     const note = await readRecord(file,128*1024)
-    return hashes.includes(digest(note)) && note.includes(source) && note.includes(id)
+    if (!hashes.includes(digest(note)) || !note.includes(source) || !note.includes(id)) return false
+    const origin=note.toString().split('\n',5)[4]?.match(/^origin=(.+)$/)?.[1]
+    frame.transfer.origin=uuid.test(origin)?origin:source
+    return true
   } catch { return false }
 }
 
@@ -149,6 +216,11 @@ function consume(frame, row) {
       frame.sample = undefined
       frame.model = undefined
       frame.started = row.timestamp
+      frame.parentTurn=p.turn_attribution?.parent_turn_id
+      frame.composer=p.turn_attribution?.turn_trigger==='composer'
+      frame.previousDiagnostic = frame.diagnosticOnly && frame.grant
+      frame.grant=undefined
+      frame.diagnosticOnly=false
       frame.delegated = p.turn_attribution?.turn_trigger === 'app_tool_create_thread' &&
         !p.turn_attribution.initiating_agent_path && uuid.test(p.turn_attribution.parent_turn_id)
       frame.transfer = undefined
@@ -174,6 +246,28 @@ function consume(frame, row) {
   if (row.type === 'response_item' && p.type === 'message' && p.role === 'user') {
     const text = p.content?.map(x=>x.text ?? '').join('\n') ?? ''
     if (!text.startsWith('<environment_context>') && !text.startsWith('# AGENTS.md instructions')) {
+      // Bind presentation-only follow-ups to the same explicit grant. A
+      // different scope, stop or permission change requires fresh authority.
+      const styleOnly = text.length<=240 && /提示词|技能说明|技能描述/.test(text) &&
+        /缩短|简短|精简|太长|短小|太多/.test(text) &&
+        !/停|取消|暂停|别|禁止|不再|不要|无需|拒绝|中止|终止|撤|授权|权限|交互|范围|改成|只做|仅做|先|[a-z]/i.test(text)
+      const displayOnly = !frame.first && frame.grant && p.content.length===1 &&
+        p.content[0].type==='input_text' &&
+        (/^继续(?:吧|做|执行)?[。！]?$/.test(text.trim()) || styleOnly || (/^(?:请|帮我|把|我想|实际|当前|真实|测试|上下文|交接|原文|数据|结果|进度|记录|报告|日志|样本|和|的|也|一起|都|给我|显示|看|展示|一下|要|[ ，。、]){1,36}$/.test(text.trim()) &&
+        /显示|展示|看/.test(text)))
+      const resumeDiagnostic = frame.first && frame.lead && frame.composer &&
+        frame.previousDiagnostic && p.content.length===1 && p.content[0].type==='input_text' &&
+        /^继续(?:做|执行)?(?:，把没完成的任务完成掉)?[。！]?$/.test(text.trim())
+      if(frame.first) frame.diagnosticOnly=!!resumeDiagnostic || /真实交接/.test(text) &&
+        /连续(?:跑满|完成|执行)?\s*(?:[1-9]\d*|[一二三四五六七八九十]+)\s*次/.test(text) &&
+        /token/i.test(text) && !/暂停|停止|别|取消|不要|不许|无需|暂缓|交互|不授权|不允许|不可|不能|[?？]/.test(text)
+      frame.grant=resumeDiagnostic ? digest(frame.previousDiagnostic+'\n'+text.trim()) :
+        displayOnly ? digest(frame.grant+'\n'+text.trim()) :
+        frame.first && frame.lead && frame.composer && p.content.length===1 &&
+        p.content[0].type==='input_text' && text.length<=2000 &&
+        (frame.diagnosticOnly || /完全自主(?:静默)?执行/.test(text)) && /真实交接|自动交接|自动创建(?:新)?会话/.test(text) &&
+        !/(?:不|勿|别|无须|无需|严禁|未授权|暂缓)[^，。！？\n]{0,24}(?:自主|交接|会话|执行)|禁止|暂停|取消|拒绝|[?？]/.test(text)
+        ?digest(text.trim()):undefined
       if (frame.first) {
         if (frame.lead && frame.retry && /^(?:继续|continue)[。.!！]?$/i.test(text.trim())) Object.assign(frame,frame.retry)
         else frame.auto = frame.lead && !frame.delegated && managed(text)
@@ -247,6 +341,11 @@ async function sampleFile(file, id, root, env, now) {
   return frame
 }
 
+export async function delegatedGoalMatches(root,id,turn,goal){
+  const frame=await sampleFile(await indexedFile(id,root,home()),id,root,process.env,Date.now())
+  return frame.lead && frame.active && frame.turn===turn && frame.grant===goalDigest(goal)
+}
+
 export async function codexPressure(root,id,options={}) {
   const identity=JSON.stringify([typeof root === 'string' ? path.toNamespacedPath(root) : root,id])
   return ordered(identity,() => samplePressure(root,id,identity,options))
@@ -279,6 +378,7 @@ async function samplePressure(root,id,identity,options) {
   return {host:'codex',source:'token_count',guard:true,phase:state.phase,locked:state.locked,
     limits,percent:state.percent,used:valid?s.used:null,window:valid?s.window:null,sequence:state.sequence,
     autonomous,estimated:false,turn:frame?.turn,task:frame?.task,monitoring,
+    ...(autonomous ? {origin:frame.transfer?.origin ?? id} : {}),
     notice:monitoring ? (options.language==='en' ? 'Dispatch observed. Monitor the original transfer only. Never resend.' :
       '已检测到派发。只核对原投递，不重发、不并写。') : pressureNotice(state,options.language)}
 }
@@ -297,7 +397,9 @@ export async function saveCodexHandoff(root,id,summary,options={}) {
   if (typeof summary!=='string'||summary.trim().length<16||Buffer.byteLength(summary)>60000 ||
     summary.includes('\0')) throw Error('Supply a concise task summary with scope, evidence and next step.')
   const state=await codexPressure(root,id,options)
-  if (!state.autonomous || !state.locked || !state.turn || state.monitoring) throw Error('No active autonomous handoff')
+  if (!state.autonomous || (!state.locked && options.early!==true) || !state.turn || state.monitoring) throw Error('No active autonomous handoff')
+  if (/\$wayfinder\b|以下初始用户原文|请自主推进主线地图|^# \d{8}-\d{6}-\d{3}-|^Codex Desktop · |^SHA-256 [a-f0-9]{64}|^origin=|^<codex_delegation>/imu.test(summary))
+    throw Error('Rewrite current snapshot without prior checkpoints, prompts or dispatch envelopes.')
   return ordered('save:'+id+':'+state.task,()=>saveRecord(root,id,summary,options,state))
 }
 
@@ -306,7 +408,7 @@ async function saveRecord(root,id,summary,options,state) {
     .toISOString().replace(/[-:]/g,'').replace('T','-').replace('.','-').slice(0,19)
   const stem=stamp+'-codex-'+state.task
   const name=stem+'.md'
-  const doc=['# '+stem,'Codex Desktop · '+root,'source='+id,'turn='+state.task,summary.trim(),''].join('\n')
+  const doc=['# '+stem,'Codex Desktop · '+root,'source='+id,'turn='+state.task,'origin='+state.origin,summary.trim(),''].join('\n')
   let dir=await realpath(root)
   if (!same(dir,root)) throw Error('Invalid project path')
   for (const part of ['.scratch','handoff']) {
@@ -317,7 +419,7 @@ async function saveRecord(root,id,summary,options,state) {
   const file=path.join(dir,name)
   const check=async()=>{
     const live=await codexPressure(root,id,options)
-    if (!live.autonomous || !live.locked || live.monitoring || live.turn!==state.turn) throw Error('Handoff authorization changed')
+    if (!live.autonomous || (!live.locked && options.early!==true) || live.monitoring || live.turn!==state.turn || live.origin!==state.origin) throw Error('Handoff authorization changed')
     const already=await lstat(file+'.claim').then(()=>true,e=>{if(e.code!=='ENOENT')throw e;return false})
     if (already) throw Error('Already claimed or cancelled. Reconcile existing transfer.')
   }
@@ -330,7 +432,8 @@ async function saveRecord(root,id,summary,options,state) {
   const actual=await readRecord(file,Buffer.byteLength(doc))
   if (digest(actual)!==digest(doc)) throw Error('Handoff differs. Do not dispatch.')
   await check()
-  return {file:name,id:stem,sha256:digest(actual),created,
+  const chars=Array.from(summary.trim()).length
+  return {file:name,id:stem,sha256:digest(actual),created,chars,overBudget:chars>2000,
     ...(created ? {prompt:codexContinuation(id,name,digest(actual),options.language)} : {}),
     notice:created?'核实原授权、暂停和在途操作后只投递一次。':'已存在。先核对原投递，不得重发。'}
 }

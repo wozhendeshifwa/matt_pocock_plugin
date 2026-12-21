@@ -14,12 +14,12 @@ test('Chinese continuation keeps the approved four lines without a policy or dra
   const file = '20260101-000000-000-测试双端原生验收.md'
   const digest = 'a'.repeat(64)
   const prompt = codexContinuation(source, file, digest)
-  assert.equal(prompt.length, 357)
+  assert.ok(prompt.length < 440)
   assert.equal(prompt, [
     `仅完全自主主代理接续。用 read_thread 回查 ${source} 的 create_thread、用户授权和暂停状态。只读核对项目、现场及交接文档，存疑、暂停或已完成即停。`,
     '.scratch/handoff/' + file,
     'SHA-256 ' + digest,
-    '核验通过后独占新建同名 .md.claim（wx，UTF-8 JSON：id、sessionId、verified、next），冲突即停。回报编号、核验结果和下一步，按原范围继续。每批查 deck_context_pressure。',
+    '认领前 autonomous=false 正常。核验通过后独占新建同名 .md.claim（wx，UTF-8 JSON：id、sessionId、verified、next），冲突即停。回报编号、核验结果和下一步，按原范围继续。每批查 deck_context_pressure。verified、next 必填具体文字，禁用布尔值。认领后复查须为 true。',
   ].join('\n'))
 })
 
@@ -52,7 +52,7 @@ test('plans are unique and host-specific and retain planning-only restrictions',
   assert.match(a.file, /^\d{8}-\d{6}-\d{3}-map42-[a-f0-9-]+\.md$/)
   assert.ok(a.prompt.includes('.scratch/handoff/' + a.file))
   assert.match(a.prompt, /read_thread 回查 source-1 的 create_thread/)
-  assert.match(a.prompt, /SHA-256 <SHA-256>\n核验通过后.*wx.*deck_context_pressure/)
+  assert.match(a.prompt, /SHA-256 <SHA-256>\n认领前 autonomous=false 正常。核验通过后.*wx.*deck_context_pressure/)
   assert.equal(a.prompt.split('\n').length, 4)
   assert.equal(a.scope, 'stage')
   assert.equal(a.strategy, 'parallel')
