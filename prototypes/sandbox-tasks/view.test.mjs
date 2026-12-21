@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import { createSandboxTaskView } from './view.mjs';
+import { freshDraft, createSandboxTaskView } from './view.mjs';
 const require = createRequire(new URL('../upstream-port/package.json', import.meta.url));
 const { JSDOM } = require('jsdom');
 const React = require('react');
@@ -112,4 +112,12 @@ test('diff pages can be navigated and selecting another task resets the offset',
     await waitFor(() => calls.some(call => call.id === 'second'));
     assert.equal(calls.find(call => call.id === 'second').diffOffset, 0);
   } finally { root.unmount(); await pause(); dom.window.close(); }
+});
+
+test('new draft drops issue and rerun content while preserving the previous draft', () => {
+  const old = { issue:'42', prompt:'old', check:'old check', rerunId:'task', map:'9', criterion:'x', purpose:'explore', model:'m' };
+  const draft = freshDraft(old);
+  assert.deepEqual([draft.issue,draft.rerunId,draft.prompt,draft.check,draft.map,draft.criterion,draft.purpose],
+    [undefined,undefined,'','','','','formal']);
+  assert.equal(old.prompt,'old');
 });

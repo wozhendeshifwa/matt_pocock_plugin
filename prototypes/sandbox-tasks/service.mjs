@@ -18,6 +18,8 @@ export function endpoint(config) {
   return process.platform === 'win32' ? `\\\\.\\pipe\\mattskills-sandbox-${key}` : path.join(tmpdir(), `mattskills-sandbox-${key}.sock`);
 }
 function authorized(actual, expected) { const a = Buffer.from(String(actual ?? '')), b = Buffer.from(expected); return a.length === b.length && timingSafeEqual(a, b); }
+// Older daemons must reject factory-sensitive methods before any side effect.
+const guarded = new Set(['prepare','start','resume','mergePreview','merge']);
 export async function callService(project, method, input = {}, file) {
   const config = loadConfig(file);
   return new Promise((resolve, reject) => {
@@ -26,7 +28,7 @@ export async function callService(project, method, input = {}, file) {
     const timer = setTimeout(() => { socket.destroy(); reject(new Error('本机沙箱后台连接超时，任务状态待核实，请勿重复启动。')); }, 55000);
     socket.on('error', () => { clearTimeout(timer); reject(new Error('本机沙箱后台未连接。请启动后台后重试；不会自动重新执行任务。')); });
     socket.once('close', () => { clearTimeout(timer); reject(new Error('本机后台连接中断，任务状态待核实，请查询原任务，勿重复启动。')); });
-    socket.on('connect', () => socket.write(JSON.stringify({ token: config.token, project, method, input }) + '\n'));
+    socket.on('connect', () => socket.write(JSON.stringify({ token: config.token, project, method: guarded.has(method) ? "factory."+method : method, input }) + '\n'));
     socket.on('data', bytes => {
       buffer += bytes;
       if (buffer.length > 4 * 1024 * 1024) { socket.destroy(); clearTimeout(timer); reject(new Error('后台响应超过限制。')); return; }
@@ -55,18 +57,20 @@ export async function serve(config, { engine = new TaskEngine(config), faults } 
           if (!authorized(request.token, config.token)) throw new Error('本机后台授权失败。');
           if (!manager) throw new Error('后台正在恢复状态，请稍后重试。');
           const project = fs.realpathSync(request.project);
+          if (guarded.has(request.method)) throw Error('请更新沙箱客户端并返回软件工厂。');
+          if (typeof request.method==='string' && request.method.startsWith('factory.')) request.method=request.method.slice(8);
           const input = request.input ?? {};
           faultRequest = { project, method: request.method, input };
           let value;
           switch (request.method) {
             case 'list': value = { ...manager.list(project), models: config.models, modelEfforts: config.modelEfforts, defaultModel: config.defaultModel }; break;
             case 'prepare': value = await manager.prepare(project, input); break;
-            case 'start': value = manager.start(project, input.token); break;
+            case 'start': value = await manager.start(project, input.token); break;
             case 'detail': value = await manager.detail(project, input.id, { diffOffset: input.diffOffset }); break;
             case 'cancel': value = await manager.cancel(project, input.id); break;
-            case 'resume': value = manager.resume(project, input.id); break;
+            case 'resume': value = await manager.resume(project, input.id); break;
             case 'limit': value = manager.setLimit(input.value); break;
-            case 'mergePreview': value = await manager.actionPreview(project, input.id, 'merge'); break;
+            case 'mergePreview': value = await manager.actionPreview(project, input.id, 'merge', input); break;
             case 'cleanPreview': value = await manager.actionPreview(project, input.id, 'clean'); break;
             case 'merge': value = await manager.confirm(project, input.token, 'merge', input.allowUnchecked === true); break;
             case 'clean': value = await manager.confirm(project, input.token, 'clean'); break;
