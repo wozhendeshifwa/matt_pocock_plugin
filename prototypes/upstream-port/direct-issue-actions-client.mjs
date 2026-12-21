@@ -134,7 +134,10 @@ export function DirectIssueActions({ st, issue, colorHex, narrow, toolbar = fals
     ]);
   }
   const isMap = request.skill === 'wayfinder' && request.target.labels.includes('wayfinder:map');
-  const factoryNavigation = isMap && ctx.get('factoryNavigation');
+  const parent = issue.parentKey === null ? null : Number(issue.parentKey);
+  const targetKind = isMap ? 'map' : parent === null ? 'standalone' :
+    Number.isSafeInteger(parent) && parent > 0 ? 'child' : 'unknown';
+  const factoryNavigation = ctx.get('factoryNavigation');
   const showDialog = request.kind === 'execute' && (isMap || request.skill === 'implement-spec');
   const ticketOptions = !showDialog && (request.kind === 'fix' ||
     (request.kind === 'execute' && request.target.labels.includes('ready-for-agent')));
@@ -157,7 +160,9 @@ export function DirectIssueActions({ st, issue, colorHex, narrow, toolbar = fals
       onClick: event => {
         event.stopPropagation();
         if (scope !== actionDraftKey(st, '', '')) return;
-        factoryNavigation.open(issue.number, issue.title, st.snapshot?.workspaceRoot || st.cwd);
+        factoryNavigation.open(issue.number, issue.title, st.snapshot?.workspaceRoot || st.cwd, {
+          number: Number(issue.number), kind: targetKind, parent: isMap ? null : parent,
+        });
       },
     }, en ? 'Open in factory' : '在工厂打开') : null,
     modeSelection?.choiceKey === choiceKey ? h(MapExecutionModeDialog, { key: 'mode', target: modeSelection.target, isMap, disabled: pending, onCancel: () => setModeSelection(null), onConfirm: (mode, executionScope) => {

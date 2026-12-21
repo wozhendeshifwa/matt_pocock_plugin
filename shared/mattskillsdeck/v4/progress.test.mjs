@@ -1,3 +1,4 @@
+import './github-read.fixture.mjs'
 import {readFactory} from './store.mjs'
 import {writeFile} from 'node:fs/promises'
 import {progressView} from './progress-view.mjs'

@@ -1,3 +1,4 @@
+import './github-read.fixture.mjs'
 import {execFile} from 'node:child_process'
 import {promisify} from 'node:util'
 import test from 'node:test'
@@ -71,7 +72,7 @@ test('cross-map execution accounts for the complete upgrade inventory and a new 
   // Interrupt a separate executor just after the sealed empty checkpoint,
   // then race two independent clients on the same durable command.
   const close=await prepare('82',start('close'))
-  const client=mode=>promisify(execFile)(process.execPath,['--input-type=module','-e',`
+  const client=mode=>promisify(execFile)(process.execPath,['--import',new URL('./github-read.fixture.mjs',import.meta.url).href,'--input-type=module','-e',`
     import {writeFactory} from '${new URL('./store.mjs',import.meta.url).href}'
     const [root,command,mode]=process.argv.slice(1)
     let workers=0

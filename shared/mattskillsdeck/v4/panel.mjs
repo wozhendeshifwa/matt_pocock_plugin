@@ -9,8 +9,8 @@ export function createFactoryPanel(React) {
       listeners.add(callback)
       return () => listeners.delete(callback)
     },
-    open(map, title, project) {
-      for (const listener of listeners) listener({ map: String(map), title: String(title || ''), project })
+    open(map, title, project, target) {
+      for (const listener of listeners) listener({ map: String(map), title: String(title || ''), project, target })
     },
   }
   function bind(host, project, transport, actions, operations) {

@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { lstat, open, readdir, readlink } from 'node:fs/promises'
+import { lstat, open, readdir, readFile, readlink } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
 
@@ -206,4 +206,32 @@ export async function fingerprint(root, inventory) {
   }
   lastWorkspace = { root, hashes: budget.current }
   return digest.digest('hex')
+}
+
+export async function githubRepository(root) {
+  if (!await inGit(root)) return null
+  const remote = await git(root,'remote','get-url','--all','origin').catch(()=> '')
+  const match = /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([\w.-]+\/[\w.-]+?)(?:\.git)?$/i.exec(remote.trim())
+  return match?.[1] ?? null
+}
+
+// A linked checkout cannot select the owner by supplying a path in a command.
+// Verify both directions of Git's registration before following the link.
+export async function ownerRoot(root) {
+  const marker = await inspect(join(root,'.git'))
+  if (marker?.isDirectory() && !marker.isSymbolicLink()) return root
+  if (!marker && !await inGit(root)) return root
+  const {realpath} = await import('node:fs/promises')
+  const [top,common,local] = await Promise.all(
+    ['--show-toplevel','--git-common-dir','--git-dir'].map(async key =>
+      realpath((await git(root,'rev-parse','--path-format=absolute',key)).trimEnd())))
+  if (relative(top,root)) throw new Error('Use the registered worktree root')
+  if (!relative(common,local)) return root
+  const owner = dirname(common)
+  if (relative(join(owner,'.git'),common) || relative(dirname(local),join(common,'worktrees')) ||
+      relative(await realpath((await readFile(join(local,'gitdir'),'utf8')).trimEnd()),join(root,'.git')) ||
+      relative(await realpath((await git(owner,'rev-parse','--show-toplevel')).trimEnd()),owner)) {
+    throw new Error('Invalid Git worktree registration')
+  }
+  return owner
 }

@@ -13,6 +13,12 @@ export async function boundFactoryOperation(root, write, args, verifyHost) {
   }
   await verifyHost()
   const snapshot = await factoryOperation(root, write, args.command, args.revisionOnly, check)
+  if (args.verifyTarget !== undefined) {
+    const run = snapshot.runs?.find(item=>item.map === args.verifyTarget)
+    if (snapshot.workerId || !run || run.paused || write) throw new Error('运行已变化或暂停。')
+    const {checkRemoteTarget} = await import('./issue-identity.mjs')
+    await checkRemoteTarget(root, run.target, run.createdAt,run.nodes)
+  }
   await check()
   return { ...snapshot, binding }
 }

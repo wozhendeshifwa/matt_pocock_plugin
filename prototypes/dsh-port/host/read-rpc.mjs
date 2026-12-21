@@ -263,7 +263,7 @@ export function createReadRpc({ ctx, run, logger, service, lifetime } = {}) {
   }
 
   async function factory(payload, write) {
-    const allowed = ['sessionId', 'workspaceId', 'expectedWorkspace', 'expectedBinding', ...(write ? ['command'] : ['revisionOnly'])]
+    const allowed = ['sessionId', 'workspaceId', 'expectedWorkspace', 'expectedBinding', ...(write ? ['command'] : ['revisionOnly','verifyTarget'])]
     if (Object.keys(payload).some(key => !allowed.includes(key))) {
       throw new Error('Unexpected factory argument')
     }

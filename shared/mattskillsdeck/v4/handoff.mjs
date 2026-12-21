@@ -4,6 +4,7 @@ import { codexContinuation, handoffPolicy } from '../factory.mjs'
 // Read-only. Only a running lead with verified authority may submit the
 // continuation to its own host. No note, title or evidence enters the prompt.
 export function planHandoff(snapshot, args, env) {
+  if (snapshot.workerId) throw new Error('Only the main worktree can hand off a run')
   const [map, language = 'zh'] = args
   if (!/^[1-9]\d{0,15}$/.test(map) || args.length > 2 || !['zh', 'en'].includes(language)) {
     throw new Error('Expected handoff <map> [en]')

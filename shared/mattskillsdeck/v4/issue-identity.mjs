@@ -1,0 +1,56 @@
+export function verifyIssue(repo, target, issue) {
+  const url = number => 'https://github.com/' + repo.toLowerCase() + '/issues/' + number
+  const check = ok => {
+    if (!ok) throw new Error('工单归属、角色、状态或依赖不符，请刷新后核对 #' + target.number)
+  }
+  check(issue?.number === target.number && issue.url?.toLowerCase() === url(target.number))
+  check(issue.state === 'OPEN' && Array.isArray(issue.labels) && issue.labels.every(l=>typeof l?.name==='string'))
+  const labels = issue.labels.map(l=>l.name.toLowerCase())
+  const map = labels.includes('wayfinder:map')
+  check(labels.filter(l=>l.startsWith('wayfinder:')).length <= 1)
+  check(labels.filter(l=>['needs-triage','needs-info','ready-for-agent','ready-for-human','wontfix'].includes(l)).length <= 1)
+  check(!map || (labels.includes('spec') && !labels.includes('ready-for-agent')))
+  check(map === (target.kind === 'map'))
+  check(!map || !labels.some(l=>l.startsWith('wayfinder:') && l !== 'wayfinder:map'))
+  if (target.kind === 'child') {
+    check(issue.parent?.number === target.parent && issue.parent.state === 'OPEN' &&
+      issue.parent.url?.toLowerCase() === url(target.parent))
+  } else check(issue.parent === null)
+  const deps = issue.blockedBy
+  check(Array.isArray(deps?.nodes) && deps.totalCount === deps.nodes.length &&
+    deps.nodes.every(d=>d?.state === 'CLOSED' && Number.isSafeInteger(d.number) && d.url?.toLowerCase() === url(d.number)))
+}
+
+export async function checkRemoteTarget(root,target,createdAt,expectedNodes) {
+  const {githubRead,githubRepository} = await import('./github-read.mjs')
+  const repo = await githubRepository(root)
+
+  if (!repo) throw new Error('无法确认工单所属的 GitHub 仓库。')
+  async function inspect(expected) {
+    let issue
+    try {
+      const {stdout} = await githubRead(root,['issue','view',String(expected.number),'--repo',repo,
+        '--json','id,number,url,state,labels,parent,blockedBy'])
+      issue = JSON.parse(stdout)
+    } catch { throw new Error('无法读取 GitHub 工单或前置关系，已停止本次写入。') }
+    verifyIssue(repo,expected,issue)
+    const [owner,name] = repo.split('/')
+    const query = 'query($owner:String!,$name:String!,$n:Int!){repository(owner:$owner,name:$name){issue(number:$n){id timelineItems(last:1,itemTypes:[REOPENED_EVENT]){totalCount nodes{... on ReopenedEvent{createdAt}}}}}}'
+    let current
+    try {
+      const {stdout} = await githubRead(root,['api','graphql','-f','query='+query,'-f','owner='+owner,'-f','name='+name,'-F','n='+expected.number])
+      const reply = JSON.parse(stdout)
+      if (!reply.errors) current = reply.data.repository.issue
+    } catch { throw new Error('无法核实工单重开记录。') }
+    const history = current?.timelineItems
+    if (!current?.id || current.id !== issue.id || !Number.isInteger(history?.totalCount) ||
+        (history.totalCount && !(Date.parse(history.nodes?.[0]?.createdAt) < Date.parse(createdAt)))) {
+      throw new Error('工单曾在运行期间重开或身份未知，停止使用旧运行。')
+    }
+    return issue.id
+  }
+  const nodes = [await inspect(target)]
+  if (target.kind === 'child') nodes.push(await inspect({kind:'map',number:target.parent,parent:null}))
+  if (expectedNodes && JSON.stringify(expectedNodes) !== JSON.stringify(nodes)) throw new Error('工单节点发生变化，停止旧运行。')
+  return nodes
+}

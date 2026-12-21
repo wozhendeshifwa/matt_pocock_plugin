@@ -21,7 +21,7 @@ const factoryTools = [false, true].map(write => ({
   inputSchema: {
     type: 'object', additionalProperties: false,
     required: write ? ['expectedThreadId', 'command', 'expectedBinding'] : ['expectedThreadId'],
-    properties: { expectedThreadId: { type: 'string' }, expectedBinding: {type:'string'}, ...(write ? { command: { type: 'object' } } : { revisionOnly: { type: 'boolean' } }) },
+    properties: { expectedThreadId: { type: 'string' }, expectedBinding: {type:'string'}, ...(write ? { command: { type: 'object' } } : { revisionOnly: { type: 'boolean' }, verifyTarget: {type:'string'} }) },
   },
   annotations: { readOnlyHint: !write, destructiveHint: false, openWorldHint: false },
   _meta: { ui: { visibility: ['app'] } },

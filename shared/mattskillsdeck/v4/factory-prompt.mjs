@@ -6,7 +6,7 @@ import { isReporterPath } from './draft-data.mjs'
 export function factoryPrompt(snapshot, run, { host, language = 'zh' }) {
   // Main panel, counterexample checkpoints and the read-only tool all use
   // this decision. History stays available without a continuation request.
-  if (run.paused || run.status === 'paused' || run.status === 'accepted') return null
+  if (snapshot.workerId || run.paused || run.status === 'paused' || run.status === 'accepted') return null
   const en = language === 'en'
   const { map, strategy, mode, scope } = run
   if (!/^[1-9]\d*$/.test(map) || !snapshot.projectId || !isReporterPath(snapshot.cliPath) ||
@@ -37,9 +37,12 @@ export function factoryPrompt(snapshot, run, { host, language = 'zh' }) {
       : t('持续攻关先做独立项。', 'Persistent. Do independent work first.'),
   }[strategy]
   const goal = planning ? t('单阶段执行，仅规划。', 'Single stage. Plan only.') : t('验收。', 'Full workflow.')
+  const single = run.target && run.target.kind !== 'map'
   const actions = planning ? 'progress' : 'progress/evidence'
   return [
-    skill + 'wayfinder #' + map + ' · ' + [goal, decision, approach].join(en ? ' ' : ''),
+    (single ? planning ? t('单票规划','Plan issue') : skill + 'implement' : skill + 'wayfinder') + ' #' + map + ' · ' + [goal, decision, approach].join(en ? ' ' : ''),
+    single && t('仅执行当前工单，不继承整图权限。核实父级和阻塞关系，变更或未知时停止。','Only this issue. Check parent and blockers. Stop on change or uncertainty.'),
+    run.target?.kind === 'child' && t('父图 #','Parent #') + run.target.parent,
     t('项目根·', 'Project root · ') + (windows ? 'PowerShell' : 'sh'),
     cli + 'status',
     'projectId=' + JSON.stringify(snapshot.projectId) + ' mode=' + mode + ' scope=' + scope + ' strategy=' + strategy,
@@ -49,6 +52,7 @@ export function factoryPrompt(snapshot, run, { host, language = 'zh' }) {
     planning
       ? t('仅记录规划进展、登记反例（counter define）并建议下一步。禁止实施、实测、返工、合并或关图。仅用户可在面板确认扩大范围。',
         'Report planning progress only. Define cases (counter define) and propose next steps. No implementation, trials, repairs, acceptance, merge or closure. Only the user can use the panel to confirm scope changes.')
+      : single ? t('仅限本票，依赖不满足时停止。','Only this issue. Stop if blocked.')
       : t('获准 ', 'If authorized, ') + skill + 'implement-spec' + t('、', ' coordinates ') +
         skill + 'implement ' + t('逐票隔离。', 'in fresh contexts per ticket.'),
     !planning && t('实施前每项反例counter define，原样verify。查因修复报repair复测，两轮停止，人工manualProof续。',

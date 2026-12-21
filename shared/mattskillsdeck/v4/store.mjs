@@ -1,9 +1,10 @@
+import {checkRemoteTarget} from './issue-identity.mjs'
 import {matchImprovements} from './improvement-match.mjs'
 import {progressTracker,capture,summarize} from './progress-summary.mjs'
 import { applyGate } from './acceptance-gate.mjs'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, open, readFile, readdir, realpath, rename, rmdir, unlink, writeFile } from 'node:fs/promises'
-import { fingerprint, inspect, storage, repositoryBinding } from './workspace.mjs'
+import { fingerprint, inspect, storage, repositoryBinding, ownerRoot, githubRepository } from './workspace.mjs'
 import { currentFormat, runsFrom } from './run.mjs'
 import { improvementLibrary } from './retro.mjs'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
@@ -63,12 +64,22 @@ async function directory(path, create = false) {
   return stat
 }
 
-async function project(root) {
+async function project(root, archive = false) {
   if (typeof root !== 'string' || !isAbsolute(root)) throw new Error('Expected absolute project directory')
   const actual = await realpath(root)
   const stat = await directory(root)
   if (!stat || canonical(actual) !== canonical(root)) throw new Error('Unsafe project directory or link')
-  const projectId = hash(JSON.stringify([canonical(actual), stat.dev, stat.ino, await repositoryBinding(actual)]))
+  const identity = [canonical(actual), stat.dev, stat.ino]
+  if (archive) return {root:actual,projectId:hash(JSON.stringify(identity)),dir:join(actual,'.scratch','mattskillsdeck-v4')}
+  const owner = await ownerRoot(actual)
+  if (canonical(owner) !== canonical(actual)) {
+    const [primaryRepo,workerRepo] = await Promise.all([githubRepository(owner),githubRepository(actual)])
+    if (!primaryRepo || primaryRepo.toLowerCase() !== workerRepo?.toLowerCase()) throw new Error('Foreign worktree origin')
+    const primary = await project(owner)
+    const workerId = hash(JSON.stringify([...identity, await repositoryBinding(actual,true)]))
+    return {...primary,workerId,workerRoot:actual}
+  }
+  const projectId = hash(JSON.stringify([...identity, await repositoryBinding(actual)]))
   return { root: actual, projectId, dir: storage(actual) }
 }
 
@@ -110,8 +121,8 @@ export async function readFactoryRevision(root) {
 
 // Never interpret a free-form proof as a path. Only a text file directly
 // inside this map's verified creation revision may certify reuse.
-async function proofDigest(dir,start,proof){
-  const prefix='.scratch/mattskillsdeck-v6/'+revisionName(start)+'/'
+async function proofDigest(dir,start,proof,archive=false){
+  const prefix=(archive?'.scratch/mattskillsdeck-v4/':'.scratch/mattskillsdeck-v6/')+revisionName(start)+'/'
   if(typeof proof!=='string'||!proof.startsWith(prefix))return null
   const match=/^([a-zA-Z0-9_-]+\.(?:log|txt|md)):(\d+)(?:\s|$)/.exec(proof.slice(prefix.length))
   if(!match)return null
@@ -170,8 +181,8 @@ function verified(log,run,pending){
   }).map(i=>i.id)
 }
 
-async function load(root) {
-  const state = await project(root)
+async function load(root, archive = false) {
+  const state = await project(root, archive)
   const { dir, projectId } = state
   const log = []
   const requests = new Set()
@@ -185,15 +196,15 @@ async function load(root) {
     checkCapacity(log.length + 1, size)
     const { checksum, ...entry } = JSON.parse(raw)
     if (entry.command?.projectId !== projectId) throw new Error('Factory history projectId mismatch')
-    if (Object.keys(entry).length !== (5+Number(!!entry.basis&&entry.format>=8)+Number(!!entry.measurement&&entry.format>=8)) || ![1, 2, 3, 4, 5, 6, 7, currentFormat].includes(entry.format) ||
+    if (Object.keys(entry).length !== (5+Number(!!entry.nodes)+Number(!!entry.basis&&entry.format>=8)+Number(!!entry.measurement&&entry.format>=8)) || ![1, 2, 3, 4, 5, 6, 7, currentFormat].includes(entry.format) ||
         entry.command.revision !== log.length || requests.has(entry.command.requestId) ||
         entry.previous !== previous || typeof entry.version !== 'string' || !/^[a-f0-9]{64}$/.test(entry.version) ||
         typeof entry.at !== 'string' || new Date(entry.at).toISOString() !== entry.at ||
         checksum !== hash(JSON.stringify(entry))) throw new Error('Factory history is corrupt or checksum does not match')
     entry.command = ownCommand(entry.command)
-    const start=log.find(e=>e.command.map===entry.command.map&&e.command.op==='create')
+    const start=log.findLast(e=>e.command.map===entry.command.map&&e.command.op==='create')
     if(start&&entry.measurement){
-      const value=await proofDigest(dir,start.command.revision+1,entry.command.proof)
+      const value=await proofDigest(dir,start.command.revision+1,entry.command.proof,archive)
       Object.defineProperty(entry,'currentDigest',{value})
     }
     if(entry.command.op==='evidence'){
@@ -209,14 +220,16 @@ async function load(root) {
     requests.add(entry.command.requestId)
     log.push(entry)
   }
+  if (archive) return {log, previous}
   const inventory = Object.create(null)
   return { ...state, head: await fingerprint(state.root, inventory), inventory, log, previous, size }
 }
 
-function snapshot({ projectId, head, log, inventory },pending) {
+function snapshot({ projectId, head, log, inventory, workerId },pending) {
   const runs = runsFrom(log, head, progressTracker(inventory,run=>verified(log,run,pending),(run,item)=>damaged(log,run,item)))
   const improvements = improvementLibrary({ projectId, head, runs })
-  return { projectId, revision: log.length, head, cliPath, runs, improvements }
+  const retired = log.filter(e=>e.command.op==='retire').map(({command,at})=>({map:command.map,runId:command.runId,at,reason:command.reason,stopReceipt:command.stopReceipt}))
+  return { projectId, revision: log.length, head, cliPath, runs, improvements, ...(retired.length ? {retired} : {}), ...(workerId ? {workerId} : {}) }
 }
 
 // Publish complete bytes with create-if-absent semantics across host processes.
@@ -263,7 +276,7 @@ async function scheduled(state, command) {
   const hosts = result.runs.length ? await expectedHosts(state.root) : {}
   const attempts = []
   for (const run of result.runs) {
-    const start = state.log.find(e => e.command.op === 'create' && e.command.map === run.map)
+    const start = state.log.findLast(e => e.command.op === 'create' && e.command.map === run.map)
     const folder = join(state.dir, revisionName(start.command.revision + 1))
     const baseline = join(folder, 'baseline.json')
     const original = await inspect(baseline) ? JSON.parse(await readLocal(baseline, 64 * 1024 ** 2)) : null
@@ -296,6 +309,18 @@ async function scheduled(state, command) {
   return result
 }
 
+export async function readArchive(root) {
+  const {log,previous} = await load(root,true)
+  // Never expose a live reporter, draft target or transferable approval.
+  const runs = runsFrom(log,log.at(-1)?.version).map(({map,title,paused,events}) =>
+    ({map,title,paused,events:events.length,status:'archived'}))
+  const history = log.map(({command,version,at,format,measurement,currentDigest}) => ({
+    revision:command.revision+1, map:command.map, version, at, format, action:command.op,
+    material:command, proofStatus:measurement ? (measurement===currentDigest?'intact':'missing-or-changed') : 'unverified'
+  }))
+  return {readOnly:true,revision:log.length,checksum:previous,runs,history}
+}
+
 export async function readFactory(root) {
   return scheduled(await load(root))
 }
@@ -304,6 +329,13 @@ export async function writeFactory(root, command, verify) {
   command = ownCommand(command)
   const state = await load(root)
   if (command.projectId !== state.projectId) throw new Error('projectId mismatch')
+  if (command.sourceWorker !== undefined || command.workerHead !== undefined) throw new Error('Reserved worktree fields')
+  if (state.workerId) {
+    if (command.op !== 'progress' || command.workerId || command.inputs || command.task ||
+      !['ready','waiting','blocked'].includes(command.state)) throw new Error('Restricted worktree operation')
+    command.sourceWorker = state.workerId
+    command.workerHead = await fingerprint(state.workerRoot)
+  }
   const previous = state.log.find(e => e.command.requestId === command.requestId)
   if (previous) {
     if (!isDeepStrictEqual(previous.command, command)) throw new Error('requestId was used for another command')
@@ -329,6 +361,13 @@ export async function writeFactory(root, command, verify) {
     if (command.confirmed !== true) throw new Error('Preview and explicitly confirm changes first (confirmed: true)')
   }
   const prior=snapshot(state).runs.find(r=>r.map===command.map)
+  if (command.workerId !== undefined && (command.op !== 'progress' || command.state !== 'running' ||
+      !/^[a-f0-9]{64}$/.test(command.workerId) || !prior || prior.scope !== 'workflow')) throw new Error('Invalid worktree assignment')
+  if (state.workerId) {
+    const grant = prior?.events.findLast(e => e.criterion === command.criterion || ['pause','resume','revise'].includes(e.op))
+    if (!grant || grant.workerId !== state.workerId || grant.actor !== command.actor || prior.paused ||
+        grant.head !== state.head || command.head !== state.head) throw new Error('No current worktree assignment')
+  }
   const entry = { format: currentFormat, previous: state.previous, command, version: state.head, at: new Date().toISOString() }
   const moved=prior&&prior.head!==state.head&&['progress','counter','evidence'].includes(command.op)&&prior.events.some(e=>e.inputs)
   if(moved)entry.basis={...capture(prior,state.inventory),approved:verified(state.log,prior)}
@@ -355,13 +394,22 @@ export async function writeFactory(root, command, verify) {
   const needsProofGate = result.runs.some(run => run.events.some(event => event.rejectedAtFormat === 5))
   entry.format = Math.max(state.log.at(-2)?.format ?? 1, entry.basis||entry.measurement||command.task ? 8 : pausedControl ? 6 : needsProofGate ? 5 : 4)
   try {
+    if (!['pause','retire'].includes(command.op) && command.result !== 'fail' && !['waiting','blocked'].includes(command.state)) {
+      const run = result.runs.find(item => item.map === command.map)
+      const nodes = await checkRemoteTarget(state.root,run.target,run.createdAt,run.nodes)
+      if (!run.nodes) entry.nodes = nodes
+    }
     await append(state.dir, entry, state.inventory, state.size, async () => {
+
       if (verify) await verify()
-      if ((await project(root)).projectId !== state.projectId) throw new Error('Factory projectId changed')
+      const current = await project(root)
+      if (current.workerId !== state.workerId || (state.workerId && command.workerHead !== await fingerprint(state.workerRoot))) throw new Error('Changed worktree')
+      if (current.projectId !== state.projectId) throw new Error('Factory projectId changed')
     })
   } catch (error) {
     if (!['EEXIST', 'EPERM', 'ENOTEMPTY'].includes(error.code) ||
         (await load(root)).log.length <= command.revision) throw error
+    if (state.workerId) throw new Error('Concurrent worktree report, read status')
     return writeFactory(root, command, verify)
   }
   if (['evidence', 'counter', 'revise', 'promote'].includes(command.op)) {

@@ -1,3 +1,4 @@
+import './github-read.fixture.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { cp, mkdir, mkdtemp, realpath, readFile, readdir, rm, symlink, unlink, utimes, writeFile } from 'node:fs/promises'
@@ -234,7 +235,7 @@ test('history capacity includes measurement and checksum before a revision is pu
 test('a planning run accepts definitions and planning progress, never execution or acceptance reports', async t => {
   const root = await project(t)
   execFileSync('git', ['init','-q'], {cwd:root, windowsHide:true})
-  execFileSync('git', ['remote','add','origin','https://example.invalid/team/project.git'], {cwd:root, windowsHide:true})
+  execFileSync('git', ['remote','add','origin','https://github.com/fixture-team/fixture-project.git'], {cwd:root, windowsHide:true})
   const { head } = await apply(root, { ...create(), scope: 'stage' })
   const check = { op: 'counter', criterion: 'a', caseId: 'flash', head }
   await apply(root, { ...check, action: 'define', input: 'slow load', expected: 'no flash' })
@@ -559,7 +560,7 @@ test('project storage rejects foreign and corrupted history instead of silently 
 test('CLI receives exactly one JSON command from stdin and can recover a lost reply across processes', async t => {
   const root = await project(t)
   const initial = await readFactory(root)
-  const cli = (args, input = '') => spawnSync(process.execPath, [initial.cliPath, ...args],
+  const cli = (args, input = '') => spawnSync(process.execPath, ['--import',new URL('./github-read.fixture.mjs',import.meta.url).href,initial.cliPath, ...args],
     { input, encoding: 'utf8', windowsHide: true, cwd: root })
   const help = cli(['help'])
   assert.equal(help.status, 0, help.stderr)
@@ -579,7 +580,7 @@ test('CLI receives exactly one JSON command from stdin and can recover a lost re
   assert.match(cli(['apply'], request).stderr, /Git/)
   execFileSync('git', ['init','-q'], {cwd:root,windowsHide:true})
   assert.match(cli(['apply'], JSON.stringify(command(await readFactory(root),create()))).stderr, /远端/)
-  execFileSync('git', ['remote','add','origin','https://example.invalid/team/project.git'], {cwd:root,windowsHide:true})
+  execFileSync('git', ['remote','add','origin','https://github.com/fixture-team/fixture-project.git'], {cwd:root,windowsHide:true})
   const boundRequest = JSON.stringify(command(await readFactory(root),create()))
   const first = cli(['apply'], boundRequest)
   assert.equal(first.status, 0, first.stderr)
@@ -996,4 +997,40 @@ test('V6 leaves legacy revisions untouched and starts the same map without inher
   assert.equal(current.revision, 1)
   assert.equal(current.runs[0].status, 'prepared')
   assert.equal(await readFile(legacy, 'utf8'), raw)
+})
+
+test('archive command reads paused legacy runs without importing or mutating them', async t => {
+  const root = await project(t)
+  const {stat} = await import('node:fs/promises')
+  const {dev,ino} = await stat(root)
+  const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex')
+  const projectId = digest([process.platform==='win32'?root.toLowerCase():root,dev,ino])
+  const {cliPath,head} = await readFactory(root)
+  let previous = projectId
+  for(const [revision,action] of [create(),{op:'pause'}].entries()){
+    const folder=join(root,'.scratch','mattskillsdeck-v4',String(revision+1).padStart(10,'0')+'.rev')
+    await mkdir(folder,{recursive:true})
+    const entry={format:4,previous,command:command({projectId,revision},{head,...action}),version:head,at:'2026-12-14T10:00:00.000Z'}
+    previous=digest(entry)
+    await writeFile(join(folder,'command.json'),JSON.stringify({...entry,checksum:previous}))
+  }
+  const read=()=>JSON.parse(execFileSync(process.execPath,[cliPath,'archive'],{cwd:root,windowsHide:true,encoding:'utf8'}))
+  const archive=read()
+  assert.equal(archive.readOnly,true)
+  assert.deepEqual(archive.history.map(item=>item.action),['create','pause'])
+  assert.equal(archive.history[0].material.criteria[0].id,'a')
+  assert.equal(archive.runs[0].paused,true)
+  assert.equal((await readFactory(root)).revision,0)
+  await apply(root,create())
+  assert.deepEqual(read(),archive)
+  const path = join(root,'.scratch','mattskillsdeck-v4','0000000002.rev','command.json')
+  const bytes = await readFile(path,'utf8')
+  await writeFile(path,bytes.replace('pause','other'))
+  const failed = spawnSync(process.execPath,[cliPath,'archive'],{cwd:root,windowsHide:true,encoding:'utf8'})
+  assert.notEqual(failed.status,0)
+  assert.match(failed.stderr,/corrupt/)
+  assert.equal(await readFile(path,'utf8'),bytes.replace('pause','other'))
+  await writeFile(path,bytes)
+  assert.deepEqual(read(),archive)
+  assert.equal((await readFactory(root)).runs[0].paused,false)
 })

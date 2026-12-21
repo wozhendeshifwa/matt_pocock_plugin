@@ -57,6 +57,7 @@ function createPreparation(React) {
   const choice = createSelect(React)
   return function Preparation({ t, save, disabled, selection, drafts, snapshot }) {
     const key = selection?.map || ''
+    const target = selection?.target
     const existing = drafts.current.get(key)
     const [map, setMap] = React.useState(existing?.map ?? key)
     const [title, setTitle] = React.useState(existing?.title ?? selection?.title ?? '')
@@ -88,16 +89,18 @@ function createPreparation(React) {
     return h('form', {
       className: 'v4-card', onChange: version.touch, onSubmit: e => {
         e.preventDefault()
-        if (disabled || conflict || version.changed) return
+        if (disabled || conflict || version.changed || target?.kind === 'unknown') return
         save({
-          op: 'create', map, title: title.trim(), mode, scope, strategy,
+          op: 'create', map, ...(target ? {target} : {}), title: title.trim(), mode, scope, strategy,
           criteria: criteria.map(item => ({ ...item, text: item.text.trim() })),
         })
       },
     },
-      h('strong', null, t('准备地图运行', 'Prepare a map run')),
+      h('strong', null, target?.kind === 'child' ? t('图内单票 · 父图 #','Child of #') + target.parent :
+        target?.kind === 'standalone' ? t('独立工单','Standalone issue') : t('准备地图运行', 'Prepare a map run')),
+      target?.kind === 'unknown' && h('div',{role:'alert'},t('父级关系未知，请刷新工单后重试。','Unknown parent. Refresh the issue.')),
       h('div', { className: 'v4-meta' }, t('关联现有地图编号，仅保存到当前项目。', 'Link an existing map number. Saves only in this project.')),
-      input(t('地图编号', 'Map number'), map, setMap, { inputMode: 'numeric', pattern: '[1-9][0-9]*', maxLength: 16 }),
+      input(target && target.kind !== 'map' ? t('工单编号','Issue number') : t('地图编号', 'Map number'), map, setMap, { readOnly: Boolean(target), inputMode: 'numeric', pattern: '[1-9][0-9]*', maxLength: 16 }),
       conflict && h('div', { role: 'status' }, t(
         '此地图已有运行。可在上方切换查看，选择「新建运行」返回此草稿。不会覆盖已有运行。',
         'A run already exists. Inspect it above and select “New run” to return to this draft. No overwrites.')),
@@ -221,6 +224,9 @@ export function createFactoryView(React, extensions = {}) {
     const disabled = !active || busy || stale
     const run = snapshot?.runs.find(item => item.map === map)
     const draft = selection && (selection.map === map || (!map && drafts.current.has(selection.map))) ? selection : null
+    const incoming = selection?.map === map ? selection.target : null
+    const mismatch = run && incoming && (incoming.kind !== (run.target?.kind ?? 'map') ||
+      incoming.parent !== (run.target?.parent ?? null) || incoming.number !== Number(map))
     const paused = run?.paused || run?.status === 'paused'
     let prompt, unavailable
     if (run) {
@@ -347,7 +353,7 @@ export function createFactoryView(React, extensions = {}) {
     function prefill(text) {
       return perform(async verify => {
         const identity = port.captureTarget?.()
-        const latest = checkSnapshot(await port.read())
+        const latest = checkSnapshot(await port.read(run.map))
         verify()
         if (latest.revision !== snapshot.revision || latest.head !== snapshot.head || paused ||
           !latest.runs.some(item => item.map === run.map && !item.paused)) {
@@ -359,6 +365,10 @@ export function createFactoryView(React, extensions = {}) {
         return result
       })
     }
+    if (snapshot?.workerId) return h('section', {className:'msd-v4 v4-stack'},
+      h('strong',null,t('隔离工作树','Linked worktree')),
+      h('p',null,t('请在主工作树管理运行。此处仅可通过 CLI 回报主工作树已授权的验收项。','Manage runs in the main worktree. Only assigned progress reports are allowed here.')),
+      h('code',null,snapshot.workerId))
     return h('section', {
       className: 'msd-v4 v4-stack',
       ref: panel,
@@ -387,7 +397,8 @@ export function createFactoryView(React, extensions = {}) {
       snapshot && !run && h(Preparation, {
         t, save, disabled, key: draft?.map || '', selection: draft, drafts, snapshot,
       }),
-      run && h('section', { className: 'v4-stack' },
+      mismatch && h('div',{role:'alert'},t('工单类型或所属地图已变化，请重新核对。','Issue type or parent changed. Review required.')),
+      run && !mismatch && h('section', { className: 'v4-stack' },
         h('strong', null, '#' + run.map + ' · ' + run.title),
         h('div', null, [stale ? t('待核对', 'Unverified') : t.term(run.status), ...[run.strategy, run.mode, run.scope].map(t.term)].join(' · ')),
         run.scope === 'stage' && !paused && !stale && h(ConfirmWorkflow, {

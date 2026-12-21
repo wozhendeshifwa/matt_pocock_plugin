@@ -1,3 +1,4 @@
+import './github-read.fixture.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
@@ -12,7 +13,7 @@ const ui = { id: 'ui', text: '待办可见', needs: ['test'], dependsOn: [] }
 async function project(t, criteria = [ui]) {
   const root = await mkdtemp(join(await realpath(tmpdir()), 'msd-counter-'))
   execFileSync('git', ['init','-q'], {cwd:root, windowsHide:true})
-  execFileSync('git', ['remote','add','origin','https://example.invalid/team/project.git'], {cwd:root, windowsHide:true})
+  execFileSync('git', ['remote','add','origin','https://github.com/fixture-team/fixture-project.git'], {cwd:root, windowsHide:true})
   t.after(() => rm(root, { force: true, recursive: true }))
   const read = () => readFactory(root)
   async function apply(action) {
@@ -201,7 +202,7 @@ test('the installed CLI explains and replays counterexample reports without auto
   const { root, read, apply } = await project(t)
   await apply(define)
   const { cliPath, projectId, revision, head } = await read()
-  const cli = (verb, data) => spawnSync(process.execPath, [cliPath, verb], {
+  const cli = (verb, data) => spawnSync(process.execPath, ['--import',new URL('./github-read.fixture.mjs',import.meta.url).href,cliPath, verb], {
     cwd: root, windowsHide: true, encoding: 'utf8', input: JSON.stringify(data),
   })
   const help = cli('help')
@@ -223,7 +224,7 @@ test('revision previews are read-only and edits need explicit confirmation for t
   const { cliPath, projectId, revision, head } = snapshot
   const proposed = { op: 'revise', criteria: [{ ...ui, needs: ['test', 'dsh'] }, ship, other], map: '23',
     projectId, revision, head, requestId: randomUUID() }
-  const cli = (verb, data) => spawnSync(process.execPath, [cliPath, verb], {
+  const cli = (verb, data) => spawnSync(process.execPath, ['--import',new URL('./github-read.fixture.mjs',import.meta.url).href,cliPath, verb], {
     cwd: root, windowsHide: true, encoding: 'utf8', input: JSON.stringify(data),
   })
   await assert.rejects(factoryOperation(root, true, proposed), /confirm/i)
@@ -256,7 +257,7 @@ test('revising a counterexample previews both definitions, binds confirmation an
   await apply(verifyVisible)
   const before = await apply({ op: 'pause' })
   const { cliPath, projectId, revision, head } = await read()
-  const cli = (verb, data) => spawnSync(process.execPath, [cliPath, verb], {
+  const cli = (verb, data) => spawnSync(process.execPath, ['--import',new URL('./github-read.fixture.mjs',import.meta.url).href,cliPath, verb], {
     cwd: root, windowsHide: true, encoding: 'utf8', input: JSON.stringify(data),
   })
   const proposed = { op: 'revise', criteria: [{ ...ui, text: '打开时隐藏 A' }, ship, other],

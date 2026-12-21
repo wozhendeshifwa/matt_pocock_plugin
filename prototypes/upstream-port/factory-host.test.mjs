@@ -1,3 +1,4 @@
+import '../../shared/mattskillsdeck/v4/github-read.fixture.mjs'
 import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, realpath, rm, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -16,7 +17,7 @@ test('both host endpoints share a registered project and reject stale identities
   const { execFileSync } = await import('node:child_process')
   const git = (...args) => execFileSync('git', args, { cwd: projectRoot, windowsHide: true })
   git('init', '-q')
-  git('remote', 'add', 'origin', 'https://example.invalid/a/repo.git')
+  git('remote', 'add', 'origin', 'https://github.com/fixture-a/repo.git')
   const project = { threadId: 'thread-A', projectRoot, cwd: projectRoot, projectId: 'local-A' }
   const header = { id: 'session-a', cwd: projectRoot }
   const server = await createSidebarServer({
@@ -173,7 +174,7 @@ test('both host endpoints share a registered project and reject stale identities
   await assert.rejects(codex('write', { command: create }), /缺少 Git/)
   execFileSync('git', ['init','-q'], {cwd:other,windowsHide:true})
   await assert.rejects(codex('write', { command: create }), /远端/)
-  execFileSync('git', ['remote','add','origin','https://example.invalid/b/repo.git'], {cwd:other,windowsHide:true})
+  execFileSync('git', ['remote','add','origin','https://github.com/fixture-b/repo.git'], {cwd:other,windowsHide:true})
   await assert.rejects(codex('write', { command: create }), /project/i)
   expectedBinding = undefined
   assert.equal((await codex('read')).runs.length, 0)
@@ -190,7 +191,7 @@ test('repository switch during final host check must not publish a factory revis
   t.after(() => rm(root, { recursive: true, force: true }))
   const git = (...args) => execFileSync('git', args, { cwd: root, windowsHide: true })
   git('init', '-q')
-  git('remote', 'add', 'origin', 'https://example.invalid/a/repo.git')
+  git('remote', 'add', 'origin', 'https://github.com/fixture-a/repo.git')
   const read = () => boundFactoryOperation(root, false, {}, async () => {})
   const { projectId, revision, head, binding } = await read()
   const command = { projectId, revision, head, map:'42', requestId:'switch', op:'create',
@@ -203,7 +204,7 @@ test('repository switch during final host check must not publish a factory revis
   assert.equal((await read()).revision, revision)
   let checks = 0
   await assert.rejects(boundFactoryOperation(root, true, { command, expectedBinding:binding }, async () => {
-    if (++checks === 2) git('remote', 'set-url', 'origin', 'https://example.invalid/b/repo.git')
+    if (++checks === 2) git('remote', 'set-url', 'origin', 'https://github.com/fixture-b/repo.git')
   }), /远端/)
   const after = await read()
   assert.equal(after.revision, revision)

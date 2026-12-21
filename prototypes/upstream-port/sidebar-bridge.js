@@ -340,7 +340,7 @@
         dispose = window.MattSkillsCodex.mount(document.getElementById("root"), {
           sessions,
           factory: {
-            read: () => factoryCall('deck_factory_read'),
+            read: verifyTarget => factoryCall('deck_factory_read', {verifyTarget}),
             revision: () => factoryCall('deck_factory_read', { revisionOnly: true }),
             write: command => factoryCall('deck_factory_write', { command }),
           },

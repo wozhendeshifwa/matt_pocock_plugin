@@ -399,3 +399,12 @@ test('only an explicit refresh captures an outstanding native request on its act
   assert.equal(marker(),null)
   assert.deepEqual(f.writes,[])
 })
+
+test('a moved child cannot reopen a run attached to its previous parent',async t=>{
+  const old = {...run,target:{kind:'child',number:Number(run.map),parent:11}}
+  const f = await mount(t,{...base,runs:[old]})
+  await f.render({selection:{map:run.map,target:{...old.target,parent:12}}})
+  assert.match(f.doc.body.textContent,/所属地图已变化/)
+  assert.equal(f.get('接续草稿'),null)
+  assert.equal(f.button('填入当前聊天'),undefined)
+})

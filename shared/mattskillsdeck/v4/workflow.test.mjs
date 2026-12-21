@@ -1,3 +1,4 @@
+import './github-read.fixture.mjs'
 import assert from 'node:assert/strict'
 import { execFile, execFileSync } from 'node:child_process'
 import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
@@ -14,11 +15,11 @@ import { reviewImprovements } from './retro.mjs'
 test('resume a paused rehearsal, repair a counterexample and verify a correction across restarts', async t => {
   const cwd = await mkdtemp(join(await realpath(tmpdir()), 'factory-flow-'))
   execFileSync('git', ['init','-q'], {cwd:cwd, windowsHide:true})
-  execFileSync('git', ['remote','add','origin','https://example.invalid/team/project.git'], {cwd:cwd, windowsHide:true})
+  execFileSync('git', ['remote','add','origin','https://github.com/fixture-team/fixture-project.git'], {cwd:cwd, windowsHide:true})
   t.after(() => rm(cwd, { force: true, recursive: true }))
   const initial = await factoryOperation(cwd, false)
   const map = '42'
-  const cli = (verb, data) => JSON.parse(execFileSync(process.execPath, [initial.cliPath, verb], {
+  const cli = (verb, data) => JSON.parse(execFileSync(process.execPath, ['--import',new URL('./github-read.fixture.mjs',import.meta.url).href,initial.cliPath, verb], {
     cwd, encoding: 'utf8', windowsHide: true, input: data && JSON.stringify(data), stdio: 'pipe',
   }))
   const command = action => {

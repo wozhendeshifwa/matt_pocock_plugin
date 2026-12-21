@@ -55,13 +55,29 @@ function definitions(criteria) {
   return [...items.values()]
 }
 
-function prepare(action, head) {
+function resolveTarget(command, runs) {
+  const {map, target = {kind:'map', number:Number(map), parent:null}} = command
+  check(target && typeof target === 'object', 'Invalid target')
+  fields(target, ['kind','number','parent'])
+  const {kind, number, parent} = target
+  check(number === Number(map) && ['map','child','standalone'].includes(kind), 'Invalid target identity')
+  check(kind === 'child'
+    ? Number.isSafeInteger(parent) && parent > 0 && parent !== number
+    : parent === null, 'Invalid target parent')
+  for (const existing of runs.values()) {
+    if (existing.target.number === parent || existing.target.parent === number)
+      throw new Error('Conflicting execution, owner #' + existing.map + ' · ' + existing.runId)
+  }
+  return Object.freeze({kind,number,parent})
+}
+function prepare(action, head, target) {
   const { map, title, mode, scope, strategy } = action
   text(title, 'title', 300)
   check(['autonomous', 'interactive'].includes(mode), 'Invalid mode')
   check(['stage', 'workflow'].includes(scope), 'Invalid scope')
   check(['standard', 'parallel', 'persistent'].includes(strategy), 'Invalid strategy')
   return {
+    target, runId: action.projectId + '/' + action.requestId,
     map, title, mode, scope, strategy, baseline: head, head, status: 'prepared', paused: false,
     criteria: definitions(action.criteria), events: [], records: [],
   }
@@ -413,11 +429,12 @@ function describe(run, currentHead, carry) {
 }
 
 const operations = {
-  create: ['title', 'mode', 'scope', 'strategy', 'criteria'],
+  retire: ['runId','confirmed','reason','stopReceipt'],
+  create: ['target', 'title', 'mode', 'scope', 'strategy', 'criteria'],
   pause: [],
   resume: [],
   promote: ['confirmed'],
-  progress: ['criterion', 'state', 'note', 'inputs','task'],
+  progress: ['criterion', 'state', 'note', 'inputs','task','workerId','sourceWorker','workerHead'],
   evidence: ['criterion', 'kind', 'proof', 'result', 'observation'],
   revise: ['criteria', 'counterChanges', 'confirmed'],
   record: ['section', 'entry'],
@@ -549,10 +566,26 @@ export function runsFrom(log, currentHead, tracker) {
     }
     if (op === 'create') {
       check(!runs.has(map), 'Map already exists')
-      runs.set(map, prepare(command, version))
+      runs.set(map, {...prepare(command, version, resolveTarget(command, runs)), createdAt:at})
     }
     const run = runs.get(map)
     check(run, 'Unknown map')
+    if (op === 'retire') {
+      const receipt = command.stopReceipt
+      if (receipt !== undefined) {
+        fields(receipt,['confirmed','actor','proof'])
+        text(receipt.actor,'stopping actor',120)
+        text(receipt.proof,'stop receipt',1024)
+        check(receipt.confirmed === true && hasObservation(receipt.proof),'Invalid retirement receipt')
+      }
+      check(!run.paused || receipt, 'Map is paused')
+      check(command.confirmed === true && command.runId === run.runId && command.head === version &&
+        (receipt || !run.criteria.some(item => ['running','waiting','blocked'].includes(item.status))), 'Confirm retirement after stopping work')
+      text(command.reason,'reason',500)
+      runs.delete(map)
+      continue
+    }
+    if (entry.nodes) run.nodes ??= entry.nodes
     if (op === 'pause' || op === 'resume') {
       check(run.paused === (op === 'resume'), run.paused ? 'Already paused' : 'Map is not paused')
       run.paused = !run.paused

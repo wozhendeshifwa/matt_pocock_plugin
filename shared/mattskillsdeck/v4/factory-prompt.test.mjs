@@ -97,3 +97,14 @@ test('a standard run does not also request parallel work, and planning stays a s
     assert.doesNotMatch(planning, /implement-spec|全流程执行/)
   }
 })
+
+test('single issue drafts never invoke a map coordinator or expand a planning stage', () => {
+  for (const host of ['codex','dsh']) for (const kind of ['child','standalone']) {
+    const target = {kind,number:168,parent:kind==='child'?166:null}
+    const text = factoryPrompt(snapshot,{...run,target},{host})
+    assert.match(text,/^[/$]implement #168/)
+    assert.doesNotMatch(text,/implement-spec|wayfinder/)
+    const stage = factoryPrompt(snapshot,{...run,target,scope:'stage'},{host})
+    assert.doesNotMatch(stage,/implement|wayfinder/)
+  }
+})
