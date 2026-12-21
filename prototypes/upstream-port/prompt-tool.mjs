@@ -16,7 +16,7 @@ const properties = {
   child: { type:'string',pattern:'^[1-9][0-9]{0,15}$' },
   runId: line,
   revision: { type:'string',pattern:'^[0-9]+$' },
-  factoryMap: { type: 'string', pattern: '^[1-9][0-9]{0,15}$', description: '本项目已保存的工厂运行。单票须同时提供 child、runId、revision，可另选 language，沿用保存的模式、范围和策略。' },
+  factoryMap: { type: 'string', pattern: '^[1-9][0-9]{0,15}$', description: '本项目已保存的工厂运行。仅从整图提取子票时须同时提供 child、runId、revision，可另选 language，沿用保存的模式、范围和策略。' },
   key: { type: 'string', pattern: '^[0-9]{1,16}$', description: '当前项目的 Issue 编号，不带 #。' },
   effortId: { type: 'string', pattern: '^[\\p{L}\\p{N}_-][\\p{L}\\p{N}_.-]{0,127}$', description: '仅本地票使用，单个目录名。' },
   id: { type: 'string', enum: CONTEXT_REQUEST_IDS.filter(id => id !== 'skill') },
@@ -29,7 +29,7 @@ const properties = {
 
 export const promptTool = {
   name: 'deck_prompt_get',
-  description: '只读获取当前 Codex 项目侧栏同源的提示词。key、id、skill、factoryMap 四选一。按票号从当前后端读取，effortId 仅随 key 使用。独立动作或技能可带 values。factoryMap 按本地地图编号获取尚未验收且未暂停的接续草稿。只返回文本，不授予权限、不执行技能、不写票、不发送消息。',
+  description: '只读获取当前 Codex 项目侧栏同源的提示词。key、id、skill、factoryMap 四选一。按票号从当前后端读取，effortId 仅随 key 使用。独立动作或技能可带 values。factoryMap 按已保存的目标编号（整图、图内单票或独立票）获取尚未验收且未暂停的接续草稿。只返回文本，不授予权限、不执行技能、不写票、不发送消息。',
   inputSchema: { type: 'object', additionalProperties: false, properties },
   annotations: { readOnlyHint: true, destructiveHint: false },
   _meta: { ui: { visibility: ['model'] } },
@@ -98,7 +98,7 @@ export async function getPrompt(args, project, readIssue) {
     const snapshot = await readFactory(project).catch(() => { throw new Error('无法核对项目工厂记录，请在侧栏刷新。'); });
     const run = snapshot.runs.find(item => item.map === args.factoryMap);
     const text = run && factoryPrompt(snapshot, run, options);
-    if (!text) throw new Error('未找到可接续的运行，请核对地图编号和暂停或验收状态。');
+    if (!text) throw new Error('未找到可接续的运行，请核对目标编号和暂停或验收状态。');
     const { checkDispatchTarget } = await import('../../shared/mattskillsdeck/v4/issue-identity.mjs');
     const { checkRegressions } = await import('../../shared/mattskillsdeck/v4/acceptance-plan.mjs');
     if (run.scope==='workflow') checkRegressions(run.schedule);
