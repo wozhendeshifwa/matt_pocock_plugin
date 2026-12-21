@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
-import {mkdtemp,mkdir,writeFile,rm} from 'node:fs/promises';
+import {mkdtemp,realpath,mkdir,writeFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {factoryOperation} from '../../shared/mattskillsdeck/v4/host.mjs';
 import {linkedWorktreeProject} from './linked-worktree-project.mjs';
-const directory=await mkdtemp(path.join(tmpdir(),'deck-worktree-association-'));
+const directory=await mkdtemp(path.join(await realpath(tmpdir()),'deck-worktree-association-'));
 const root=path.join(directory,'registered'),worktree=path.join(directory,'linked');
 const git=(cwd,...args)=>execFileSync('git',['-c','core.fsmonitor=false','-C',cwd,...args],{stdio:'pipe'});
 try {

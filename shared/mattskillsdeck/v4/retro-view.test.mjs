@@ -375,11 +375,11 @@ test('invalid rendered data in a local adoption disables controls until a valid 
 })
 
 test('renders a verified project snapshot with a pending adopted check after a restart',async t=>{
-  const {mkdtemp,rm}=await import('node:fs/promises')
+  const {mkdtemp,realpath,rm}=await import('node:fs/promises')
   const {tmpdir}=await import('node:os')
   const {join}=await import('node:path')
   const {readFactory,writeFactory}=await import('./store.mjs')
-  const root=await mkdtemp(join(tmpdir(),'adoption-panel-'))
+  const root=await mkdtemp(join(await realpath(tmpdir()),'adoption-panel-'))
   t.after(()=>rm(root,{recursive:true,force:true}))
   const add=async (map,action)=>{
     const {head,projectId,revision}=await readFactory(root)

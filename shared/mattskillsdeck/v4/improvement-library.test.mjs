@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { factoryOperation } from './host.mjs'
@@ -17,7 +17,7 @@ const failure = { ...counter, action: 'verify', actual: '首帧闪现', result: 
 const decision = (suggestion, type, fields) => ({ op: 'record', section: 'retro', entry: { type, suggestion, ...fields } })
 
 async function project(t) {
-  const root = await mkdtemp(join(tmpdir(), 'msd-library-'))
+  const root = await mkdtemp(join(await realpath(tmpdir()), 'msd-library-'))
   t.after(() => rm(root, { force: true, recursive: true }))
   const read = () => readFactory(root)
   async function prepare(action, map = '11') {

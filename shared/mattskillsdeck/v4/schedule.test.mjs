@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { readFactory, writeFactory } from './store.mjs'
@@ -13,7 +13,7 @@ const create = { op:'create', title:'项目看板', strategy:'standard', scope:'
 const report = { criterion:'list', actor:'tester' }
 const progress = { ...report, op:'progress', state:'running', note:'正在检查加载' }
 async function fixture(t) {
-  const root = await mkdtemp(join(tmpdir(),'schedule-'))
+  const root = await mkdtemp(join(await realpath(tmpdir()),'schedule-'))
   t.after(()=>rm(root,{force:true,recursive:true}))
   const read = () => readFactory(root)
   async function prepare(action,map='12') {

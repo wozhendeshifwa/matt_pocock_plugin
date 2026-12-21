@@ -6,7 +6,7 @@ import fs from 'node:fs/promises'
 import {setTimeout as delay} from 'node:timers/promises'
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
-import {mkdtemp, rm, writeFile} from 'node:fs/promises'
+import {mkdtemp, realpath, rm, writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {readFactory, writeFactory} from './store.mjs'
@@ -29,7 +29,7 @@ const create = (...criteria) => ({op:'create',title:'隔离项目',mode:'autonom
 const start = criterion => ({op:'progress',criterion,state:'running',actor:'worker',note:'检查当前任务'})
 
 test('cross-map execution accounts for the complete upgrade inventory and a new adoption', async t=>{
-  const root = await mkdtemp(join(tmpdir(),'factory-upgrade-'))
+  const root = await mkdtemp(join(await realpath(tmpdir()),'factory-upgrade-'))
   t.after(()=>rm(root,{recursive:true,force:true}))
   const read = ()=>factoryOperation(root,false)
   async function prepare(map,action) {

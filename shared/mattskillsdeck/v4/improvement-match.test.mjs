@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { readFactory, writeFactory } from './store.mjs'
@@ -12,7 +12,7 @@ const create = (...criteria) => ({
 })
 
 async function project(t) {
-  const root = await mkdtemp(join(tmpdir(), 'msd-match-'))
+  const root = await mkdtemp(join(await realpath(tmpdir()), 'msd-match-'))
   t.after(() => rm(root, { force: true, recursive: true }))
   return async (map, action) => {
     const { projectId, head, revision } = await readFactory(root)

@@ -4,11 +4,11 @@ import {progressView} from './progress-view.mjs'
 import {step} from './verify-progress.mjs'
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {mkdtemp,rm} from 'node:fs/promises'
+import {mkdtemp,realpath,rm} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 test('eight checks retain history and scope revalidation to changed inputs',async t=>{
-  const dir=await mkdtemp(join(tmpdir(),'progress-'))
+  const dir=await mkdtemp(join(await realpath(tmpdir()),'progress-'))
   t.after(()=>rm(dir,{recursive:true,force:true}))
   for(const [phase,count] of [8,2,2,1,8].entries()){
     const run=await step(join(dir,'demo'),phase)
@@ -44,7 +44,7 @@ test('eight checks retain history and scope revalidation to changed inputs',asyn
   }
 })
 test('running assignments share one task without claiming implementation',async t=>{
-  const root=await mkdtemp(join(tmpdir(),'mapping-'))
+  const root=await mkdtemp(join(await realpath(tmpdir()),'mapping-'))
   t.after(()=>rm(root,{recursive:true,force:true}))
   const {writeFactory}=await import('./store.mjs')
   const {randomUUID}=await import('node:crypto')
@@ -62,7 +62,7 @@ test('running assignments share one task without claiming implementation',async 
 })
 
 test('incremental rechecks match independent full verification on identical final inputs',async t=>{
-  const dir=await mkdtemp(join(tmpdir(),'full-control-'))
+  const dir=await mkdtemp(join(await realpath(tmpdir()),'full-control-'))
   t.after(()=>rm(dir,{recursive:true,force:true}))
   const root=join(dir,'incremental')
   const ids=['167','168','169','170','171','172','173','174']
@@ -97,7 +97,7 @@ for(const [scenario,recheck] of [
   const {writeFactory}=await import('./store.mjs')
   const {randomUUID}=await import('node:crypto')
   const {readFile}=await import('node:fs/promises')
-  const root=await mkdtemp(join(tmpdir(),'control-'))
+  const root=await mkdtemp(join(await realpath(tmpdir()),'control-'))
   t.after(()=>rm(root,{recursive:true,force:true}))
   const ids=['shared','consumer','free']
   for(const id of ids)await writeFile(join(root,id+'.txt'),'2')

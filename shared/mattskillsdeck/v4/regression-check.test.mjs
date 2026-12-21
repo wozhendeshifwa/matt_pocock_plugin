@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, rm, writeFile, readFile } from 'node:fs/promises'
+import { mkdtemp, realpath, rm, writeFile, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Worker } from 'node:worker_threads'
@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto'
 import { observeWorker, executeRegression, readRegression, runRegressionPlan } from './regression-check.mjs'
 
 async function setup(t) {
-  const directory = await mkdtemp(join(tmpdir(), 'regression-'))
+  const directory = await mkdtemp(join(await realpath(tmpdir()), 'regression-'))
   t.after(() => rm(directory, { recursive: true, force: true }))
   return { directory }
 }
