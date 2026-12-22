@@ -15,6 +15,9 @@ registerHooks({
              state:'OPEN',parent:null,labels:[{name:'spec'},{name:'wayfinder:map'}],
              blockedBy:{totalCount:0,nodes:[]}}
           : {data:{repository:{issue:{id:'fixture',timelineItems:{totalCount:0,nodes:[]}}}}}
+        if (args[0]==='issue' && root.endsWith('plan-repair')) {
+          issue.body=await (await import('node:fs/promises')).readFile(root+'/issue.txt','utf8')
+        }
         if (root.endsWith('child-routing')) {
           const id = args[0]==='issue' ? number : Number(args.at(-1).split('=').pop())
           if (args[0]!=='issue') issue.data.repository.issue.id='id'+id

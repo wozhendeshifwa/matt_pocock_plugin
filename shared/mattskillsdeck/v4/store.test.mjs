@@ -6,7 +6,8 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
-import { readFactory, writeFactory } from './store.mjs'
+import { previewId, readFactory, writeFactory } from './store.mjs'
+import { seed } from './acceptance-plan.mjs'
 import { factoryOperation } from './host.mjs'
 
 async function project(t) {
@@ -21,6 +22,33 @@ const create = (criteria = [criterion('a')]) => ({
 })
 const command = ({ projectId, revision }, action) => ({ projectId, revision, requestId: randomUUID(), map: '23', ...action })
 const apply = async (root, action) => writeFactory(root, command(await readFactory(root), action))
+
+for (const legacy of [true,false]) test('paused plan repair retains pause and rechecks on resume, legacy='+legacy, async t => {
+  const root=join(await project(t),'plan-repair')
+  await mkdir(root)
+  const body=join(root,'issue.txt')
+  await writeFile(body,'')
+  await apply(root,{...create(legacy ? [criterion('c1')] : [seed(23,'原目标',0)]),head:(await readFactory(root)).head})
+  await apply(root,{op:'pause'})
+  await writeFile(body,'- [ ] 新目标')
+  const snapshot=await readFactory(root)
+  const request=command(snapshot,{op:'revise',head:snapshot.head,confirmed:true,criteria:[seed(23,'新目标',0)]})
+  await assert.rejects(writeFactory(root,request),/paused/)
+  const confirmed={...request,previewId:previewId(request)}
+  const mixed={...request,counterChanges:[]}
+  await assert.rejects(writeFactory(root,{...mixed,previewId:previewId(mixed)}),/without counter changes/)
+  await assert.rejects(writeFactory(root,{...confirmed,criteria:[seed(23,'篡改',0)]}),/Preview/)
+  await assert.rejects(writeFactory(root,{...confirmed,confirmed:false}),/confirm/)
+  const saved=await writeFactory(root,confirmed)
+  assert.equal(saved.runs[0].paused,true)
+  assert.deepEqual(saved.runs[0].available,[])
+  const other=command(saved,{op:'revise',head:saved.head,confirmed:true,criteria:[...request.criteria,seed(23,'额外目标',1)]})
+  await assert.rejects(writeFactory(root,{...other,previewId:previewId(other)}),/仍有效/)
+  await writeFile(body,'- [ ] 再次变化')
+  await assert.rejects(apply(root,{op:'resume',head:(await readFactory(root)).head}),/原票/)
+  await writeFile(body,'- [ ] 新目标')
+  assert.equal((await apply(root,{op:'resume',head:(await readFactory(root)).head})).runs[0].paused,false)
+})
 
 test('empty reads leave no files and a prepared map is recoverable only in its own project', async t => {
   const root = await project(t)

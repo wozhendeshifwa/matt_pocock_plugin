@@ -441,9 +441,18 @@ export async function readFactory(root) {
   return scheduled(await load(root))
 }
 
+export function previewId({ projectId, map, revision, head, criteria, counterChanges }) {
+  return hash(JSON.stringify([projectId, map, revision, head, criteria, counterChanges]))
+}
+
 export async function writeFactory(root, command, verify, identify) {
   const original = ownCommand(command)
   command = {...original}
+  const preview = command.previewId
+  if (command.op === 'revise') {
+    if (preview !== undefined && preview !== previewId(command)) throw Error('Preview the exact revision before confirming')
+    delete command.previewId
+  }
   const state = await load(root)
   if (command.projectId !== state.projectId) throw new Error('projectId mismatch')
   if (command.sourceWorker !== undefined || command.workerHead !== undefined) throw new Error('Reserved worktree fields')
@@ -525,7 +534,9 @@ export async function writeFactory(root, command, verify, identify) {
   const requireHead = bindingWork || (command.op==='progress' && ['running','ready'].includes(command.state) && prior?.head!==state.head) ||
     (explicitPlan && ['progress','create','resume'].includes(command.op))
   if (requireHead && command.head !== state.head) throw Error('Missing or stale head; refresh before execution')
-  if (prior?.paused && command.op === 'revise' && explicitPlan) throw Error('Map is paused')
+  const repair = prior?.paused && command.op === 'revise' && (explicitPlan || prior.criteria.some(item=>item.plan))
+  if (repair && (!preview || command.counterChanges || !command.criteria?.every(item=>item.plan)))
+    throw Error('Map is paused. Preview a complete plan repair without counter changes.')
   if (command.workerId !== undefined && (command.op !== 'progress' || command.state !== (identify?'waiting':'running') ||
       !/^[a-f0-9]{64}$/.test(command.workerId) || !prior || prior.scope !== 'workflow')) throw new Error('Invalid worktree assignment')
   if (state.workerId && !identify) {
@@ -570,7 +581,7 @@ export async function writeFactory(root, command, verify, identify) {
         const planned = (await scheduled(state)).runs.find(r=>r.map===command.map)
         checkRegressions(planned.schedule,['create','revise'].includes(command.op))
       }
-      const nodes = await checkRemoteTarget(state.root,run.target,run.createdAt,run.nodes,run)
+      const nodes = await checkRemoteTarget(state.root,run.target,run.createdAt,run.nodes,run,undefined,repair ? prior : undefined)
       if (!run.nodes) entry.nodes = nodes
     }
     await append(state.dir, entry, state.inventory, state.size, async () => {

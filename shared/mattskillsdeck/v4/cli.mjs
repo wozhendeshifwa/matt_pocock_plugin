@@ -1,4 +1,4 @@
-import { maxCommandBytes, readArchive, readFactory, readFactoryRevision, writeFactory } from './store.mjs'
+import { maxCommandBytes, previewId, readArchive, readFactory, readFactoryRevision, writeFactory } from './store.mjs'
 import { setTimeout as delay } from 'node:timers/promises'
 import { createHash } from 'node:crypto'
 import { revisionImpact } from './run.mjs'
@@ -49,7 +49,7 @@ const help = [
   '正式 progress 另带 head、criterion、state (running|waiting|blocked|ready) 和 note，写清下一步及解除条件。',
   '  已开始的工作先核实，局部等待时按 available 和 next 接续独立项。等待解除后按实际进度回报，完成才报 ready。',
   '  已开工任务遇到依赖失效仍可报 waiting 或 blocked，依赖重新验收前不能继续。',
-  'pause / resume 显式暂停、接续。显式验收计划暂停时须先恢复再预览确认 revise。接续前核对未决操作。',
+  'pause / resume 显式暂停、接续。暂停中可预览并确认修复失效计划，保存后仍暂停。接续前核对未决操作。',
   '  来源图暂停时仍可用 record 的 retro 管理项目采纳，仅带 suggestion 和 type (pause|resume|revoke|replace)。',
   '  replace 另带已采纳的 replacement。此类决定不会恢复运行，不得在暂停期间提交核验或素材。',
   'evidence 另带 criterion、actor、kind、result (pass|fail)、proof（可核查位置与实际结果）、',
@@ -86,10 +86,6 @@ async function command() {
   } catch {
     throw new Error('Expected one UTF-8 JSON command on stdin')
   }
-}
-
-function previewId({ projectId, map, revision, head, criteria, counterChanges }) {
-  return createHash('sha256').update(JSON.stringify([projectId, map, revision, head, criteria, counterChanges])).digest('hex')
 }
 
 async function waitForReport(root, args) {
@@ -175,7 +171,6 @@ async function execute(root, action, args) {
   if (request?.op === 'promote') throw new Error('Review and confirm workflow scope in the factory panel')
   if (request?.op === 'revise') {
     if (request.previewId !== previewId(request)) throw new Error('Preview the exact revision before confirming')
-    delete request.previewId
   }
   const { repositoryBinding } = await import('./workspace.mjs')
   const binding = await repositoryBinding(root, true)

@@ -25,7 +25,7 @@ export function verifyIssue(repo, target, issue) {
     deps.nodes.every(d=>d?.state === 'CLOSED' && Number.isSafeInteger(d.number) && d.url?.toLowerCase() === url(d.number)))
 }
 
-export async function checkRemoteTarget(root,target,createdAt,expectedNodes,run,details) {
+export async function checkRemoteTarget(root,target,createdAt,expectedNodes,run,details,pausedPlan) {
   const {githubRead,githubRepository} = await import('./github-read.mjs')
   const repo = await githubRepository(root)
 
@@ -51,7 +51,15 @@ export async function checkRemoteTarget(root,target,createdAt,expectedNodes,run,
         (history.totalCount && !(Date.parse(history.nodes?.[0]?.createdAt) < Date.parse(createdAt)))) {
       throw new Error('工单曾在运行期间重开或身份未知，停止使用旧运行。')
     }
-    if (run && expected === target) checkPlan(run,issue,repo)
+    if (run && expected === target) {
+      checkPlan(run,issue,repo)
+      if (pausedPlan) {
+        // Compare both plans against the same verified issue snapshot.
+        let valid = true
+        try { checkPlan(pausedPlan,issue,repo) } catch { valid = false }
+        if (valid) throw Error('Map is paused. 原计划仍有效，请解除暂停后再修订。')
+      }
+    }
     if (details && expected===target) {
       if (!issue.title?.trim() || typeof issue.body!=='string') throw Error('工单规格不完整')
       if (expected.kind!=='map') {
