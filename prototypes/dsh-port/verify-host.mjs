@@ -292,6 +292,7 @@ try {
   let readRpcDisposed = 0
   let issueViewCount = 0
   let prViewCount = 0
+  let missingOrigin = false
   let simulateAuthFailure = false
   let omitStandaloneIssue = false
   const ctx = {
@@ -403,7 +404,7 @@ try {
             }
             const authFailure = simulateAuthFailure && argv[0] === 'gh' && argv[1] === 'auth'
             return {
-              done: Promise.resolve({ exitCode: authFailure ? 1 : 0 }),
+              done: Promise.resolve({ exitCode: authFailure || (missingOrigin && argv.includes("remote.origin.url")) ? 1 : 0 }),
               terminate() {},
               collected: {
                 stdout: { readFrom: () => ({ text: stdout }) },
@@ -556,6 +557,11 @@ try {
   assert.equal(chainResponse.result.value.fullSnapshot.applicableCount, chainSteps.length)
   assert.equal(chainResponse.result.value.fullSnapshot.doneCount,
     chainSteps.filter(step => step.status === 'done').length)
+  missingOrigin = true
+  const unlinked = (await rpc('wf.chain', { cwd: stateRoot, lang: 'zh' }, 'chain-no-origin')).result.value.fullSnapshot
+  assert.match(JSON.stringify(unlinked.steps.find(s => s.id === 'gh:remote')), /未找到远端 origin/)
+  assert.match(JSON.stringify(unlinked.steps.find(s => s.id === 'gh:repoAccess')), /等待关联仓库/)
+  missingOrigin = false
   simulateAuthFailure = true
   const unauthenticated = (await rpc('wf.chain', { cwd: stateRoot, lang: 'en' }, 'chain-auth-fail')).result.value.fullSnapshot
   assert.equal(unauthenticated.steps.find(step => step.id === 'gh:authed').status, 'fail')

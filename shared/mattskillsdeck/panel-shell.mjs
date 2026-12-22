@@ -119,11 +119,43 @@ export function createPanelShell(React) {
     if (Status) tabs.push({ id: 'status', label: labels.status, component: Status })
     if (Run) tabs.push({ id: 'run', label: labels.run, component: Run })
     const [classic, setClassic] = React.useState(true)
-    const [active, setActive] = React.useState('board')
+    const [active, activate] = React.useState('board')
     const session = panelProps.sessionId || panelProps.session?.id
     const bridge = React.useMemo(() => factory?.boardBridge?.(factory.project, session),
       [factory?.boardBridge, factory?.project, session])
     const [section, setSection] = React.useState(null)
+    const returnFocus = React.useRef(null)
+    const serial = React.useRef(0)
+    const [transition, show] = React.useState(null)
+    const [navigationError, report] = React.useState('')
+    const en = language === 'en'
+    function setActive(next) {
+      serial.current++
+      show(null)
+      report('')
+      activate(next)
+    }
+    React.useLayoutEffect(() => {
+      returnFocus.current = null
+      show(null)
+      return () => { serial.current++ }
+    }, [factory?.project, factory?.port, session])
+    // Keep the real view mounted (drafts), but hidden and inactive until verified.
+    async function enter(number, title, verify) {
+      const id = ++serial.current
+      const view = { number, title, retry: () => enter(number, title, verify) }
+      report('')
+      show(view)
+      activate('factory')
+      try {
+        const commit = await verify()
+        if (id !== serial.current) return
+        commit()
+        show(null)
+      } catch {
+        if (id === serial.current) show({ ...view, failed: true })
+      }
+    }
     const switchMode = () => {
       setActive(classic ? 'home' : tabs.some(tab => tab.id === active) ? active : 'board')
       setClassic(!classic)
@@ -131,7 +163,6 @@ export function createPanelShell(React) {
     const [selection, setSelection] = React.useState(null)
     React.useEffect(() => {
       if (!factory?.navigation) return
-      let sequence = 0
       const unsubscribe = factory.navigation.subscribe(async request => {
         const path = value => String(value || '').replace(/\\/g, '/').replace(/\/+$/, '')
           .replace(/^[A-Za-z]:.*/, text => text.toLowerCase())
@@ -141,56 +172,54 @@ export function createPanelShell(React) {
           if(!overview||overview.repo.toLowerCase()!==request.repository.toLowerCase())throw Error('无法核实看板数据')
           return overview
         }
-        const token = ++sequence
         const { number, repository, acceptance, origin } = request
-        const { lookup } = await factory.port.read('board:' + repository + ':' + number)
-        if (token !== sequence || !request.current()) return
-        const target = lookup?.target
-        setSection(null)
-        if(lookup?.status && target?.number===number && (lookup.status.readOnly || request.isMap!==(target.kind==='map') ||
-            request.parent!==undefined && request.parent!==target.parent)){
-          const status={...lookup.status,readOnly:true,lines:['关系冲突或数据不完整，仅供查阅',...lookup.status.lines]}
-          setSelection({target,status,map:String(number),project:factory.project,acceptance:true,origin})
-          setActive('factory')
-          return
-        }
-        if (target?.number !== number || request.isMap !== (target.kind === 'map') ||
-            (request.parent !== undefined && request.parent !== target.parent))
-          throw Error('工单角色或父关系不一致，请刷新。')
-        setSelection({ ...lookup, map:String(number), project:factory.project, acceptance, origin })
-        setActive('factory')
+        returnFocus.current = origin
+        return enter(number, request.title, async () => {
+          const { lookup } = await factory.port.read('board:' + repository + ':' + number)
+          if (!request.current() || lookup?.target?.kind === 'unknown') throw Error()
+          return () => {
+            const target = lookup?.target
+            setSection(null)
+            if(lookup?.status && target?.number===number && (lookup.status.readOnly || request.isMap!==(target.kind==='map') ||
+                request.parent!==undefined && request.parent!==target.parent)){
+              const status={...lookup.status,readOnly:true,lines:['关系冲突或数据不完整，仅供查阅',...lookup.status.lines]}
+              setSelection({target,status,map:String(number),project:factory.project,acceptance:true,origin})
+              return
+            }
+            if (target?.number !== number || request.isMap !== (target.kind === 'map') ||
+                (request.parent !== undefined && request.parent !== target.parent))
+              throw Error('工单角色或父关系不一致，请刷新。')
+            setSelection({ ...lookup, map:String(number), project:factory.project, acceptance, origin })
+          }
+        })
       })
-      return () => { sequence++; unsubscribe() }
-    }, [factory?.navigation, factory?.project, factory?.port])
+      return unsubscribe
+    }, [factory?.navigation, factory?.project, factory?.port, session, language])
     React.useEffect(() => {
-      if (active === 'board' && selection?.project === factory?.project && selection?.origin?.isConnected)
-        selection.origin.focus({preventScroll:true})
+      if (active === 'board' && returnFocus.current?.isConnected) {
+        returnFocus.current.focus({preventScroll:true})
+        returnFocus.current = null
+      }
     }, [active, selection, factory?.project])
-    const pending = React.useRef(0)
-    React.useEffect(() => () => { pending.current++ }, [factory?.project, session, active, classic])
-    const [navigationError, report] = React.useState('')
-    const visit = async (next, target, tool) => {
-      const ticket = ++pending.current
-      report('')
+    const visit = (next, target, tool) => {
       if (next === 'knowledge') setKnowledgeRequest({ ...target, project: factory.project, session })
       if (next === 'factory') {
-        if (!target && tool && active !== 'factory') {
+        if (!target && tool && (active !== 'factory' || transition)) {
           report(language === 'en' ? 'Select a run in Factory first.' : '请先在工厂选择运行，再打开对应工具。')
           return
         }
         if (target) {
-          try {
-            const { kind, number, parent } = target.target
+          const { kind, number, parent } = target.target
+          return enter(number, target.title, async () => {
             const result = await factory.port.read('lookup:' + kind + ':' + number + ':' + (parent ?? 0))
-            if (ticket !== pending.current) return
             const current = result.runs.find(item => item.runId === target.runId)
             if (!current || current.map !== target.map || current.target.kind !== kind ||
                 current.target.number !== number || current.target.parent !== parent) throw Error()
-            setSelection({ ...result.lookup, map: current.map, project: factory.project, acceptance: tool === 'acceptance' })
-          } catch {
-            if (ticket === pending.current) report(language === 'en' ? 'Refresh and verify the target.' : '请刷新并核对运行目标。')
-            return
-          }
+            return () => {
+              setSelection({ ...result.lookup, map: current.map, project: factory.project, acceptance: tool === 'acceptance' })
+              setSection(tool ? { id: tool } : null)
+            }
+          })
         }
         setSection(tool ? { id: tool } : null)
       }
@@ -216,11 +245,24 @@ export function createPanelShell(React) {
               type: 'button', 'data-aurora-action': 'aurora', onClick: switchMode,
             }, 'Aurora 2.0') : null)
         : null,
+      transition && React.createElement('section', {
+        'data-factory-loading': '', style: { padding: 16, overflowWrap: 'anywhere' },
+      },
+        React.createElement('strong', null, (en ? 'Factory · #' : '软件工厂 · #') + transition.number),
+        React.createElement('div', {style:{marginBlock:8}}, transition.title || ''),
+        transition.failed
+          ? React.createElement('div', {role:'alert'},
+              en ? 'Cannot verify the target. Check network, access and issue relationships.' : '无法核实目标，请检查网络、权限和工单关系。',
+              React.createElement('button', {type:'button',onClick:transition.retry}, en ? 'Retry' : '重试'))
+          : React.createElement('div', {role:'status'},
+              en ? 'Checking target…' : '正在核对工单和运行状态…',
+              React.createElement('progress', {style:{display:'block',width:'100%',marginBlock:12}})),
+        React.createElement('button', {type:'button',onClick:()=>setActive('board')}, en ? 'Back to board' : '返回看板')),
       tabs.map(tab => React.createElement('div', {
         key: tab.id,
         className: 'mattskills-tabpanel',
         'data-mattskills-panel': tab.id,
-        hidden: active !== tab.id,
+        hidden: active !== tab.id || !!transition, inert: transition ? true : undefined,
       }, [
         typeof renderTabExtras === 'function'
           ? React.createElement(React.Fragment, { key: `${tab.id}-extras` }, renderTabExtras(tab.id, language))
@@ -234,7 +276,7 @@ export function createPanelShell(React) {
           : tab.id === 'factory'
           ? React.createElement(tab.component, {
               key: factory.project || 'unbound', host: factory.host, port: factory.port,
-              buildId: factory.buildId, active: active === tab.id, language,
+              buildId: factory.buildId, active: !transition && active === tab.id, language,
               openKnowledge: hasKnowledge ? map => visit('knowledge', { page: 'reviews', map }) : undefined,
               sectionRequest: section,
               selection: selection?.project === factory.project ? selection : null,

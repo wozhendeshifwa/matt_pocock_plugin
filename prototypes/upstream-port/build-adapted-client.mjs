@@ -43,6 +43,18 @@ export async function buildAdaptedClient() {
   adapted = adaptIssueActions(adapted)
   adapted = adaptSpecList(adapted)
   adapted = adaptBottomActionBar(adapted)
+  // The legacy publish route cannot carry delivery approval. Its generic
+  // exception handler otherwise mislabels the host refusal as a network error.
+  const rpc = 'const res = await ctx.hostCall(method, params)'
+  if (adapted.split(rpc).length !== 2) throw Error('Upstream repository wizard changed')
+  adapted = adapted.replace(rpc, `
+        if (method === 'wf.initPublish') {
+          const message = tr('nav.handoff') === 'Handoff'
+            ? 'Publishing is unavailable here. Link a GitHub remote named origin in the workspace, then recheck.'
+            : '此入口不支持创建并推送仓库。请先在工作区关联 GitHub 远端 origin，再点“重新检查”。'
+          return { ok: false, error: { kind: 'publication-disabled', message }, action }
+        }
+        ${rpc}`)
   adapted = adaptDirectIssueActions(adapted)
   adapted = adaptRequirementChoice(adapted)
   adapted = adaptArchitectureAction(adapted)

@@ -51,12 +51,13 @@ export function BoardNavigation({ st, issue, map = false }) {
     if (invalid) return setError(en ? 'Check parent and role' : '请核对父工单和角色');
     const repo = st.snapshot?.repo;
     const repository = repo?.owner && repo?.name ? repo.owner + '/' + repo.name : st.snapshot?.repository?.name;
-    const current = () => origin.isConnected && !origin.closest('[hidden]') && scope === actionDraftKey(st, '', '');
+    const sameScope = () => scope === actionDraftKey(st, '', '');
+    const current = () => origin.isConnected && !origin.closest('[hidden]') && sameScope();
     if (!project || !repository || st.snapshot?.selection?.backendId !== 'github' || !navigation || !current())
       return setError(en ? 'Check project access' : '请核对 GitHub 项目和访问权限');
     setError('');
     try {
-      await navigation.open({number, project, repository, parent, isMap, acceptance, origin, current});
+      await navigation.open({number, project, repository, parent, isMap, acceptance, origin, current: sameScope, title: issue.title});
     } catch (err) { if (current()) setError(err.message); }
   }
   return h('span', { style: { display:'inline-flex', flexWrap:'wrap', gap:4 } },

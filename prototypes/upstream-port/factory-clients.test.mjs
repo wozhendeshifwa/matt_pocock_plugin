@@ -245,8 +245,11 @@ for (const host of ['codex','dsh']) test(host + ' board searches, checks parent 
     board.scrollTop=75
     link.click()
     if (number>52) {
-      await until(()=>row.querySelector('[role="alert"]'))
-      assert.equal(board.hidden,false)
+      await until(()=>doc.querySelector('[data-factory-loading] [role="alert"]'))
+      assert.ok(board.hidden)
+      assert.ok(doc.querySelector('[data-mattskills-panel="factory"]').hidden)
+      doc.querySelector('[data-mattskills-tab="board"]').click()
+      await until(()=>!board.hidden && doc.activeElement===link)
     } else {
       await until(()=>board.hidden && doc.querySelector('.msd-v4')?.textContent.includes('暂无验收记录'))
       doc.querySelector('[data-mattskills-tab="board"]').click()
@@ -467,7 +470,10 @@ for(const host of ['codex','dsh'])test(host+' deep path, conflicting ownership, 
   const disputed=doc.querySelector('[data-pending-parent] [aria-label^="#55 "]')
   assert.ok(disputed)
   disputed.querySelector('[data-open-factory]').click()
-  await until(()=>disputed.querySelector('[role="alert"]'))
+  await until(()=>doc.querySelector('[data-factory-loading] [role="alert"]'))
+  assert.ok(doc.querySelector('[data-mattskills-panel="factory"]').hidden)
+  doc.querySelector('[data-mattskills-tab="board"]').click()
+  await until(()=>!doc.querySelector('[data-mattskills-panel="board"]').hidden)
   assert.deepEqual([messages,changes],[[],[]])
   assertBoardReads(boardRequests)
   state.runs=[{runId:'map-run',map:'42',target:{kind:'map',number:42},status:'waiting',title:'Parent',events:[],
@@ -543,7 +549,10 @@ for(const host of ['codex','dsh'])test(host+' unavailable overview and incomplet
   assert.equal(board.querySelector('[data-board-item="67"]'),null)
   const pending=board.querySelector('[data-pending-parent]')
   pending.querySelector('[data-open-acceptance]').click()
-  await until(()=>pending.querySelector('[role="alert"]'))
+  await until(()=>doc.querySelector('[data-factory-loading] [role="alert"]'))
+  assert.ok(doc.querySelector('[data-mattskills-panel="factory"]').hidden)
+  doc.querySelector('[data-mattskills-tab="board"]').click()
+  await until(()=>!doc.querySelector('[data-mattskills-panel="board"]').hidden)
   assert.deepEqual([messages,changes],[[],[]])
   assertBoardReads(boardRequests)
 })
