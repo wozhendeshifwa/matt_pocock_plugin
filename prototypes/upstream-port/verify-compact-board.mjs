@@ -117,7 +117,10 @@ async function scenario(host) {
   const before=performance.now()
   document.querySelector('[aria-label^="#42 "]').click()
   await wait(()=>!document.querySelector('[data-spec-search]'))
-  if(calls.some(method=>!['snapshot','refresh','detect','chain','logGetSwitch','namingPlan','registry','updateStatus','bindings','handoffLatest','focus','cwd','selection','listLabels','issueDetail'].includes(method)))throw Error('Unexpected RPC '+calls.join(','))
+  // DSH reads the local snapshot before requesting fresh data.
+  const readMethods=['snapshot','refresh','detect','chain','logGetSwitch','namingPlan','registry','updateStatus','bindings','handoffLatest','focus','cwd','selection','listLabels','issueDetail']
+  if(host==='dsh')readMethods.push('boardCache')
+  if(calls.some(method=>!readMethods.includes(method)))throw Error('Unexpected RPC '+calls.join(','))
   return {first,switchMs:performance.now()-before,calls}
 }
 
