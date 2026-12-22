@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { JSDOM } from 'jsdom'
 
-const client = await readFile(new URL('dist/client.js', import.meta.url), 'utf8')
+const client = await readFile(process.env.MSD_BOARD_CLIENT || new URL('dist/client.js', import.meta.url), 'utf8')
 const row = (number, title, state, extra = {}) => ({ key: String(number), number, title, state, type: 'issue', labels: [], assignees: [], blockedBy: [], effortId: '', url: `https://github.com/owner/repo/issues/${number}`, ...extra })
 const ordinary = row(2, 'Closed ordinary', 'CLOSED', { labels: [{ name: 'bug' }] })
 const open = row(1, 'Open ordinary', 'OPEN')
@@ -64,10 +64,17 @@ try {
   assert.equal(visibleRows(8).length, 0)
   assert.equal(visibleRows(7).length, 0)
   w.document.querySelector('details summary').click()
-  await until(() => pageCalls === 1 && visibleRows(4).length === 1 && visibleRows(8).length === 1)
+  await until(() => pageCalls === 1 && visibleRows(4).length === 1)
+  assert.equal(visibleRows(8).length, 0, 'nested specification starts under the collapsed map')
   assert.equal(visibleRows(3).length, 0, 'map child remains under its parent')
   assert.equal(visibleRows(7).length, 0, 'spec child remains under its parent')
   assert.equal(visibleRows(2).length, 1, 'snapshot row and page row do not duplicate')
+  const toggleMap = () => visibleRows(4)[0].closest('[data-board-item]').querySelector('button[aria-expanded]').click()
+  toggleMap()
+  await until(() => visibleRows(8).length === 1 && visibleRows(3).length === 1)
+  assert.equal(visibleRows(7).length, 0, 'the nested specification remains collapsed')
+  toggleMap()
+  await until(() => visibleRows(8).length === 0)
   assert.match(w.document.querySelector('details summary').textContent, /已加载 3/)
   w.document.querySelector('details summary').click()
   await until(() => w.document.querySelector('details')?.open === false)
@@ -122,7 +129,8 @@ try {
   assert.equal(visibleRows(22).length, 0, 'native closed maps do not prefetch tickets until clicked')
   assert.match(visibleRows(25)[0].textContent, /跨仓父票 other\/repo#23/)
   assert.match(visibleRows(23)[0].querySelector('[data-spec-count]').textContent, /spec \?/)
-  assert.ok(visibleRows(10)[0].closest('details'), 'partial page membership alone does not reopen closed work')
+  assert.ok(visibleRows(10)[0].closest('[data-board-section="issues"]'))
+  assert.match(visibleRows(10)[0].closest('article').textContent, /已关票/, 'partial page membership alone does not reopen closed work')
   assert.match(visibleRows(10)[0].textContent, /已读取 1 张.*完成数未知/)
   const search = w.document.querySelector('[data-spec-search]')
   search.value = '#24'

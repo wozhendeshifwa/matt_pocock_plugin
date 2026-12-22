@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict'
-import { link, mkdir, mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises'
+import { link, mkdir, mkdtemp, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { isKnowledgeFile, knowledgeLimits, readKnowledge, readKnowledgeFiles } from './knowledge-docs.mjs'
 
 async function project(t, files = {}) {
-  const root = await mkdtemp(join(tmpdir(), 'deck-knowledge-'))
+  const root = await mkdtemp(join(await realpath(tmpdir()), 'deck-knowledge-'))
   t.after(() => rm(root, { recursive: true, force: true }))
   for (const [name, text] of Object.entries(files)) {
     const path = join(root, name)

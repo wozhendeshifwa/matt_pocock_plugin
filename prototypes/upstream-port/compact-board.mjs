@@ -65,12 +65,16 @@ function CompactBoard({st,h,rows,render,fold,sort,include}){
   },[scope,result,navigation])
   const conflict=new Set()
   function link(id,parent){
+    // A page can supersede an older reverse edge in a snapshot or map.
+    const child=index.byId.get(id)
+    if(child?.parentStatus==='external'||child?.parentStatus==='none')return
     if(parents.has(id)&&parents.get(id)!==parent)conflict.add(id)
     parents.set(id,parent)
   }
   for(const row of index.pool){
     if(row.parentKey!=null)link(key(row),key({key:row.parentKey,effortId:row.effortId}))
-    for(const child of row.children||[])link(key(child),key(row))
+    const owner=index.specs.get(key(row))||index.pageMaps.get(key(row))||row
+    for(const child of owner.children||[])link(key(child),key(row))
   }
   for(const map of snapshot?.maps||[])for(const child of map.tickets||[]){
     link(key(child),key(map))

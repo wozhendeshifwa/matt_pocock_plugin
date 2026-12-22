@@ -18,7 +18,7 @@ try {
  const index = await server.handle({method:'resources/list'});
  assert.deepEqual(index.resources.map(item => item.uri), [uri], 'Only the current page is advertised');
  const read = uri => server.handle({method:'resources/read',params:{uri}});
- for (const name of ['board-21f61bb3dcfdae54.html', 'board-2fd29c701eec51b7.html', 'board-05e5c4d1b9182371.html',
+ for (const name of ['board-322bd9aa5ce35900.html', 'board-21f61bb3dcfdae54.html', 'board-2fd29c701eec51b7.html', 'board-05e5c4d1b9182371.html',
    'board.html', 'board-378f97cda39f4f96.html', 'board-5f64e54d625a4016.html', 'board-v3.html', 'board-v4.html', 'board-306acbfff9c3076c.html', 'board-507a2537a143458a.html', 'board-756159eba400a43d.html', 'board-77768bebeba9d337.html']) {
    const savedUri = 'ui://deck-sidebar/' + name;
    const saved = await read(savedUri);
