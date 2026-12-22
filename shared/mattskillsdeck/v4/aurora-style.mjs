@@ -125,6 +125,13 @@ export const css = `
 .au .au-map .au-stop {position:absolute;transform:translate(-50%,-50%);width:28px;height:28px;border-radius:50%;background:var(--paper)}
 .au .au-map .au-stop[aria-pressed=true] {outline:2px solid var(--blue);outline-offset:1px}
 .mattskills-shell[data-aurora] .mattskills-tabpanel {min-width:0;scrollbar-width:thin}
+.mattskills-shell [data-draft-toolbar] {display:flex;flex-wrap:wrap;gap:6px;padding:8px 12px 0}
+.mattskills-shell[data-aurora] [data-draft-toolbar] button {color:var(--blue);background:var(--wash);border:1px solid var(--line);padding:4px 9px}
+.mattskills-shell[data-aurora] [data-draft-toolbar] button:hover {border-color:var(--blue)}
+.mattskills-shell[data-aurora] [data-draft-toolbar] button:focus-visible {outline:2px solid var(--blue);outline-offset:1px}
+.mattskills-shell[data-aurora] [data-board-section] h3 {color:var(--blue);border-inline-start:3px solid var(--blue);padding-inline-start:8px}
+.mattskills-shell[data-aurora] [data-board-section] .msd-measures {color:var(--muted)}
+.mattskills-shell[data-aurora] [data-board-section] .dsws-aggrow {background:var(--wash)!important;border-color:var(--line)!important}
 .mattskills-shell[data-aurora] .dsws-aggrow {border-radius:12px!important;line-height:1.55}
 .mattskills-shell[data-aurora] :is(.dsws-tab,.dsws-btn) {border-radius:9px}
 .mattskills-shell[data-aurora] .dsws-tab.on {color:var(--blue)}

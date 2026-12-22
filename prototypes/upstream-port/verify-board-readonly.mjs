@@ -43,7 +43,7 @@ const setup = adapted.slice(adapted.indexOf('function RepositorySetup('), adapte
 assert.equal(setup.split("host.call('wf.initPublish'").length, 2)
 assert.ok(!adapted.replace(setup,'').includes("host.call('wf.initPublish'"))
 for (const retired of ['issueActionRequest(', 'rowActionText(', 'openInNewSession(', 'submitIssueComment(',
-  'h(SkillFloatList,','h(RequirementChoiceDialog,','p.onMain()', 'p.onNew()',
+  'h(SkillFloatList,','p.onMain()', 'p.onNew()',
   'inject(st, startText(st, m))','h(MapExecutionModeDialog,','data-board-action','data-issue-direct-actions'])
   assert.ok(!adapted.includes(retired),retired)
 for (const detail of [false,true]) {
@@ -53,8 +53,10 @@ for (const detail of [false,true]) {
         ['wayfinder:task'],['wayfinder:research'],['wayfinder:map','wayfinder:task'],['wontfix']]) {
       f.controls.native=!f.controls.native
       const view=await f.open({detail,labels})
+      const toolbar=view.group.querySelector('[data-draft-toolbar]')
+      assert.deepEqual([...toolbar.querySelectorAll('button')].map(b=>b.textContent),['+ 需求','+ 架构优化','+ Bug'])
       const root=detail ? view.group.querySelector('[data-bottom-action-bar]') : view.rowButton
-      for (const name of ['填入当前聊天','填入新聊天','更多动作','修复','自主','执行','调度','+ 需求','+ 架构优化'])
+      for (const name of ['填入当前聊天','填入新聊天','更多动作','修复','自主','执行','调度'])
         assert.equal(view.button(name),undefined,name)
       for (const selector of ['[data-open-factory]','[data-open-acceptance]']) {
         const entry=root.querySelector(selector)

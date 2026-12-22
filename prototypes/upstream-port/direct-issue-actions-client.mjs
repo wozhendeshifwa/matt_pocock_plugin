@@ -130,7 +130,12 @@ export function retireBoardCommands(source) {
   remove('// #685：「体检」按钮 —— 贴这一行', '// T2 #2：刷新按钮已上移');
   remove('h("button", { key: "m", className: "cd-abtn label"', 'h("button", { key: "c", className: "cd-abtn paper icon"');
   remove('onMain: p.onMain || null,', 'onCopy: p.onCopy');
-  remove('if (s.requirementChoice) items.push(', '\n');
+  const head = "h('div', { ref: headRef, 'data-head-tier': headFold";
+  if (source.split(head).length !== 2) throw Error('Draft toolbar header changed');
+  source = source.replace(head, `s.cwd && !_showBackendFullscreen && h('div', { 'data-draft-toolbar': '', role: 'group', 'aria-label': promptLang() === 'en' ? 'New draft' : '新建草稿' },
+          [['panel.newWayfinder', ''], ['panel.newArchitecture', 'newArchitectureReview'], ['panel.newBug', 'newBugWayfinder']].map(([label, entry]) =>
+            h('button', { key:label, type:'button', className:'dsws-btn', onClick:()=>openRequirementChoice(s,entry) }, label==='panel.newBug'?'+ Bug':tr(label)))),
+        ` + head);
   remove('// #255 · 详情页评论提交', '// #690 · 历史票按页取');
   remove('const cmtErrTextOf = function', 'return [\n        // #693');
   remove('// #255 评论输入区：位于评论列表后', '* views/issueDetailFold.js');
