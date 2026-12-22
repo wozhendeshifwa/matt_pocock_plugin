@@ -142,7 +142,7 @@ async function verifyVendor(root) {
 
 async function copyPackageSource(root, staging) {
   const packageSource = path.join(root, 'prototypes', 'dsh-port')
-  const inputs = ['build-factory.mjs', 'theme.css', 'aurora-board.mjs', 'spec-list-client.mjs', 'comment-pagination-client.mjs']
+  const inputs = ['build-factory.mjs', 'theme.css', 'aurora-board.mjs', 'spec-list-client.mjs', 'comment-pagination-client.mjs', 'bootstrap-client.mjs']
   const upstream = path.join('prototypes', 'upstream-port')
   await mkdir(path.join(staging, upstream), { recursive: true })
   for (const name of inputs) await copyFile(path.join(root, upstream, name), path.join(staging, upstream, name))

@@ -647,6 +647,8 @@ for (const host of ['codex','dsh']) test(host+' environment creates only after p
   await until(()=>button('环境检查'))
   button('环境检查').click()
   await until(()=>button('创建并发布'))
+  assert.match(doc.body.textContent,/已有 Git 仓库请先关联 GitHub 远端 origin/)
+  assert.equal(calls.length,0)
   button('创建并发布').click()
   await until(()=>button('预览首次推送'))
   button('预览首次推送').click()

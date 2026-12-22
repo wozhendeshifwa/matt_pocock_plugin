@@ -66,7 +66,9 @@ export function adaptBootstrap(client) {
     .replace('const ACTION_TYPE = Object.freeze',()=>RepositorySetup.toString()+'\nconst ACTION_TYPE = Object.freeze')
     .replace(anchor,`if (s.id==='gh:remote' && (remoteBad || s.status==='current') && !repoSync) {
       return h('div',{key:s.id,className:'dsws-ccard',style:{padding:12,marginBottom:8}},
-        h('div',{style:{marginBottom:8}},finalDesc || label),
+        h('div',{style:{marginBottom:8}},curLang==='en'
+          ? 'For an existing Git repository, link the GitHub remote named origin and recheck. Create and publish only for a new folder without Git.'
+          : '已有 Git 仓库请先关联 GitHub 远端 origin，再点「重新检查」。仅未初始化 Git 的新目录可创建并发布。'),
         h(RepositorySetup,{key:setupProject,st,cwd:setupProject,en:curLang==='en'}))
     }
     ${anchor}`)
