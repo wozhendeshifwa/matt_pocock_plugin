@@ -606,7 +606,12 @@ export function createReadRpc({ ctx, run, logger, service, lifetime } = {}) {
     if (project) {
       steps.push(checkStep('workspace', 'done', en ? 'Workspace' : '工作区', project.cwd))
       try {
-        const remote = parseGithubRemote(output(await read('git', ['config', '--get', 'remote.origin.url'], project.cwd), 'git config'))
+        const config = await read('git', ['config', '--get', 'remote.origin.url'], project.cwd)
+        if (config.exitCode === 1 && !config.stderr?.trim()) {
+          throw Error(en ? 'No origin remote. Link a GitHub repository in this workspace, then recheck.'
+            : '未找到远端 origin。请先在此工作区关联 GitHub 仓库，再点“重新检查”。')
+        }
+        const remote = parseGithubRemote(output(config, 'git config'))
         steps.push(checkStep('gh:remote', 'done', en ? 'GitHub repository' : 'GitHub 仓库', remote))
         project.repo = remote
       } catch (error) {
@@ -639,7 +644,7 @@ export function createReadRpc({ ctx, run, logger, service, lifetime } = {}) {
           steps.push(checkStep('gh:repoAccess', 'pending', en ? 'Repository access' : '仓库访问', String(error.message)))
         }
       } else {
-        steps.push(checkStep('gh:repoAccess', 'pending', en ? 'Repository access' : '仓库访问', en ? 'Repository or sign-in unverified' : '仓库或登录尚未验证'))
+        steps.push(checkStep('gh:repoAccess', 'pending', en ? 'Repository access' : '仓库访问', !project.repo ? (en ? 'Waiting for a repository' : '等待关联仓库') : (en ? 'Sign-in unverified' : '登录尚未验证')))
       }
     }
     try {
