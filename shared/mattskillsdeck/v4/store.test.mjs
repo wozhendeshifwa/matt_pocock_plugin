@@ -1092,3 +1092,35 @@ test('a saved plan survives readback and missing checks, stale progress and prom
   assert.equal(result.revision,4)
   assert.deepEqual(result.runs[0].criteria[0].plan,plan)
 })
+test('bound intake creates once, reuses only a matching workflow and respects pause', async t => {
+  const root = join(await project(t),'child-routing')
+  await mkdir(root)
+  const git = (...args) => execFileSync('git',args,{cwd:root,windowsHide:true})
+  git('init','-q')
+  git('remote','add','origin','https://github.com/fixture-team/fixture-project.git')
+  const initial = await readFactory(root)
+  const {projectId, head, revision} = initial
+  const request = {map:'50',target:{kind:'standalone',number:50,parent:null},head,revision,
+    requestId:randomUUID(),title:'Fixture',criteria:[criterion('a')]}
+  function intake(body, strategy='persistent', host='codex') {
+    return spawnSync(process.execPath,['--import',new URL('./github-read.fixture.mjs',import.meta.url).href,
+      initial.cliPath,'intake',projectId,'autonomous',strategy,host,'zh'],
+      {input:JSON.stringify(body),encoding:'utf8',windowsHide:true,cwd:root,env:{...process.env,CODEX_THREAD_ID:''}})
+  }
+  const result = intake(request)
+  assert.equal(result.status,0,result.stderr)
+  const {runId,prompt} = JSON.parse(result.stdout)
+  assert.match(prompt,/mode=autonomous scope=workflow strategy=persistent/)
+  assert.notEqual(intake(request).status,0)
+  const resume = {map:request.map,target:request.target,revision:1,head,runId}
+  const again = intake(resume,'persistent','dsh')
+  assert.equal(again.status,0,again.stderr)
+  assert.match(JSON.parse(again.stdout).prompt,/deck_factory_report/)
+  assert.notEqual(intake(resume,'parallel').status,0)
+  assert.notEqual(intake({...resume,runId:'other'}).status,0)
+  const saved=await readFactory(root)
+  assert.equal(saved.revision,1)
+  await writeFactory(root,command(saved,{op:'pause',map:'50'}))
+  assert.notEqual(intake({...resume,revision:2}).status,0)
+  assert.equal((await readFactory(root)).runs[0].paused,true)
+})

@@ -62,7 +62,7 @@ test('legacy publication is explained without calling the host or misreporting n
     const client = dispatch({hostCall: async()=>{calls++}})
     const result = await client.dispatch({type:'rpc',method:'wf.initPublish',params:{visibility:'public'}})
     assert.equal(result.error.kind,'publication-disabled')
-    assert.match(result.error.message,/origin/)
+    assert.match(result.error.message,/环境检查|Environment checks/)
     assert.equal(calls,0)
     await client.dispatch({type:'rpc',method:'wf.chain'})
     assert.equal(calls,1)

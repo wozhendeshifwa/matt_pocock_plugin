@@ -45,7 +45,7 @@ test('both packaged clients have the same bytes from the repository root and ada
   assert.equal((await inspectBuild(dir)).built, false)
 })
 
-async function client(t, host, draftsAvailable = true, delayedSnapshots, extra = [], offline = false) {
+async function client(t, host, draftsAvailable = true, delayedSnapshots, extra = [], offline = false, setup) {
   const dom = new JSDOM('<main id="root"></main>', { url: 'https://local.invalid', runScripts: 'outside-only', pretendToBeVisual: true })
   const w = dom.window
   w.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} }
@@ -98,7 +98,7 @@ async function client(t, host, draftsAvailable = true, delayedSnapshots, extra =
     } else reads.push(payload)
     return { ...structuredClone(state), binding: 'test-project' }
   }
-  const upstream = ({ method }) => ({
+  const upstream = ({ method, payload }) => setup && ['chain','initPublish'].includes(method) ? setup(method,payload) : ({
     ok: true, value: ['snapshot', 'refresh'].includes(method) ? board
       : method === 'issueDetail' ? { ok: true, issue: { ...issue, body: 'Map body', comments: { nodes: [] } } }
       : { ok: true, cwd: route.cwd, workspaceRoot: route.projectRoot },
@@ -118,11 +118,12 @@ async function client(t, host, draftsAvailable = true, delayedSnapshots, extra =
       const result = request.method === 'ui/initialize' ? { hostCapabilities: draftsAvailable ? { experimental: { 'openai/message': { draft: {} } } } : {} }
         : name === 'deck_current_project' ? { structuredContent: { ...route } }
         : name === 'deck_factory_read' || name === 'deck_factory_write' ? { structuredContent: snapshot(input, name === 'deck_factory_write') }
-        : name === 'deck_upstream_read' ? { structuredContent: upstream(input) } : {}
+        : name === 'deck_upstream_read' || setup && name==='deck_upstream_write' ? { structuredContent: upstream(input) } : {}
       const reply = () => w.dispatchEvent(new w.MessageEvent('message', { source: w, data: { jsonrpc: '2.0', id: request.id, result } }))
       if (delayedSnapshots && name === 'deck_upstream_read' && input.method === 'snapshot') delayedSnapshots.push(reply)
       else queueMicrotask(reply)
     }
+    if (setup) w.__DECK_WRITE_METHODS__=['initPublish']
     w.eval(await readFile(new URL('sidebar-bridge.js', import.meta.url), 'utf8'))
     switchProject = () => { route.threadId = 'thread-B'; route.projectRoot = 'C:/other' }
     t.after(() => w.dispatchEvent(new w.Event('pagehide')))
@@ -142,6 +143,12 @@ async function client(t, host, draftsAvailable = true, delayedSnapshots, extra =
       store.getSnapshot = () => stable
     }
     f.services.sessions.get = () => f.session
+    f.services.uiWorkspace.connectWorkspace = async () => 'new-session'
+    const retain = f.services.sessions.retain
+    f.services.sessions.retain = sessionId => {
+      const reference = retain(sessionId)
+      return {...reference, binding:{...reference.binding,sessionId}}
+    }
     f.services.conversation.input = draftsAvailable ? { requestDraftInitialization(binding, options) {
       messages.push({ sessionId: binding.sessionId, ...options })
       return 'applied'
@@ -625,4 +632,63 @@ for (const host of ['codex', 'dsh']) test(host + ' Aurora uses live navigation, 
   assert.equal(original, q('[aria-label="#42 First linked map"]'))
   assert.equal(tab('board').getAttribute('aria-selected'), 'true')
   assert.deepEqual([changes, messages], [[], []])
+})
+for (const host of ['codex','dsh']) test(host+' environment creates only after preview and confirmation', async t=>{
+  const calls=[]
+  const steps=[{id:'gh:remote',status:'fail',show:{label:'Repository',desc:'No remote'}}]
+  const {doc,until,messages,boardRequests}=await client(t,host,true,null,[],false,(method,payload)=>{
+    if (method==='chain') return {ok:true,value:{ok:true,snapshot:{steps},fullSnapshot:{steps},resolved:{}}}
+    calls.push(payload)
+    return {ok:true,value:payload.phase==='preview'
+      ? {token:'once',repo:'owner/repo',visibility:payload.visibility,files:['README.md']}
+      : {ok:true,repo:'owner/repo',oid:'abc'}}
+  })
+  const button=name=>[...doc.querySelectorAll('button')].find(b=>b.textContent.trim()===name)
+  await until(()=>button('环境检查'))
+  button('环境检查').click()
+  await until(()=>button('创建并发布'))
+  assert.match(doc.body.textContent,/已有 Git 仓库请先关联 GitHub 远端 origin/)
+  assert.equal(calls.length,0)
+  button('创建并发布').click()
+  await until(()=>button('预览首次推送'))
+  button('预览首次推送').click()
+  await until(()=>button('确认创建并推送'))
+  assert.equal(calls[0].visibility,'private')
+  assert.ok(calls[0].cwd)
+  button('取消').click()
+  await until(()=>button('创建并发布'))
+  assert.equal(calls.length,1)
+  button('创建并发布').click()
+  await until(()=>button('预览首次推送'))
+  doc.querySelectorAll('[data-repository-setup] input[type=radio]')[1].click()
+  await until(()=>doc.querySelectorAll('[data-repository-setup] input[type=radio]')[1].checked)
+  button('预览首次推送').click()
+  await until(()=>button('确认创建并推送'))
+  assert.equal(calls[1].visibility,'public')
+  assert.match(doc.querySelector('[data-repository-setup]').textContent,/README.md/)
+  button('确认创建并推送').click()
+  await until(()=>calls.length===3)
+  assert.equal(calls[2].token,'once')
+  assert.equal(calls[2].phase,'confirm')
+  if(host==='codex') assert.ok(boardRequests.includes('deck_upstream_write'))
+  assert.deepEqual(messages,[])
+})
+test('DSH workflow intake carries the bound project into one unsent new draft', async t => {
+  const {doc, state, messages, changes, until} = await client(t,'dsh')
+  state.projectId = 'a'.repeat(64)
+  const button = label => [...doc.querySelectorAll('button')].find(b=>b.textContent===label)
+  await until(()=>button('+ 需求'))
+  button('+ 需求').click()
+  await until(()=>doc.querySelector('input[value=newWayfinder]'))
+  doc.querySelector('input[value=newWayfinder]').click()
+  await until(()=>doc.querySelector('input[value=workflow]'))
+  doc.querySelector('input[value=autonomous]').click()
+  doc.querySelector('input[value=workflow]').click()
+  await until(()=>doc.querySelector('[data-requirement-dialog] select'))
+  button('填入新聊天').click()
+  await until(()=>messages.length)
+  assert.equal(messages.length,1)
+  assert.equal(messages[0].sessionId,'new-session')
+  assert.ok(messages[0].prompt.includes('intake '+state.projectId+' autonomous standard dsh zh'))
+  assert.deepEqual(changes,[])
 })

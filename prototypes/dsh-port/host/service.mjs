@@ -80,6 +80,7 @@ export function createHostService({
   if (!skillCatalog) throw new Error('skillCatalog is required')
   if (run !== undefined && typeof run !== 'function') throw new Error('run must be a function')
   const closure = async()=>closeControl ?? (await completionGate()).completion
+  let setup
   const confirmations = createConfirmationBroker({ now })
   const executeWrite = run
     ? createWriteExecutor({
@@ -165,6 +166,23 @@ export function createHostService({
         settings: { ...current.settings, ...safe },
       }))
       return structuredClone(next.settings)
+    },
+    async initPublish(request,signal) {
+      if (dataStore.status.status !== 'ready') throw Error('工作区存储不可用。')
+      const {createBootstrap} = await import(new URL('v4/bootstrap.mjs',shared))
+      setup ??= createBootstrap()
+      const root=await validateProject(request.cwd)
+      const check=async()=>{
+        const matches=workspaceRegistry.list().filter(w=>w.path && samePath(w.path,root))
+        if(signal?.aborted || matches.length!==1 || !samePath(root,request.cwd) ||
+            !samePath(await validateProject(request.cwd),root)) throw Error('工作区已切换，请重新预览。')
+      }
+      const log={operation:'initPublish',category:'git-write',projectRoot:root,confirmation:request.phase}
+      let result
+      try { result=await setup(root,request,check,root) }
+      catch (error) { await dataStore.audit({...log,ok:false,errorKind:'bootstrap-failed'});throw error }
+      await dataStore.audit({...log,ok:true})
+      return result
     },
     async requestWrite(operation, input) {
       if (dataStore.status.status !== 'ready') throw new Error(`data store is ${dataStore.status.status}`)

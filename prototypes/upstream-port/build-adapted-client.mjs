@@ -5,6 +5,7 @@ import { adaptArchitectureAction } from './architecture-action-client.mjs'
 import { adaptCommentPagination } from './comment-pagination-client.mjs'
 import { adaptContextRequests } from './context-request-client.mjs'
 import { adaptHandoff } from './handoff-client.mjs'
+import { adaptBootstrap } from './bootstrap-client.mjs'
 import { adaptDirectIssueActions, retireBoardCommands } from './direct-issue-actions-client.mjs'
 import { adaptIssueActions } from './issue-actions-client.mjs'
 import { adaptNativeVisualSurfaces } from './native-visual-surface-client.mjs'
@@ -50,12 +51,12 @@ export async function buildAdaptedClient() {
   adapted = adapted.replace(rpc, `
         if (method === 'wf.initPublish') {
           const message = tr('nav.handoff') === 'Handoff'
-            ? 'Publishing is unavailable here. Link a GitHub remote named origin in the workspace, then recheck.'
-            : '此入口不支持创建并推送仓库。请先在工作区关联 GitHub 远端 origin，再点“重新检查”。'
+            ? 'Open Environment checks and choose Create and publish to preview the first push.'
+            : '请前往环境检查，选择“创建并发布”预览首次推送。'
           return { ok: false, error: { kind: 'publication-disabled', message }, action }
         }
         ${rpc}`)
-  adapted = adaptDirectIssueActions(adapted)
+  adapted = adaptBootstrap(adaptDirectIssueActions(adapted))
   adapted = adaptRequirementChoice(adapted)
   adapted = adaptArchitectureAction(adapted)
 

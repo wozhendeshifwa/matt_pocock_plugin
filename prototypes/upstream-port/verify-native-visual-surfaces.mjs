@@ -97,7 +97,10 @@ async function scenario() {
     check(getComputedStyle(document.querySelector('.pixel-toc b')).color===(mode==='light'?'rgb(41, 36, 29)':'rgb(236, 228, 241)'),'TOC header follows readable primary text');
     await pointerTo(document.querySelector('[data-head-refresh]'));
     const ordinaryHover=getComputedStyle(document.querySelector('[data-head-refresh]')).backgroundColor;
-    const tocLink=document.querySelector('.pixel-toc a');reachable(tocLink);await pointerTo(tocLink);
+    const tocLink=document.querySelector('.pixel-toc a');
+    // At 320×400 the document scrolls behind the fixed footer on some system fonts.
+    tocLink.scrollIntoView({block:'center'});
+    reachable(tocLink);await pointerTo(tocLink);
     check(tocLink.matches(':hover'),'real pointer reaches skill TOC');
     check(getComputedStyle(tocLink).color===(mode==='light'?'rgb(41, 36, 29)':'rgb(236, 228, 241)'),'hovered TOC retains host primary text');
     check(getComputedStyle(tocLink).backgroundColor===ordinaryHover,'TOC hover follows ordinary host control hover');

@@ -2,10 +2,11 @@ import { maxCommandBytes, previewId, readArchive, readFactory, readFactoryRevisi
 import { setTimeout as delay } from 'node:timers/promises'
 import { createHash } from 'node:crypto'
 import { revisionImpact } from './run.mjs'
+import { isOccupied } from './execution.mjs'
 import { planHandoff } from './handoff.mjs'
 
 const help = [
-  'MattSkillsDeck V6 · 在已核对的项目根目录执行 node "<cliPath>" status | child | reconcile | completion | delivery | archive | wait | handoff | preview | apply | help',
+  'MattSkillsDeck V6 · 在已核对的项目根目录执行 node "<cliPath>" status | intake | child | reconcile | completion | delivery | archive | wait | handoff | preview | apply | help',
   '主树 progress waiting 指定 workerId、criterion 排队。独立会话在对应隔离树 progress running 确认开始，再报 ready。暂停恢复后先报 blocked 确认停止。并行需声明互不重叠的 inputs.modules。每步带当前 head，actor 由宿主核实，不接受代签。',
   '明确获准并停止在途工作后，主树 retire 要求 runId、confirmed:true、reason 和当前 head。保留历史，重新准备时从零开始。archive 只读旧版，archivedDecisions 供追溯，不参与新运行匹配。',
   'child <map> <child> <runId> <revision> [zh|en] 只读核实工厂计划中以 #子票号 开头的可接项，返回单票草稿，不认领。',
@@ -37,6 +38,8 @@ const help = [
   '',
   '验收计划：criteria 每项 text 对照原票预期，plan 带 source（如 #23）、negative（负例）、test（步骤）、regression（auto）。',
   '有勾选项的工单逐项保留原文；插件须 needs 包含 test、codex、dsh。简单无勾选项工单可由 text 生成精简计划。',
+  'intake <projectId> <interactive|autonomous> <standard|parallel|persistent> <codex|dsh> <zh|en> 从标准输入读取当前 revision、head、map、target。',
+  'target 为 {kind:map|standalone|child,number:正整数,parent:父图号或null}。新建另带 requestId、title、criteria；已有运行只带原 runId 核对。仅返回核实后的全流程接续词。',
   'create 另带 title、mode (autonomous|interactive)、scope (stage|workflow)、',
   '  strategy (standard|parallel|persistent)、criteria 数组，例如',
   '  [{"id":"ui","text":"展开时无闪烁","needs":["test","codex","dsh"],"dependsOn":[]}]。',
@@ -114,6 +117,53 @@ async function waitForReport(root, args) {
   return checked(await readFactory(root))
 }
 
+async function intake(root, args, input) {
+  const [projectId, mode, strategy, host, language] = args
+  if (args.length !== 5 || !['interactive','autonomous'].includes(mode) ||
+      !['standard','parallel','persistent'].includes(strategy) ||
+      !['codex','dsh'].includes(host) || !['zh','en'].includes(language)) throw Error('Invalid intake options')
+  const { map, target, head, revision, runId, requestId, title, criteria } = input
+  if (typeof map !== 'string' || !/^[1-9]\d*$/.test(map) || !Number.isSafeInteger(Number(map)) ||
+      target?.number !== Number(map) || !['map','standalone','child'].includes(target.kind) ||
+      (target.kind === 'child' ? !Number.isSafeInteger(target.parent) || target.parent <= 0 || target.parent === target.number : target.parent !== null))
+    throw Error('Invalid intake target')
+  const { boundFactoryOperation } = await import('./host.mjs')
+  const { factoryPrompt } = await import('./factory-prompt.mjs')
+  const verify = async () => {
+    const current = await readFactoryRevision(root)
+    if (current.projectId !== projectId) throw Error('Project changed')
+  }
+  const before = await readFactory(root)
+  if (before.projectId !== projectId || before.head !== head || before.workerId || before.revision !== revision)
+    throw Error('请重新核对项目、版本和主工作树。')
+  const prior = before.runs.find(run => run.map === map)
+  let expected = runId
+  if (prior) {
+    if (Object.values(prior.execution ?? {}).some(isOccupied) || ['running','waiting','blocked','stale'].includes(prior.status))
+      throw Error('目标已在执行、等待或受阻，请核对现有运行。')
+    if (prior.runId !== runId || prior.target.kind !== target.kind || prior.target.parent !== target.parent ||
+        prior.mode !== mode || prior.strategy !== strategy || prior.scope !== 'workflow' ||
+        prior.paused || prior.status === 'accepted' || prior.head !== head)
+      throw Error('已有运行与本次目标或配置不符，或已暂停、验收、过期。保留原运行，请核对。')
+  } else {
+    if (runId !== undefined) throw Error('原运行已失效。')
+    const lookup = await boundFactoryOperation(root, false, {
+      verifyTarget: 'lookup:' + target.kind + ':' + map + ':' + (target.parent ?? 0)
+    }, verify)
+    if (lookup.lookup.title !== title || (target.kind !== 'map' && !lookup.lookup.availableTask))
+      throw Error('工单标题变化、未就绪或已有负责人。')
+    await boundFactoryOperation(root, true, {expectedBinding:lookup.binding, command:{
+      op:'create', projectId, revision, head, map, target, title, criteria, requestId, mode, scope:'workflow', strategy
+    }}, verify)
+    expected = projectId + '/' + requestId
+  }
+  const snapshot = await boundFactoryOperation(root, false, {verifyTarget:map}, verify)
+  const run = snapshot.runs.find(item => item.map === map && item.runId === expected)
+  const prompt = run && factoryPrompt(snapshot, run, {host, language})
+  if (!prompt || snapshot.head !== head || snapshot.revision !== revision + (prior ? 0 : 1)) throw Error('运行发生变化，请回读 status。')
+  return { runId:run.runId, revision:snapshot.revision, prompt }
+}
+
 async function execute(root, action, args) {
   if (action==='reconcile') {
     const {reconcile}=await import('./completion.mjs')
@@ -152,11 +202,12 @@ async function execute(root, action, args) {
     return plan
   }
   const request = await command()
-  if (action === 'apply' && process.env.CODEX_THREAD_ID && !process.env.DSH_SESSION_ID && request?.op !== 'pause') {
+  if (['apply','intake'].includes(action) && process.env.CODEX_THREAD_ID && !process.env.DSH_SESSION_ID && (action === 'intake' || request?.op !== 'pause')) {
     const {requireBusiness} = await import('./codex-pressure.mjs')
     const state = await requireBusiness(root, process.env.CODEX_THREAD_ID)
     if (state.autonomous && state.notice) process.stderr.write(state.notice + '\n')
   }
+  if (action === 'intake') return intake(root, args, request)
   if (action === 'preview') {
     const snapshot = await readFactory(root)
     const run = snapshot.runs.find(r => r.map === request?.map)
@@ -191,7 +242,7 @@ async function execute(root, action, args) {
 
 try {
   const [action = 'help', ...extra] = process.argv.slice(2)
-  if (!['wait', 'handoff', 'child','delivery','completion','reconcile'].includes(action) && (extra.length || !['help', 'status', 'archive', 'preview', 'apply'].includes(action))) throw new Error('Unknown arguments')
+  if (!['intake', 'wait', 'handoff', 'child','delivery','completion','reconcile'].includes(action) && (extra.length || !['help', 'status', 'archive', 'preview', 'apply'].includes(action))) throw new Error('Unknown arguments')
   if (action === 'help') process.stdout.write(help + '\n')
   else {
     const root = process.cwd()

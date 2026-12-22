@@ -167,6 +167,7 @@ export function createPanelShell(React) {
         const path = value => String(value || '').replace(/\\/g, '/').replace(/\/+$/, '')
           .replace(/^[A-Za-z]:.*/, text => text.toLowerCase())
         if (!request.project || path(request.project) !== path(factory.project)) throw Error('项目不匹配，请刷新。')
+        if (request.intake) return factory.port.intake()
         if(request.overview) {
           const {overview}=await factory.port.read('overview:'+request.repository)
           if(!overview||overview.repo.toLowerCase()!==request.repository.toLowerCase())throw Error('无法核实看板数据')

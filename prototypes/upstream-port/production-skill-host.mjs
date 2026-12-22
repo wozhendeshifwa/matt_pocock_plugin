@@ -37,7 +37,7 @@ async function atomic(file,value) {
  const temp=file+'.'+randomUUID()+'.tmp';
  await fs.writeFile(temp,JSON.stringify(value),{flag:'wx'}); await fs.rename(temp,file);
 }
-export function createProductionSkillHost({dataRoot,workspaceRoot,source=APPROVED,targetRoot}={}) {
+export function createProductionSkillHost({dataRoot,workspaceRoot,source=APPROVED,targetRoot,retiredNames=[]}={}) {
  const identity={repository:source.repository,ref:source.ref,skillPrefix:source.skillPrefix,names:[...source.names],...(source.skillPaths?{skillPaths:source.skillPaths}:{})};
  const sourceId='git:'+identity.repository+'#'+identity.ref;
  const directory=path.resolve(dataRoot,'skill-source');
@@ -97,7 +97,7 @@ export function createProductionSkillHost({dataRoot,workspaceRoot,source=APPROVE
      const local=path.join(staging,name,...parts); await fs.mkdir(path.dirname(local),{recursive:true}); await fs.writeFile(local,content,{flag:'wx'});
      files.push({path:parts.join('/'),url:name+'/'+parts.join('/'),size,sha256:sha(content)});
     }
-    if(skills.size!==identity.names.length) throw Error('missing-managed-skill');
+    if(!skills.size || identity.names.some(name=>!skills.has(name)&&!retiredNames.includes(name))) throw Error('missing-managed-skill');
     for(const files of skills.values()) if(!files.some(f=>f.path==='SKILL.md')) throw Error('missing-skill-document');
     const filesRoot=path.join(staging,'files'); await fs.mkdir(filesRoot);
     for(const name of skills.keys()) await fs.rename(path.join(staging,name),path.join(filesRoot,name));

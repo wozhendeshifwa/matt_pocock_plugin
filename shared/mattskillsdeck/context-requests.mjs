@@ -42,8 +42,26 @@ export function contextRequest(id, values = {}, language = 'zh', legacy = false)
   }
   if (id==='skill' && (typeof values.skill!=='string' || !/^[$/]?[a-z][a-z0-9-]*$/.test(values.skill))) throw Error('Invalid skill')
   const options = factoryOptions(id, { ...values, language })
-  options.executionScope = 'stage'
-  const boundary = factoryPreparation('implement', language)
+  const intake = options.executionScope === 'workflow' && values.executionScope === 'workflow' &&
+    ['newWayfinder','newRequirementDiscussion','newBugWayfinder','newArchitectureReview'].includes(id) && values.intake
+  if (!intake) options.executionScope = 'stage'
+  let boundary = factoryPreparation('implement', language)
+  if (intake) {
+    const { projectId, cliPath } = intake
+    if (!/^[a-f0-9]{64}$/.test(projectId) || typeof cliPath !== 'string' ||
+        !/^(?:[A-Za-z]:[\\/]|\/|\\\\).*[/\\]cli\.mjs$/i.test(cliPath) || /[\r\n\0]/.test(cliPath) ||
+        !['codex','dsh'].includes(options.host) || !options.strategy) throw Error('Invalid factory binding')
+    const windows = /^[A-Za-z]:[\\/]|^\\\\/.test(cliPath)
+    const cli = "node '" + cliPath.replaceAll("'", windows ? "''" : "'\\''") + "'"
+    const command = [cli,'intake',projectId,options.mode,options.strategy,options.host,options.language].join(' ')
+    boundary = language === 'en'
+      ? `After the user sends a goal, verify scope and acceptance. Reuse the exact GitHub target or create the necessary issue or spec map only within authorization. Verify the result. In the project root read ${cli} status and help. Use Factory automatically, without a separate start confirmation. Pipe UTF-8 JSON (revision, head, map string, target; existing matching runId or new requestId, title, criteria) to:
+${command}
+Only implement within authority after verification. Follow the returned prompt in this chat through acceptance. On conflict, pause, uncertain write or missing permission, read back and resolve first. Never override, duplicate, or resume paused work.`
+      : `用户发送目标后，核实范围和验收标准。优先复用对应 GitHub 工单或规格地图，缺失时仅在授权内建票并回读。项目根目录先查 ${cli} status 和 help。自动入厂，无需另问是否启动。用标准输入传 UTF-8 JSON（revision、head、字符串 map、target；已有匹配运行带 runId，新建带 requestId、title、criteria）给：
+${command}
+核验通过且获授权才实施，在本会话按返回的 prompt 推进至验收。配置冲突、暂停、写入不明或缺授权先核对，禁止覆盖、重复创建或擅自恢复。`
+  }
   const auto = options.mode === 'autonomous'
   const en = language === 'en'
   const goalHint = auto && options.host === 'dsh' && (['newWayfinder', 'newRequirementDiscussion', 'newBugWayfinder'].includes(id) ||
@@ -58,7 +76,7 @@ export function contextRequest(id, values = {}, language = 'zh', legacy = false)
   const project = v('project', v('repo', en ? 'Locate the intended project first' : '先定位目标项目'))
   if (id === 'newArchitectureReview') return [
 
-    '$improve-codebase-architecture', factoryPolicy({ ...options, executionScope: 'stage' }),
+    '$improve-codebase-architecture', factoryPolicy(options, {compact: !!intake}),
     (en ? 'Project: ' : '项目：') + project,
     en ? 'Focus module / pain point (optional): ' : '关注模块／痛点（可选）：',
     auto ? (en ? 'Use improve-codebase-architecture and codebase-design. Read the glossary and ADRs. Run a fresh-context investigation of hotspots, shallow modules and test seams. Apply the deletion test. Open a before/after HTML report outside the repository. Pick one evidence-backed candidate within authority, explain why, then define its interface, invariants and tests. Preserve observable behavior.'
@@ -70,8 +88,8 @@ export function contextRequest(id, values = {}, language = 'zh', legacy = false)
       ? 'Use the skill’s fresh-context sub-agent to find evidence-backed deepening opportunities, including shallow modules and modules hard to test through their interface. Apply the deletion test. Produce and open the skill’s visual HTML report outside the repository, with a before/after view for each candidate and a top recommendation. Give me its absolute path. Do not propose an interface before I select a candidate.'
       : '按技能要求派新上下文子代理，基于代码证据寻找加深机会，包括浅 module 和难以通过 interface 测试的 module，并做删除测试。在仓库外生成、打开技能规定的可视化 HTML 报告，逐个展示候选的前后结构与首选建议，告诉我绝对路径。我选定候选前，不提出 interface 方案。',
     ].join('\n\n'),
-    en ? 'Discuss the seam after candidate selection and stop at one design recommendation. Do not publish tickets or implement.' : '选定候选后讨论 seam，止于一个设计建议，不发布工单，不实施。',
-    factoryPreparation('implement', language),
+    !intake && (en ? 'Discuss the seam after candidate selection and stop at one design recommendation. Do not publish tickets or implement.' : '选定候选后讨论 seam，止于一个设计建议，不发布工单，不实施。'),
+    boundary,
     en ? 'Preserve unrelated edits. Report evidence, gaps and risks.' : '保留无关改动，报告实际证据、缺口和风险。',
     domainPolicy(en),
   ].filter(Boolean).join('\n\n')
@@ -166,6 +184,7 @@ export function contextRequest(id, values = {}, language = 'zh', legacy = false)
       '$' + a[0], (en ? 'Project: ' : '项目：') + project,
       factoryPolicy(options, { compact: true }),
       auto ? (en ? 'Clarify goals and acceptance within authority. Record unresolved conflicts.' : '授权内厘清目标、边界和验收，记录未决冲突。')
+        : intake ? (en ? 'Discuss goals, scope and acceptance before Factory intake.' : '分轮澄清目标、范围与验收，关键决策由用户确认后入厂。')
         : (en ? 'Discuss goals, scope and acceptance first. Stop after clarification.' : '分轮澄清目标、范围和验收并给出建议，止于需求澄清。'),
       en ? 'Use grill-with-docs for clear needs and wayfinder for unknowns. Explain any switch. Reuse existing decisions.'
         : '明确需求用 grill-with-docs，未知较多用 wayfinder，可按复杂度切换并说明原因。复用已有决策。',
@@ -174,12 +193,12 @@ export function contextRequest(id, values = {}, language = 'zh', legacy = false)
       goalHint,
     ].filter(Boolean).join('\n\n')
   }
-  lines.push(factoryPolicy(options, { single, readOnly, skill: a[0], transfer: a[0] !== 'handoff' && id !== 'fixate' }))
+  lines.push(factoryPolicy(options, { compact: !!intake, single, readOnly, skill: a[0], transfer: a[0] !== 'handoff' && id !== 'fixate' }))
   if (['grill-with-docs', 'domain-modeling', 'improve-codebase-architecture', 'to-spec', 'wayfinder'].includes(a[0]) && !map) lines.push(domainPolicy(en))
   if (a[0] === 'code-review') lines.push(en ? 'Use independent reviewers for spec and standards. Pin base and head. Report evidence, severity and gaps. No fixes or merge.' : '固定比较基线与最新提交，由非作者分别独立审查规格和代码质量，报告定位证据、严重程度和验证缺口。只报告，不代改或合并。')
   if (id === 'fixate' || a[0] === 'handoff') lines.push(en ? 'Record the original host, thread, project, mode, scope, strategy and pauses. Do not dispatch from this archival action.' : '注明原宿主、会话、项目、模式、执行范围、策略与暂停项。本次存档不派发任务。')
   if (issue || map) lines.push((en ? 'Target: ' : '目标：') + v('url', '{url}'), (en ? 'Scope: this target; related maps and tickets are context, not additional authorization.' : '范围：仅此目标；关联地图和票据仅作背景，不扩大授权。'))
-  else lines.push(en ? 'Scope: only the identified project/object and this action; locate or clarify missing targets and parameters first.' : '范围：仅明确的项目／对象及本动作；缺目标或必要参数先定位查证，实质不明再澄清。')
+  else if (!intake) lines.push(en ? 'Scope: only the identified project/object and this action; locate or clarify missing targets and parameters first.' : '范围：仅明确的项目／对象及本动作；缺目标或必要参数先定位查证，实质不明再澄清。')
   lines.push(en ? 'Read current sources before acting: verify completed work, respect new blockers, and do not silently change project, spec or scope.' : '处理前读取最新来源：已完成先核验，新阻塞先处理前置，不静默更换项目、规格或范围。')
   if (a[0]) lines.push(en ? 'Use the host-resolved project skill. Verify its source; readable docs or a name in the request do not prove loading. If unavailable, read complete bundled rules and necessary references as a read-only fallback, label that source honestly, and pause dependent work if required references or tools are missing. Honor explicit user rules; compatible differences may be handled autonomously.' : '按当前宿主为项目解析的技能规则执行，先核验来源；正文可读或名称注入不证明已加载。宿主不可用时查证完整随包规则及必要引用，只读备用并如实注明；缺必要资料或工具暂停依赖步骤。用户明确规则优先，兼容差异可自主处理。')
   if (id==='skill' && name!=='handoff' && !legacy && /^[a-z][a-z0-9-]*$/.test(name)) {

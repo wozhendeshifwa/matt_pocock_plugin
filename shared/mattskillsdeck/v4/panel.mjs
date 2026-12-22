@@ -1,3 +1,4 @@
+import { isReporterPath } from './draft-data.mjs'
 import { createFactoryView } from './factory-view.mjs'
 import { createKnowledgeView } from './knowledge-view.mjs'
 import { createAurora, boardBridge } from './aurora.mjs'
@@ -22,6 +23,12 @@ export function createFactoryPanel(React) {
     const canPrefill = Boolean(actions?.capabilities?.active && typeof actions.prefill === 'function')
     const port = {
       ...transport,
+      async intake() {
+        const { projectId, cliPath, workerId } = await transport.read()
+        if (workerId || !/^[a-f0-9]{64}$/.test(projectId) || !isReporterPath(cliPath))
+          throw Error('请在主项目核对工厂绑定。')
+        return { projectId, cliPath }
+      },
       canPrefill,
       captureTarget: () => actions?.captureTarget?.(),
       async prefill(text, expectedIdentity) {

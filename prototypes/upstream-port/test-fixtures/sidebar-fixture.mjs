@@ -25,6 +25,7 @@ export function fixture() {
     const row = { key: String(number), number, effortId, type: 'issue', title: 'Legacy fixture ' + number, state: 'OPEN', labels, assignees: [], comments: { nodes: [] }, blockedBy: [], url: 'https://github.com/' + repo + '/issues/' + number };
     const snapshot = { ok: true, value: { ok: true, workspaceRoot: project, repoRoot: project, repo: { owner: repo.split('/')[0], name: repo.split('/')[1] }, repository: { name: repo, refId: repo }, selection: { backendId: backend }, backendModules: [{ id: backend }], issues: [row], maps: [], labels: [] } };
     dispose = w.MattSkillsCodex.mount(w.document.getElementById('root'), {
+      factory: controls.factory,
       codexActions: { capabilities: { nativeDraftRequest: controls.native, reliableDraft: controls.reliable, active: controls.active, new: controls.new, reason: '宿主能力暂不可用' }, async prefill(target, text) { writes.push({ target, text }); await hostDelay; return controls.receipt === 'unknown' ? {} : { status: controls.receipt, target: controls.receipt === 'wrong' ? (target === 'new' ? 'active' : 'new') : target }; } },
       skillPreparation: { async prepare(name) { observations.push(name); return { status: 'checked', bindings: [] }; } },
       sessions: { list: { getSnapshot: () => sessions, subscribe: () => () => {} }, get: () => session },

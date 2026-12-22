@@ -65,6 +65,7 @@ for (const required of [
   'cordis.patch.yml',
   'host/index.mjs',
   'client/index.mjs',
+  'prototypes/upstream-port/bootstrap-client.mjs',
   'shared/mattskillsdeck/index.mjs',
   'shared/mattskillsdeck/factory.mjs',
   'shared/mattskillsdeck/context-requests.mjs',
