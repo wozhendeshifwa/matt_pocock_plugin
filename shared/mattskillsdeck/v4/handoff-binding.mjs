@@ -50,17 +50,66 @@ function draftScope(binding,snapshot,run) {
   fail()
 }
 
-export async function liveHandoff(root,binding,adapter,continuing=false) {
+// A claimant has a new host identity. Never transfer occupied work or ask
+// the next lead to attest another lead's tests, integration or counters.
+// Reviewers can independently sign a ready item. Rework can be reassigned.
+const pendingRows=run=>Object.entries(run.execution??{}).filter(([,row])=>
+  !['accepted','revoked','stopped'].includes(row.phase))
+
+function relayReady(run,owner) {
+  const rows=pendingRows(run)
+  if (!rows.length || run.scope!=='workflow') return false
+  return rows.every(([id,row])=>{
+    if (row.owner!==owner) return false
+    const item=run.criteria?.find(c=>c.id===id)
+    if (!item || item.blockedBy?.length) return false
+    if (row.phase==='rework') return item.status==='rework'
+    return row.phase==='review' && item.status==='ready' && item.missing?.length &&
+      item.missing.every(kind=>['spec','quality'].includes(kind)) &&
+      item.counters?.length && item.counters.every(c=>c.status==='passed')
+  })
+}
+
+function matchesSubject(run,subjects=[]) {
+  const title=run.title?.replace(/\s/g,'')??''
+  return subjects.every(({size,sha})=>{
+    for (let i=0;i+size<=title.length;i++) {
+      if (/[a-z0-9]{2}/i.test(title.slice(Math.max(0,i-1),i+1)) ||
+          /[a-z0-9]{2}/i.test(title.slice(i+size-1,i+size+1))) continue
+      if (hash(title.slice(i,i+size))===sha) return true
+    }
+    return false
+  })
+}
+
+export async function liveHandoff(root,binding,adapter,continuing=false,sender) {
   if (!binding) return
   const {readFactory}=adapter ?? await import('./store.mjs')
   const snap=await readFactory(root)
-  const run=snap.runs.find(r=>r.map===binding.map)
-  if (!run?.runId || !run.nodes?.length || snap.workerId || snap.draftBlocked ||
-      run.mode!=='autonomous' || run.paused || run.head!==snap.head ||
-      !['prepared','running','ready','rework'].includes(run.status)) fail()
-  const narrow=binding.runId ? binding.narrow : draftScope(binding,snap,run)
+  const active=r=>r?.runId && r.nodes?.length && r.mode==='autonomous' &&
+    !r.paused && r.head===snap.head && ['prepared','running','ready','rework'].includes(r.status)
+  let run
+  if (binding.intakeProject) {
+    if (binding.intakeProject!==snap.projectId || !binding.owner) fail()
+    const owned=snap.runs.filter(r=>active(r) && r.scope==='workflow' && r.strategy===binding.strategy &&
+      pendingRows(r).some(([,row])=>row.owner===binding.owner))
+    if (owned.length!==1 || !matchesSubject(owned[0],binding.subjects)) fail()
+    run=owned[0]
+  } else run=snap.runs.find(r=>r.map===binding.map)
+  if (!active(run) || snap.workerId || snap.draftBlocked) fail()
+  const narrow=binding.runId ? binding.narrow : binding.intakeProject ? {} : draftScope(binding,snap,run)
   const current={projectId:snap.projectId,map:run.map,runId:run.runId,scope:run.scope,
     strategy:run.strategy,target:run.target,revision:snap.revision,head:snap.head,narrow}
+  // Ordinary reads by an accepted successor can see work in progress. New
+  // saves and dispatch checks must verify that the active lead has finished
+  // all lead-only work, including when this is the second or a later relay.
+  if (binding.intakeProject || binding.relayOwner) {
+    let owner=binding.intakeProject ? binding.owner : binding.relayOwner
+    if (binding.relayOwner && sender && continuing && relayReady(run,'codex-'+hash(sender)))
+      owner='codex-'+hash(sender)
+    if ((!continuing || sender) && !relayReady(run,owner)) fail()
+    current.relayOwner=owner
+  }
   if (narrow.caseId) {
     const item=run.criteria.find(c=>c.id===narrow.criterion)
     const counter=item?.counters.find(c=>c.caseId===narrow.caseId)
@@ -68,6 +117,7 @@ export async function liveHandoff(root,binding,adapter,continuing=false) {
   }
   if (binding.runId) {
     const expected=continuing ? {...binding,revision:snap.revision,head:snap.head} : binding
+    if (continuing && sender && binding.relayOwner) expected.relayOwner=current.relayOwner
     if (JSON.stringify(current)!==JSON.stringify(expected)) fail()
     if (narrow.planId && !activeExperiment(snap,run,narrow.planId)) fail()
   }

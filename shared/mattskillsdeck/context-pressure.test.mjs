@@ -207,7 +207,9 @@ test('a sandbox without SQLite access can use only one matching UUIDv7 rollout a
 
 async function retryTurn(x, {text='继续\n',trigger='composer',error='usage_limit_exceeded',end='task_complete'}={}) {
   await x.event({type:end,turn_id:x.turn_id,last_agent_message:null,error:error?{codex_error_info:error}:null})
-  const turn_id=randomUUID()
+  // Desktop uses time-ordered v7 turns. Random v4 high bits can put
+  // checkpoint dates beyond year 9999 and make a valid transfer flaky.
+  const turn_id='019bcdef-abce-7'+randomUUID().slice(15)
   await x.event({type:'task_started',turn_id,turn_attribution:{turn_trigger:trigger}})
   await x.append('turn_context',{turn_id,model:'test'})
   await x.append('response_item',userText('<environment_context>changed</environment_context>'))
@@ -525,4 +527,164 @@ test('factory receipt survives cold restart only after a verified native respons
   assert.ok(next.created)
   counter.status='passed'
   assert.equal((await cold.codexPressure(y.root,y.id,opt)).autonomous,false)
+})
+
+const freshRelay = '继续，先把自动交接的问题解决了，然后接着做星桥6的通用模型。全程自主静默执行直到验收，不要再让我手动接力了。'
+const intakeProject = 'e'.repeat(64)
+function intakeStart(root,mode='autonomous'){
+  return contextRequest('newWayfinder',{host:'codex',mode,project:root,executionScope:'workflow',strategy:'persistent',
+    intake:{projectId:intakeProject,cliPath:"/installed/cli's/cli.mjs"}},'zh')+'\n\n需求描述：验证星桥6的通用模型。'
+}
+async function startIntake(t,{mode,child=false,otherRoot=false}={}) {
+  const x=await fixture(t,{composer:true,subagent:child,interactive:true})
+  x.turn_id=await retryTurn(x,{error:null,text:intakeStart(otherRoot?join(x.root,'other'):x.root,mode)})
+  return x
+}
+test('workflow relay: canonical intake and explicit composer renewal after discussion',async t=>{
+  const x=await startIntake(t)
+  assert.equal((await x.read()).autonomous,true)
+  x.turn_id=await retryTurn(x,{error:null,text:'先等一下，范围改了。'})
+  assert.equal((await x.read()).autonomous,false)
+  x.turn_id=await retryTurn(x,{error:null,text:freshRelay+'\n'})
+  assert.equal((await x.read()).autonomous,true)
+  x.turn_id=await retryTurn(x,{error:null,text:'继续，启用自动交接，全程自主执行直至验收。'})
+  assert.equal((await x.read()).autonomous,true)
+  await x.append('response_item',userText('暂停自动交接'))
+  assert.equal((await x.read()).autonomous,false)
+})
+test('workflow relay: fresh authority excludes app, child, ambiguous, quoted and wrong project requests',async t=>{
+  for(const [opts,text,trigger='composer'] of [
+    [{mode:'interactive'},freshRelay],[{otherRoot:true},freshRelay],[{child:true},freshRelay],
+    [{},freshRelay,'mcp_app_follow_up'],[{},'继续'],[{},'引用：'+freshRelay],[{},'不要'+freshRelay],
+    [{},freshRelay+' 暂停'],[{},freshRelay.replace('星桥6','其他项目')],[{},freshRelay.replace('通用模型','通用模型吗？')],
+    [{},freshRelay.replace('星桥6','另一个项目')],[{},freshRelay.replace('通用模型','单票')],
+  ]){
+    const x=await startIntake(t,opts)
+    await retryTurn(x,{text,trigger,error:null})
+    assert.equal((await x.read()).autonomous,false)
+  }
+})
+test('workflow relay: same-turn hold or a later experiment cannot restore the previous workflow',async t=>{
+  const x=await startIntake(t)
+  assert.equal((await x.read()).autonomous,true)
+  await x.append('response_item',userText('先等一下，范围改了。'))
+  assert.equal((await x.read()).autonomous,false)
+  x.turn_id=await retryTurn(x,{error:null,text:'完全自主，仅主代理交接本试验。\n只推进此计划。'})
+  x.turn_id=await retryTurn(x,{error:null,text:freshRelay})
+  assert.equal((await x.read()).autonomous,false)
+})
+test('workflow relay: the installed Wayfinder attachment is data, real and disguised stops still prevail',async t=>{
+  const x=await startIntake(t)
+  const folder=join(x.home,'skills','wayfinder')
+  const file=join(folder,'SKILL.md')
+  await mkdir(folder,{recursive:true})
+  const body='---\nname: wayfinder\n---\n6. Stop: charting is one session’s work.\n'
+  await writeFile(file,body)
+  const attached='<skill>\n<name>wayfinder</name>\n<path>'+file+'</path>\n'+body+'\n</skill>'
+  await x.append('response_item',userText(attached))
+  assert.equal((await x.read()).autonomous,true)
+  await x.append('response_item',userText('请先停止自动交接'))
+  assert.equal((await x.read()).autonomous,false)
+  x.turn_id=await retryTurn(x,{error:null,text:intakeStart(x.root)})
+  await x.append('response_item',userText(attached.replace('6. Stop','请暂停')))
+  assert.equal((await x.read()).autonomous,false)
+})
+test('workflow relay: only one live project and run owned by this lead, with remote and preflight rechecks',async t=>{
+  const x=await startIntake(t)
+  await retryTurn(x,{error:null,text:freshRelay})
+  const owner='codex-'+createHash('sha256').update(x.id).digest('hex')
+  const current={owner,phase:'review'}
+  const active={...run,title:'在星桥 6 使用共享模型',strategy:'persistent',runId:'active',target:{kind:'map',number:42,parent:null},
+    status:'ready',head:project.head,nodes:['verified'],execution:{scope:current},
+    criteria:[{id:'scope',status:'ready',missing:['spec','quality'],counters:[{status:'passed'}]}]}
+  const snap={...project,projectId:intakeProject,runs:[active]}
+  let checks=0
+  const adapter={readFactory:async()=>snap,checkDispatchTarget:async()=>{checks++}}
+  const opts={...x.opt,adapter,early:true}
+  const save=()=>saveCodexHandoff(x.root,x.id,'Verified handoff test',opts)
+  assert.equal((await x.read()).autonomous,true)
+  for (const other of [{paused:true},{status:'stale'},{execution:{}},{execution:{scope:{owner:'another'}}},
+      {title:'在星桥 5 使用共享模型'},{title:'在星桥 60 使用专用模型'},{criteria:[]},
+      {execution:{scope:current,live:{owner:'another',phase:'running'}}},
+      {execution:{scope:{owner,phase:'accepted'},live:{owner:'another',phase:'review'}}},
+      ...['accepted','revoked','stopped','stopPending','running','queued'].map(phase=>({execution:{scope:{owner,phase}}})),
+      {criteria:[{...active.criteria[0],missing:['test']}]},
+      {criteria:[{...active.criteria[0],counters:[{status:'pending'}]}]},
+      {mode:'interactive'},{scope:'stage'},{strategy:'standard'},{head:'elsewhere'}]) {
+    snap.runs=[{...active,...other}]
+    await assert.rejects(save)
+  }
+  snap.runs=[active,{...active,map:'41',runId:'other'}]
+  await assert.rejects(save)
+  snap.runs=[active,{...active,map:'41',runId:'busy',execution:{scope:{owner,phase:'running'}}}]
+  await assert.rejects(save)
+  snap.runs=[active]
+  snap.projectId='foreign'
+  await assert.rejects(save)
+  snap.projectId=intakeProject
+  snap.runs=[active,{...active,map:'41',runId:'done',status:'accepted'}]
+  const a=await save()
+  assert.equal(a.prompt.split('\n').length,4)
+  await x.event({type:'item_completed',turn_id:(await x.read()).turn,item:{
+    type:'McpToolCall',server:'deck-sidebar-probe',tool:'deck_handoff_save',result:{structuredContent:a}}})
+  assert.equal((await preflightHandoff(x.root,x.id,a.sha256,opts)).verified,true)
+  assert.ok(checks>=2)
+  active.paused=true
+  await assert.rejects(preflightHandoff(x.root,x.id,a.sha256,opts))
+  active.paused=false
+  await x.tokens(7000)
+  assert.equal((await x.read()).phase,'warn')
+  await x.tokens(8000)
+  assert.equal((await x.read()).locked,true)
+  await x.event({type:'context_compacted'})
+  await x.tokens(1100)
+  assert.equal((await x.read()).locked,true)
+  const again=await save()
+  assert.equal(again.prompt,undefined)
+  assert.equal(again.sha256,a.sha256)
+  const parent=(await x.read()).turn
+  await x.event({type:'item_completed',turn_id:parent,item:{type:'McpToolCall',server:'codex_app',tool:'create_thread',
+    arguments:{target:{type:'project',projectId:randomUUID(),environment:{type:'local'}},prompt:a.prompt}}})
+  assert.equal((await x.read()).monitoring,true)
+  await assert.rejects(save)
+  const y=await fixture(t,{delegated:true,existingHome:x.home,parentTurn:parent})
+  await y.append('response_item',{type:'function_call_output',name:'create_thread',namespace:'codex_app',
+    output:'<codex_delegation>\n<source_thread_id>'+x.id+'</source_thread_id>\n<input>'+a.prompt+'</input>\n</codex_delegation>'})
+  await y.tokens(1400)
+  assert.equal((await y.read({adapter})).autonomous,false)
+  const claim=()=>writeFile(join(x.root,'.scratch','handoff',a.file+'.claim'),
+    JSON.stringify({sessionId:y.id,id:a.id,verified:'已核验来源、目标和暂停项',next:'委派独立审查'}),{flag:'wx'})
+  await claim()
+  await assert.rejects(claim,{code:'EEXIST'})
+  const result=await y.read({adapter})
+  assert.equal(result.autonomous,true)
+  assert.equal(result.origin,x.id)
+  assert.ok(result.acceptance)
+  await y.event({type:'item_completed',turn_id:y.turn_id,item:{type:'McpToolCall',server:'deck-sidebar-probe',
+    tool:'deck_context_pressure',result:{structuredContent:result}}})
+  snap.revision++
+  active.criteria[0].missing=['quality']
+  assert.equal((await requireBusiness(y.root,y.id,{...y.opt,adapter})).autonomous,true)
+  if (process.platform==='win32') {
+    const cold=await import('./v4/codex-pressure.mjs?worker-casing')
+    assert.equal((await cold.requireBusiness(y.root.toUpperCase(),y.id,{...y.opt,adapter})).autonomous,true)
+  }
+  const forward=()=>saveCodexHandoff(y.root,y.id,'Only if this work is still transferable',{...y.opt,adapter,early:true})
+  const successor='codex-'+createHash('sha256').update(y.id).digest('hex')
+  for (const row of [{owner:successor,phase:'running'},{owner,phase:'stopPending'},{owner:'other',phase:'review'}]) {
+    active.execution.scope=row
+    assert.equal((await y.read({adapter})).autonomous,true)
+    await assert.rejects(forward)
+  }
+  active.execution.scope={owner:successor,phase:'review'}
+  const second=await forward()
+  await savedEvent(y,second)
+  assert.ok((await preflightHandoff(y.root,y.id,second.sha256,{...y.opt,adapter})).verified)
+  active.execution.scope.phase='queued'
+  await assert.rejects(preflightHandoff(y.root,y.id,second.sha256,{...y.opt,adapter}))
+  x.turn_id=parent
+  await retryTurn(x,{error:null,text:freshRelay})
+  assert.equal((await x.read()).autonomous,false)
+  await assert.rejects(save)
+  assert.equal((await y.read({adapter})).autonomous,false)
 })

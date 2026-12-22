@@ -2,6 +2,7 @@ import {draftBinding,liveHandoff} from './handoff-binding.mjs'
 const savedKey=Symbol('saved')
 const scopeKey=Symbol('scope')
 import {createHash} from 'node:crypto'
+import {readFileSync} from 'node:fs'
 import {open, lstat, mkdir, realpath, stat, readdir} from 'node:fs/promises'
 import {homedir} from 'node:os'
 import path from 'node:path'
@@ -71,6 +72,65 @@ async function indexedFile(id, root, dir) {
 // Only recognize the leading Deck request and its own policy. Titles,
 // experiment data, quoted tool names and later steering do not opt a chat in.
 const policies = ['zh','en'].map(language => handoffPolicy({host:'codex',language}))
+// An intake is not the short, stage-only skill prompt. Compare the entire
+// template; paths are data and the printed CLI is never evaluated here.
+function workflowIntake(text,frame) {
+  const clean=text.replaceAll('\r\n','\n')
+  const project=/^\$wayfinder\n\n(?:项目：|Project: )([^\n]+)\n/.exec(clean)?.[1]
+  if (!same(project,frame.root)) return
+  const match=/^node '(.+)' intake ([a-f0-9]{64}) autonomous (standard|parallel|persistent) codex (zh|en)$/m.exec(clean)
+  if (!match) return
+  const [,printed,projectId,strategy,language]=match
+  const cliPath=printed.replaceAll(printed.startsWith('/') ? "'\\''" : "''","'")
+  let draft
+  try {
+    draft=contextRequest('newWayfinder',{project,host:'codex',mode:'autonomous',executionScope:'workflow',
+      strategy,intake:{cliPath,projectId}},language)
+  } catch {return}
+  if (clean.startsWith(draft+'\n') && clean.slice(draft.length).trim() &&
+      !changedIntent(clean.slice(draft.length))) {
+    return {intakeProject:projectId,strategy,owner:'codex-'+digest(frame.id)}
+  }
+}
+
+// Desktop appends the installed skill as a separate user-role item. A word
+// like “Stop” in that attachment is documentation, not a change of intent.
+// Never read the path supplied by the message or discard unmatched text.
+function wayfinderAttachment(text,dir) {
+  const file=path.join(dir,'skills','wayfinder','SKILL.md')
+  const prefix='<skill>\n<name>wayfinder</name>\n<path>'+file+'</path>\n'
+  const clean=text.replaceAll('\r\n','\n')
+  if (!clean.startsWith(prefix)) return false
+  try {
+    const body=readFileSync(file,'utf8').replaceAll('\r\n','\n')
+    return clean===prefix+body+'\n</skill>'
+  } catch {return false}
+}
+
+// A prior workflow identifies the project only. A later turn needs a fresh
+// affirmative instruction to use automatic transfer through acceptance.
+function renewWorkflow(line) {
+  line=line.trim()
+  if (line.length>240 || /[?\n\r？"“”「」<>'\x60]|其他项目|另一项目|换项目/.test(line)) return false
+  const text=line.replace(/[，,。！! ]*(?:不要再?让我|无需我|不用我)手动(?:接力|交接)[了。！!]*$/,'')
+  if (/不|别|勿|禁止|手动|撤|暂|停|取消|交互|如果|假如|是否|举例|引用|拒绝|仅|授权|另|其[它他]|换|只|单票|子票|试验|实验|新项目|范围|改成|改为/.test(text)) return false
+  const clauses=text.split(/[。，,！!]+/).map(x=>x.trim()).filter(Boolean)
+  if (!/^(?:全程|完全)自主(?:静默)?执行(?:直到|直至|到)验收(?:完成)?$/.test(clauses.pop())) return false
+  if (!/^(?:请)?(?:继续|恢复)(?:执行)?$/.test(clauses.shift())) return false
+  if (!/^(?:请)?(?:先)?(?:(?:开启|启用|恢复|修复|解决|处理)自动交接(?:的问题|问题|故障)?|把自动交接(?:的问题|问题|故障)?(?:解决|修复|处理)了?)$/.test(clauses.shift())) return false
+  if (!clauses.length) return {}
+  if (clauses.length!==1) return false
+  const task=/^(?:然后|再)?(?:接着做|继续做|继续执行|继续)([\p{L}\p{N} ·_-]{2,64})$/u.exec(clauses[0])?.[1]
+  if (!task) return false
+  if (/^(?:本|当前|原)(?:项目|任务|地图)$/.test(task)) return {}
+  // Require an explicitly named subject to match the active title before
+  // saving. Store only fingerprints; never carry user text into the record.
+  const parts=task.replaceAll(' ','').split('的')
+  if (parts[1]) parts[1]=parts[1].replace(/^(?:通用|共享|统一)/,'')
+  if (parts.length>2 || parts.some(x=>x.length<2)) return false
+  return {subjects:parts.map(value=>({size:value.length,sha:digest(value)}))}
+}
+
 function managed(text) {
   text=text.replaceAll('\r\n','\n')
   const name=/^\$([a-z][a-z0-9-]*)\r?\n/.exec(text)?.[1]
@@ -173,7 +233,7 @@ async function claimed(frame, dir, adapter) {
   try {
     const parentFile=await indexedFile(source,frame.root,dir)
     if (frame.transfer.bootstrap) {
-      const parent=await sampleFile(parentFile,source,frame.root,{},frame.now)
+      const parent=await sampleFile(parentFile,source,frame.root,{},frame.now,dir)
       if (!parent.lead || !parent.active || parent.turn!==frame.parentTurn ||
           parent.grant!==frame.transfer.bootstrap ||
           (parent.diagnosticOnly && frame.transfer.skill!=='diagnosing-bugs')) return false
@@ -187,9 +247,9 @@ async function claimed(frame, dir, adapter) {
     const note = await readRecord(file,128*1024)
     if (!hashes.includes(digest(note)) || !note.includes(source) || !note.includes(id)) return false
     if (/^\d{8}-\d{6}-\d{3}-codex-/.test(id)) {
-      const parent=await sampleFile(parentFile,source,frame.root,{},frame.now)
+      const parent=await sampleFile(parentFile,source,frame.root,{},frame.now,dir)
       const lines=note.toString().split('\n',6)
-      if (lines[1]!=='Codex Desktop · '+frame.root || lines[2]!=='source='+source ||
+      if (!same(lines[1]?.match(/^Codex Desktop · (.+)$/)?.[1],frame.root) || lines[2]!=='source='+source ||
           lines[3]!=='turn='+parent.task || frame.parentTurn!==parent.turn || parent.intent || !parent.monitoring ||
           !parent.dispatch || !hashes.includes(parent.dispatch) ||
           (!parent.auto && !parent.transfer)) return false
@@ -210,6 +270,7 @@ async function claimed(frame, dir, adapter) {
 
 function changedIntent(text,map) {
   const line=text.normalize('NFKC').trim()
+  if (/^(?:请|麻烦)?(?:先)?(?:稍等|等一下|等一等|等等|等会儿|等一会|缓一缓)|范围(?:改了|有变|变了)/.test(line)) return 'stop'
   const other=/^(?:请)?(?:仅|只)(?:暂停|停止)(?:其他|另一张)?地图\s*#(\d+)[。.!！]?$/.exec(line)
   if (other && map && map!==other[1]) return
   const task=line.replace(/(?:暂停|停止|取消)(?:自动)?交接|(?:stop|cancel) (?:auto(?:matic)? )?handoff/gi,'')
@@ -237,6 +298,7 @@ function consume(frame, row) {
   if (row.type === 'event_msg' && p.type === 'task_started') {
     if (!uuid.test(p.turn_id)) throw Error('Invalid turn')
     if (frame.turn !== p.turn_id) {
+      if (frame.monitoring || frame.dispatch || frame.saved) frame.intake=undefined
       frame.retry = p.turn_attribution?.turn_trigger === 'composer' && frame.quotaFailure
         ? {auto:frame.auto,transfer:frame.transfer,key:frame.key,state:frame.state,
           task:frame.task,monitoring:frame.monitoring,binding:frame.binding,dispatch:frame.dispatch} : undefined
@@ -259,6 +321,7 @@ function consume(frame, row) {
         !p.turn_attribution.initiating_agent_path && uuid.test(p.turn_attribution.parent_turn_id)
       frame.transfer = undefined
       frame.auto = false
+      frame.expectSkill = false
       frame.first = true
     }
     frame.active = true
@@ -299,6 +362,10 @@ function consume(frame, row) {
   if (row.type === 'response_item' && p.type === 'message' && p.role === 'user') {
     const text = p.content?.map(x=>x.text ?? '').join('\n') ?? ''
     if (!text.startsWith('<environment_context>') && !text.startsWith('# AGENTS.md instructions')) {
+      if (frame.expectSkill) {
+        frame.expectSkill=false
+        if (p.content.length===1 && p.content[0].type==='input_text' && wayfinderAttachment(text,frame.dir)) return
+      }
       // Bind presentation-only follow-ups to the same explicit grant. A
       // different scope, stop or permission change requires fresh authority.
       const styleOnly = text.length<=240 && /提示词|技能说明|技能描述/.test(text) &&
@@ -323,7 +390,20 @@ function consume(frame, row) {
         ?digest(text.trim()):undefined
       if (frame.first) {
         if (frame.lead && frame.retry && /^(?:继续|continue)[。.!！]?$/i.test(text.trim())) Object.assign(frame,frame.retry)
-        else frame.auto = frame.lead && !frame.delegated && managed(text)
+        else {
+          const direct=frame.lead && frame.composer && !frame.delegated && p.content.length===1 && p.content[0].type==='input_text'
+          const intake=direct && workflowIntake(text,frame)
+          if (/^(?:\$[a-z]|完全自主，仅主代理交接本试验。|Autonomous lead only\.)/.test(text) || managed(text)) frame.intake=undefined
+          if (intake) {
+            frame.intake=intake
+            frame.expectSkill=true
+          }
+          const renewed=direct && frame.intake && renewWorkflow(text)
+          if (intake || renewed) {
+            frame.auto=true
+            frame.binding=renewed ? {...frame.intake,...renewed} : frame.intake
+          } else frame.auto = frame.lead && !frame.delegated && managed(text)
+        }
         if (frame.auto && !frame.binding) {
           frame.binding=draftBinding(text)
         }
@@ -359,14 +439,14 @@ function consume(frame, row) {
 }
 
 // Parse only relevant rollout rows. Cache counters and identity, never conversation content.
-async function sampleFile(file, id, root, env, now) {
+async function sampleFile(file, id, root, env, now, dir=home()) {
   const meta = await stat(file)
   if (!meta.isFile()) throw Error('Not a transcript')
   const old = cache.get(file)
   const limits = pressureLimits(env,old?.limits)
   const frame = old && old.id===id && same(old.root,root) && old.ino===meta.ino && old.offset<=meta.size &&
     (old.size!==meta.size || old.mtime===meta.mtimeMs) ? {...old,limits,now} :
-    {id,root,seq:0,offset:0,ino:meta.ino,limits,now}
+    {id,root,seq:0,offset:0,ino:meta.ino,limits,now,dir}
   if (meta.size>frame.offset) {
     const f = await open(file,'r')
     try {
@@ -417,7 +497,7 @@ async function samplePressure(root,id,identity,options) {
   let frame, autonomous=false
   try {
     if (!uuid.test(id) || !path.isAbsolute(root)) throw Error('Unknown identity')
-    frame=await sampleFile(await indexedFile(id,root,dir),id,root,env,now)
+    frame=await sampleFile(await indexedFile(id,root,dir),id,root,env,now,dir)
     autonomous=!!(frame.active && (frame.auto || (frame.transfer && await claimed(frame,dir,options.adapter))))
   } catch (error) { if (options.strict) throw error } // No guessed pressure on missing evidence.
   const lock=latches.get(identity)
@@ -456,7 +536,7 @@ export async function preflightHandoff(root,id,sha256,options={}) {
   if (!!binding!==!!state[scopeKey]) throw Error('交接目标不匹配。')
   if (binding) {
     const scope=state[scopeKey]
-    const expected=await liveHandoff(root,scope,options.adapter,!!scope.runId)
+    const expected=await liveHandoff(root,scope,options.adapter,!!scope.runId,id)
     if (JSON.stringify(expected)!==JSON.stringify(binding)) throw Error('交接范围已变化。')
   }
   const live=await codexPressure(root,id,options)
@@ -498,7 +578,7 @@ async function saveRecord(root,id,summary,options,state) {
   const name=checkpointName(state.task)
   const stem=name.slice(0,-3)
   const scope=state[scopeKey]
-  const binding=await liveHandoff(root,scope,options.adapter,!!scope?.runId)
+  const binding=await liveHandoff(root,scope,options.adapter,!!scope?.runId,id)
   const doc=['# '+stem,'Codex Desktop · '+root,'source='+id,'turn='+state.task,'origin='+state.origin,'binding='+JSON.stringify(binding??null),summary.trim(),''].join('\n')
   let dir=await realpath(root)
   if (!same(dir,root)) throw Error('Invalid project path')
