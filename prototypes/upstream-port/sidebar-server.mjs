@@ -48,6 +48,7 @@ const uri = 'ui://deck-sidebar/board-' + resourceRevision + '.html';
 // Codex can restore an existing tab using the URI from the last installed
 // compatibility release. Serve the current page there, but advertise only uri.
 const uris = new Set([
+  'ui://deck-sidebar/board-919cbcdd231cb11a.html',
   'ui://deck-sidebar/board-b4fa8a9644d92b32.html',
   'ui://deck-sidebar/board-322bd9aa5ce35900.html', // V6 761e3739aadf
   'ui://deck-sidebar/board-21f61bb3dcfdae54.html', // V6 4acb55a8a709

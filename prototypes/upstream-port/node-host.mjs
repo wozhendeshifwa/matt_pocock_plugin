@@ -373,6 +373,8 @@ export async function createOriginalHost({ dataRoot, workspaceRoot, skillHost, c
       deadline = setTimeout(() => reject(new Error("Original host RPC registration timed out.")), 15000);
     }),
   ]).finally(() => clearTimeout(deadline));
+  const {createBootstrap} = await import('../../shared/mattskillsdeck/v4/bootstrap.mjs')
+  const bootstrap = createBootstrap()
   let sequence = 0;
   return {
     async call(method, payload = {}) {
@@ -406,6 +408,16 @@ export async function createOriginalHost({ dataRoot, workspaceRoot, skillHost, c
         }),
       });
       try {
+        if (method === 'initPublish' && ['preview','confirm'].includes(payload.phase)) {
+          const check = async () => {
+            if (!payload.cwd || !path.isAbsolute(payload.cwd) || await fs.realpath(payload.cwd) !== workspaceRoot ||
+                !payload.expectedThreadId) throw Error('工作区已切换，请重新预览。')
+          }
+          const value = await bootstrap(workspaceRoot,payload,check,payload.expectedThreadId)
+          await recordWrite({method,category:policy.category,projectHash,confirmation:policy.confirmation,
+            stage:'endpoint',ok:true,errorKind:''})
+          return {ok:true,value}
+        }
         const publication = ['gitPush','initPublish','retryPush'].includes(method);
         const check = async () => {
           const {checkLegacyPublication} = await import('../../shared/mattskillsdeck/v4/completion.mjs');

@@ -17,7 +17,7 @@ export async function factoryBuildId() {
     // These shared inputs identify which history and comment handlers are on screen.
     '../../../prototypes/upstream-port/aurora-board.mjs', '../issue-page-queries.mjs', '../../../prototypes/upstream-port/spec-list-client.mjs',
     '../../../prototypes/upstream-port/comment-pagination-client.mjs',
-    '../../../prototypes/upstream-port/theme.css',
+    '../../../prototypes/upstream-port/theme.css', '../../../prototypes/upstream-port/bootstrap-client.mjs',
   ].sort()) {
     const source = await readFile(new URL(file, root), 'utf8')
     digest.update(file + '\0' + source.replace(/\r\n/g, '\n') + '\0')

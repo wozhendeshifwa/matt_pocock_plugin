@@ -29,7 +29,7 @@ function promptOptions(payload) {
 }
 
 const RPC_ID = /^[A-Za-z0-9_-]{1,128}$/
-const ENDPOINT = /^(boardCache|snapshot|refresh|detect|chain|selection|bindings|registry|cwd|probe|issuesPage|mapTickets|listLabels|setupLayout|openFolder|openPath|logExport|logClear|namingPlan|namingResult|handoffLatest|handoffResolve|focus|issueDetail|issueComments|issueAction|contextRequest|gitRead|gitStatus|gitDiff|gitLog|skillsList|skillsGet|skill\.readDoc|status|settingsGet|settingsUpdate|writeRequest|writeConfirm|refreshSkills|factoryRead|factoryWrite|handoffDraft)$/
+const ENDPOINT = /^(boardCache|snapshot|refresh|detect|chain|selection|bindings|registry|cwd|probe|issuesPage|mapTickets|listLabels|setupLayout|openFolder|openPath|logExport|logClear|namingPlan|namingResult|handoffLatest|handoffResolve|focus|issueDetail|issueComments|issueAction|contextRequest|gitRead|gitStatus|gitDiff|gitLog|skillsList|skillsGet|skill\.readDoc|status|settingsGet|settingsUpdate|initPublish|writeRequest|writeConfirm|refreshSkills|factoryRead|factoryWrite|handoffDraft)$/
 
 function failure(message) {
   return { ok: false, error: { code: 'internal', message: String(message), details: {} } }
@@ -892,6 +892,7 @@ export function createReadRpc({ ctx, run, logger, service, lifetime } = {}) {
     ['status', () => service.status()],
     ['settingsGet', () => service.getSettings()],
     ['settingsUpdate', (payload, signal) => service.updateSettings(payload?.patch, { signal })],
+    ['initPublish', (payload,signal) => service.initPublish(payload,signal)],
     ['writeRequest', payload => service.requestWrite(payload?.operation, payload?.input)],
     ['writeConfirm', (payload, signal) => service.confirmWrite(payload?.plan, payload?.confirmationId, { signal })],
     ['refreshSkills', () => service.refreshSkills()],
@@ -914,7 +915,7 @@ export function createReadRpc({ ctx, run, logger, service, lifetime } = {}) {
     if (!ENDPOINT.test(endpoint)) return envelope(rpcId, failure('unknown endpoint'))
     try {
       const invoke = () => handlers.get(endpoint)(call.payload || {}, request.signal)
-      if (['writeConfirm', 'settingsUpdate'].includes(endpoint)) {
+      if (['initPublish', 'writeConfirm', 'settingsUpdate'].includes(endpoint)) {
         const finishes = []
         try {
           for (const cache of boards.values()) finishes.push(await cache.beginMutation())

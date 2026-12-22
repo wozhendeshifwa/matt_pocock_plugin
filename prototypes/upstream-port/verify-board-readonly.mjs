@@ -38,8 +38,12 @@ for (const language of ['zh', 'en']) {
 
 
 const {adapted} = await buildAdaptedClient()
+// Only the environment setup form may request publication, never a board action.
+const setup = adapted.slice(adapted.indexOf('function RepositorySetup('), adapted.indexOf('const ACTION_TYPE = Object.freeze'))
+assert.equal(setup.split("host.call('wf.initPublish'").length, 2)
+assert.ok(!adapted.replace(setup,'').includes("host.call('wf.initPublish'"))
 for (const retired of ['issueActionRequest(', 'rowActionText(', 'openInNewSession(', 'submitIssueComment(',
-  "host.call('wf.initPublish'",'h(SkillFloatList,','h(RequirementChoiceDialog,','p.onMain()', 'p.onNew()',
+  'h(SkillFloatList,','h(RequirementChoiceDialog,','p.onMain()', 'p.onNew()',
   'inject(st, startText(st, m))','h(MapExecutionModeDialog,','data-board-action','data-issue-direct-actions'])
   assert.ok(!adapted.includes(retired),retired)
 for (const detail of [false,true]) {
