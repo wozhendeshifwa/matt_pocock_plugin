@@ -125,7 +125,10 @@ async function scenario() {
       check(getComputedStyle(el).textShadow==='none'&&getComputedStyle(el).filter==='none','map destination and ancestors have no text shadow or filter');
     }
     document.querySelector('.dsws-stickybar button').click();await wait(()=>document.querySelector('[aria-label^="#101 "]'));
-    reachable(document.querySelector('[aria-label^="#101 "] [data-open-factory]'));
+    const factoryLink=document.querySelector('[aria-label^="#101 "] [data-open-factory]');
+    // Returning restores the map row. Its actions can wrap below a short viewport.
+    factoryLink.scrollIntoView({block:'nearest',inline:'nearest'});
+    reachable(factoryLink);
     check(!document.querySelector('[data-map-mode-dialog]'),'board has no execution dialog');
     button('环境检查').click();await wait(()=>button('视觉表单'));button('视觉表单').click();
     await wait(()=>document.querySelector('.dsws-modalbox [role=radio]'));
