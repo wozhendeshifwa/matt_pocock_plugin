@@ -1,7 +1,8 @@
 import '../../shared/mattskillsdeck/v4/github-read.fixture.mjs'
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {mkdirSync,mkdtempSync,rmSync,realpathSync} from 'node:fs'
+import {mkdirSync,mkdtempSync,rmSync} from 'node:fs'
+import {realpath} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import path from 'node:path'
 import {readFactory,writeFactory} from '../../shared/mattskillsdeck/v4/store.mjs'
@@ -9,7 +10,7 @@ import {git} from './engine.mjs'
 import {factoryGate,executionPrompt} from './factory-gate.mjs'
 
 test('factory storage binds dispatch to a clean version, repository, criterion and live run',async t=>{
-  const dir=realpathSync(mkdtempSync(path.join(tmpdir(),'sandbox-factory-')))
+  const dir=await realpath(mkdtempSync(path.join(tmpdir(),'sandbox-factory-')))
   const root=path.join(dir,'child-routing')
   mkdirSync(root)
   t.after(()=>rmSync(dir,{recursive:true,force:true}))
