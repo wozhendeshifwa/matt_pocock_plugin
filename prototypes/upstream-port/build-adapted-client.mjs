@@ -1,9 +1,11 @@
+import { adaptCompactBoard } from './compact-board.mjs'
 import { readFile } from 'node:fs/promises'
+import { adaptAuroraBoard } from './aurora-board.mjs'
 import { adaptArchitectureAction } from './architecture-action-client.mjs'
 import { adaptCommentPagination } from './comment-pagination-client.mjs'
 import { adaptContextRequests } from './context-request-client.mjs'
 import { adaptHandoff } from './handoff-client.mjs'
-import { adaptDirectIssueActions } from './direct-issue-actions-client.mjs'
+import { adaptDirectIssueActions, retireBoardCommands } from './direct-issue-actions-client.mjs'
 import { adaptIssueActions } from './issue-actions-client.mjs'
 import { adaptNativeVisualSurfaces } from './native-visual-surface-client.mjs'
 import { adaptRequirementChoice } from './requirement-choice-client.mjs'
@@ -113,27 +115,6 @@ export async function buildAdaptedClient() {
   adapted = adapted.replace(fanoutInstallAnchor, "                if (st2.issuePages) { st2.issuePages = {}; if (st2.closedFoldOpen === true || st2.stateFilter === 'closed') Promise.resolve().then(function () { loadIssuePage(st2, { view: 'list' }) }) }\n" + fanoutInstallAnchor)
 
   const cacheAnchor = 'const diskGetSnapshot = function (k) {'
-  const boardAnchor = '          // 这一行右侧两个各自独立的控件'
-  if (adapted.split(boardAnchor).length !== 2) throw new Error('Upstream board action boundary changed')
-  adapted = adapted.replace(boardAnchor, "          h(CodexBoardActions, { key: 'actions', sessionId: sid }),\n" + boardAnchor)
-
-  const boardComponentAnchor = 'const DeckSidebarTab = function (props) {'
-  if (adapted.split(boardComponentAnchor).length !== 2) throw new Error('Upstream board component boundary changed')
-  adapted = adapted.replace(boardComponentAnchor, `const CodexBoardActions = function (props) {
-      const st = useStore(props.sessionId)
-      const operations = ctx.get('draftOperations')
-      React.useSyncExternalStore(operations.subscribe, operations.getSnapshot)
-      const draftPending = operations.pending
-      const en = tr('nav.handoff') === 'Handoff'
-      return h('div', { className: 'mattskills-board-actions', role: 'group', 'aria-label': en ? 'Chat actions' : '聊天操作' }, [
-        h('button', { key: 'fixate', type: 'button', className: 'dsws-btn', 'data-board-action': 'fixate', 'aria-label': tr('nav.word'), disabled: draftPending, title: tr('nav.fixateTitle'), onClick: function () { injectFixate(st) } }, Ic({ n: 'note', size: 14 })),
-        h('button', { key: 'handoff', type: 'button', className: 'dsws-btn', 'data-board-action': 'handoff', 'aria-label': tr('nav.handoff'), disabled: draftPending, title: tr('nav.handoffTitle'), onClick: function () { doHandoff(st) } }, Ic({ n: 'handoff', size: 14 })),
-        h('button', { key: 'new', type: 'button', className: 'dsws-btn', 'data-board-action': 'new', 'aria-label': en ? 'New chat' : '开新对话', disabled: draftPending || !!st.handoffSearching, title: st.handoffReady ? tr('nav.handoffReadyTitle') : tr('nav.handoffGreyTitle'), onClick: function () { doHandoffOpen(st) } }, Ic({ n: 'external-link', size: 14 })),
-        h(DirectIssueActions, { key: 'draft-feedback', st, toolbar: true })
-      ])
-    }
-    ` + boardComponentAnchor)
-
   if (adapted.split(cacheAnchor).length !== 2) throw new Error('Upstream snapshot hydration boundary changed')
   adapted = adapted.replace(cacheAnchor, cacheAnchor + `
       const snapshotCache = ctx.get('snapshotCache');
@@ -144,5 +125,5 @@ export async function buildAdaptedClient() {
   if (adapted.split(subscriptionAnchor).length !== 2) throw new Error('Upstream store subscription boundary changed')
   adapted = adapted.replace(subscriptionAnchor, 'React.useEffect(() => { const off = sub(st, (n) => set(n)); set(st.tick); return off }, [st])')
 
-  return { original, adapted }
+  return { original, adapted: adaptCompactBoard(retireBoardCommands(adaptAuroraBoard(adapted))) }
 }

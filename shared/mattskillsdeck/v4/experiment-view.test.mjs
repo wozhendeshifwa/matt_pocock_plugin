@@ -177,8 +177,16 @@ for (const host of ['codex', 'dsh']) {
     assert.doesNotMatch(document.body.textContent, /已填入草稿/)
     ui.port.response = { status: 'filled' }
     await ui.click('填入并行试验草稿')
+    assert.equal(ui.drafts.length,1)
+    await ui.click('已核对原输入框')
+    await ui.click('刷新')
+    await ui.click('填入并行试验草稿')
     assert.match(document.body.textContent, /已填入草稿，未发送/)
     ui.port.response = {}
+    await ui.click('填入并行试验草稿')
+    assert.equal(ui.drafts.length,2)
+    await ui.click('已核对原输入框')
+    await ui.click('刷新')
     await ui.click('填入并行试验草稿')
     assert.match(document.body.textContent, /无法确认是否填入/)
     assert.equal(ui.log.length, 2)

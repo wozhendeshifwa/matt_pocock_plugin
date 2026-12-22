@@ -46,7 +46,7 @@ const factoryTests = fs.readdirSync(v4).filter(name => name.endsWith('.test.mjs'
 if (!factoryTests.length) throw new Error('工厂测试清单为空。');
 // Cross-map recovery and paired full/incremental runs persist isolated revision histories.
 run('V4 runs, reporting CLI and both factory clients', root, ['--test',
-  'prototypes/upstream-port/factory-clients.test.mjs', 'prototypes/upstream-port/factory-host.test.mjs',
+  'prototypes/upstream-port/factory-routing.test.mjs', 'prototypes/upstream-port/factory-clients.test.mjs', 'prototypes/upstream-port/factory-host.test.mjs',
   ...factoryTests.map(name => path.join(v4, name)),
 ], false, 300000);
 // Two sequential browser runs, including shutdown of each temporary profile.
@@ -62,10 +62,10 @@ run('skill transaction recovery', sidebar, ['--test', 'skill-recovery.test.mjs']
 run('native visual foundation', sidebar, ['verify-native-visual-foundation.mjs']);
 run('native visual surfaces', sidebar, ['verify-native-visual-surfaces.mjs']);
 run('read-only prompt tool', sidebar, ['verify-prompt-tool.mjs']);
-run('map execution mode dialog', sidebar, ['verify-map-mode-dialog.mjs']);
-run('new requirement choice', sidebar, ['verify-requirement-choice.mjs']);
-run('architecture action draft', sidebar, ['verify-architecture-action.mjs']);
+// V6 replaces direct-fill, retry, mode and new-chat UI scenarios with negative
+// event tests here and positive dual-host navigation in factory-clients.test.
+run('read-only board commands and prompt contracts', sidebar, ['verify-board-readonly.mjs']);
 for (const file of ['verify-spec-list.mjs', 'verify-spec-resilience.mjs']) run(file, sidebar, [file]);
 for (const file of ['verify-project-switch.mjs', 'verify-rpc-manifest.mjs', 'verify-write-policy.mjs']) run(file, sidebar, [file]);
-for (const file of ['verify-native-draft-injection.mjs', 'verify-new-chat-project.mjs', 'verify-native-legacy-actions.mjs', 'verify-chat-output-availability.mjs', 'verify-direct-issue-actions.mjs', 'verify-direct-new-chat.mjs', 'verify-direct-recovery.mjs', 'verify-more-issue-actions.mjs', 'verify-legacy-draft-copy.mjs', 'verify-bottom-action-bar.mjs', 'verify-action-drafts.mjs', 'verify-issue-actions.mjs', 'verify-reviewed-draft-outputs.mjs', 'verify-linked-worktree-project.mjs', 'verify-sidebar-resource-revision.mjs']) run(file, sidebar, [file]);
+for (const file of ['verify-native-draft-injection.mjs', 'verify-new-chat-project.mjs', 'verify-legacy-draft-copy.mjs', 'verify-action-drafts.mjs', 'verify-linked-worktree-project.mjs', 'verify-sidebar-resource-revision.mjs']) run(file, sidebar, [file]);
 console.log('\n[check] PASS: syntax, sandbox tests, sidebar build, project identity/draft routing, RPC manifest and write policy');

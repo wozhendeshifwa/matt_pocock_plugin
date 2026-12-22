@@ -5,7 +5,7 @@ import createGithubBackend from '../../vendor/mattskills-1.8.0-rc.7/lib/tracker/
 import { createSnapshotComposer } from '../../vendor/mattskills-1.8.0-rc.7/lib/tracker/snapshot.js';
 import { listIssues } from '../../vendor/mattskills-1.8.0-rc.7/lib/tracker/backends/github/issues.js';
 
-const client = await readFile(new URL('dist/client.js', import.meta.url), 'utf8');
+const client = await readFile(process.env.MSD_BOARD_CLIENT || new URL('dist/client.js', import.meta.url), 'utf8');
 const row = (number, title, state = 'OPEN', parentKey = null, labels = []) => ({ key: String(number), number, title, state, parentKey, labels: labels.map(name => ({ name })), type: 'issue', assignees: [], blockedBy: [], url: `https://github.com/fixture/repo/issues/${number}` });
 async function mount(issues) {
   const dom = new JSDOM('<main id="root"></main>', { url: 'https://spec-resilience.invalid', runScripts: 'outside-only', pretendToBeVisual: true });
@@ -49,7 +49,9 @@ for (const state of ['partial', 'unknown']) {
   const complete = { ...closedSpec, children: [doneChild], childrenRead: { state: 'complete', total: 1 } };
   const ui = await mount([complete, doneChild]);
   try {
-    assert.ok(ui.find(80)?.closest('details'), 'fully completed spec follows existing closed fold');
+    assert.ok(!ui.find(80), 'fully closed item starts folded');
+    ui.w.document.querySelector('[data-compact-board] details summary').click();
+    await ui.until(()=>ui.find(80)?.closest('[data-board-section="issues"]'));
     const closedButton = [...ui.w.document.querySelectorAll('button, [role=button]')].find(button => button.textContent.trim() === '已关闭');
     closedButton.click();
     await ui.until(() => ui.find(80) && !ui.find(80).closest('details'));
@@ -64,7 +66,9 @@ for (const state of ['partial', 'unknown']) {
   const empty = { ...closedSpec, state: 'OPEN', children: [], childrenRead: { state: 'complete', total: 0 } };
   const ui = await mount([empty, openChild]);
   try {
-    assert.ok(ui.find(83), 'a stale parent edge absent from the native child set does not hide work');
+    assert.ok(ui.find(83).closest('[data-pending-parent]'), 'inconsistent parent remains visible for verification');
+    assert.equal(ui.find(83).closest('[data-board-section]'),null)
+    assert.equal(ui.w.document.querySelector('[data-board-item="80"] button[aria-expanded]'),null)
     assert.match(ui.find(80).textContent, /0\/0/, 'a confirmed empty native set can display zero');
   } finally { ui.close(); }
 }
@@ -77,7 +81,10 @@ for (const state of ['partial', 'unknown']) {
   const map = { ...closedSpec, state: 'OPEN', labels: [{ name: 'spec' }, { name: 'wayfinder:map' }] };
   const ui = await mount([map, openChild]);
   try {
-    assert.ok(ui.find(83), 'map labels take precedence over a spec label');
+    assert.ok(ui.find(80).closest('[data-board-section="maps"]'))
+    ui.w.document.querySelector('[data-board-item="80"] button[aria-expanded]').click();
+    await ui.until(()=>ui.find(83));
+    assert.ok(ui.find(83).closest('[data-board-item="80"]'), 'map labels take precedence over a spec label');
     assert.ok(!ui.find(80).querySelector('[data-spec-count]'));
   } finally { ui.close(); }
 }
@@ -159,15 +166,14 @@ console.log('PASS native children preserve dependencies inside and outside the i
   const ui = await mount([unknownChild]);
   try {
     assert.match(ui.find(83).textContent, /依赖.*未知/, 'unknown dependencies stay visible and are not presented as unblocked');
-    assert.equal(ui.find(83).querySelectorAll('[data-issue-direct-actions] button').length, 2, 'draft outlets remain distinct from execution gates');
+    assert.equal(ui.find(83).querySelectorAll('[data-open-factory],[data-open-acceptance]').length, 2, 'both navigation links remain available');
     ui.find(83).click();
-    await ui.until(() => ui.w.document.querySelector('[data-bottom-action-bar] button[aria-label="填入当前聊天"]'));
-    ui.w.document.querySelector('[data-bottom-action-bar] button[aria-label="填入当前聊天"]').click();
-    await ui.until(() => ui.writes.length === 1);
-    assert.match(ui.writes[0].text, /issues\/83/, 'unknown execution dependencies do not prevent a plain draft for the explicitly opened child');
+    await ui.until(() => ui.w.document.querySelector('[data-bottom-action-bar] [data-open-factory]'));
+    ui.w.document.querySelector('[data-bottom-action-bar] [data-open-factory]').click();
+    assert.deepEqual(ui.writes, []);
   } finally { ui.close(); }
 }
-console.log('PASS failed dependency reads preserve metadata without blocking plain draft fill');
+console.log('PASS failed dependency reads preserve metadata without drafting');
 
 {
   let dependencies = 'failed';
@@ -208,7 +214,7 @@ console.log('PASS dependency failure/recovery gates and indexed refresh stay tru
   const ui = await mount([child]);
   try {
     assert.match(ui.find(83).textContent, /被阻塞.*#99/, 'a real open prerequisite outside the bounded pool still blocks execution');
-    assert.equal(ui.find(83).querySelectorAll('[data-issue-direct-actions] button').length, 2, 'blocker metadata is retained without turning draft fill into execution');
+    assert.equal(ui.find(83).querySelectorAll('[data-open-factory],[data-open-acceptance]').length, 2, 'blocker metadata is retained without turning draft fill into execution');
   } finally { ui.close(); }
 }
 

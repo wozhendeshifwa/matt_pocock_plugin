@@ -104,23 +104,20 @@ async function scenario() {
     await until(()=>document.querySelector('[aria-label="#94 Style pointer fixture"]'));
     for (const surface of ['list', 'detail']) {
       if (surface==='detail') document.querySelector('[aria-label="#94 Style pointer fixture"]').click();
-      await until(()=>document.querySelector('[data-issue-direct-actions] [aria-label="填入当前聊天"]'));
-      const direct=document.querySelector('[data-issue-direct-actions] [aria-label="填入当前聊天"]');
-      check(!direct.disabled, surface+' direct-fill is enabled through the host boundary');
+      await until(()=>document.querySelector('[data-open-factory]'));
+      const direct=document.querySelector('[data-open-factory]');
+      check(!direct.disabled, surface+' factory navigation is enabled through the host boundary');
       direct.scrollIntoView({block:'center'});
       await pointerTo(null);
       const style=getComputedStyle(direct);
-      check(style.backgroundColor===fg&&style.color===bg, surface+' direct-fill primary uses host inversion in '+mode+': '+style.backgroundColor+'/'+style.color);
+      check(style.backgroundColor===fg&&style.color===bg, surface+' factory navigation primary uses host inversion in '+mode+': '+style.backgroundColor+'/'+style.color);
       await keyboardFocus(direct);
-      check(getComputedStyle(direct).outlineColor==='rgb(174, 57, 103)'&&getComputedStyle(direct).outlineWidth==='2px', surface+' direct-fill keyboard focus follows host ring in '+mode);
+      check(getComputedStyle(direct).outlineColor==='rgb(174, 57, 103)'&&getComputedStyle(direct).outlineWidth==='2px', surface+' factory navigation keyboard focus follows host ring in '+mode);
       await pointerTo(direct);
-      check(direct.matches(':hover')&&getComputedStyle(direct).backgroundColor!==fg, surface+' direct-fill has real pointer hover feedback in '+mode);
+      check(direct.matches(':hover')&&getComputedStyle(direct).backgroundColor!==fg, surface+' factory navigation has real pointer hover feedback in '+mode);
       finishDraft=null;
       direct.click();
-      await until(()=>finishDraft&&direct.disabled);
-      check(getComputedStyle(direct).backgroundColor==='rgb(229, 221, 204)'&&getComputedStyle(direct).color==='rgb(90, 73, 54)', surface+' pending direct-fill keeps readable disabled colors in '+mode);
-      finishDraft();
-      await until(()=>!direct.disabled);
+      check(!finishDraft, surface+' does not request a draft');
       await pointerTo(null);
     }
     document.querySelector('[data-detail-back-text]').closest('button').click();
@@ -152,20 +149,16 @@ async function scenario() {
   [...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='列表').click();
   await until(()=>document.querySelector('[aria-label="#94 Style pointer fixture"]'));
   document.querySelector('[aria-label="#94 Style pointer fixture"]').click();
-  const send=()=>[...document.querySelectorAll('button.dsws-btn.primary')].find(b=>b.textContent.trim()==='发送');
-  await until(send);
-  check(send().disabled,'empty production comment starts disabled');
-  check(getComputedStyle(send()).opacity==='1'&&getComputedStyle(send()).color==='rgb(90, 73, 54)','disabled text remains readable using host secondary text');
-  const textarea=send().closest('div').parentElement.querySelector('textarea');
-  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(textarea,'Presentation fixture; never sent');
-  textarea.dispatchEvent(new Event('input',{bubbles:true}));
-  await until(()=>!send().disabled);
+  const primary=()=>document.querySelector('[data-bottom-action-bar] [data-open-factory]');
+  await until(primary);
+  check(![...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='发送'),'no comment submit action');
+  check(!document.querySelector('[data-mattskills-panel="board"] textarea'),'no comment editor');
   await pointerTo(null);
-  check(getComputedStyle(send()).backgroundColor==='rgb(41, 36, 29)'&&getComputedStyle(send()).color==='rgb(242, 237, 226)','primary action uses neutral host inversion: '+send().outerHTML+' '+getComputedStyle(send()).backgroundColor+' '+getComputedStyle(send()).color);
-  await pointerTo(send());
-  check(send().matches(':hover'),'real pointer reaches primary control');
-  check(getComputedStyle(send()).backgroundColor!=='rgb(41, 36, 29)','primary hover visibly changes host inversion');
-  check(!calls.includes('gitPush')&&!calls.includes('issueComment'),'style fixture performs no Git write or comment submission');
+  check(getComputedStyle(primary()).backgroundColor==='rgb(41, 36, 29)'&&getComputedStyle(primary()).color==='rgb(242, 237, 226)','primary action uses neutral host inversion: '+primary().outerHTML+' '+getComputedStyle(primary()).backgroundColor+' '+getComputedStyle(primary()).color);
+  await pointerTo(primary());
+  check(primary().matches(':hover'),'real pointer reaches primary control');
+  check(getComputedStyle(primary()).backgroundColor!=='rgb(41, 36, 29)','primary hover visibly changes host inversion');
+  check(!calls.includes('gitPush')&&!calls.includes('issueComment')&&!calls.includes('commentIssue'),'style fixture performs no Git write or comment submission');
   return report;
 }
 

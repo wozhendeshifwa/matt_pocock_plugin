@@ -142,6 +142,10 @@ async function verifyVendor(root) {
 
 async function copyPackageSource(root, staging) {
   const packageSource = path.join(root, 'prototypes', 'dsh-port')
+  const inputs = ['build-factory.mjs', 'theme.css', 'aurora-board.mjs', 'spec-list-client.mjs', 'comment-pagination-client.mjs']
+  const upstream = path.join('prototypes', 'upstream-port')
+  await mkdir(path.join(staging, upstream), { recursive: true })
+  for (const name of inputs) await copyFile(path.join(root, upstream, name), path.join(staging, upstream, name))
   const sharedSource = path.join(root, 'shared', 'mattskillsdeck')
   const vendorSource = path.join(root, 'vendor', `mattskills-${VENDOR_VERSION}`)
 
@@ -155,7 +159,7 @@ async function copyPackageSource(root, staging) {
   await cp(path.join(packageSource, 'client'), path.join(staging, 'client'), { recursive: true })
   await cp(sharedSource, path.join(staging, 'shared', 'mattskillsdeck'), {
     recursive: true,
-    filter: (source) => !source.endsWith('.test.mjs') && !source.endsWith('.spec.mjs') && !path.basename(source).startsWith('verify-'),
+    filter: (source) => !source.endsWith('.test.mjs') && !source.endsWith('.spec.mjs') && !source.endsWith('.fixture.mjs') && !path.basename(source).startsWith('verify-'),
   })
   await cp(vendorSource, path.join(staging, 'vendor', `mattskills-${VENDOR_VERSION}`), { recursive: true })
 }

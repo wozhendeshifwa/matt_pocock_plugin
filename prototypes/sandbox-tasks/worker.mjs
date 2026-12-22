@@ -1,3 +1,4 @@
+import {executionPrompt,factoryGate} from './factory-gate.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createSandbox, codex } from '@ai-hero/sandcastle';
@@ -44,7 +45,12 @@ try {
   });
   atomicJson(path.join(root, 'sandbox.json'), { nonce: task.nonce, container: sandbox.sandboxId, worktree: sandbox.worktreePath });
   status = 'running';
-  const execution = await sandbox.run({ agent: codex(task.model, { effort: task.effort, captureSessions: false }), prompt: task.prompt,
+  if (task.purpose!=='explore') {
+    if (!task.binding) throw Error('缺少工厂授权。');
+    await factoryGate(task.project,task.binding,task.base,task.binding);
+  }
+  if (abort.signal.aborted) throw abort.signal.reason;
+  const execution = await sandbox.run({ agent: codex(task.model, { effort: task.effort, captureSessions: false }), prompt: executionPrompt(task),
     maxIterations: 1, signal: abort.signal, logging: { type: 'file', path: path.join(root, 'agent.log') } });
   if (task.check && !abort.signal.aborted) {
     checkStarted = true;

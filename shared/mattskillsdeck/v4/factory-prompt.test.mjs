@@ -48,7 +48,7 @@ test('continuation anchors actual version, counterexample repair, local waits an
     }
     const stage = factoryPrompt(snapshot, { ...run, scope: 'stage' }, { host, language })
     const prefix = host === 'codex' ? '$' : '/'
-    assert.ok(text.includes(prefix + 'implement-spec') && text.includes(prefix + 'implement '))
+    assert.ok(text.includes(prefix + 'implement-spec') && text.includes('CLI child') && !text.includes(prefix + 'implement '))
     assert.match(text, language === 'zh' ? /合并前.*最新.*PR/ : /latest PR.*before merg/i)
     assert.match(text, language === 'zh' ? /发布.*部署.*破坏性.*授权/ : /permission.*release.*deploy.*destructive/i)
     assert.doesNotMatch(stage, /[/$]implement\b/)
@@ -95,5 +95,16 @@ test('a standard run does not also request parallel work, and planning stays a s
     assert.match(planning, language === 'en' ? /Single stage/ : /单阶段执行/)
     assert.match(planning, language === 'en' ? /Parallel/ : /并行推进/)
     assert.doesNotMatch(planning, /implement-spec|全流程执行/)
+  }
+})
+
+test('single issue drafts never invoke a map coordinator or expand a planning stage', () => {
+  for (const host of ['codex','dsh']) for (const kind of ['child','standalone']) {
+    const target = {kind,number:168,parent:kind==='child'?166:null}
+    const text = factoryPrompt(snapshot,{...run,target},{host})
+    assert.match(text,/^[/$]implement #168/)
+    assert.doesNotMatch(text,/implement-spec|wayfinder/)
+    const stage = factoryPrompt(snapshot,{...run,target,scope:'stage'},{host})
+    assert.doesNotMatch(stage,/implement|wayfinder/)
   }
 })

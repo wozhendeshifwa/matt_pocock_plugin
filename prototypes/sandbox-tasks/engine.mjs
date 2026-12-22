@@ -230,18 +230,25 @@ export class TaskEngine {
     if (git(result.repo, ['rev-parse', result.branch]) !== result.sha) throw new Error('结果分支已变化，请先核实。');
     return { targetBranch: branch, targetHead: head, resultSha: result.sha, fingerprint: fingerprint({ branch, head, result: result.sha }) };
   }
-  async merge(task, preview) {
-    const current = await this.mergePreview(task);
-    if (current.fingerprint !== preview.fingerprint) throw new Error('目标或结果已变化，请重新预览确认。');
-    git(task.project, ['fetch', '--no-tags', task.result.repo, task.result.sha]);
-    // Fetch can take time: recheck the user worktree and exact target again.
-    const afterFetch = await this.mergePreview(task);
-    if (afterFetch.fingerprint !== preview.fingerprint) throw new Error('目标已变化，请重新预览。');
+  async merge(task, preview, recheck) {
+    if (!preview.binding || typeof recheck!=='function') throw Error('缺少工厂候选授权。');
+    const verify = async () => {
+      const current = await this.mergePreview(task);
+      if (current.fingerprint !== preview.fingerprint) throw Error('目标或结果已变化，请重新预览确认。');
+    };
+    await verify();
+    // Integrate only in a private clone, never fetch into or merge the user's branch.
+    const root = path.join(this.root(task),'candidate-'+randomUUID());
+    fs.mkdirSync(root,{recursive:true});
+    const repo = prepareTaskRepository(task.project,root,preview.targetHead);
+    git(repo,['fetch','--no-tags',task.result.repo,task.result.sha]);
+    await recheck();
+    await verify();
     try {
-      git(task.project, ['merge', '--no-ff', '--no-edit', task.result.sha]);
-      return { merged: true, sha: git(task.project, ['rev-parse', 'HEAD']) };
-    } catch (error) {
-      return { merged: false, conflict: true, message: '合入未完成。结果保留；请在目标项目检查冲突或Git错误，本工具未自动解决或推送。' };
+      git(repo,['merge','--no-ff','--no-edit',task.result.sha]);
+      return {merged:false,candidate:{repo,sha:git(repo,['rev-parse','HEAD']),resultSha:task.result.sha}};
+    } catch {
+      return {merged:false,conflict:true,message:'隔离候选合入失败，原项目未修改，结果保留。请在工厂核实冲突。'};
     }
   }
   async clean(task) {

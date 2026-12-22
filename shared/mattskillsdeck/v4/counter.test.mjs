@@ -1,16 +1,19 @@
+import './github-read.fixture.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { spawnSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { readFactory, writeFactory } from './store.mjs'
 import { factoryOperation } from './host.mjs'
 
 const ui = { id: 'ui', text: '待办可见', needs: ['test'], dependsOn: [] }
 async function project(t, criteria = [ui]) {
   const root = await mkdtemp(join(await realpath(tmpdir()), 'msd-counter-'))
+  execFileSync('git', ['init','-q'], {cwd:root, windowsHide:true})
+  execFileSync('git', ['remote','add','origin','https://github.com/fixture-team/fixture-project.git'], {cwd:root, windowsHide:true})
   t.after(() => rm(root, { force: true, recursive: true }))
   const read = () => readFactory(root)
   async function apply(action) {
@@ -195,11 +198,11 @@ test('the panel can register checks but only the executor can report or repair t
   assert.deepEqual((await read()).runs[0], failed)
 })
 
-test('the installed CLI explains and replays counterexample reports without auto-accepting them', async t => {
+test('the installed CLI explains counterexamples and rejects unverified reports without writing', async t => {
   const { root, read, apply } = await project(t)
   await apply(define)
   const { cliPath, projectId, revision, head } = await read()
-  const cli = (verb, data) => spawnSync(process.execPath, [cliPath, verb], {
+  const cli = (verb, data) => spawnSync(process.execPath, ['--import',new URL('./github-read.fixture.mjs',import.meta.url).href,cliPath, verb], {
     cwd: root, windowsHide: true, encoding: 'utf8', input: JSON.stringify(data),
   })
   const help = cli('help')
@@ -209,10 +212,9 @@ test('the installed CLI explains and replays counterexample reports without auto
   }
   const request = { ...failure, projectId, revision, head, requestId: randomUUID(), map: '23' }
   const failed = cli('apply', request)
-  assert.equal(failed.status, 0, failed.stderr)
-  assert.equal(JSON.parse(failed.stdout).runs[0].status, 'rework')
-  assert.deepEqual(JSON.parse(cli('apply', request).stdout), JSON.parse(failed.stdout))
-  assert.deepEqual(JSON.parse(cli('status').stdout), JSON.parse(failed.stdout))
+  assert.notEqual(failed.status, 0)
+  assert.notEqual(cli('apply', request).status, 0)
+  assert.equal(JSON.parse(cli('status').stdout).revision,revision)
 })
 
 test('revision previews are read-only and edits need explicit confirmation for the current version', async t => {
@@ -221,7 +223,7 @@ test('revision previews are read-only and edits need explicit confirmation for t
   const { cliPath, projectId, revision, head } = snapshot
   const proposed = { op: 'revise', criteria: [{ ...ui, needs: ['test', 'dsh'] }, ship, other], map: '23',
     projectId, revision, head, requestId: randomUUID() }
-  const cli = (verb, data) => spawnSync(process.execPath, [cliPath, verb], {
+  const cli = (verb, data) => spawnSync(process.execPath, ['--import',new URL('./github-read.fixture.mjs',import.meta.url).href,cliPath, verb], {
     cwd: root, windowsHide: true, encoding: 'utf8', input: JSON.stringify(data),
   })
   await assert.rejects(factoryOperation(root, true, proposed), /confirm/i)
@@ -254,7 +256,7 @@ test('revising a counterexample previews both definitions, binds confirmation an
   await apply(verifyVisible)
   const before = await apply({ op: 'pause' })
   const { cliPath, projectId, revision, head } = await read()
-  const cli = (verb, data) => spawnSync(process.execPath, [cliPath, verb], {
+  const cli = (verb, data) => spawnSync(process.execPath, ['--import',new URL('./github-read.fixture.mjs',import.meta.url).href,cliPath, verb], {
     cwd: root, windowsHide: true, encoding: 'utf8', input: JSON.stringify(data),
   })
   const proposed = { op: 'revise', criteria: [{ ...ui, text: '打开时隐藏 A' }, ship, other],

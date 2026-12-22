@@ -9,6 +9,7 @@ const React = require('react')
 const { act } = React
 const base = { projectId: 'project-A', revision: 3, cliPath: 'C:\\My Deck\\cli.mjs', head: 'abc123', runs: [] }
 const run = {
+  runId:'fixture-42',
   map: '42', title: 'Keep tasks visible', status: 'prepared', mode: 'interactive', strategy: 'parallel', scope: 'workflow',
   criteria: [{ id: 'c1', text: 'Tasks remain visible', status: 'ready', missing: ['test', 'spec', 'quality'] }],
   next: ['Check c1'], events: [], baseline: 'baseline', records: [],
@@ -115,7 +116,13 @@ test('select an existing map from the board, read history and pause or resume on
   assert.deepEqual(writes.map(x => [x.op, x.revision, x.map]), [['pause', 3, '76'], ['resume', 4, '76']])
   assert.equal(f.drafts.length, 0)
   await f.change('选择运行', '42')
-  assert.equal(f.doc.body.textContent.includes('output.log:72'), false)
+  // The project index retains #76. The selected run must not inherit its evidence.
+  const history = f.doc.querySelector('[data-quality-state]')
+  assert.ok(history)
+  assert.match(history.parentElement.textContent, /#76.*output\.log:72/)
+  const selected = f.doc.body.cloneNode(true)
+  selected.querySelectorAll('[data-quality-state]').forEach(row=>row.remove())
+  assert.doesNotMatch(selected.textContent, /output\.log:72|tried locally/)
   await f.render({ selection: { map: '81', title: 'Prepare from board' } })
   assert.equal(f.get('地图编号').value, '81')
   assert.equal(f.get('交付目标').value, 'Prepare from board')
@@ -261,7 +268,7 @@ test('only a visible panel checks revision hints, disables stale controls and pr
   t.mock.timers.enable({ apis: ['setInterval'] })
   let checks = 0, reads = 0
   const f = await mount(t, { ...base, runs: [run] }, {
-    async read() { reads++; return this.snapshot },
+    async read(target) { if (target) assert.equal(target,'42'); else reads++; return this.snapshot },
     async revision() { checks++; return { projectId: base.projectId, revision: this.snapshot.revision } },
   })
   const tick = () => act(async () => t.mock.timers.tick(15000))
@@ -287,6 +294,17 @@ test('only a visible panel checks revision hints, disables stale controls and pr
   assert.equal(f.writes.length, 0)
 })
 
+function withCurrentSummary(value) {
+  return {...value, target:{kind:'map',number:Number(value.map),parent:null},
+    nodes:['node-42'], head:base.head, schedule:{requests:[]},
+    progressSummary:{
+      counts:{implemented:0,tasks:value.criteria.length,historical:0,total:value.criteria.length,current:value.criteria.filter(c=>c.status==='accepted').length},
+      rows:value.criteria.map(({id,status,blockedBy})=>({id,status,head:base.head,
+        blocked:blockedBy??[],issues:[],triggers:[]})),
+      tasks:value.criteria.map(({id})=>({id,criteria:[id]})),plan:[],removed:[]
+    }}
+}
+
 test('progress summarizes actual state and keeps all steps and evidence gaps reachable in English', async t => {
   const first = run.criteria[0]
   const current = {
@@ -297,7 +315,7 @@ test('progress summarizes actual state and keeps all steps and evidence gaps rea
       { ...first, id: 'c2', text: 'Baseline', status: 'blocked', dependsOn: ['c1'], blockedBy: ['c1'] },
     ],
   }
-  const f = await mount(t, { ...base, runs: [current] }, { canPrefill: false })
+  const f = await mount(t, { ...base, runs: [withCurrentSummary(current)] }, { canPrefill: false })
   assert.match(f.doc.body.textContent, /运行进度.*0\s*\/\s*2/)
   assert.equal(f.doc.querySelector('[role=alert]'), null)
   assert.equal(f.get('下一步').open, false)
@@ -332,6 +350,12 @@ test('a missing reporter or a failed refresh cannot show an unqualified acceptan
   assert.equal(f.button('填入当前聊天').disabled, true)
   assert.match(f.doc.body.textContent, /回报入口/)
   f.api.snapshot = { ...base, runs: [{ ...run, status: 'accepted' }] }
+  await f.click('刷新')
+  assert.doesNotMatch(f.doc.body.textContent, /已验收/)
+  assert.match(f.doc.body.textContent, /待核对/)
+  const accepted = withCurrentSummary({...run,status:'accepted',
+    criteria:run.criteria.map(c=>({...c,status:'accepted',missing:[]}))})
+  f.api.snapshot = {...base,runs:[accepted]}
   await f.click('刷新')
   assert.match(f.doc.body.textContent, /已验收/)
   f.api.read = async () => { throw new Error('offline') }
@@ -398,4 +422,96 @@ test('only an explicit refresh captures an outstanding native request on its act
   await f.render({active:false})
   assert.equal(marker(),null)
   assert.deepEqual(f.writes,[])
+})
+
+test('a moved child cannot reopen a run attached to its previous parent',async t=>{
+  const old = {...run,target:{kind:'child',number:Number(run.map),parent:11}}
+  const f = await mount(t,{...base,runs:[old]})
+  await f.render({selection:{map:run.map,target:{...old.target,parent:12}}})
+  assert.match(f.doc.body.textContent,/所属地图已变化/)
+  assert.equal(f.get('接续草稿'),null)
+  assert.equal(f.button('填入当前聊天'),undefined)
+})
+
+test('board prefill binds each checklist row to its source and closed dependencies', async t=>{
+  const f=await mount(t)
+  await f.render({selection:{map:'42',title:'更新插件',dependencies:[{number:11}],
+    specification:'- [ ] 追加草稿\n- [ ] 恢复草稿'}})
+  assert.equal(f.get('验收条件 1').value,'追加草稿')
+  assert.equal(f.get('验收条件 2').value,'恢复草稿')
+  assert.equal(f.get('c1 · 来源').value,'#42 ← #11')
+  for(const host of ['codex','dsh']) assert.ok(f.get('c1 '+(host==='codex'?'Codex':'DSH')).checked)
+})
+
+test('a rejected remote verification leaves no copyable draft',async t=>{
+  const initial={...base,runs:[{...run,runId:'run-42',nodes:['node']}]}
+  const f=await mount(t,initial,{async read(map){if(map) throw Error('依赖变化'); return initial}})
+  assert.match(f.doc.body.textContent,/依赖变化/)
+  assert.equal(f.get('接续草稿'),null)
+  assert.ok(f.button('填入当前聊天').disabled)
+})
+
+test('missing run identity cannot produce an implementation draft',async t=>{
+  const f=await mount(t,{...base,runs:[{...run,runId:undefined}]})
+  assert.equal(f.get('接续草稿'),null)
+  assert.match(f.doc.body.textContent,/缺少运行身份/)
+})
+
+test('a preview remains bound to the original chat and cannot be used after switching',async t=>{
+  let threadId='first'
+  const f=await mount(t,{...base,runs:[run]},{captureTarget:()=>({threadId})})
+  assert.ok(f.get('接续草稿'))
+  threadId='second'
+  await f.click('填入当前聊天')
+  assert.equal(f.drafts.length,0)
+  assert.match(f.doc.body.textContent,/聊天.*切换/)
+  assert.equal(f.get('接续草稿'),null)
+})
+
+test('refresh cannot replay an uncertain draft until the original composer was checked',async t=>{
+  let calls=0
+  const f=await mount(t,{...base,runs:[run]},{async prefill(){calls++; throw Error('unknown')}})
+  await f.click('填入当前聊天')
+  await f.click('刷新')
+  assert.ok(f.button('填入当前聊天').disabled)
+  assert.equal(calls,1)
+  await f.click('已核对原输入框')
+  assert.equal(calls,1)
+  assert.equal(f.button('填入当前聊天').disabled,false)
+})
+
+for(const kind of ['child','standalone']) test('prepare '+kind+' within the factory, without starting work',async t=>{
+  const f=await mount(t)
+  await f.change('执行对象',kind)
+  await f.change('工单编号','42')
+  if(kind==='child') await f.change('父图编号','11')
+  await f.change('交付目标','保留输入')
+  await f.change('验收条件 1','保留已有输入')
+  await f.click('保存运行')
+  assert.deepEqual(f.writes[0].target,{kind,number:42,parent:kind==='child'?11:null})
+  assert.equal(f.writes.length,1)
+  assert.equal(f.drafts.length,0)
+})
+
+test('verified manual lookup binds the issue plan and keeps other number drafts separate',async t=>{
+  const f=await mount(t,base,{async read(key){
+    if(!key) return base
+    assert.equal(key,'lookup:child:42:11')
+    return {...base,lookup:{title:'保留输入',specification:'- [ ] 不丢草稿',dependencies:[41]}}
+  }})
+  await f.change('执行对象','child')
+  await f.change('父图编号','11')
+  await f.change('工单编号','42')
+  await f.change('c1 · 负例','原始输入')
+  await f.click('核对并预填工单')
+  await f.click('核对并预填工单')
+  assert.equal(f.get('交付目标').value,'保留输入')
+  assert.equal(f.get('c1 · 来源').value,'#42 ← #41')
+  await f.change('工单编号','43')
+  assert.equal(f.get('验收条件 1').value,'')
+  await f.change('工单编号','42')
+  assert.equal(f.get('验收条件 1').value,'不丢草稿')
+  await f.click('恢复预填前的内容')
+  assert.equal(f.get('c1 · 负例').value,'原始输入')
+  assert.equal(f.writes.length,0)
 })

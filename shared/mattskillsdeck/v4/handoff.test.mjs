@@ -1,3 +1,4 @@
+import './github-read.fixture.mjs'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdtemp, readdir, realpath, rm } from 'node:fs/promises'
@@ -67,6 +68,8 @@ test('plans are unique and host-specific and retain planning-only restrictions',
 test('the installed CLI plans a continuation without writing a record, claim or factory event', async t => {
   const cwd = await mkdtemp(join(await realpath(tmpdir()), 'handoff-cli-'))
   t.after(() => rm(cwd, { recursive: true, force: true }))
+  execFileSync('git',['init','-q'],{cwd,windowsHide:true})
+  execFileSync('git',['remote','add','origin','https://github.com/fixture-team/fixture-project.git'],{cwd,windowsHide:true})
   const { projectId, revision, head, cliPath } = await factoryOperation(cwd, false)
   await factoryOperation(cwd, true, { projectId, revision, head, op: 'create', map: '42',
     requestId: 'initial', title: 'untrusted-title', strategy: 'persistent', mode: 'autonomous', scope: 'workflow',
@@ -74,7 +77,7 @@ test('the installed CLI plans a continuation without writing a record, claim or 
   const env = { ...process.env, ...codex }
   delete env.DSH_SESSION_ID
   delete env.DSH_PROFILE
-  const cli = (...args) => JSON.parse(execFileSync(process.execPath, [cliPath, ...args],
+  const cli = (...args) => JSON.parse(execFileSync(process.execPath, ['--import',new URL('./github-read.fixture.mjs',import.meta.url).href,cliPath, ...args],
     { cwd, encoding: 'utf8', windowsHide: true, env, stdio: 'pipe' }))
   const before = cli('status')
   const files = await readdir(cwd, { recursive: true })

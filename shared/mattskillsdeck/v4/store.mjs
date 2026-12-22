@@ -1,9 +1,13 @@
+import {hasObservation,normalizedText} from './observation.mjs'
+import {isOccupied,authorizeExecution,executionFacts,verifyExecutionTicket} from './execution.mjs'
+import {compactPlan,checkRegressions} from './acceptance-plan.mjs'
+import {checkRemoteTarget,checkDispatchTarget} from './issue-identity.mjs'
 import {matchImprovements} from './improvement-match.mjs'
 import {progressTracker,capture,summarize} from './progress-summary.mjs'
 import { applyGate } from './acceptance-gate.mjs'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, open, readFile, readdir, realpath, rename, rmdir, unlink, writeFile } from 'node:fs/promises'
-import { fingerprint, inspect, storage } from './workspace.mjs'
+import { integratedCommit, fingerprint, inspect, storage, repositoryBinding, ownerRoot, githubRepository } from './workspace.mjs'
 import { currentFormat, runsFrom } from './run.mjs'
 import { improvementLibrary } from './retro.mjs'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
@@ -63,12 +67,22 @@ async function directory(path, create = false) {
   return stat
 }
 
-async function project(root) {
+async function project(root, archive = false) {
   if (typeof root !== 'string' || !isAbsolute(root)) throw new Error('Expected absolute project directory')
   const actual = await realpath(root)
   const stat = await directory(root)
   if (!stat || canonical(actual) !== canonical(root)) throw new Error('Unsafe project directory or link')
-  const projectId = hash(JSON.stringify([canonical(actual), stat.dev, stat.ino]))
+  const identity = [canonical(actual), stat.dev, stat.ino]
+  if (archive) return {root:actual,projectId:hash(JSON.stringify(identity)),dir:join(actual,'.scratch','mattskillsdeck-v4')}
+  const owner = await ownerRoot(actual)
+  if (canonical(owner) !== canonical(actual)) {
+    const [primaryRepo,workerRepo] = await Promise.all([githubRepository(owner),githubRepository(actual)])
+    if (!primaryRepo || primaryRepo.toLowerCase() !== workerRepo?.toLowerCase()) throw new Error('Foreign worktree origin')
+    const primary = await project(owner)
+    const workerId = hash(JSON.stringify([...identity, await repositoryBinding(actual,true)]))
+    return {...primary,workerId,workerRoot:actual}
+  }
+  const projectId = hash(JSON.stringify([...identity, await repositoryBinding(actual)]))
   return { root: actual, projectId, dir: storage(actual) }
 }
 
@@ -103,6 +117,31 @@ async function revisionsIn(dir) {
 }
 
 // A change hint only. It cannot certify a workspace, a report or acceptance.
+// One attempt per open ticket incarnation. A crash after reservation requires
+// reconciliation, never a blind retry by the second host.
+async function completionPath(root, plan) {
+  const state=await project(root)
+  if(state.workerId || state.projectId!==plan.project || (await revisionsIn(state.dir)).length!==plan.revision ||
+     await fingerprint(root)!==plan.head) throw Error('工作区或验收已变化，请重新生成计划。')
+  const folder=join(state.dir,revisionName(1))
+  if(!await directory(folder)) throw Error('缺少工厂记录。')
+  return join(folder,'close-'+hash(JSON.stringify([plan.node,plan.opened]))+'.json')
+}
+
+export async function checkCompletionReservation(root,plan) {
+  if(await inspect(await completionPath(root,plan))) throw Error('已有关闭尝试，请用 reconcile 核对原票，勿重复写入。')
+}
+
+export async function reserveCompletion(root,plan) {
+  const path=await completionPath(root,plan)
+  try {
+    await writeFile(path,JSON.stringify(plan),{flag:'wx',mode:0o600})
+  } catch(error) {
+    if(error.code==='EEXIST') throw Error('已有关闭尝试，请先核对原票，勿重复写入。')
+    throw error
+  }
+}
+
 export async function readFactoryRevision(root) {
   const { dir, projectId } = await project(root)
   return { projectId, revision: (await revisionsIn(dir)).length }
@@ -110,8 +149,8 @@ export async function readFactoryRevision(root) {
 
 // Never interpret a free-form proof as a path. Only a text file directly
 // inside this map's verified creation revision may certify reuse.
-async function proofDigest(dir,start,proof){
-  const prefix='.scratch/mattskillsdeck-v4/'+revisionName(start)+'/'
+async function proofDigest(dir,start,proof,archive=false,observe){
+  const prefix=(archive?'.scratch/mattskillsdeck-v4/':'.scratch/mattskillsdeck-v6/')+revisionName(start)+'/'
   if(typeof proof!=='string'||!proof.startsWith(prefix))return null
   const match=/^([a-zA-Z0-9_-]+\.(?:log|txt|md)):(\d+)(?:\s|$)/.exec(proof.slice(prefix.length))
   if(!match)return null
@@ -119,14 +158,61 @@ async function proofDigest(dir,start,proof){
     const folder=join(dir,revisionName(start))
     if(!await directory(folder))return null
     const text=await readLocal(join(folder,match[1]),1024**2)
-    if(!text.split('\n')[Number(match[2])-1]?.trim())return null
+    const line=text.split('\n')[Number(match[2])-1]?.trim()
+    if(!line)return null
+    if(observe)observe(line)
     return hash(text)
   }catch{return null}
 }
 
+function criterionRevision(run,item) {
+  return run.events.findLast(e=>e.op==='revise' && e.affected?.includes(item.id))?.revision ?? run.events[0].revision
+}
+
+// Bind evidence at admission. Never infer a host session from the author's label.
+function bindSource(state,run,command,line,measurement) {
+  if (!hasObservation(line,4096) ||
+      /^(?:构建成功|录屏采样|测试替身|界面预览|人工反馈|npm run build|build (?:passed|succeeded)|preview|mock|screenshot)[。.！!]*$/iu.test(line) ||
+      (command.op==='counter' && line!==command.actual) ||
+      !command.integration || !command.ticketNode)
+    throw Error('缺少当前运行的原始观察，请在创建修订目录记录实测并提供 文件名:行号。')
+  const item=run.criteria.find(i=>i.id===command.criterion)
+  const kind=command.kind ?? 'counter:'+command.caseId
+  const rows=command.observation?.checks
+  if (['codex','dsh'].includes(kind) && (!Array.isArray(rows) || !rows.length ||
+      rows.some(row=>!hasObservation(row?.actual) || !line.includes(row.actual) || row.host!==kind ||
+        row.head!==state.head || row.loaded?.projectId!==state.projectId || row.loaded.map!==run.map ||
+        row.sent!==false || row.draftPreserved!==true))) throw Error('缺少当前宿主实测观察或草稿保护记录。')
+  const observation=hash(normalizedText(line))
+  const counter=item.counters.find(c=>c.caseId===command.caseId)
+  const scenario=counter?.input ?? item.text
+  const expected=counter?.expected ?? item.plan?.test ?? item.text
+  const revision=criterionRevision(run,item)
+  const repairRevision=run.events.findLast(e=>e.criterion===item.id &&
+    (e.action==='repair' || e.result==='fail' || e.op==='progress'))?.revision ?? 0
+  const binding={repairRevision,scenario,expected,projectId:state.projectId,runId:run.runId,ticket:command.ticketNode,
+    criterion:item.id,revision,kind,head:state.head,integration:command.integration,actor:command.actor}
+  for(const {command:prior,measurement:previousDigest} of state.log) {
+    const old=prior.certification
+    if(old?.observation===observation && (previousDigest===measurement ||
+        old.binding.kind!==kind || old.binding.runId!==run.runId || old.binding.ticket!==command.ticketNode ||
+        old.binding.criterion!==item.id || old.binding.actor!==command.actor))
+      throw Error('不能跨票、跨版本、跨执行身份或跨检查复用原始观察。')
+  }
+  if (['spec','quality'].includes(kind)) {
+    const prior=reports(run,item).filter(e=>e && !['spec','quality'].includes(e.kind) && e.result==='pass')
+    if(prior.some(e=>!e.certification || e.integration!==command.integration || e.head!==state.head ||
+        e.certification.binding.revision!==revision || !state.log[e.revision-1].measurement || state.log[e.revision-1].measurement!==state.log[e.revision-1].currentDigest))
+      throw Error('集成版本或原始凭据变化，请重新实测。')
+  }
+  return {binding,observation}
+}
+
 function reports(run,item){
   const checks=item.counters.map(c=>run.events.findLast(e=>e.criterion===item.id&&e.caseId===c.caseId&&e.action==='verify'))
-  return [...checks,...item.evidence]
+  const supplemental=['codex','dsh'].filter(k=>!item.needs.includes(k)).map(kind=>
+    run.events.findLast(e=>e.op==='evidence' && e.criterion===item.id && e.kind===kind && e.execution && e.head===run.head))
+  return [...checks,...item.evidence,...supplemental.filter(Boolean)]
 }
 
 function damaged(log,run,item){
@@ -170,8 +256,8 @@ function verified(log,run,pending){
   }).map(i=>i.id)
 }
 
-async function load(root) {
-  const state = await project(root)
+async function load(root, archive = false) {
+  const state = await project(root, archive)
   const { dir, projectId } = state
   const log = []
   const requests = new Set()
@@ -185,15 +271,15 @@ async function load(root) {
     checkCapacity(log.length + 1, size)
     const { checksum, ...entry } = JSON.parse(raw)
     if (entry.command?.projectId !== projectId) throw new Error('Factory history projectId mismatch')
-    if (Object.keys(entry).length !== (5+Number(!!entry.basis&&entry.format>=8)+Number(!!entry.measurement&&entry.format>=8)) || ![1, 2, 3, 4, 5, 6, 7, currentFormat].includes(entry.format) ||
+    if (Object.keys(entry).length !== (5+Number(!!entry.nodes)+Number(!!entry.basis&&entry.format>=8)+Number(!!entry.measurement&&entry.format>=8)) || ![1, 2, 3, 4, 5, 6, 7, currentFormat].includes(entry.format) ||
         entry.command.revision !== log.length || requests.has(entry.command.requestId) ||
         entry.previous !== previous || typeof entry.version !== 'string' || !/^[a-f0-9]{64}$/.test(entry.version) ||
         typeof entry.at !== 'string' || new Date(entry.at).toISOString() !== entry.at ||
         checksum !== hash(JSON.stringify(entry))) throw new Error('Factory history is corrupt or checksum does not match')
     entry.command = ownCommand(entry.command)
-    const start=log.find(e=>e.command.map===entry.command.map&&e.command.op==='create')
+    const start=log.findLast(e=>e.command.map===entry.command.map&&e.command.op==='create')
     if(start&&entry.measurement){
-      const value=await proofDigest(dir,start.command.revision+1,entry.command.proof)
+      const value=await proofDigest(dir,start.command.revision+1,entry.command.proof,archive)
       Object.defineProperty(entry,'currentDigest',{value})
     }
     if(entry.command.op==='evidence'){
@@ -209,19 +295,22 @@ async function load(root) {
     requests.add(entry.command.requestId)
     log.push(entry)
   }
+  if (archive) return {log, previous}
   const inventory = Object.create(null)
   return { ...state, head: await fingerprint(state.root, inventory), inventory, log, previous, size }
 }
 
-function snapshot({ projectId, head, log, inventory },pending) {
+function snapshot({ projectId, head, log, inventory, workerId },pending) {
   const runs = runsFrom(log, head, progressTracker(inventory,run=>verified(log,run,pending),(run,item)=>damaged(log,run,item)))
+  for (const run of runs) if (run.events.some(e=>e.execution)) run.execution=executionFacts(run)
   const improvements = improvementLibrary({ projectId, head, runs })
-  return { projectId, revision: log.length, head, cliPath, runs, improvements }
+  const retired = log.filter(e=>e.command.op==='retire').map(({command,at})=>({map:command.map,runId:command.runId,at,reason:command.reason,stopReceipt:command.stopReceipt}))
+  return { projectId, revision: log.length, head, cliPath, runs, improvements, ...(retired.length ? {retired} : {}), ...(workerId ? {workerId} : {}) }
 }
 
 // Publish complete bytes with create-if-absent semantics across host processes.
 // Interrupted writes leave only unreferenced temp files, never a lock to break.
-async function append(dir, entry, inventory, historySize) {
+async function append(dir, entry, inventory, historySize, verify) {
   const raw = JSON.stringify({ ...entry, checksum: hash(JSON.stringify(entry)) })
   checkCapacity(entry.command.revision + 1, historySize + Buffer.byteLength(raw))
   if (!await exists(dir, true)) throw new Error('Missing storage directory')
@@ -246,6 +335,7 @@ async function append(dir, entry, inventory, historySize) {
     }
     // Nonempty revision directories cannot be replaced by rename.
     if (!await exists(dir)) throw new Error('Missing storage directory')
+    if (verify) await verify()
     await rename(temp, target)
   } catch (error) {
     await unlink(join(temp, 'baseline.json')).catch(e => { if (e.code !== 'ENOENT') throw e })
@@ -261,8 +351,9 @@ async function scheduled(state, command) {
     await fingerprint(state.root) === state.head
   const hosts = result.runs.length ? await expectedHosts(state.root) : {}
   const attempts = []
+  const integration=result.runs.some(r=>r.execution) ? await integratedCommit(state.root).catch(()=>null) : null
   for (const run of result.runs) {
-    const start = state.log.find(e => e.command.op === 'create' && e.command.map === run.map)
+    const start = state.log.findLast(e => e.command.op === 'create' && e.command.map === run.map)
     const folder = join(state.dir, revisionName(start.command.revision + 1))
     const baseline = join(folder, 'baseline.json')
     const original = await inspect(baseline) ? JSON.parse(await readLocal(baseline, 64 * 1024 ** 2)) : null
@@ -282,29 +373,103 @@ async function scheduled(state, command) {
       sealed:!!entry?.measurement && entry.command.requestId===selected.requestId && entry.measurement===entry.currentDigest,
     })
     const records = await applicationRecords(folder)
+    if (run.execution) for (const item of run.criteria) {
+      const fact=run.execution[item.id]
+      const terminal=!run.criteria.some(c=>c.dependsOn.includes(item.id))
+      const sources=reports(run,item).filter(e=>e?.result==='pass')
+      for(const e of sources) {
+        const b=e.certification?.binding
+        const entry=state.log[e.revision-1]
+        const native=['codex','dsh'].includes(e.kind)
+        const gap=!fact || !e.execution || !b || !entry.measurement || entry.measurement!==entry.currentDigest ||
+          b.projectId!==state.projectId || b.runId!==run.runId || b.ticket!==e.ticketNode ||
+          b.revision!==criterionRevision(run,item) || b.criterion!==item.id || b.kind!==(e.kind ?? 'counter:'+e.caseId) || b.actor!==e.actor ||
+          b.head!==e.head || b.integration!==e.integration || (terminal && (!integration || integration!==e.integration)) ||
+          (native && !run.schedule.requests.some(r=>r.check.stage==='native' && r.check.host===e.kind &&
+            r.check.criteria.includes(item.id) && r.status==='passed' && r.actor===e.actor && r.revision===e.revision))
+        if(gap) (item.sourceGaps??=[]).push(b?.kind ?? e.kind ?? e.caseId)
+      }
+    }
     applyGate(run, records)
+    if(run.execution) for(const item of run.criteria) {
+      const fact=run.execution[item.id]
+      if(fact?.phase==='accepted' && item.status!=='accepted') fact.phase='review'
+    }
     if(selected?.op==='evidence'&&run.criteria.some(i=>i.id===selected.criterion&&i.status==='accepted')&&await current()){
       const path=join(state.dir,revisionName(result.revision),'accepted.log')
       const seal=hash('accepted:'+hash(JSON.stringify(state.log.at(-1))))
       await writeFile(path,seal,{flag:'wx',mode:0o600}).catch(e=>{if(e.code!=='EEXIST')throw e})
     }
     summarize(run,state.head)
+    for (const item of run.criteria) {
+      item.acceptance = {
+        ...item.plan ?? compactPlan(run,item),
+        sources:reports(run,item).filter(e=>e?.certification).map(e=>{
+          const entry=state.log[e.revision-1]
+          return {...e.certification.binding,proof:e.proof,digest:entry.measurement,
+            intact:!!entry.measurement && entry.measurement===entry.currentDigest,
+            baseline:run.baseline,loaded:e.observation?.checks?.map(c=>c.loaded).filter(Boolean) ?? []}
+        }),
+        checks:run.schedule.requests.filter(r=>r.check.criteria.includes(item.id)).map(r=>r.check.id),
+      }
+    }
     attempts.push(...records)
   }
   result.applications = applicationReport(result,attempts,state.log)
   return result
 }
 
+export async function readArchive(root) {
+  const {log,previous} = await load(root,true)
+  // Never expose a live reporter, draft target or transferable approval.
+  const historical=runsFrom(log,log.at(-1)?.version)
+  const snapshot={projectId:log[0]?.command.projectId, head:log.at(-1)?.version, runs:historical}
+  const {entries,issues}=improvementLibrary(snapshot)
+  // The directory identity predates repository binding. Keep these decisions
+  // out of the live library, including when issue numbers happen to match.
+  const archivedDecisions=entries.map(({status,...entry})=>({...entry,historicalStatus:status,readOnly:true}))
+  const runs = historical.map(({map,title,paused,events}) =>
+    ({map,title,paused,events:events.length,status:'archived'}))
+  const history = log.map(({command,version,at,format,measurement,currentDigest}) => ({
+    revision:command.revision+1, map:command.map, version, at, format, action:command.op,
+    material:command, proofStatus:measurement ? (measurement===currentDigest?'intact':'missing-or-changed') : 'unverified'
+  }))
+  return {readOnly:true,revision:log.length,checksum:previous,runs,history,archivedDecisions,archiveIssues:issues}
+}
+
 export async function readFactory(root) {
   return scheduled(await load(root))
 }
 
-export async function writeFactory(root, command) {
-  command = ownCommand(command)
+export function previewId({ projectId, map, revision, head, criteria, counterChanges }) {
+  return hash(JSON.stringify([projectId, map, revision, head, criteria, counterChanges]))
+}
+
+export async function writeFactory(root, command, verify, identify) {
+  const original = ownCommand(command)
+  command = {...original}
+  const preview = command.previewId
+  if (command.op === 'revise') {
+    if (preview !== undefined && preview !== previewId(command)) throw Error('Preview the exact revision before confirming')
+    delete command.previewId
+  }
   const state = await load(root)
   if (command.projectId !== state.projectId) throw new Error('projectId mismatch')
+  if (command.sourceWorker !== undefined || command.workerHead !== undefined) throw new Error('Reserved worktree fields')
+  if (command.certification!==undefined || command.execution!==undefined || command.ticketNode!==undefined || command.commit!==undefined || command.integration!==undefined) throw Error('Reserved execution identity')
+  if (identify) {
+    command.actor=await identify()
+    command.execution=true
+  }
+  if (state.workerId) {
+    if (command.op !== 'progress' || command.workerId || command.inputs || command.task ||
+      !['ready','waiting','blocked'].includes(command.state) && !(identify && command.state==='running')) throw new Error('Restricted worktree operation')
+    command.sourceWorker = state.workerId
+    command.workerHead = await fingerprint(state.workerRoot)
+  }
   const previous = state.log.find(e => e.command.requestId === command.requestId)
   if (previous) {
+    if (identify) for (const key of ['ticketNode','commit','integration','certification']) if(previous.command[key]) command[key]=previous.command[key]
     if (!isDeepStrictEqual(previous.command, command)) throw new Error('requestId was used for another command')
     return scheduled(state, command.revision + 1 === state.log.length && previous.version === state.head ? command : null)
   }
@@ -327,12 +492,65 @@ export async function writeFactory(root, command) {
     if (command.head !== state.head) throw new Error('Missing or stale head; preview again')
     if (command.confirmed !== true) throw new Error('Preview and explicitly confirm changes first (confirmed: true)')
   }
-  const prior=snapshot(state).runs.find(r=>r.map===command.map)
+  const runs=snapshot(state).runs
+  const prior=runs.find(r=>r.map===command.map)
+  if (['revise','retire'].includes(command.op) && Object.values(prior?.execution ?? {}).some(isOccupied))
+    throw Error('先暂停并由执行者确认停止，不能替在途任务签收。')
+  if (identify) {
+    if (command.head!==state.head) throw Error('Missing or stale head')
+    // A stale integration can be re-measured without impersonating a new executor.
+    if (command.op!=='progress' && prior?.execution?.[command.criterion]?.phase==='accepted') {
+      const live=(await scheduled(state)).runs.find(r=>r.runId===prior.runId)
+      if(live.criteria.find(i=>i.id===command.criterion)?.status!=='accepted')
+        prior.criteria.find(i=>i.id===command.criterion).status='ready'
+    }
+    authorizeExecution(runs,prior,command)
+    if (prior.execution?.[command.criterion]?.phase==='stopPending' && command.state==='blocked') command.ticketNode=prior.events.find(e=>e.criterion===command.criterion && e.execution)?.ticketNode
+    else command.ticketNode=await verifyExecutionTicket(state.root,prior,command)
+    if (command.state==='ready') command.commit=await integratedCommit(root)
+    if (command.op!=='progress') {
+      const receipt=prior.execution?.[command.criterion]
+      if (!receipt?.commit) throw Error('缺少实施提交。')
+      command.integration=await integratedCommit(state.root,receipt.commit)
+    }
+  } else if (prior?.execution && (['progress','evidence'].includes(command.op) || command.op==='counter' && command.action!=='define')) throw Error('Missing verified session')
+  if (command.op === 'revise' && prior?.criteria.some(item =>
+      item.counters.some(c=>c.round || c.failureRevision || c.status==='failed') &&
+      !command.criteria?.some(next=>next.id===item.id))) {
+    throw Error('Retain failed criteria and their original IDs when revising')
+  }
+  // Planning notes remain valid. Never bind execution inputs or assign a task
+  // before promotion, even on a waiting or blocked checkpoint.
+  if (prior?.scope === 'stage' && command.op === 'progress' &&
+      (command.state === 'running' || command.task !== undefined || command.inputs !== undefined || command.workerId !== undefined)) {
+    throw new Error('Planning only: confirm workflow scope before assigning tasks or binding execution inputs')
+  }
+  const bindingWork = command.task !== undefined || command.inputs !== undefined || command.workerId !== undefined
+  const assigned=prior?.criteria.find(item=>item.id===command.criterion)
+  if (!identify && command.op==='progress' && ['running','waiting','blocked'].includes(assigned?.status) &&
+      assigned.actor && assigned.actor!==command.actor) throw Error('Already running. Verify the current worktree assignment before taking over.')
+  const explicitPlan = Array.isArray(command.criteria) ? command.criteria.some(item=>item?.plan) :
+    prior?.criteria.some(item=>item.plan)
+  const requireHead = bindingWork || (command.op==='progress' && ['running','ready'].includes(command.state) && prior?.head!==state.head) ||
+    (explicitPlan && ['progress','create','resume'].includes(command.op))
+  if (requireHead && command.head !== state.head) throw Error('Missing or stale head; refresh before execution')
+  const repair = prior?.paused && command.op === 'revise' && (explicitPlan || prior.criteria.some(item=>item.plan))
+  if (repair && (!preview || command.counterChanges || !command.criteria?.every(item=>item.plan)))
+    throw Error('Map is paused. Preview a complete plan repair without counter changes.')
+  if (command.workerId !== undefined && (command.op !== 'progress' || command.state !== (identify?'waiting':'running') ||
+      !/^[a-f0-9]{64}$/.test(command.workerId) || !prior || prior.scope !== 'workflow')) throw new Error('Invalid worktree assignment')
+  if (state.workerId && !identify) {
+    const grant = prior?.events.findLast(e => e.criterion === command.criterion || ['pause','resume','revise'].includes(e.op))
+    if (!grant || grant.workerId !== state.workerId || grant.actor !== command.actor || prior.paused ||
+        grant.head !== state.head || command.head !== state.head) throw new Error('No current worktree assignment')
+  }
   const entry = { format: currentFormat, previous: state.previous, command, version: state.head, at: new Date().toISOString() }
   const moved=prior&&prior.head!==state.head&&['progress','counter','evidence'].includes(command.op)&&prior.events.some(e=>e.inputs)
   if(moved)entry.basis={...capture(prior,state.inventory),approved:verified(state.log,prior)}
   if(prior&&['evidence','counter'].includes(command.op)&&command.result==='pass'){
-    const value=await proofDigest(state.dir,prior.events[0].revision,command.proof)
+    let line
+    const value=await proofDigest(state.dir,prior.events[0].revision,command.proof,false,text=>{line=text})
+    if(identify)command.certification=bindSource(state,prior,command,line,value)
     if(value){
       entry.measurement=value
       Object.defineProperty(entry,'currentDigest',{value})
@@ -354,15 +572,94 @@ export async function writeFactory(root, command) {
   const needsProofGate = result.runs.some(run => run.events.some(event => event.rejectedAtFormat === 5))
   entry.format = Math.max(state.log.at(-2)?.format ?? 1, entry.basis||entry.measurement||command.task ? 8 : pausedControl ? 6 : needsProofGate ? 5 : 4)
   try {
-    await append(state.dir, entry, state.inventory, state.size)
+    if (!['pause','retire'].includes(command.op) && command.result !== 'fail' && (explicitPlan || bindingWork || !['waiting','blocked'].includes(command.state))) {
+      const run = result.runs.find(item => item.map === command.map)
+      const implementation = ['create','promote','revise','resume','progress','evidence'].includes(command.op) ||
+        (command.op==='counter' && command.action!=='define') ||
+        (command.op==='record' && command.section==='experiment' && command.entry?.type!=='plan')
+      if (implementation && run.scope==='workflow' && result.improvements.entries.some(entry=>entry.status==='active')) {
+        const planned = (await scheduled(state)).runs.find(r=>r.map===command.map)
+        checkRegressions(planned.schedule,['create','revise'].includes(command.op))
+      }
+      const nodes = await checkRemoteTarget(state.root,run.target,run.createdAt,run.nodes,run,undefined,repair ? prior : undefined)
+      if (!run.nodes) entry.nodes = nodes
+    }
+    await append(state.dir, entry, state.inventory, state.size, async () => {
+
+      if (command.certification && (await proofDigest(state.dir,prior.events[0].revision,command.proof)!==entry.measurement ||
+          await integratedCommit(state.root)!==command.integration)) throw Error('集成版本或原始凭据变化。')
+      if (verify) await verify()
+      if (identify && await identify()!==command.actor) throw Error('Execution session changed')
+      const current = await project(root)
+      if (current.workerId !== state.workerId || (state.workerId && command.workerHead !== await fingerprint(state.workerRoot))) throw new Error('Changed worktree')
+      if (command.op!=='pause' && await fingerprint(current.root)!==state.head) throw Error('Workspace changed while verifying plan')
+      if (current.projectId !== state.projectId) throw new Error('Factory projectId changed')
+    })
   } catch (error) {
     if (!['EEXIST', 'EPERM', 'ENOTEMPTY'].includes(error.code) ||
         (await load(root)).log.length <= command.revision) throw error
-    return writeFactory(root, command)
+    if (state.workerId) throw new Error('Concurrent worktree report, read status')
+    return writeFactory(root, original, verify, identify)
   }
   if (['evidence', 'counter', 'revise', 'promote'].includes(command.op)) {
     const now = await fingerprint(state.root)
     if (now !== state.head) return readFactory(root)
   }
   return scheduled(state, command)
+}
+
+// Keep draft receipts separate from the business revision. A preview cannot
+// advance a task, invalidate its version or act as an execution receipt.
+export async function draftJournal(root,snapshot,run,source,command,verify) {
+  const state=await project(root)
+  const dir=join(state.dir,revisionName(run.events[0].revision),'drafts')
+  const owner=hash(source)
+  const events=[]
+  let pending
+  for (const name of await revisionsIn(dir)) {
+    if (!await directory(join(dir,name))) throw Error('Missing draft journal entry')
+    const {checksum,...entry}=JSON.parse(await readLocal(join(dir,name,'command.json'),4096))
+    const e=entry.command
+    if (hash(JSON.stringify(entry))!==checksum || e.runId!==run.runId || e.revision!==events.length)
+      throw Error('草稿记录不完整，请核对原聊天。')
+    if (e.action==='request') pending=e
+    if (['filled','checked'].includes(e.action)) pending=null
+    events.push(e)
+  }
+  if (command) {
+    const {action,requestId}=command
+    const close=['filled','checked'].includes(action)
+    if (state.workerId || state.projectId!==command.projectId || snapshot.revision!==command.revision ||
+        snapshot.head!==command.head || command.map!==run.map || command.runId!==run.runId ||
+        !['preview','copy','request','filled','checked','requested'].includes(action) ||
+        typeof requestId!=='string' || !/^[a-z0-9-]{1,80}$/i.test(requestId) || source.endsWith('/undefined'))
+      throw Error('草稿身份或版本已变化。')
+    if (action==='request' && (events.length>maxRevisions-3 ||
+        events.some(e=>e.action==='request' && e.requestId===requestId))) {
+      throw Error('草稿请求编号重复或记录空间不足，请核对。')
+    }
+    if (action==='requested' && events.at(-1)?.action!=='request') throw Error('重复回执')
+    if (close || action==='requested') {
+      if (pending?.source!==owner || pending?.requestId!==requestId) throw Error('请在原聊天核对草稿。')
+    } else {
+      if (pending || run.paused || run.status==='accepted' || run.head!==snapshot.head)
+        throw Error('草稿待核对或运行已变化。')
+      if (action!=='preview') {
+        if (run.scope==='workflow') checkRegressions(run.schedule)
+        await checkDispatchTarget(root,run)
+      }
+    }
+    const e={op:'draft',action,requestId,source:owner,runId:run.runId,revision:events.length,
+      version:snapshot.head,at:new Date().toISOString()}
+    await append(dir,{command:e},null,events.length*1024,async()=>{
+      await verify()
+      if ((await revisionsIn(state.dir)).length!==snapshot.revision || await fingerprint(state.root)!==snapshot.head)
+        throw Error('草稿核验期间运行变化。')
+    })
+    events.push(e)
+    if (action==='request') pending=e
+    if (close) pending=null
+  }
+  return {events:events.slice(-30).map(({action,at})=>({action,at})),
+    pending:pending ? {mine:pending.source===owner,requestId:pending.requestId} : null}
 }

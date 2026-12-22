@@ -4,7 +4,7 @@ import { JSDOM } from 'jsdom';
 import { listIssues } from '../../vendor/mattskills-1.8.0-rc.7/lib/tracker/backends/github/issues.js';
 import { normalizePanelPayload } from './panel-payload.mjs';
 
-const client = await readFile(new URL('dist/client.js', import.meta.url), 'utf8');
+const client = await readFile(process.env.MSD_BOARD_CLIENT || new URL('dist/client.js', import.meta.url), 'utf8');
 const row = (n, title, labels = [], parentKey = null, state = 'OPEN') => ({ key: String(n), number: n, title, labels: labels.map(name => ({ name })), parentKey, state, type: 'issue', assignees: [], blockedBy: [], url: `https://github.com/fixture/repo/issues/${n}` });
 const spec = row(80, 'Specification', ['ready-for-agent', 'wayfinder:task', 'spec'], '77');
 const first = row(83, 'Searchable child', ['ready-for-agent', 'wayfinder:task'], '80');
@@ -27,7 +27,7 @@ const sessions = { current: session.id, byId: { spec: session }, items: [session
 spec.children = [first, second];
 spec.childrenRead = { state: 'complete', total: 2 };
 const map = { ...row(77, 'Roadmap', ['wayfinder:map']), type: 'map', tickets: [spec, row(78, 'Map decision', [], '77')], stats: { total: 2, open: 2, closed: 0 } };
-const snapshot = { ok: true, workspaceRoot: '/fixture', repoRoot: '/fixture', repository: { name: 'fixture/repo', url: 'https://github.com/fixture/repo' }, repo: { owner: 'fixture', name: 'repo' }, issues: [...rows, ...map.tickets], maps: [map], labels: [], selection: { backendId: 'github' }, backendModules: [{ id: 'github' }] };
+const snapshot = { ok: true, workspaceRoot: '/fixture', repoRoot: '/fixture', repository: { name: 'fixture/repo', url: 'https://github.com/fixture/repo' }, repo: { owner: 'fixture', name: 'repo' }, issues: [map, ...rows, map.tickets[1]], maps: [map], labels: [], selection: { backendId: 'github' }, backendModules: [{ id: 'github' }] };
 w.eval(client);
 const dispose = w.MattSkillsCodex.mount(w.document.getElementById('root'), {
   sessions: { list: { getSnapshot: () => sessions, subscribe: () => () => {} }, get: () => session },
@@ -41,6 +41,10 @@ const dispose = w.MattSkillsCodex.mount(w.document.getElementById('root'), {
 const until = async check => { for (let i = 0; i < 150; i++) { if (check()) return; await new Promise(resolve => setTimeout(resolve, 20)); } assert.fail('UI timeout: ' + w.document.body.textContent.slice(-900)); };
 const findRow = n => [...w.document.querySelectorAll('[role="button"]')].find(el => el.getAttribute('aria-label')?.startsWith('#' + n + ' '));
 try {
+  await until(() => findRow(77));
+  assert.ok(!findRow(80) && !findRow(78), 'map children start collapsed');
+  const expandMap=()=>w.document.querySelector('[data-board-item="77"] button[aria-expanded]').click();
+  expandMap();
   await until(() => findRow(80));
   assert.ok(findRow(90), 'independent task stays visible');
   assert.ok(!findRow(91)?.querySelector('[data-child-count]'), 'an ordinary leaf does not display a child count');
@@ -56,7 +60,7 @@ try {
   await until(() => findRow(144));
   assert.equal(findRow(80).querySelector('[data-spec-count]')?.textContent, 'spec 1/2', 'the spec tag shows completed and total children');
   assert.equal(findRow(80).querySelector('.dsws-tags .dsws-chip')?.textContent, 'spec 1/2', 'the spec summary stays at the visible start of collapsed tags');
-  assert.ok(!findRow(78), 'map decisions stay in the map page');
+  assert.ok(findRow(78)?.closest('[data-board-item="77"]'), 'map decisions stay under the expanded map');
   const search = w.document.querySelector('[data-spec-search]');
   assert.ok(search, 'task search is available');
   search.value = 'Searchable child';
@@ -83,7 +87,7 @@ try {
   findRow(83).click();
   await until(() => w.document.querySelector('[data-parent-spec]'));
   assert.match(w.document.querySelector('[data-parent-spec]').textContent, /所属规格.*#80/);
-  assert.ok(w.document.querySelector('[data-bottom-action-bar] button[aria-label="填入当前聊天"]'), 'child retains its own direct fill action');
+  assert.ok(w.document.querySelector('[data-bottom-action-bar] [data-open-factory]'), 'child retains its own factory navigation');
   w.document.querySelector('[data-parent-spec] a').click();
   await until(() => w.document.querySelector('[data-spec-children]'));
   console.log('PASS spec list folding and bidirectional detail navigation');

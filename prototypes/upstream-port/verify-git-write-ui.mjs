@@ -9,7 +9,9 @@ export async function verifyGitWriteUi({ host, project, git, remote }) {
   const dom = new JSDOM('<main id="root"></main>', { url: "https://adapter.invalid", runScripts: "outside-only", pretendToBeVisual: true, virtualConsole: new VirtualConsole() });
   const { window } = dom;
   window.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
-  window.eval(await readFile(new URL("dist/client.js", import.meta.url), "utf8"));
+  let rejection
+  const remoteBefore=git(remote,"rev-parse","refs/heads/test-write")
+  window.eval(await readFile(process.env.MSD_BOARD_CLIENT || new URL("dist/client.js", import.meta.url), "utf8"));
   const session = { id: "fixture", cwd: project };
   const calls = [];
   const dispose = window.MattSkillsCodex.mount(window.document.getElementById("root"), {
@@ -22,7 +24,11 @@ export async function verifyGitWriteUi({ host, project, git, remote }) {
         repo: { owner: "fixture", name: "repo" },
         selection: { backendId: "github", source: "explicit" }, generatedMs: Date.now(),
       } };
-      return host.call(request.method, request.payload ?? {});
+      try { return await host.call(request.method, request.payload ?? {}) }
+      catch(error) {
+        if(request.method==='gitPush')rejection=error
+        throw error
+      }
     } } },
   }, { sessionId: session.id, session, useSessions: f => f({ current: session.id, byId: { [session.id]: session }, items: [session] }) });
   const select = s => window.document.querySelector(s);
@@ -55,9 +61,12 @@ export async function verifyGitWriteUi({ host, project, git, remote }) {
     select('[data-vc-action="push"]').click();
     await until(() => select('[data-vc-confirm="push"]'));
     select("[data-vc-confirm-ok]").click();
-    await until(() => pushes() === 1 && select('[data-vc-op-result="done"]') && !select("[data-vc-running]"));
-    assert.equal(git(project, "rev-parse", "HEAD"), git(project, "--git-dir", remote, "rev-parse", "refs/heads/test-write"));
+    await until(() => rejection && select('[data-vc-op-result="failed"]') && !select("[data-vc-running]"))
+    assert.equal(pushes(),1)
+    assert.match(rejection.message,/旧推送或发布入口/)
+    assert.equal(git(remote,"rev-parse","refs/heads/test-write"),remoteBefore)
+    assert.notEqual(git(project,"rev-parse","HEAD"),remoteBefore)
     assert.ok(calls.filter(m => m === "gitStatus").length >= 3, "write completion refreshes real status");
-    console.log("PASS original UI stage/commit, push cancel/confirm and post-write refresh -> real git");
+    console.log("PASS original UI stage/commit, push cancel/denial and post-write refresh -> real git");
   } finally { dispose(); window.close(); }
 }

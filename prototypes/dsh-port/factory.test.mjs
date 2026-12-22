@@ -129,18 +129,9 @@ test('DSH carries both choices through the Issue and catalog entry points in eit
         const catalog = await prompt('contextRequest', { id: 'mapExecute', values: { url, ...options } })
         const action = await prompt('issueAction', { cwd, issue, url, ...options })
         for (const text of [catalog, action.text]) {
-          assert.match(text, /^\/wayfinder\b/)
           assert.ok(text.includes(url))
-          assert.doesNotMatch(text, /Codex app|Codex UI|\$wayfinder|\$to-spec|\$implement-spec/)
-          const en = language === 'en'
-          assert.match(text, mode === 'interactive' ? (en ? /Interactive:/ : /按需交互/) : (en ? /Autonomous:/ : /完全自主/))
-          if (executionScope === 'stage') {
-            assert.match(text, en ? /Single stage/ : /单阶段/)
-            assert.doesNotMatch(text, /\/implement-spec/)
-          } else {
-            assert.match(text, en ? /Full workflow/ : /全流程/)
-            assert.match(text, /\/implement-spec/)
-          }
+          assert.match(text, language==='zh'?/软件工厂/:/software factory/)
+          assert.doesNotMatch(text,/[$/](wayfinder|implement)|deck_issue_report/)
         }
       }
     }
@@ -159,13 +150,16 @@ test('DSH treats scope as an upper bound and never upgrades a map inspection', a
 
 test('DSH supports legacy map aliases and top-level choices override retained form values', async () => {
   const map = await prompt('issueAction', { cwd, issue, url, mode: 'review', values: { mode: 'full' } })
-  assert.match(map.text, /按需交互/)
-  assert.match(map.text, /全流程/)
+  assert.match(map.text, /软件工厂/)
+  assert.doesNotMatch(map.text, /全流程/)
+  for (const skill of ['implement #43','/implement\nfoo','unknown']) {
+    await assert.rejects(prompt('contextRequest',{id:'skill',values:{skill}}),/unknown skill/)
+  }
   const requirement = await prompt('contextRequest', {
     id: 'newRequirementDiscussion', language: 'en', mode: 'autonomous', executionScope: 'workflow',
     values: { project: 'demo', language: 'zh', mode: 'interactive', executionScope: 'stage' },
   })
   assert.match(requirement, /^\/grill-with-docs\b/)
   assert.match(requirement, /Autonomous:/)
-  assert.match(requirement, /Full workflow/)
+  assert.match(requirement, /Single stage/)
 })

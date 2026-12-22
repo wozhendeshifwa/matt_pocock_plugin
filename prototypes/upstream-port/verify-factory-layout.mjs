@@ -28,7 +28,7 @@ async function scenario(host) {
   const view = fixture.services.sessions.list.getSnapshot()
   const props = { sessionId: fixture.session.id, session: fixture.session,
     useSessions: select => typeof select === 'function' ? select(view) : view }
-  const state = { projectId: 'local', head: 'a'.repeat(64), revision: 1, runs: [], cliPath: 'C:\\Deck\\cli.mjs' }
+  const state = { binding: 'layout-fixture', projectId: 'local', head: 'a'.repeat(64), revision: 1, runs: [], cliPath: 'C:\\Deck\\cli.mjs' }
   const current = {
     map: '999999999', title: 'Review ' + 'A'.repeat(120), status: 'waiting', mode: 'interactive',
     scope: 'workflow', strategy: 'persistent', next: ['Verify on both hosts'], baseline: 'b'.repeat(64),

@@ -4,7 +4,7 @@ import { JSDOM } from 'jsdom';
 const dom = new JSDOM('<main id="root"></main>', { runScripts:'outside-only' });
 const w = dom.window;
 w.eval(await readFile(new URL('dist/client.js', import.meta.url), 'utf8'));
-let identity = { threadId:'thread-a', projectId:'project-a', projectRoot:'C:/project', cwd:'C:/project' };
+let identity = { repo: 'fixture-binding', threadId:'thread-a', projectId:'project-a', projectRoot:'C:/project', cwd:'C:/project' };
 const mounts = [], messages = [];
 w.setInterval = () => 1;
 w.MattSkillsCodex.mount = (element, services) => { mounts.push(services); return () => {}; };

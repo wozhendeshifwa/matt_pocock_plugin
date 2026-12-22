@@ -83,6 +83,11 @@ for (const required of [
 }
 assert(!second.build.artifact.packedFiles.some((file) => file.endsWith('.test.mjs')), 'tests must not be packed')
 assert(![...packedFiles].some(file => file.startsWith('shared/mattskillsdeck/v4/verify-')), 'do not ship verification fixtures')
+const { factoryBuildId } = await import('../upstream-port/build-factory.mjs')
+const { expectedHosts } = await import(pathToFileURL(path.join(packageRoot, 'shared/mattskillsdeck/v4/native-check.mjs')))
+const installed = await expectedHosts()
+const expected = await factoryBuildId()
+for (const host of ['codex', 'dsh']) assert.equal(installed[host]?.build, expected)
 const factory = await import(pathToFileURL(path.join(packageRoot, 'shared/mattskillsdeck/v4/host.mjs')))
 const project = await mkdtemp(path.join(await realpath(os.tmpdir()), 'mattskillsdeck-installed-'))
 try {

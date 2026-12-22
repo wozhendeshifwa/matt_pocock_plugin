@@ -35,7 +35,7 @@ export async function step(root,phase,{full=false}={}) {
       await define(criterion,'boundary')
       if(full&&criterion==='168')await define(criterion,'added')
     }
-    const path='.scratch/mattskillsdeck-v4/0000000001.rev/fixture-'+criterion+'-'+phase+'.log'
+    const path='.scratch/mattskillsdeck-v6/0000000001.rev/fixture-'+criterion+'-'+phase+'.log'
     const content=await readFile(join(root,criterion+'.txt'),'utf8')
     assert.equal(content,(full||phase===4)&&criterion==='170'?'updated':'initial')
     const result='隔离夹具模拟角色 · '+criterion+' · '+content+' · '+state.head

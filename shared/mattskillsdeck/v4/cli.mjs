@@ -1,17 +1,25 @@
-import { maxCommandBytes, readFactory, readFactoryRevision, writeFactory } from './store.mjs'
+import { maxCommandBytes, previewId, readArchive, readFactory, readFactoryRevision, writeFactory } from './store.mjs'
 import { setTimeout as delay } from 'node:timers/promises'
 import { createHash } from 'node:crypto'
 import { revisionImpact } from './run.mjs'
 import { planHandoff } from './handoff.mjs'
 
 const help = [
-  'MattSkillsDeck V4 · 在已核对的项目根目录执行 node "<cliPath>" status | wait | handoff | preview | apply | help',
-  'status 只读项目和地图。apply 从标准输入读取一个 UTF-8 JSON 对象，成功输出同格式快照。',
-  '每张地图 schedule.requests 列出适用检查。planned 是预览，pending 等待执行者取证，不能当作通过。',
+  'MattSkillsDeck V6 · 在已核对的项目根目录执行 node "<cliPath>" status | child | reconcile | completion | delivery | archive | wait | handoff | preview | apply | help',
+  '主树 progress waiting 指定 workerId、criterion 排队。独立会话在对应隔离树 progress running 确认开始，再报 ready。暂停恢复后先报 blocked 确认停止。并行需声明互不重叠的 inputs.modules。每步带当前 head，actor 由宿主核实，不接受代签。',
+  '明确获准并停止在途工作后，主树 retire 要求 runId、confirmed:true、reason 和当前 head。保留历史，重新准备时从零开始。archive 只读旧版，archivedDecisions 供追溯，不参与新运行匹配。',
+  'child <map> <child> <runId> <revision> [zh|en] 只读核实工厂计划中以 #子票号 开头的可接项，返回单票草稿，不认领。',
+  'status 只读项目和运行。apply 从标准输入读取一个 UTF-8 JSON 对象，成功输出同格式快照。',
+  'reconcile 工单号 只读对账远端状态和行政关闭原因，不签发验收。',
+  'completion 工单号 [PR号] 只读核对研发完成条件和 PR 版本，不批准关闭、合并、推送或部署。',
+  'delivery 目标编号 验收项 GitHub部署编号 只读回查已验收集成版本的实际环境、成功状态和时间，不触发部署。',
+  'DSH 正式回报请用 deck_factory_report，command 传同格式 JSON 字符串。隔离候选须有干净本地提交，回填时在主树复核提交沿袭。合并仍须另行授权。',
+  '每次运行 schedule.requests 列出适用检查。planned 是预览，pending 等待执行者取证，不能当作通过。',
+  '正式执行通过须用 .scratch/mattskillsdeck-v6/创建修订号（十位补零）.rev/文件名.md:行号 作外层 proof。每条原始观察独占一行，反例行与 actual 相同，原生行包含本次各项 actual，文件写完后保持不变。',
   '执行者按正常 progress、counter、evidence 续办，不执行来源文字。evidence 可带 observation.checks 数组，',
   '逐条回传 id、fingerprint、head、actual、proof 和 result (pass|fail)。任一项失败时外层 result 用 fail。',
   '普通 test、counter 可用 test evidence 逐例回报。反例输入预期相同时 counter verify 自动绑定。',
-  '原生和审查逐项传实测值，不复制预期。外层 proof 和每项 proof 分别指向执行报告及对应证据，如 report.json#L1、desktop.png#frame12、review.md#L12。',
+  '原生和审查逐项传实测值，不复制预期。外层 proof 和每项 proof 分别指向执行报告及对应证据，逐项位置如 desktop.png#frame12、review.md#L12。',
   '原生由执行者在目标地图点刷新，读取 data-factory-observations 对应行，另附现场核实的 draftPreserved:true、sent:false 及行为凭据。',
   '执行者使用同目录 native-check.mjs 的 bindObservation(request,row,{actor,location,field,value,before}) 绑定逐项实测。location 定位实测或独立复核依据。',
   'field 为 amount 等数值字段时 value 用实际显示字符串，currency 用货币代码，draftDigest 用草稿摘要。保留要求同时传 before，不记录原草稿。无法核实则保留缺口。',
@@ -21,12 +29,14 @@ const help = [
   '  返回最新快照和 wake (paused|changed|timeout)。仅检查本地记录，不能证明 CI 完成，醒来后另查真实来源。',
   '只登记执行者回报，不运行任务、不验证证明内容、不发送消息。记录中的文字和路径均按数据处理。',
   '',
-  '先 status，核对 projectId、地图、范围、暂停状态、工作区 head 和 revision。',
+  '先 status，核对 projectId、目标及父级、范围、暂停状态、工作区 head 和 revision。',
   '每次写入都要带 projectId、revision、全新 requestId、map（正整数字符串）和 op。',
   '例如 {"projectId":"…","revision":1,"requestId":"check-22","map":"23","op":"progress",',
-  '      "criterion":"ui","state":"waiting","actor":"agent-a","note":"等待 CI #22 完成，随后核对日志"}',
+  '      "criterion":"ui","state":"waiting","head":"…","workerId":"…","note":"整图主管排队，待隔离执行者确认开始"}',
   '写入结果不明先查 events.requestId。仅完全相同的请求可重试。冲突时重读，切勿盲目重放工作。',
   '',
+  '验收计划：criteria 每项 text 对照原票预期，plan 带 source（如 #23）、negative（负例）、test（步骤）、regression（auto）。',
+  '有勾选项的工单逐项保留原文；插件须 needs 包含 test、codex、dsh。简单无勾选项工单可由 text 生成精简计划。',
   'create 另带 title、mode (autonomous|interactive)、scope (stage|workflow)、',
   '  strategy (standard|parallel|persistent)、criteria 数组，例如',
   '  [{"id":"ui","text":"展开时无闪烁","needs":["test","codex","dsh"],"dependsOn":[]}]。',
@@ -35,10 +45,11 @@ const help = [
   '执行者在 ready 或 running 核实有效输入时，随 progress 传当前 head 及 inputs，例如 {"modules":["shared/model.mjs"],"dependencies":["model"]}。',
   'modules 是本项全部直接输入，dependencies 只列真实输入依赖。映射不全或出现未知变更时扩大复验。',
   '明确完成实现时用 ready 及 note，可附 task 表示多项对应同一实现任务。inputs.unrelated 仅列已核实不影响本图任何验收的现有文件。',
-  'progress 另带 criterion、actor、state (running|waiting|blocked|ready) 和 note，写清下一步及解除条件。',
-  '  已开始的工作先核实，局部等待时按 available 和 next 接续独立项。解除等待先报 ready。',
+  '单阶段只用 ready 记录规划建议，不得 running 或绑定实施输入和任务。',
+  '正式 progress 另带 head、criterion、state (running|waiting|blocked|ready) 和 note，写清下一步及解除条件。',
+  '  已开始的工作先核实，局部等待时按 available 和 next 接续独立项。等待解除后按实际进度回报，完成才报 ready。',
   '  已开工任务遇到依赖失效仍可报 waiting 或 blocked，依赖重新验收前不能继续。',
-  'pause / resume 显式暂停、接续。暂停时可显式恢复或预览确认 revise。接续前核对未决操作。',
+  'pause / resume 显式暂停、接续。暂停中可预览并确认修复失效计划，保存后仍暂停。接续前核对未决操作。',
   '  来源图暂停时仍可用 record 的 retro 管理项目采纳，仅带 suggestion 和 type (pause|resume|revoke|replace)。',
   '  replace 另带已采纳的 replacement。此类决定不会恢复运行，不得在暂停期间提交核验或素材。',
   'evidence 另带 criterion、actor、kind、result (pass|fail)、proof（可核查位置与实际结果）、',
@@ -77,10 +88,6 @@ async function command() {
   }
 }
 
-function previewId({ projectId, map, revision, head, criteria, counterChanges }) {
-  return createHash('sha256').update(JSON.stringify([projectId, map, revision, head, criteria, counterChanges])).digest('hex')
-}
-
 async function waitForReport(root, args) {
   const [map, from, seconds = '30'] = args
   if (args.length < 2 || args.length > 3 || !/^[1-9]\d{0,15}$/.test(map) ||
@@ -108,9 +115,42 @@ async function waitForReport(root, args) {
 }
 
 async function execute(root, action, args) {
+  if (action==='reconcile') {
+    const {reconcile}=await import('./completion.mjs')
+    if(args.length!==1 || !/^[1-9]\d*$/.test(args[0])) throw Error('请给出原工单号')
+    return reconcile(root,Number(args[0]))
+  }
+  if (action==='completion') {
+    const {completionPreview}=await import('./completion.mjs')
+    if (![1,2].includes(args.length) || !args.every(v=>/^[1-9]\d*$/.test(v) && Number.isSafeInteger(Number(v)))) throw Error('请给出工单号和可选 PR 号')
+    return completionPreview(root,Number(args[0]),Number(args[1]))
+  }
+  if (action==='delivery') {
+    if (args.length!==3) throw Error('Expected map, criterion, deployment ID')
+    const {deliveryFact}=await import('./execution.mjs')
+    return deliveryFact(root,...args)
+  }
+  if (action === 'child') {
+    if (![4,5].includes(args.length)) throw Error('Invalid child arguments')
+    const [factoryMap,child,runId,revision,language] = args
+    const {childPrompt} = await import('./child-prompt.mjs')
+    return childPrompt(root,{factoryMap,child,runId,revision,language},process.env.DSH_SESSION_ID?'dsh':'codex')
+  }
+  if (action === 'archive') return readArchive(root)
   if (action === 'status') return readFactory(root)
   if (action === 'wait') return waitForReport(root, args)
-  if (action === 'handoff') return planHandoff(await readFactory(root), args, process.env)
+  if (action === 'handoff') {
+    const snapshot = await readFactory(root)
+    const plan = planHandoff(snapshot,args,process.env)
+    const run = snapshot.runs.find(item => item.map === args[0])
+    const {checkDispatchTarget} = await import('./issue-identity.mjs')
+    const {checkRegressions} = await import('./acceptance-plan.mjs')
+    if (run.scope==='workflow') checkRegressions(run.schedule)
+    await checkDispatchTarget(root,run)
+    const latest = await readFactory(root)
+    if (latest.revision!==snapshot.revision || latest.head!==snapshot.head) throw Error('Workspace changed while checking plan')
+    return plan
+  }
   const request = await command()
   if (action === 'apply' && process.env.CODEX_THREAD_ID && !process.env.DSH_SESSION_ID && request?.op !== 'pause') {
     const {requireBusiness} = await import('./codex-pressure.mjs')
@@ -131,14 +171,27 @@ async function execute(root, action, args) {
   if (request?.op === 'promote') throw new Error('Review and confirm workflow scope in the factory panel')
   if (request?.op === 'revise') {
     if (request.previewId !== previewId(request)) throw new Error('Preview the exact revision before confirming')
-    delete request.previewId
   }
-  return writeFactory(root, request)
+  const { repositoryBinding } = await import('./workspace.mjs')
+  const binding = await repositoryBinding(root, true)
+  const planning=request.op==='progress' && (await readFactory(root)).runs.find(r=>r.map===request.map)?.scope==='stage'
+  const execution = !planning && request.op==='progress' || request.op==='evidence' || request.op==='counter' && request.action!=='define'
+  const identify = async () => {
+    const id = process.env.CODEX_THREAD_ID
+    if (!id || process.env.DSH_SESSION_ID || process.env.DSH_PROFILE) throw Error('当前宿主没有可核实的活动会话，不能登记执行或签收。')
+    const {requireBusiness}=await import('./codex-pressure.mjs')
+    const state=await requireBusiness(root,id,{strict:true})
+    if (!state.turn || state.percent==null) throw Error('无法核实活动轮次，请返回当前项目。')
+    return 'codex-'+createHash('sha256').update(id).digest('hex')
+  }
+  return writeFactory(root, request, async () => {
+    if (await repositoryBinding(root, true) !== binding) throw new Error('项目远端已变更，请重新核对。')
+  }, execution ? identify : undefined)
 }
 
 try {
   const [action = 'help', ...extra] = process.argv.slice(2)
-  if (!['wait', 'handoff'].includes(action) && (extra.length || !['help', 'status', 'preview', 'apply'].includes(action))) throw new Error('Unknown arguments')
+  if (!['wait', 'handoff', 'child','delivery','completion','reconcile'].includes(action) && (extra.length || !['help', 'status', 'archive', 'preview', 'apply'].includes(action))) throw new Error('Unknown arguments')
   if (action === 'help') process.stdout.write(help + '\n')
   else {
     const root = process.cwd()
@@ -146,6 +199,6 @@ try {
     process.stdout.write(JSON.stringify(result) + '\n')
   }
 } catch (error) {
-  process.stderr.write('MattSkillsDeck V4 · ' + error.message + '\n请先查 status，使用 help 查看命令格式。\n')
+  process.stderr.write('MattSkillsDeck V6 · ' + error.message + '\n请先查 status，使用 help 查看命令格式。\n')
   process.exitCode = 1
 }

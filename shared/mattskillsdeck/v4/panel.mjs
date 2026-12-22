@@ -1,16 +1,21 @@
 import { createFactoryView } from './factory-view.mjs'
+import { createKnowledgeView } from './knowledge-view.mjs'
+import { createAurora, boardBridge } from './aurora.mjs'
 import { extensions } from './extensions.mjs'
 
 export function createFactoryPanel(React) {
   const component = createFactoryView(React, extensions)
+  const Knowledge = createKnowledgeView(React)
+  const Aurora = createAurora(React)
   const listeners = new Set()
   const navigation = {
     subscribe(callback) {
       listeners.add(callback)
       return () => listeners.delete(callback)
     },
-    open(map, title, project) {
-      for (const listener of listeners) listener({ map: String(map), title: String(title || ''), project })
+    async open(request) {
+      if (listeners.size !== 1) throw Error('请重新打开当前项目侧栏。')
+      return [...listeners][0](request)
     },
   }
   function bind(host, project, transport, actions, operations) {
@@ -32,7 +37,7 @@ export function createFactoryPanel(React) {
         } finally { operations.end(operationToken) }
       },
     }
-    return { component, host, project, port, navigation, buildId: MSD_FACTORY_BUILD_ID }
+    return { component, Knowledge, Aurora, boardBridge, host, project, port, navigation, buildId: MSD_FACTORY_BUILD_ID }
   }
   return { bind, navigation }
 }

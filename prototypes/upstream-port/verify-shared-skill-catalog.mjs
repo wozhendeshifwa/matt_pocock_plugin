@@ -11,7 +11,7 @@ import { MANAGED_SKILL_NAMES, ADDITIONAL_SKILLS } from './managed-skill-catalog.
 import { createSkillsService } from './skills-service.mjs';
 import { createSharedSkillHost } from './shared-skills.mjs';
 
-const client=await fs.readFile(new URL('dist/client.js',import.meta.url),'utf8');
+const client=await fs.readFile(process.env.MSD_BOARD_CLIENT || new URL('dist/client.js',import.meta.url),'utf8');
 const dshClient=await renderDshClient();
 const react=buildSync({ write:false, bundle:true, platform:'browser', define:{'process.env.NODE_ENV':'"production"'},
   stdin:{ resolveDir:fileURLToPath(new URL('.',import.meta.url)),
@@ -105,6 +105,14 @@ try {
         assert.equal(drafts.length,before+1);
         const {target,text} = drafts.at(-1);
         assert.equal(target,'active');
+        if (['implement','implement-spec'].includes(name)) {
+          assert.match(text,/软件工厂|software factory/);
+          assert.doesNotMatch(text,/[$/]implement|deck_handoff_save/);
+          load.click();
+          await wait(()=>drafts.length>before+1);
+          assert.equal(drafts.at(-1).text,text);
+          continue;
+        }
         assert.ok(text.startsWith(prefix+name+'\n'));
         assert.ok(text.includes(temp));
         assert.match(text, zh ? /自主 · 单阶段执行，限已授权范围。/ : /Autonomous · Single stage, within authority\./);
@@ -121,8 +129,13 @@ try {
         let row=rowFor(skill.name);
         assert.equal(row.querySelector('.pixel-suse').textContent,skill[language]);
         const load=[...row.querySelectorAll('button')].find(element=>element.textContent.trim()===(language==='zh'?'加载':'Load'));
+        const count=drafts.length;
         assert.ok(load,'load action for '+skill.name);load.click();
-        await wait(()=>drafts.some(draft=>draft.text.startsWith(prefix+skill.name)));
+        await wait(()=>drafts.length>count);
+        if (['migrate-to-shoehorn','scaffold-exercises'].includes(skill.name)) {
+          assert.match(drafts.at(-1).text,/软件工厂|software factory/);
+          assert.ok(!drafts.at(-1).text.includes(prefix+skill.name));
+        } else assert.ok(drafts.at(-1).text.startsWith(prefix+skill.name));
         assert.equal(drafts.at(-1).target,'active');
         row=rowFor(skill.name);
         [...row.querySelectorAll('button')].find(element=>element.textContent.trim()===(language==='zh'?'详情':'Details')).click();

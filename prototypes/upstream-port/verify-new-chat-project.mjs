@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createNativeDraftOutputs } from './native-draft-outputs.mjs';
-let identity = { threadId: 'source-thread', projectId: 'project-current', projectRoot: 'C:\\项目 & space\\repo', cwd: 'D:\\工作树 & branches\\feature\\ui' };
+let identity = { repo: 'fixture-binding', threadId: 'source-thread', projectId: 'project-current', projectRoot: 'C:\\项目 & space\\repo', cwd: 'D:\\工作树 & branches\\feature\\ui' };
 const requests = [];
 const outputs = createNativeDraftOutputs({
   capabilities: { openLinks: {}, experimental: { 'openai/message': { draft: {} } } },
@@ -36,3 +36,12 @@ await assert.rejects(refused.prefill('new',text),/拒绝/);
 const changed = createNativeDraftOutputs({capabilities:{openLinks:{},experimental:{'openai/message':{draft:{}}}},getIdentity:()=>identity,readIdentity:async()=>({...identity,projectId:'other-project'}),request:async()=>assert.fail('changed project must not dispatch')});
 await assert.rejects(changed.prefill('new',text),/切换/);
 console.log('PASS missing link capability, host refusal and changed project all stop without fallback');
+
+for (const repo of [undefined, null, '', '   ']) {
+  const stale = { ...identity, repo }
+  const old = createNativeDraftOutputs({
+    capabilities:{openLinks:{},experimental:{'openai/message':{draft:{}}}},
+    getIdentity:()=>stale, readIdentity:async()=>stale, request:async()=>assert.fail('unbound draft'),
+  })
+  await assert.rejects(old.prefill('active','draft'), /无法确认目标/)
+}

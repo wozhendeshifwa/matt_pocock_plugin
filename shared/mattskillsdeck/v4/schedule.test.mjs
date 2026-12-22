@@ -1,3 +1,4 @@
+import './github-read.fixture.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -64,7 +65,8 @@ test('stage plans are read only even after resume',async t=>{
   await add({...create,scope:'stage'})
   await add({op:'pause'})
   assert.equal(requests(await add({op:'resume'}))[0].status,'planned')
-  assert.equal(requests(await add(progress))[0].status,'planned')
+  await assert.rejects(add(progress),/planning/i)
+  assert.equal(requests(await add({...progress,state:'ready'}))[0].status,'planned')
 })
 
 const submission = { ...report, op:'evidence', kind:'test', result:'pass', proof:'本次测试日志 run-8.log 的前 24 帧' }
@@ -262,6 +264,10 @@ test('gate reuse retains the measured revision and requires identical proof',asy
   assert.equal(report().metrics.passed.count,1)
   assert.equal(report().rows[0].revision,3)
   assert.equal(report().history.length,1)
+  snapshot.runs[0].schedule.gate=[{criterion:'list',issues:[{id:'source-counter:slow',status:'blocked'}]}]
+  assert.equal(report().metrics.passed.count,0)
+  assert.equal(report().rows[0].invalidated,true)
+  snapshot.runs[0].schedule.gate=[]
   reuse.proof='unknown'
   assert.equal(report().metrics.passed.count,0)
 })
@@ -427,7 +433,7 @@ test('legacy history survives an unrelated prior adoption and a changed head',as
     for(const kind of ['test','spec','quality']){
       const {revision}=await add({...submission,criterion,kind,actor:kind+'-reviewer'})
       if(kind==='quality'){
-        const folder=join(root,'.scratch','mattskillsdeck-v4',String(revision).padStart(10,'0')+'.rev')
+        const folder=join(root,'.scratch','mattskillsdeck-v6',String(revision).padStart(10,'0')+'.rev')
         await rm(join(folder,'accepted.log'))
       }
     }
@@ -453,7 +459,7 @@ test('only sealed intermediate adopted reviews survive unrelated changes, never 
   await writeFile(join(root,'readme.txt'),'original')
   const initial=await add({...bill,criteria:[...bill.criteria,
     {id:'help',text:'文档排版',needs:['test'],dependsOn:[]}]})
-  const base='.scratch/mattskillsdeck-v4/'+String(initial.revision).padStart(10,'0')+'.rev/'
+  const base='.scratch/mattskillsdeck-v6/'+String(initial.revision).padStart(10,'0')+'.rev/'
   const inputs={modules:['amount.txt'],unrelated:['readme.txt'],dependencies:[]}
   await writeFile(join(root,'help.txt'),'help')
   await add({...progress,criterion:'help',inputs:{modules:['help.txt'],dependencies:[]},note:'文档排版'})
@@ -560,7 +566,7 @@ for(const count of [0,1,2])test('terminal signoff is independent of adoption cou
   await writeFile(join(root,'readme.txt'),'initial')
   for(const c of criteria)await writeFile(join(root,c.id+'.txt'),c.text)
   const initial=await add({...create,criteria})
-  const base='.scratch/mattskillsdeck-v4/'+String(initial.revision).padStart(10,'0')+'.rev/'
+  const base='.scratch/mattskillsdeck-v6/'+String(initial.revision).padStart(10,'0')+'.rev/'
   const proof=async name=>{
     const path=base+name+'.md'
     await writeFile(join(root,path),name+' · 3.10 USD')
@@ -607,3 +613,33 @@ for(const count of [0,1,2])test('terminal signoff is independent of adoption cou
   assert.ok(restored.criteria[0].evidence.every(e=>e.head===before.head))
   assert.equal(restored.events.filter(e=>e.op==='evidence'&&e.kind==='test').length,3)
 })
+
+for (const [kind,number,parent] of [['map',42,null],['child',43,42],['standalone',53,null]]) {
+  test('current adoption is scheduled once and revoked across restart for '+kind,async t=>{
+    const {mkdir}=await import('node:fs/promises')
+    const base=await mkdtemp(join(await realpath(tmpdir()),'scope-'))
+    t.after(()=>rm(base,{recursive:true,force:true}))
+    const root=join(base,'child-routing')
+    await mkdir(root)
+    const add=async (action,map='50')=>{
+      const {projectId,head,revision}=await readFactory(root)
+      return writeFactory(root,{projectId,head,revision,map,requestId:randomUUID(),...action})
+    }
+    await add({...create,target:{kind:'standalone',number:50,parent:null}})
+    const counter={...report,op:'counter',caseId:'flash'}
+    await add({...counter,action:'define',input:'慢加载子票',expected:'首帧至末帧都不闪现'})
+    const [card]=reviewImprovements(await add({...counter,action:'verify',actual:'首帧闪现',result:'fail',proof:'before.webm 100ms'}))
+    const decide=type=>add({op:'record',section:'retro',entry:{type,suggestion:card.id}})
+    await decide('adopt')
+    const map=String(number)
+    const first=await add({...create,target:{kind,number,parent}},map)
+    assert.equal(requests(first).length,1)
+    assert.equal(requests(first)[0].check.sources[0].id,card.id)
+    await add(progress,map)
+    const read=()=>readFactory(root)
+    assert.equal(requests(await read()).length,1)
+    await decide('revoke')
+    assert.equal(requests(await read()).length,0)
+    assert.equal((await read()).applications.metrics.passed.count,0)
+  })
+}

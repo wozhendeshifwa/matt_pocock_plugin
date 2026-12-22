@@ -173,7 +173,24 @@ export function createSkillCatalog({
       const parsed = parseFrontmatter(raw, actual)
       if (parsed.name !== candidate.name) return undefined
       const { rank: _rank, locator: _locator, ...summary } = candidate
-      return { ...summary, content: parsed.content, metadata: candidate.metadata }
+      const result = { ...summary, content: parsed.content, metadata: candidate.metadata }
+      if (options.includeTranslation) {
+        // Only a matching sibling belongs to this source. In particular, do
+        // not combine a local override with an unrelated bundled translation.
+        const sibling = path.join(path.dirname(actual), 'SKILL.zh.md')
+        try {
+          const translation = await realpath(sibling)
+          if (translation === sibling) {
+            const rawZh = await readFileImpl(translation, { encoding: 'utf8', signal: options.signal })
+            const zh = parseFrontmatter(rawZh, translation)
+            if (zh.name === candidate.name && zh.content) result.contentZh = zh.content
+          }
+        } catch {
+          options.signal?.throwIfAborted()
+          // A missing or malformed optional translation keeps the primary text.
+        }
+      }
+      return result
     },
     async summary(options) {
       const result = await observation(options)

@@ -130,7 +130,7 @@ export function prepareWrite(operation, input = {}) {
     const argv = ['issue', 'edit', String(issue), '--repo', targetRepo]
     if (args.title !== undefined) argv.push('--title', text(args.title, 'title', 512))
     if (args.body !== undefined) argv.push('--body', text(args.body, 'body', 65_000))
-    if (argv.length === 4) throw new Error('issue edit needs title or body')
+    if (argv.length === 5) throw new Error('issue edit needs title or body')
     return { ...common, argv }
   }
   if (operation === 'issue.close' || operation === 'issue.reopen') {
@@ -221,6 +221,8 @@ export function createWriteExecutor({
   run,
   confirmations,
   audit,
+  revalidate,
+  guardedRun = (_,write) => write(),
   command = plan => plan.category === 'git-write' ? 'git' : 'gh',
 } = {}) {
   if (typeof run !== 'function') throw new Error('run is required')
@@ -229,16 +231,18 @@ export function createWriteExecutor({
 
   return async function execute(plan, { confirmationId, signal } = {}) {
     if (!plan?.planHash) throw new Error('sealed plan is required')
+    plan = structuredClone(plan)
     verifyPlanHash(plan)
     confirmations.consume(confirmationId, plan)
     let result
     let failure
     try {
-      result = await run(command(plan), plan.argv, {
+      await revalidate?.(plan)
+      result = await guardedRun(plan, () => run(command(plan), plan.argv, {
         cwd: plan.projectRoot,
         signal,
         shell: false,
-      })
+      }))
       if (result?.exitCode !== undefined && result.exitCode !== 0) throw new Error(`write command exited ${result.exitCode}`)
     } catch (error) {
       failure = error

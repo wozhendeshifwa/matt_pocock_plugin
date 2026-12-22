@@ -72,7 +72,7 @@ async function scenario() {
     const overflow=[...document.querySelectorAll('.mattskills-tabpanel:not([hidden]),.dsws-body')].filter(el=>el.getClientRects().length&&el.scrollWidth>el.clientWidth+1);
     check(!overflow.length,name+' ordinary container overflow: '+overflow.map(el=>el.className+' '+el.scrollWidth+'/'+el.clientWidth+' '+[...el.querySelectorAll('*')].filter(x=>x.getBoundingClientRect().right>el.getBoundingClientRect().left+el.clientWidth+1).slice(0,6).map(x=>x.outerHTML.slice(0,280))));
     const visible=[...document.querySelectorAll('button')].filter(b=>b.getClientRects().length);
-    check(visible.every(b=>b.getBoundingClientRect().right<=innerWidth+1), name+' button outside viewport: '+visible.filter(b=>b.getBoundingClientRect().right>innerWidth+1).map(b=>b.textContent));
+    check(visible.every(b=>b.getBoundingClientRect().right<=innerWidth+1), name+' button outside viewport: '+visible.filter(b=>b.getBoundingClientRect().right>innerWidth+1).map(b=>[b.outerHTML.slice(0,360),b.getBoundingClientRect().right,b.parentElement.outerHTML.slice(0,160)]));
     report.push({name,width:innerWidth,height:innerHeight,mode:document.documentElement.dataset.theme});
     if((innerWidth===320||innerWidth===900)&&['skill','map','mode-dialog','schema-form','skill-error','settings','sandbox'].includes(name))await new Promise(resolve=>{window.__screenshotDone=resolve;window.__screenshotRequest=document.documentElement.dataset.theme+'-'+innerWidth+'-'+name;});
   };
@@ -84,8 +84,7 @@ async function scenario() {
     document.documentElement.style.setProperty('--color-ring-primary','rgb(174, 57, 103)');
     await viewport(width,height);
     const architectureAction=document.querySelector('[data-architecture-action]');
-    check(!!architectureAction,'architecture action is present in the board');
-    check(architectureAction.getAttribute('aria-label')==='+ 架构优化','compact architecture action keeps its accessible name');
+    check(!architectureAction,'board has no architecture draft entry');
     button('技能').click();
     if(!document.querySelector('.pixel-modal')){await wait(()=>document.querySelector('.pixel-skillrow'));[...document.querySelector('.pixel-skillrow').querySelectorAll('button')].find(b=>b.textContent.trim()==='详情').click();}
     await wait(()=>document.querySelector('.pixel-doc h2'));
@@ -110,7 +109,7 @@ async function scenario() {
     }
     skillClose.scrollIntoView({block:'nearest'});reachable(skillClose);
     document.querySelector('.pixel-top button:last-child').click();
-    reachable(architectureAction);
+
     button('列表').click();await wait(()=>document.querySelector('[aria-label^="#110 "]'));
     await layout('list');
     document.querySelector('[aria-label^="#110 "]').click();await wait(()=>document.querySelector('[data-bottom-action-bar]'));
@@ -126,14 +125,11 @@ async function scenario() {
       check(getComputedStyle(el).textShadow==='none'&&getComputedStyle(el).filter==='none','map destination and ancestors have no text shadow or filter');
     }
     document.querySelector('.dsws-stickybar button').click();await wait(()=>document.querySelector('[aria-label^="#101 "]'));
-    document.querySelector('[aria-label^="#101 "]').querySelector('[aria-label="填入当前聊天"]').click();await wait(()=>document.querySelector('[data-map-mode-dialog]'));
-    const dialog=document.querySelector('[data-map-mode-dialog]');
-    check(dialog.parentElement.parentElement===document.body||!document.querySelector('.mattskills-shell').contains(dialog),'mode dialog exercises actual body portal');
-    check(getComputedStyle(dialog).color===(mode==='light'?'rgb(41, 36, 29)':'rgb(236, 228, 241)'),'portal uses host primary text');
-    const cancel=[...dialog.querySelectorAll('button')].find(b=>b.textContent==='取消');reachable(cancel);cancel.focus();
-    check(getComputedStyle(cancel).fontFamily.startsWith('Arial')&&getComputedStyle(cancel).fontSize==='13px','portal ordinary typography');
-    check(getComputedStyle(cancel).outlineColor==='rgb(174, 57, 103)','portal focus uses host ring');
-    await layout('mode-dialog');cancel.click();
+    const factoryLink=document.querySelector('[aria-label^="#101 "] [data-open-factory]');
+    // Returning restores the map row. Its actions can wrap below a short viewport.
+    factoryLink.scrollIntoView({block:'nearest',inline:'nearest'});
+    reachable(factoryLink);
+    check(!document.querySelector('[data-map-mode-dialog]'),'board has no execution dialog');
     button('环境检查').click();await wait(()=>button('视觉表单'));button('视觉表单').click();
     await wait(()=>document.querySelector('.dsws-modalbox [role=radio]'));
     const form=document.querySelector('.dsws-modalbox');

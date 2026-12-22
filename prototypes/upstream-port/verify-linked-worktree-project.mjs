@@ -1,3 +1,4 @@
+import '../../shared/mattskillsdeck/v4/github-read.fixture.mjs'
 import assert from 'node:assert/strict';
 import {mkdtemp,realpath,mkdir,writeFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';

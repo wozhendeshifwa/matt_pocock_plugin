@@ -121,7 +121,7 @@ test('exposes the complete versioned request catalog', () => {
   assert.equal(CONTEXT_REQUEST_VERSION, 3)
   assert.equal(CONTEXT_REQUEST_IDS.length, 32)
   for (const id of CONTEXT_REQUEST_IDS) {
-    const text = contextRequest(id, { project: 'owner/repo', url: 'https://example.test/issues/1' })
+    const text = contextRequest(id, { skill:'research', project: 'owner/repo', url: 'https://example.test/issues/1' })
     assert.equal(typeof text, 'string', id)
     assert(text.length > 0, id)
   }
@@ -131,11 +131,16 @@ test('stage boundaries hold for both languages, including read-only and single-t
   for (const language of ['zh', 'en']) {
     for (const id of CONTEXT_REQUEST_IDS) {
       const text = contextRequest(id, { skill: 'implement', project: 'demo', url: '#2' }, language)
+      if (['mapExecute','tpl.fix','tpl.execute','skill'].includes(id)) {
+        assert.match(text, /软件工厂|software factory/)
+        assert.doesNotMatch(text, /\$implement/)
+        continue
+      }
       assert.match(text, language === 'zh' ? /单阶段执行|全流程执行/ : /Single stage|Full workflow/, id)
       assert.ok(!text.includes('\\n\\n'), id)
     }
     const ticket = contextRequest('skill', { skill: 'implement' }, language)
-    assert.match(ticket, /^\$implement\b/)
+    assert.match(ticket, /软件工厂|software factory/)
     assert.doesNotMatch(ticket, /\$implement-spec/)
     for (const id of ['mapInspect', 'complete', 'code-review', 'pr', 'retro', 'healthCheck']) {
       const text = contextRequest(id, { executionScope: 'workflow' }, language)
@@ -155,15 +160,8 @@ test('architecture request pauses at candidate selection and interface confirmat
     assert.match(text, /HTML/)
     assert.match(text, language === 'zh' ? /新上下文子代理/ : /fresh-context sub-agent/)
     assert.match(text, language === 'zh' ? /选定候选前，不提出 interface 方案/ : /Do not propose an interface before I select a candidate/)
-    assert.match(text, /\$to-spec[\s\S]*\$to-tickets[\s\S]*\$implement-spec/)
-    assert.match(text, language === 'zh' ? /取得我对拆分的确认/ : /obtain my approval/)
-    assert.match(text, language === 'zh' ? /已有有效产物只补缺项/ : /Reuse valid artifacts/)
-    assert.match(text, /architecture:improvement/)
-    assert.match(text, /wayfinder:map/)
-    assert.match(text, /wayfinder:task/)
-    assert.match(text, /ready-for-agent/)
-    assert.match(text, language === 'zh' ? /地图的直属子票/ : /direct child of that map/)
-    assert.match(text, language === 'zh' ? /先核对真实子票及阻塞状态，再关闭地图/ : /checking the actual child and blocker state first/)
+    assert.doesNotMatch(text, /\$(?:to-spec|to-tickets|implement-spec)/)
+    assert.match(text, /软件工厂|software factory/)
   }
 })
 
@@ -187,7 +185,7 @@ test('preserves issue action classification across hosts', () => {
     title: 'Map',
     labels: ['wayfinder:map'],
   }, 'https://example.test/issues/3', { mode: 'review' })
-  assert.match(map.text, /按需交互/)
+  assert.match(map.text, /软件工厂/)
 })
 
 test('uses the frozen vendor Git parsers through the shared boundary', () => {

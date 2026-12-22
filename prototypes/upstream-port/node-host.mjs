@@ -49,7 +49,7 @@ function confirmationFor(method) {
   return WRITE_POLICY[method]?.confirmation ?? DECK_TOOL_POLICY[method]?.confirmation ?? "";
 }
 
-export async function createOriginalHost({ dataRoot, workspaceRoot, skillHost } = {}) {
+export async function createOriginalHost({ dataRoot, workspaceRoot, skillHost, closeControl, closeTransport } = {}) {
   dataRoot = await fs.realpath(dataRoot);
   workspaceRoot = await fs.realpath(workspaceRoot);
   const gitExecutable = await resolveExecutable("git", { env: process.env });
@@ -148,8 +148,31 @@ export async function createOriginalHost({ dataRoot, workspaceRoot, skillHost } 
       return resolveExecutable(name, { env: process.env });
     },
     spawn(options) {
+      const active = operation.getStore();
+      if (options.argv[1] === 'issue' && options.argv[2] === 'close') {
+        const expected = active?.closing;
+        if (!expected || expected.used || options.argv.length !== 6 || options.argv[3] !== expected.key ||
+            options.argv[4] !== '--repo' || options.argv[5] !== expected.repo) throw Error('关闭目标与验收不匹配，请重新核对原票');
+        expected.used = true;
+        const frozen = {...options, argv:[...options.argv]};
+        let handle, cancelled=false;
+        const done = expected.recheck().then(()=>{
+          if (cancelled) throw Error('关闭操作已取消');
+          handle = startProcess(frozen);
+          return handle.done;
+        });
+        return {done, terminate(){ cancelled=true; handle?.terminate(); },
+          get collected(){ return handle?.collected; }};
+      }
+      return startProcess(options);
+    },
+  };
+  function startProcess(options) {
       const read = classifyReadCommand(options.argv);
       const active = operation.getStore();
+      if (options.argv[1] === 'issue' && options.argv[2] === 'close' && !active?.closing?.used) {
+        throw Error('缺少关闭授权');
+      }
       const gitWrite = read ? null : classifyGitWriteCommand(options.argv, {
         method: active?.method, cwd: options.cwd ?? workspaceRoot, workspaceRoot,
       });
@@ -246,8 +269,7 @@ export async function createOriginalHost({ dataRoot, workspaceRoot, skillHost } 
       return {
         done, terminate: () => terminate(child), collected,
       };
-    },
-  };
+  }
   const timer = {
     timeout(callback, delay) {
       if (typeof callback === "number") {
@@ -384,7 +406,16 @@ export async function createOriginalHost({ dataRoot, workspaceRoot, skillHost } 
         }),
       });
       try {
-        const execute = () => operation.run({ method, identity: {} }, () => route(request));
+        const publication = ['gitPush','initPublish','retryPush'].includes(method);
+        const check = async () => {
+          const {checkLegacyPublication} = await import('../../shared/mattskillsdeck/v4/completion.mjs');
+          await checkLegacyPublication(workspaceRoot);
+        };
+        if (publication) await check();
+        const execute = async () => {
+          if (publication) await check();
+          return operation.run({ method, identity: {} }, () => route(request));
+        };
         const responsePromise = kind === "write" ? writeQueue.then(execute, execute) : execute();
         if (kind === "write") writeQueue = responsePromise.catch(() => {});
         const response = await responsePromise;
@@ -419,6 +450,10 @@ export async function createOriginalHost({ dataRoot, workspaceRoot, skillHost } 
       }));
     },
     async callTool(name, args, context = {}) {
+      args = structuredClone(args ?? {});
+      const closing = name === 'deck_issue_patch' && args.close === true;
+      if (closing && (!/^[1-9]\d*$/.test(String(args.key)) || Object.keys(args).some(k=>!['key','close'].includes(k))))
+        throw Error('请单独关闭一张明确的工单，不能混合修改字段');
       const tool = deckTools.get(name);
       if (!tool || typeof tool.execute !== "function") throw new Error("Deck tool unavailable: " + name);
       const cwd = workspaceRoot;
@@ -429,12 +464,20 @@ export async function createOriginalHost({ dataRoot, workspaceRoot, skillHost } 
       };
       const execute = async () => {
         let repo;
-        if (["deck_issue_create", "deck_map_plan_create", "deck_map_link"].includes(name)) {
+        if (closing || ["deck_issue_create", "deck_map_plan_create", "deck_map_link"].includes(name)) {
           // Resolve the repository through the same upstream backend selection
           // as the tool, never from model arguments or an arbitrary git remote.
-          const raw = await deckTools.get("deck_context").execute({}, exec);
+          const raw = closing && closeTransport ? await closeTransport.context(exec) : await deckTools.get("deck_context").execute({}, exec);
           const selected = typeof raw === "string" ? JSON.parse(raw) : raw;
           if (selected?.data?.backend?.id === "github") repo = selected.data.repo?.refId;
+        }
+        if (closing) {
+          const completion = closeControl ?? (await import('../../shared/mattskillsdeck/v4/completion.mjs')).completion;
+          const number = Number(args.key);
+          const token = await completion.prepare(cwd, repo, number);
+          return completion.confirm(cwd, repo, number, token, recheck => operation.run({
+            method:name, repo, issueIds:new Set(), identity:{}, closing:{key:String(number),repo,recheck},
+          }, () => closeTransport ? closeTransport.execute(args, exec, recheck) : tool.execute(args, exec)));
         }
         return operation.run({ method: name, repo, issueIds: new Set(), identity: {} }, () => tool.execute(args ?? {}, exec));
       };

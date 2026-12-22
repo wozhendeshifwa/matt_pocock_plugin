@@ -15,8 +15,20 @@ try {
  const resource=await server.handle({method:'resources/read',params:{uri}});
  assert.deepEqual(resource.contents[0]._meta,{ui:{permissions:{clipboardWrite:{}}}},'the MCP App resource requests clipboard writing only, never clipboard reading or unrelated device access');
  assert.ok(resource.contents[0].text.includes('核对项目后推进'));
- const legacy=await server.handle({method:'resources/read',params:{uri:'ui://deck-sidebar/board.html'}});
- assert.equal(resource.contents[0].text,legacy.contents[0].text);
- assert.deepEqual(legacy.contents[0]._meta,resource.contents[0]._meta,'legacy aliases retain the same explicit clipboard-write contract');
- console.log('PASS content-revision MCP resource exposes the current native-draft UI; legacy resource link remains readable');
+ const index = await server.handle({method:'resources/list'});
+ assert.deepEqual(index.resources.map(item => item.uri), [uri], 'Only the current page is advertised');
+ const read = uri => server.handle({method:'resources/read',params:{uri}});
+ for (const name of ['board-322bd9aa5ce35900.html', 'board-21f61bb3dcfdae54.html', 'board-2fd29c701eec51b7.html', 'board-05e5c4d1b9182371.html',
+   'board.html', 'board-378f97cda39f4f96.html', 'board-5f64e54d625a4016.html', 'board-v3.html', 'board-v4.html', 'board-306acbfff9c3076c.html', 'board-507a2537a143458a.html', 'board-756159eba400a43d.html', 'board-77768bebeba9d337.html']) {
+   const savedUri = 'ui://deck-sidebar/' + name;
+   const saved = await read(savedUri);
+   assert.equal(saved.contents[0].uri, savedUri);
+   assert.equal(saved.contents[0].text, resource.contents[0].text, 'Restored tabs get the current page');
+   assert.equal(saved.contents[0].mimeType, resource.contents[0].mimeType);
+   assert.deepEqual(saved.contents[0]._meta, resource.contents[0]._meta, 'Legacy aliases retain the permission contract');
+ }
+ for (const invalid of ['ui://deck-sidebar/board-ffffffffffffffff.html', 'ui://another-host/board-77768bebeba9d337.html', 'ui://deck-sidebar/board-77768bebeba9d337.html?x']) {
+   await assert.rejects(read(invalid), /Sidebar resource not found/);
+ }
+ console.log('PASS restored tabs get the current MCP resource while unknown addresses stay rejected');
 } finally {await server.dispose();await rm(temp,{recursive:true,force:true});}

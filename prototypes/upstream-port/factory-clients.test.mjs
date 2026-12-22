@@ -45,16 +45,16 @@ test('both packaged clients have the same bytes from the repository root and ada
   assert.equal((await inspectBuild(dir)).built, false)
 })
 
-async function client(t, host, draftsAvailable = true, delayedSnapshots) {
+async function client(t, host, draftsAvailable = true, delayedSnapshots, extra = [], offline = false) {
   const dom = new JSDOM('<main id="root"></main>', { url: 'https://local.invalid', runScripts: 'outside-only', pretendToBeVisual: true })
   const w = dom.window
   w.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} }
   const doc = w.document
-  const route = { threadId: 'thread-A', projectId: 'desktop-A', projectRoot: 'C:/Project/Repo', cwd: 'C:/Project/Repo' }
+  const route = { repo: 'fixture-binding', threadId: 'thread-A', projectId: 'desktop-A', projectRoot: 'C:/Project/Repo', cwd: 'C:/Project/Repo' }
   const issue = { number: 42, key: '42', title: 'First linked map', state: 'OPEN', type: 'issue', labels: ['wayfinder:map'], assignees: [], blockedBy: [] }
   const board = {
     ok: true, workspaceRoot: route.projectRoot, repoRoot: route.projectRoot, repo: { owner: 'fixture', name: 'repo' },
-    repository: { name: 'fixture/repo', refId: 'fixture/repo' }, issues: [issue], labels: [], maps: [],
+    repository: { name: 'fixture/repo', refId: 'fixture/repo' }, issues: [issue,...extra], labels: [], maps: [],
     selection: { backendId: 'github' }, backendModules: [{ id: 'github' }],
   }
   const state = { projectId: 'project-A', head: 'abc', revision: 0, runs: [], cliPath: 'C:\\Deck\\cli.mjs' }
@@ -66,19 +66,44 @@ async function client(t, host, draftsAvailable = true, delayedSnapshots) {
       assert.equal(payload.workspaceId, 'workspace-a')
       assert.equal(payload.expectedWorkspace, 'c:/project/repo')
     }
+    if (payload.knowledge === 'documents') {
+      assert.equal(write, false)
+      reads.push(payload)
+      return { binding:'test-project', revision: 'd'.repeat(64), terms: ['linked', 'unrelated'].map(name => ({
+        name, id: name, definition: name + ' definition', avoid: [], related: [], file: 'GLOSSARY.md', line: 7,
+      })), adrs: [], warnings: [] }
+    }
+    if(payload.verifyTarget==='overview:fixture/repo'){
+      boardRequests.push('overview')
+      if(offline)throw Error('offline')
+      return {binding:'test-project',overview:{repo:'fixture/repo',at:'2026-12-21',rows:[{number:42,parent:null,
+        counts:{tasks:2,implemented:2,total:2,historical:2,current:1},blocked:1}]}}
+    }
+    if (payload.verifyTarget?.startsWith('board:fixture/repo:') && extra.length) {
+      const number = Number(payload.verifyTarget.split(':').at(-1))
+      const row = extra.find(item=>item.number===number)
+      if(row?.focus)return {binding:'test-project',lookup:{target:{number,parent:42,kind:'child'},title:row.title,
+        status:{projectId:state.projectId,revision:0,head:state.head,repo:'fixture/repo',at:'2026-12-21',lines:['待核验'],
+          focus:{runId:'map-run',map:'42',criterion:'i51',current:false}}}}
+      if (row?.denied) return {binding:'test-project'}
+      const parent = row?.actualParent ?? null
+      return {binding:'test-project',lookup:{target:{number,parent,kind:parent===null?'standalone':'child'},title:row.title}}
+    }
+    if (payload.verifyTarget === 'board:fixture/repo:42') return {binding:'test-project',
+      lookup:{status:{projectId:state.projectId,revision:state.revision,head:state.head,repo:'fixture/repo',at:'2026-12-20',lines:['关闭 2/2 · 本地验收 0/2']},target:{number:42,kind:'map',parent:null},title:issue.title,specification:'Map body'}}
     if (write) {
       changes.push(payload.command)
       state.revision++
       state.runs = runsFrom(changes.map(command => ({ command, version: state.head, at: '2026-12-14T10:00:00.000Z' })), state.head)
     } else reads.push(payload)
-    return structuredClone(state)
+    return { ...structuredClone(state), binding: 'test-project' }
   }
   const upstream = ({ method }) => ({
     ok: true, value: ['snapshot', 'refresh'].includes(method) ? board
       : method === 'issueDetail' ? { ok: true, issue: { ...issue, body: 'Map body', comments: { nodes: [] } } }
       : { ok: true, cwd: route.cwd, workspaceRoot: route.projectRoot },
   })
-  let switchProject
+  let switchProject, roundTrip
   if (host === 'codex') {
     const dir = await mkdtemp(join(tmpdir(), 'msd-factory-client-'))
     t.after(() => rm(dir, { recursive: true, force: true }))
@@ -89,6 +114,7 @@ async function client(t, host, draftsAvailable = true, delayedSnapshots) {
       const { name, arguments: input } = request.params
       if (request.method === 'ui/message') messages.push(request.params)
       if (name === 'deck_upstream_read') boardRequests.push(input.method)
+      else if (name && !['deck_current_project','deck_factory_read','deck_factory_write'].includes(name)) boardRequests.push(name)
       const result = request.method === 'ui/initialize' ? { hostCapabilities: draftsAvailable ? { experimental: { 'openai/message': { draft: {} } } } : {} }
         : name === 'deck_current_project' ? { structuredContent: { ...route } }
         : name === 'deck_factory_read' || name === 'deck_factory_write' ? { structuredContent: snapshot(input, name === 'deck_factory_write') }
@@ -102,6 +128,15 @@ async function client(t, host, draftsAvailable = true, delayedSnapshots) {
     t.after(() => w.dispatchEvent(new w.Event('pagehide')))
   } else {
     const f = fixtureContext()
+    const listeners = new Set()
+    f.services.sessions.list.subscribe = fn => { listeners.add(fn); return () => listeners.delete(fn) }
+    roundTrip = () => {
+      const original = f.session.cwd
+      for (const cwd of ['C:/other', original]) {
+        f.session.cwd = cwd
+        for (const fn of listeners) fn()
+      }
+    }
     for (const store of [f.services.locale, f.services.sessions.list, f.services.workspaces.list]) {
       const stable = store.getSnapshot()
       store.getSnapshot = () => stable
@@ -112,9 +147,12 @@ async function client(t, host, draftsAvailable = true, delayedSnapshots) {
       return 'applied'
     } } : undefined
     f.services.connection.rpc.call = async (channel, endpoint, request) =>
+      delayedSnapshots && request.method === 'factoryRead' && !request.payload.revisionOnly
+        ? new Promise(resolve => delayedSnapshots.push(() => resolve({ok:false,error:{message:'STALE-SESSION-A'}})))
+        :
       ['factoryRead', 'factoryWrite'].includes(request.method)
         ? { ok: true, value: snapshot(request.payload, request.method === 'factoryWrite') }
-        : upstream(request)
+        : (boardRequests.push(request.method), upstream(request))
     w.eval(buildSync({ write: false, bundle: true, platform: 'browser', define: { 'process.env.NODE_ENV': '"production"' }, stdin: {
       resolveDir: fileURLToPath(new URL('.', import.meta.url)),
       contents: 'window.React = require("react"); window.createRoot = require("react-dom/client").createRoot;',
@@ -137,7 +175,7 @@ async function client(t, host, draftsAvailable = true, delayedSnapshots) {
     }
     assert.fail('Timed out: ' + (doc.querySelector('.msd-v4')?.outerHTML || doc.body.textContent).slice(-2000))
   }
-  return { doc, w, messages, reads, changes, switchProject, until, state, boardRequests }
+  return { doc, w, messages, reads, changes, switchProject, roundTrip, until, state, boardRequests }
 }
 
 test('Codex discards a delayed board snapshot after pagehide without an unhandled rejection', async t => {
@@ -170,7 +208,7 @@ for (const host of ['codex', 'dsh']) test(host + ' keeps previews and local edit
   } }], state.head)
   await until(() => doc.querySelector('[data-mattskills-tab="factory"]'))
   doc.querySelector('[data-mattskills-tab="factory"]').click()
-  await until(() => button('填入当前聊天'))
+  await until(() => doc.querySelector('[aria-label="接续草稿"]'))
   assert.equal(button('填入当前聊天').disabled, true)
   assert.match(doc.querySelector('[aria-label="接续草稿"]').value, /wayfinder/)
   button('录屏').click()
@@ -183,8 +221,76 @@ for (const host of ['codex', 'dsh']) test(host + ' keeps previews and local edit
   assert.equal(messages.length, 0)
 })
 
+function assertBoardReads(requests) {
+  const permitted = new Set(['overview','bindings','chain','cwd','deck_host_context_probe','deck_sandbox_read','focus','handoffLatest',
+    'issueDetail','listLabels','logBatch','logGetSwitch','namingPlan','portSnapshotCache','boardCache','registry','selection','snapshot','updateStatus'])
+  assert.deepEqual(requests.filter(method=>!permitted.has(method)),[])
+}
+
+for (const host of ['codex','dsh']) test(host + ' board searches, checks parent and refuses mismatched or unreadable targets', async t => {
+  const extra = [51,52,53,54].map(number=>({number,key:String(number),title:'Target '+number,state:'OPEN',type:'issue',
+    labels:['ready-for-agent'],assignees:[],blockedBy:[],parentKey:number===52?'42':null,
+    actualParent:[52,53].includes(number)?42:null,denied:number===54}))
+  const {doc,w,messages,changes,boardRequests,until} = await client(t,host,true,undefined,extra)
+  await until(()=>doc.querySelector('[data-spec-search]'))
+  const search = doc.querySelector('[data-spec-search]')
+  const board = doc.querySelector('[data-mattskills-panel="board"]')
+  for (const number of [51,52,53,54]) {
+    search.value='Target '+number
+    search.dispatchEvent(new w.Event('input',{bubbles:true}))
+    const selector='[aria-label="#'+number+' Target '+number+'"]'
+    await until(()=>doc.querySelector(selector+' [data-open-acceptance]'))
+    const row=doc.querySelector(selector)
+    const link=row.querySelector('[data-open-acceptance]')
+    board.scrollTop=75
+    link.click()
+    if (number>52) {
+      await until(()=>row.querySelector('[role="alert"]'))
+      assert.equal(board.hidden,false)
+    } else {
+      await until(()=>board.hidden && doc.querySelector('.msd-v4')?.textContent.includes('暂无验收记录'))
+      doc.querySelector('[data-mattskills-tab="board"]').click()
+      await until(()=>doc.activeElement===link)
+      assert.equal(board.scrollTop,75)
+      assert.equal(search.value,'Target '+number)
+    }
+  }
+  assert.deepEqual(messages,[])
+  assert.deepEqual(changes,[])
+  assertBoardReads(boardRequests)
+})
+
+for (const host of ['codex','dsh']) test(host + ' board opens read-only acceptance and restores detail focus', async t => {
+  const { doc, w, messages, changes, until, boardRequests } = await client(t,host)
+  const row = '[aria-label="#42 First linked map"]'
+  await until(()=>doc.querySelector(row))
+  doc.querySelector(row).click()
+  const selector = '[data-bottom-action-bar] [data-open-acceptance]'
+  await until(()=>doc.querySelector(selector))
+  const origin = doc.querySelector(selector)
+  const board = doc.querySelector('[data-mattskills-panel="board"]')
+  assert.equal(board.querySelector('[data-board-action],[data-issue-direct-actions],[data-architecture-action],.cd-abtn.label'),null)
+  assert.equal(board.querySelector('textarea'), null)
+  origin.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Enter',ctrlKey:true,bubbles:true}))
+  origin.focus()
+  origin.click()
+  await until(()=>doc.querySelector('.msd-v4')?.textContent.includes('暂无验收记录'))
+  assert.equal(doc.querySelector('.msd-v4 textarea'),null)
+  assert.match(doc.querySelector('.msd-v4').textContent,/关闭 2\/2 · 本地验收 0\/2/)
+  doc.querySelector('[data-mattskills-tab="board"]').click()
+  await until(()=>!board.hidden && doc.activeElement===origin)
+  const skills = [...board.querySelectorAll('button')].find(button=>button.textContent.trim()==='技能')
+  skills.click()
+  await until(()=>board.querySelector('.pixel-skillrow'))
+  assert.equal(board.querySelector('[data-skill-auto]'),null)
+  assert.ok(![...board.querySelectorAll('.pixel-skillrow button')].some(b=>b.textContent.trim()==='加载'))
+  assert.deepEqual(messages,[])
+  assert.deepEqual(changes,[])
+  assertBoardReads(boardRequests)
+})
+
 for (const host of ['codex', 'dsh']) test(host + ' assembled client opens a map, saves locally, appends a draft and refuses a stale target', async t => {
-  const { doc, w, messages, reads, changes, switchProject, until } = await client(t, host)
+  const { doc, w, messages, reads, changes, switchProject, roundTrip, until } = await client(t, host)
   const button = text => [...doc.querySelectorAll('.msd-v4 button')].find(b => b.textContent === text)
   const field = name => doc.querySelector('.msd-v4 [aria-label="' + name + '"]')
   await until(() => doc.querySelector('[aria-label="#42 First linked map"]'))
@@ -211,6 +317,16 @@ for (const host of ['codex', 'dsh']) test(host + ' assembled client opens a map,
   assert.equal(changes[0].map, '42')
   assert.equal(changes[0].strategy, 'parallel')
   assert.equal(messages.length, 0)
+  doc.querySelector('[data-mattskills-tab="board"]').click()
+  await until(()=>!doc.querySelector('[data-mattskills-panel="board"]').hidden)
+  doc.querySelector('[data-bottom-action-bar] [data-open-acceptance]').click()
+  await until(()=>button('前往工厂') && doc.querySelector('.msd-v4 article'))
+  assert.equal(field('接续草稿'),null)
+  assert.equal(button('填入当前聊天'),undefined)
+  assert.equal(messages.length,0)
+  assert.equal(changes.length,1)
+  button('前往工厂').click()
+  await until(()=>button('填入当前聊天') && !button('填入当前聊天').disabled)
   for (const [view, name] of [['反例与修订', '输入与操作'], ['录屏', '素材位置'], ['试验', '试验条件'], ['复盘', '纠正内容']]) {
     assert.ok(button(view), view)
     button(view).click()
@@ -220,6 +336,7 @@ for (const host of ['codex', 'dsh']) test(host + ' assembled client opens a map,
   }
   button('验收').click()
   await until(() => doc.querySelector('.msd-v4 article'))
+  await until(() => field('接续草稿'))
   const preview = field('接续草稿').value
   button('填入当前聊天').click()
   await until(() => messages.length === 1 && !button('填入当前聊天').disabled)
@@ -288,4 +405,215 @@ for (const host of ['codex', 'dsh']) test(host + ' assembled client opens a map,
   assert.equal(button('填入草稿').disabled, true)
   assert.equal(changes.length, writes)
   assert.equal(messages.length, 4)
+})
+
+test('DSH discards a late factory response after leaving and returning to a session directory', async t => {
+  const delayed = []
+  const {doc, until, roundTrip, messages, changes} = await client(t, 'dsh', true, delayed)
+  const tab = () => doc.querySelector('[data-mattskills-tab="factory"]')
+  await until(tab)
+  tab().click()
+  await until(() => delayed.length)
+  roundTrip()
+  delayed.shift()()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.doesNotMatch(doc.body.textContent, /STALE-SESSION-A/)
+  assert.deepEqual([messages, changes], [[], []])
+})
+
+for(const host of ['codex','dsh'])test(host+' compact board preserves search paths and separates local quality',async t=>{
+  const rows=[51,52,53].map(number=>({number,key:String(number),title:'Target '+number,state:'OPEN',type:'issue',
+    labels:['ready-for-agent'],assignees:[],blockedBy:[],parentKey:number===51?'42':number===53?'999':null}))
+  const {doc,w,until,boardRequests,messages,changes}=await client(t,host,true,undefined,rows)
+  const item=n=>doc.querySelector('[data-board-item="'+n+'"]')
+  await until(()=>item(42)?.textContent.includes('当前验收 1/2'))
+  assert.deepEqual([...doc.querySelectorAll('[data-board-section] h3')].map(el=>el.textContent),['规格地图','独立工单'])
+  assert.match(item(42).textContent,/已实现 2\/2.*历史验收 2\/2.*当前验收 1\/2/)
+  assert.ok(!item(51)&&item(52)&&!item(53))
+  const search=doc.querySelector('[data-spec-search]')
+  const find=value=>{search.value=value;search.dispatchEvent(new w.Event('input',{bubbles:true}))}
+  find('Target 51')
+  await until(()=>item(42)?.contains(item(51)))
+  find('')
+  await until(()=>!item(51))
+  item(42).querySelector('button[aria-expanded]').click()
+  await until(()=>item(51))
+  find('Target 52')
+  await until(()=>!item(42))
+  find('')
+  await until(()=>item(51))
+  assert.equal(boardRequests.filter(m=>m==='overview').length,1)
+  assert.deepEqual([messages,changes],[[],[]])
+  assertBoardReads(boardRequests)
+})
+
+for(const host of ['codex','dsh'])test(host+' deep path, conflicting ownership, map criterion focus and closed sibling filter',async t=>{
+  const rows=[51,52,53,54,55].map(number=>({number,key:String(number),title:'Node '+number,state:number===52?'CLOSED':'OPEN',
+    type:'issue',labels:[],assignees:[],blockedBy:[],parentKey:number===53?'51':'42',focus:number===51}))
+  rows[3].children=[{...rows[4]}]
+  const {doc,w,until,state,messages,changes,boardRequests}=await client(t,host,true,undefined,rows)
+  const item=n=>doc.querySelector('[data-board-item="'+n+'"]')
+  const search=()=>doc.querySelector('[data-spec-search]')
+  const find=value=>{search().value=value;search().dispatchEvent(new w.Event('input',{bubbles:true}))}
+  await until(()=>item(42))
+  find('Node 53')
+  await until(()=>item(51)?.contains(item(53)))
+  assert.ok(!item(52))
+  find('')
+  await until(()=>!item(51))
+  item(42).querySelector('button[aria-expanded]').click()
+  await until(()=>item(51))
+  assert.ok(!item(55))
+  const disputed=doc.querySelector('[data-pending-parent] [aria-label^="#55 "]')
+  assert.ok(disputed)
+  disputed.querySelector('[data-open-factory]').click()
+  await until(()=>disputed.querySelector('[role="alert"]'))
+  assert.deepEqual([messages,changes],[[],[]])
+  assertBoardReads(boardRequests)
+  state.runs=[{runId:'map-run',map:'42',target:{kind:'map',number:42},status:'waiting',title:'Parent',events:[],
+    criteria:[{id:'i51',text:'#51 Child proof',status:'waiting',missing:['test'],evidence:[]},
+      {id:'i52',text:'#52 Other proof',status:'waiting',missing:[],evidence:[]}]}]
+  const origin=item(51).querySelector('[data-open-acceptance]')
+  origin.click()
+  await until(()=>doc.querySelector('.msd-v4')?.textContent.includes('Child proof'))
+  assert.doesNotMatch(doc.querySelector('.msd-v4').textContent,/Other proof|暂无验收记录/)
+  doc.querySelector('[data-mattskills-tab="board"]').click()
+  await until(()=>doc.activeElement===origin)
+  const closed=[...doc.querySelectorAll('.dsws-chip')].find(el=>el.textContent.trim()==='已关闭')
+  closed.click()
+  await until(()=>item(52)&&!item(51))
+  assert.deepEqual([messages,changes],[[],[]])
+})
+
+for(const host of ['codex','dsh'])test(host+' quality filters survive refresh and locate a recheck without dispatch',async t=>{
+  const {doc,w,until,state,messages,changes}=await client(t,host)
+  const item={id:'i51',text:'#51 Missing quality',missing:['quality'],status:'ready',evidence:[],counters:[],dependsOn:[],needs:['quality']}
+  const summary={rows:[{id:'i51',status:'ready',blocked:[],issues:[],triggers:[]}],tasks:[],removed:[],
+    plan:[{level:1,criteria:['i51'],method:'quality',blocked:[],host:'shared'}],
+    counts:{tasks:1,implemented:1,historical:1,total:1,current:0}}
+  const run={runId:'local',nodes:['map'],map:'42',target:{kind:'map',number:42,parent:null},strategy:'standard',
+    mode:'interactive',scope:'workflow',head:'abc',title:'Parent',status:'waiting',events:[{criterion:'i51',ticketNode:'ticket'}],
+    records:[],schedule:{requests:[]},progressSummary:summary,criteria:[item],next:[]}
+  state.runs=[run]
+  await until(()=>doc.querySelector('[data-board-item="42"] [data-open-acceptance]'))
+  doc.querySelector('[data-board-item="42"] [data-open-acceptance]').click()
+  const center=()=>doc.querySelector('[data-quality-center]')
+  await until(()=>center()?.querySelector('[data-quality-state="pending"]'))
+  center().open=true
+  const choose=(name,value)=>{
+    const el=center().querySelector('[aria-label="'+name+'"]')
+    el.value=value
+    el.dispatchEvent(new w.Event('change',{bubbles:true}))
+  }
+  choose('全部地图','42')
+  choose('全部票据','51')
+  choose('全部状态','failed')
+  await until(()=>center().textContent.includes('没有匹配记录'))
+  choose('全部状态','pending')
+  await until(()=>center().querySelector('button'))
+  center().querySelector('button').click()
+  await until(()=>doc.querySelector('[data-recheck-plan]')?.textContent.includes('quality'))
+  assert.match(doc.querySelector('[data-recheck-plan]').textContent,/i51/)
+  const back=[...doc.querySelectorAll('.msd-v4 button')].find(b=>b.textContent==='返回原验收')
+  back.click()
+  await until(()=>!doc.querySelector('[data-recheck-plan]')&&center()?.querySelector('[data-quality-state="pending"]'))
+  assert.equal(center().querySelector('[aria-label="全部票据"]').value,'51')
+  Object.assign(item,{missing:[],status:'accepted'})
+  summary.rows[0].status='accepted'
+  summary.counts.current=1
+  state.revision++
+  const refresh=()=>[...doc.querySelectorAll('.msd-v4 button')].find(b=>b.textContent==='刷新').click()
+  refresh()
+  await until(()=>doc.querySelector('.msd-v4')?.textContent.includes('r1'))
+  assert.equal(center().querySelector('[aria-label="全部票据"]').value,'51')
+  choose('全部状态','passed')
+  await until(()=>center().querySelector('[data-quality-state="passed"]'))
+  assert.deepEqual([messages,changes],[[],[]])
+})
+
+for(const host of ['codex','dsh'])test(host+' unavailable overview and incomplete parent remain visible without dispatch',async t=>{
+  const orphan={number:67,key:'67',title:'Unresolved',type:'issue',labels:[],state:'OPEN',parentKey:'999'}
+  const {doc,until,boardRequests,messages,changes}=await client(t,host,true,undefined,[orphan],true)
+  await until(()=>boardRequests.includes('overview')&&doc.querySelector('[data-compact-board]'))
+  const board=doc.querySelector('[data-compact-board]')
+  assert.match(board.textContent,/本地进度未知/)
+  assert.match(board.textContent,/部分父票待核实/)
+  assert.match(board.querySelector('[data-pending-parent]').textContent,/Unresolved/)
+  assert.match(board.textContent,/当前验收 —\/—/)
+  assert.equal(board.querySelector('[data-board-item="67"]'),null)
+  const pending=board.querySelector('[data-pending-parent]')
+  pending.querySelector('[data-open-acceptance]').click()
+  await until(()=>pending.querySelector('[role="alert"]'))
+  assert.deepEqual([messages,changes],[[],[]])
+  assertBoardReads(boardRequests)
+})
+
+for (const host of ['codex', 'dsh']) test(host + ' project knowledge follows a map and only fills a verified preview', async t => {
+  const { doc, reads, messages, changes, until } = await client(t, host)
+  const q = selector => doc.querySelector(selector)
+  const button = text => [...doc.querySelectorAll('.dk button')].find(b => b.textContent === text)
+  await until(() => q('[aria-label="#42 First linked map"]'))
+  q('[data-aurora-action="aurora"]').click()
+  await until(() => q('[data-aurora-view="home"]'))
+  q('[data-mattskills-tab="board"]').click()
+  await until(() => !q('[data-mattskills-panel="board"]').hidden)
+  q('[aria-label="#42 First linked map"]').click()
+  await until(() => q('[aria-label="相关术语与决策"]'))
+  q('[aria-label="相关术语与决策"]').click()
+  await until(() => button('查看全部') && button('请 AI 核对这条记录'))
+  assert.equal(doc.querySelectorAll('.dk article').length, 1)
+  assert.match(q('.dk').textContent, /linked definition/)
+  assert.doesNotMatch(q('.dk').textContent, /unrelated/)
+  button('请 AI 核对这条记录').click()
+  await until(() => q('.dk-draft'))
+  const preview = q('.dk-draft').value
+  assert.match(preview, /严格只读/)
+  assert.ok(preview.startsWith(host === 'codex' ? '$domain-modeling' : '/domain-modeling'))
+  assert.equal(messages.length, 0)
+  button('填入当前聊天').click()
+  await until(() => messages.length === 1)
+  const result = messages[0]
+  assert.equal(host === 'codex' ? result.content[0].text : result.prompt, preview)
+  if (host === 'codex') assert.equal(result._meta['openai/message'].send, false)
+  else assert.equal(result.whenDraftExists, 'append')
+  assert.equal(reads.filter(x => x.knowledge === 'documents').length, 2)
+  await until(() => !button('返回文档').disabled)
+  button('返回文档').click()
+  await until(() => button('地图 #42 · First linked map') || button('工单 #42 · First linked map'))
+  q('.dk summary').click()
+  ;(button('地图 #42 · First linked map') || button('工单 #42 · First linked map')).click()
+  await until(() => !q('[data-mattskills-panel="board"]').hidden)
+  assert.equal(messages.length, 1)
+  assert.deepEqual(changes, [])
+})
+
+for (const host of ['codex', 'dsh']) test(host + ' Aurora uses live navigation, keeps the board mounted and never dispatches work', async t => {
+  const { doc, w, state, until, reads, changes, messages } = await client(t, host)
+  const q = selector => doc.querySelector(selector)
+  const tab = id => q('[data-mattskills-tab="' + id + '"]')
+  const action = id => q('[data-aurora-action="' + id + '"]')
+  const home = () => q('[data-aurora-view="home"]')
+  await until(() => q('[aria-label="#42 First linked map"]'))
+  q('[data-aurora-action="aurora"]').click()
+  await until(() => q('[data-aurora-view="home"]'))
+  assert.ok(home())
+  await until(() => home().textContent.includes('First linked map'))
+  assert.match(home().textContent, /暂无运行记录/)
+  assert.equal(home().querySelectorAll('[data-aurora-actor]').length, 0)
+  assert.ok(q('[data-mattskills-panel="board"]').hidden)
+  assert.equal(reads.length, 1)
+  const original = q('[aria-label="#42 First linked map"]')
+  tab('board').click()
+  await until(() => !q('[data-mattskills-panel="board"]').hidden)
+  assert.equal(original, q('[aria-label="#42 First linked map"]'))
+  assert.equal(reads.length, 1, 'board does not read the hidden factory')
+  action('menu').click()
+  await until(() => action('classic'))
+  assert.equal(doc.querySelectorAll('[data-aurora-route]').length, 20)
+  assert.match(q('[data-aurora-route="knowledge"]').textContent, /项目知识/)
+  action('classic').click()
+  await until(() => action('aurora'))
+  assert.equal(original, q('[aria-label="#42 First linked map"]'))
+  assert.equal(tab('board').getAttribute('aria-selected'), 'true')
+  assert.deepEqual([changes, messages], [[], []])
 })

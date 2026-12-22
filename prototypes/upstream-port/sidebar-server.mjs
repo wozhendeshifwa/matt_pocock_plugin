@@ -12,15 +12,16 @@ import { createDeckToolsForHost } from "../../vendor/mattskills-1.8.0-rc.7/lib/p
 import { pressureTools, pressureAction, codexPressure, requireBusiness } from './pressure-tools.mjs';
 import { promptTool, getPrompt } from './prompt-tool.mjs';
 import { sandboxTools, dispatchSandbox } from '../sandbox-tasks/adapter.mjs';
-import { factoryOperation } from '../../shared/mattskillsdeck/v4/host.mjs';
+import { repositoryBinding, verifyProjectDirectory } from '../../shared/mattskillsdeck/v4/workspace.mjs';
+import { boundFactoryOperation } from '../../shared/mattskillsdeck/v4/host.mjs';
 
 const factoryTools = [false, true].map(write => ({
   name: write ? 'deck_factory_write' : 'deck_factory_read',
   description: write ? 'Update only this project’s local factory plan and materials.' : 'Read this project’s local factory runs.',
   inputSchema: {
     type: 'object', additionalProperties: false,
-    required: write ? ['expectedThreadId', 'command'] : ['expectedThreadId'],
-    properties: { expectedThreadId: { type: 'string' }, ...(write ? { command: { type: 'object' } } : { revisionOnly: { type: 'boolean' } }) },
+    required: write ? ['expectedThreadId', 'command', 'expectedBinding'] : ['expectedThreadId'],
+    properties: { expectedThreadId: { type: 'string' }, expectedBinding: {type:'string'}, ...(write ? { command: { type: 'object' } } : { revisionOnly: { type: 'boolean' }, verifyTarget: {type:'string'}, knowledge: {type:'string', enum:['documents','changes','reviews']} }) },
   },
   annotations: { readOnlyHint: !write, destructiveHint: false, openWorldHint: false },
   _meta: { ui: { visibility: ['app'] } },
@@ -44,7 +45,23 @@ const [themeCss, ...scripts] = await Promise.all(["theme.css", "dist/client.js",
 // Host-side resource caches must not reuse an older client after deployment.
 const resourceRevision = createHash('sha256').update([themeCss, ...scripts, JSON.stringify(resourceMeta)].join('\n')).digest('hex').slice(0,16);
 const uri = 'ui://deck-sidebar/board-' + resourceRevision + '.html';
-const uris = new Set([uri, 'ui://deck-sidebar/board.html', 'ui://deck-sidebar/board-v3.html', 'ui://deck-sidebar/board-v4.html']);
+// Codex can restore an existing tab using the URI from the last installed
+// compatibility release. Serve the current page there, but advertise only uri.
+const uris = new Set([
+  'ui://deck-sidebar/board-322bd9aa5ce35900.html', // V6 761e3739aadf
+  'ui://deck-sidebar/board-21f61bb3dcfdae54.html', // V6 4acb55a8a709
+  'ui://deck-sidebar/board-2fd29c701eec51b7.html', // V6 28358aa96efb
+  'ui://deck-sidebar/board-05e5c4d1b9182371.html',
+  'ui://deck-sidebar/board-378f97cda39f4f96.html', 'ui://deck-sidebar/board-5f64e54d625a4016.html',
+  uri,
+  'ui://deck-sidebar/board-306acbfff9c3076c.html',
+  'ui://deck-sidebar/board-507a2537a143458a.html',
+  'ui://deck-sidebar/board-756159eba400a43d.html',
+  'ui://deck-sidebar/board-77768bebeba9d337.html',
+  'ui://deck-sidebar/board.html',
+  'ui://deck-sidebar/board-v3.html',
+  'ui://deck-sidebar/board-v4.html',
+]);
 const html = '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="media-src blob:"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>MattSkillsDeck</title><style>' +
   themeCss.replace(/<\/style/gi, '<\\/style') + '</style></head><body><main id="root"></main>' +
   // The write-method list is injected by the server so the bridge never keeps a
@@ -94,7 +111,7 @@ async function handle(request) {
     }));
   }
   switch (request.method) {
-    case "initialize": return { protocolVersion: request.params.protocolVersion, capabilities: { tools: {}, resources: {} }, serverInfo: { name: "deck-sidebar-probe", version: "1.8.0-rc.7-codex.4" } };
+    case "initialize": return { protocolVersion: request.params.protocolVersion, capabilities: { tools: {}, resources: {} }, serverInfo: { name: "deck-sidebar-probe", version: "2.0.0-local.1" } };
     case "ping": return {};
     case "tools/list": return { tools: [
       ...sandboxTools,
@@ -141,8 +158,16 @@ async function handle(request) {
           if (factoryTool.name === 'deck_factory_write' && args.command?.op !== 'pause') {
             await requireBusiness(projectKey(project), project.threadId);
           }
-          const value = await factoryOperation(projectKey(project), factoryTool.name === 'deck_factory_write', args.command, args.revisionOnly);
-          if (factoryTool.name === 'deck_factory_read' && !args.revisionOnly) {
+          const verifyHost = async () => {
+            if (!project.projectId) throw new Error('项目目录身份不完整。');
+            await verifyProjectDirectory(projectKey(project), project.cwd);
+            const active = await resolveProject(request.params._meta);
+            if (['threadId','cwd','projectRoot','projectId'].some(k => active?.[k] !== project[k])) {
+              throw new Error('聊天、目录或项目已切换，请核对工厂记录。');
+            }
+          };
+          const value = await boundFactoryOperation(projectKey(project), factoryTool.name === 'deck_factory_write', args, verifyHost);
+          if (factoryTool.name === 'deck_factory_read' && !args.revisionOnly && args.knowledge === undefined) {
             value.contextPressure = await codexPressure(projectKey(project), project.threadId);
           }
           return { content: [{ type: 'text', text: 'Factory revision ' + value.revision }], structuredContent: value };
@@ -161,7 +186,9 @@ async function handle(request) {
       if (request.params.name === "deck_current_project") {
         try {
           const project = await resolveProject(request.params._meta);
-          return { content: [{ type: "text", text: JSON.stringify(project) }], structuredContent: project };
+          const repo = project?.projectRoot ? await repositoryBinding(project.projectRoot, true).catch(() => null) : null;
+          const identity = { ...project, repo };
+          return { content: [{ type: 'text', text: JSON.stringify(identity) }], structuredContent: identity };
         } catch (error) {
           return { isError: true, content: [{ type: "text", text: error.message }] };
         }

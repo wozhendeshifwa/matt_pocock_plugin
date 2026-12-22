@@ -28,7 +28,7 @@ function definitions(criteria) {
   check(Array.isArray(criteria) && criteria.length && criteria.length <= 100, 'Expected 1–100 criteria')
   const items = new Map()
   for (const definition of criteria) {
-    fields(definition, ['id', 'text', 'needs', 'dependsOn'])
+    fields(definition, ['id', 'text', 'needs', 'dependsOn', 'plan'])
     const { id, text: goal, needs, dependsOn } = definition
     slug(id, 'criterion id')
     check(!items.has(id), 'Duplicate criterion ' + id)
@@ -38,7 +38,14 @@ function definitions(criteria) {
     check(Array.isArray(dependsOn) && dependsOn.length <= 100 && new Set(dependsOn).size === dependsOn.length,
       'Invalid dependsOn')
     const required = kinds.filter(k => needs.includes(k) || k === 'spec' || k === 'quality')
-    items.set(id, { id, text: goal, needs: required, dependsOn, missing: [...required],
+    const { plan } = definition
+    if (plan !== undefined) {
+      fields(plan, ['source','negative','test','regression'])
+      for (const key of Object.keys(plan)) {
+        check(typeof plan[key] === 'string' && plan[key].length <= 2000 && !plan[key].includes('\0'), 'Invalid plan ' + key)
+      }
+    }
+    items.set(id, { id, text: goal, ...(plan !== undefined && {plan}), needs: required, dependsOn, missing: [...required],
       evidence: [], counters: [], contributors: [], status: 'prepared' })
   }
   const visited = new Set()
@@ -55,13 +62,29 @@ function definitions(criteria) {
   return [...items.values()]
 }
 
-function prepare(action, head) {
+function resolveTarget(command, runs) {
+  const {map, target = {kind:'map', number:Number(map), parent:null}} = command
+  check(target && typeof target === 'object', 'Invalid target')
+  fields(target, ['kind','number','parent'])
+  const {kind, number, parent} = target
+  check(number === Number(map) && ['map','child','standalone'].includes(kind), 'Invalid target identity')
+  check(kind === 'child'
+    ? Number.isSafeInteger(parent) && parent > 0 && parent !== number
+    : parent === null, 'Invalid target parent')
+  for (const existing of runs.values()) {
+    if (existing.target.number === parent || existing.target.parent === number)
+      throw new Error('Conflicting execution, owner #' + existing.map + ' · ' + existing.runId)
+  }
+  return Object.freeze({kind,number,parent})
+}
+function prepare(action, head, target) {
   const { map, title, mode, scope, strategy } = action
   text(title, 'title', 300)
   check(['autonomous', 'interactive'].includes(mode), 'Invalid mode')
   check(['stage', 'workflow'].includes(scope), 'Invalid scope')
   check(['standard', 'parallel', 'persistent'].includes(strategy), 'Invalid strategy')
   return {
+    target, runId: action.projectId + '/' + action.requestId,
     map, title, mode, scope, strategy, baseline: head, head, status: 'prepared', paused: false,
     criteria: definitions(action.criteria), events: [], records: [],
   }
@@ -117,7 +140,7 @@ function progress(run, command) {
     const unrelated=command.inputs.unrelated??[]
     check(Array.isArray(unrelated)&&unrelated.every(p=>typeof p==='string'&&p.trim()),'Invalid unrelated input')
     const {modules,dependencies}=command.inputs
-    check(['ready','running'].includes(state) && Array.isArray(modules) && modules.length &&
+    check((['ready','running'].includes(state) || command.execution && command.workerId && state==='waiting') && Array.isArray(modules) && modules.length &&
       modules.every(name=>typeof name==='string' && name.trim() && !name.includes('\\') &&
         !name.split('/').some(part=>['..','.',''].includes(part))), 'Invalid input modules')
     check(Array.isArray(dependencies) && dependencies.every(id=>id!==item.id && run.criteria.some(i=>i.id===id)),
@@ -276,7 +299,7 @@ function invalidateBranch(run, item) {
   for (const c of run.criteria) if (affected.has(c.id)) invalidate(c)
 }
 
-export const criterionDefinition = ({ id, text, needs, dependsOn }) => ({ id, text, needs, dependsOn })
+export const criterionDefinition = ({ id, text, needs, dependsOn, plan }) => ({ id, text, needs, dependsOn, ...(plan !== undefined && {plan}) })
 
 // Shared by the preview and commit paths. Include removals in the preview.
 export function affectedCriteria(previous, next, counterChanges) {
@@ -304,7 +327,7 @@ export function revisionImpact(previous, next, counterChanges = []) {
   const changed = []
   for (const item of before) {
     const match = after.find(c => c.id === item.id)
-    if (byCriterion.has(item.id) || !match || match.text !== item.text || match.needs.join() !== item.needs.join() ||
+    if (byCriterion.has(item.id) || !match || match.text !== item.text || ['source','negative','test','regression'].some(key=>match.plan?.[key] !== item.plan?.[key]) || match.needs.join() !== item.needs.join() ||
         match.dependsOn.slice().sort().join() !== item.dependsOn.slice().sort().join()) changed.push(item.id)
   }
   for (const item of after) if (!before.some(c => c.id === item.id)) changed.push(item.id)
@@ -327,6 +350,7 @@ function revise(run, event) {
   run.criteria = next.map(item => {
     const previous = run.criteria.find(c => c.id === item.id)
     if (!previous) return item
+    if (previous.plan && !item.plan) throw new Error('Retain the acceptance plan when revising')
     Object.assign(previous, criterionDefinition(item))
     // A changed expectation is not a repair. Preserve failure, budget and
     // original records. Invalidate all previous passes for this target.
@@ -413,11 +437,12 @@ function describe(run, currentHead, carry) {
 }
 
 const operations = {
-  create: ['title', 'mode', 'scope', 'strategy', 'criteria'],
+  retire: ['runId','confirmed','reason','stopReceipt'],
+  create: ['target', 'title', 'mode', 'scope', 'strategy', 'criteria'],
   pause: [],
   resume: [],
   promote: ['confirmed'],
-  progress: ['criterion', 'state', 'note', 'inputs','task'],
+  progress: ['criterion', 'state', 'note', 'inputs','task','workerId','sourceWorker','workerHead'],
   evidence: ['criterion', 'kind', 'proof', 'result', 'observation'],
   revise: ['criteria', 'counterChanges', 'confirmed'],
   record: ['section', 'entry'],
@@ -535,7 +560,7 @@ export function runsFrom(log, currentHead, tracker) {
     const { op, map, projectId, ...rest } = command
     check(typeof op === 'string' && Object.hasOwn(operations, op), 'Unsupported operation')
     if (op === 'counter') check(typeof command.action === 'string' && Object.hasOwn(counterActions, command.action), 'Invalid counter action')
-    fields(command, ['op', 'projectId', 'revision', 'requestId', 'map', 'head', 'actor', ...operations[op],
+    fields(command, ['op', 'projectId', 'revision', 'requestId', 'map', 'head', 'actor', 'execution', 'ticketNode', 'commit', 'integration', 'certification', ...operations[op],
       ...op === 'counter' ? counterActions[command.action] : []])
     check(typeof map === 'string' && /^[1-9][0-9]{0,15}$/.test(map) && Number.isSafeInteger(Number(map)), 'Invalid map')
     slug(command.requestId, 'requestId', 128)
@@ -549,10 +574,26 @@ export function runsFrom(log, currentHead, tracker) {
     }
     if (op === 'create') {
       check(!runs.has(map), 'Map already exists')
-      runs.set(map, prepare(command, version))
+      runs.set(map, {...prepare(command, version, resolveTarget(command, runs)), createdAt:at})
     }
     const run = runs.get(map)
     check(run, 'Unknown map')
+    if (op === 'retire') {
+      const receipt = command.stopReceipt
+      if (receipt !== undefined) {
+        fields(receipt,['confirmed','actor','proof'])
+        text(receipt.actor,'stopping actor',120)
+        text(receipt.proof,'stop receipt',1024)
+        check(receipt.confirmed === true && hasObservation(receipt.proof),'Invalid retirement receipt')
+      }
+      check(!run.paused || receipt, 'Map is paused')
+      check(command.confirmed === true && command.runId === run.runId && command.head === version &&
+        (receipt || !run.criteria.some(item => ['running','waiting','blocked'].includes(item.status))), 'Confirm retirement after stopping work')
+      text(command.reason,'reason',500)
+      runs.delete(map)
+      continue
+    }
+    if (entry.nodes) run.nodes ??= entry.nodes
     if (op === 'pause' || op === 'resume') {
       check(run.paused === (op === 'resume'), run.paused ? 'Already paused' : 'Map is not paused')
       run.paused = !run.paused

@@ -135,10 +135,13 @@ export function summarize(run,head){
     if(!level.has(i.id))level.set(i.id,1+Math.max(0,...i.dependsOn.map(id=>depth(run.criteria.find(c=>c.id===id)))))
     return level.get(i.id)
   }
+  // Promotion grants future work. It never reclassifies planning notes as delivery.
+  const execution = run.scope==='stage' ? [] :
+    run.events.slice(run.events.findLastIndex(event=>event.op==='promote')+1)
   for(const i of run.criteria){
     const id=i.id, prior=history.get(id), impact=impacts.get(id)
-    const implementation=run.events.findLast(e=>e.criterion===id&&e.op==='progress'&&e.state==='ready'&&!e.unverified)
-    const task=run.events.findLast(e=>e.criterion===id&&e.op==='progress'&&e.task)?.task??id
+    const implementation=execution.findLast(e=>e.criterion===id&&e.op==='progress'&&e.state==='ready'&&!e.unverified)
+    const task=execution.findLast(e=>e.criterion===id&&e.op==='progress'&&e.task)?.task??id
     if(!tasks.has(task))tasks.set(task,{id:task,criteria:[],proof:!implementation?.task||implementation.task===task?implementation?.note:undefined})
     if(implementation&&(!implementation.task||implementation.task===task))tasks.get(task).proof=implementation.note
     tasks.get(task).criteria.push(id)

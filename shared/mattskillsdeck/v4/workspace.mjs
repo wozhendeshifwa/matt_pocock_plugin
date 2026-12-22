@@ -1,11 +1,11 @@
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { lstat, open, readdir, readlink } from 'node:fs/promises'
-import { dirname, join, relative, resolve, sep } from 'node:path'
+import { lstat, open, readdir, readFile, readlink } from 'node:fs/promises'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
 
 const run = promisify(execFile)
-const data = '.scratch/mattskillsdeck-v4'
+const data = '.scratch/mattskillsdeck-v6'
 export const storage = root => join(root, data)
 
 export async function inspect(path) {
@@ -34,6 +34,34 @@ async function git(root, ...args) {
   return stdout
 }
 
+// Do not expose remote URLs (which can contain credentials) to the panel.
+// Keep this separate from the historic project ID and content fingerprint.
+export async function repositoryBinding(root, requireRemote = false) {
+  const digest = createHash('sha256').update(root)
+  const tracked = await inGit(root)
+  if (tracked) {
+    try {
+      const [dir, remotes] = await Promise.all([
+        git(root, 'rev-parse', '--absolute-git-dir'),
+        git(root, 'remote', '-v'),
+      ])
+      if (requireRemote && !/^origin\s+\S+\s+\(fetch\)$/m.test(remotes)) throw new Error('Missing origin')
+      digest.update(JSON.stringify([dir, remotes]))
+    } catch {
+      throw new Error('无法核实 Git 工作区及远端，请检查项目后重新打开工厂。')
+    }
+  }
+  if (requireRemote && !tracked) throw new Error('缺少 Git 仓库绑定。')
+  return digest.digest('hex')
+}
+
+export async function verifyProjectDirectory(root, cwd) {
+  if (!root || !cwd || !isAbsolute(cwd) || isAbsolute(relative(root, cwd)) || relative(root, cwd).split(sep)[0] === '..' ||
+      (await inGit(cwd) && await git(cwd, 'rev-parse', '--absolute-git-dir') !== await git(root, 'rev-parse', '--absolute-git-dir'))) {
+    throw new Error('项目目录与当前工作区不匹配。')
+  }
+}
+
 async function gitFiles(root, digest) {
   const [head, index, extra] = await Promise.all([
     git(root, 'rev-parse', '--verify', '--quiet', 'HEAD').catch(error => {
@@ -57,7 +85,7 @@ async function gitFiles(root, digest) {
 
 function internal(path) {
   if (process.platform === 'win32') path = path.toLowerCase()
-  return path === data || path.startsWith(data + '/')
+  return [data, '.scratch/mattskillsdeck-v4'].some(dir => path === dir || path.startsWith(dir + '/'))
 }
 
 async function plainFiles(root, paths, prefix = '') {
@@ -178,4 +206,56 @@ export async function fingerprint(root, inventory) {
   }
   lastWorkspace = { root, hashes: budget.current }
   return digest.digest('hex')
+}
+
+export async function githubRepository(root) {
+  if (!await inGit(root)) return null
+  const remote = await git(root,'remote','get-url','--all','origin').catch(()=> '')
+  const match = /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([\w.-]+\/[\w.-]+?)(?:\.git)?$/i.exec(remote.trim())
+  return match?.[1] ?? null
+}
+
+// A linked checkout cannot select the owner by supplying a path in a command.
+// Verify both directions of Git's registration before following the link.
+export async function ownerRoot(root) {
+  const marker = await inspect(join(root,'.git'))
+  if (marker?.isDirectory() && !marker.isSymbolicLink()) return root
+  if (!marker && !await inGit(root)) return root
+  const {realpath} = await import('node:fs/promises')
+  const [top,common,local] = await Promise.all(
+    ['--show-toplevel','--git-common-dir','--git-dir'].map(async key =>
+      realpath((await git(root,'rev-parse','--path-format=absolute',key)).trimEnd())))
+  if (relative(top,root)) throw new Error('Use the registered worktree root')
+  if (!relative(common,local)) return root
+  const owner = dirname(common)
+  if (relative(join(owner,'.git'),common) || relative(dirname(local),join(common,'worktrees')) ||
+      relative(await realpath((await readFile(join(local,'gitdir'),'utf8')).trimEnd()),join(root,'.git')) ||
+      relative(await realpath((await git(owner,'rev-parse','--show-toplevel')).trimEnd()),owner)) {
+    throw new Error('Invalid Git worktree registration')
+  }
+  return owner
+}
+
+async function committedChanges(root) {
+  const keys=await git(root,'config','--null','--name-only','--get-regexp','^filter[.]').catch(error=>{
+    if (error.code!==1) throw error
+    return ''
+  })
+  const overrides=keys.split('\0').filter(name=>/[.](clean|process|smudge|required)$/i.test(name))
+    .flatMap(name=>['-c', name+(/\.required$/i.test(name)?'=false':'=')])
+  return git(root,...overrides,'status','--porcelain','--untracked-files=all','--ignore-submodules=none')
+}
+
+// Local provenance only. No fetch, merge, remote write or delivery inference.
+export async function integratedCommit(root, candidate) {
+  const head=(await git(root,'rev-parse','--verify','HEAD')).trim()
+  if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(head) ||
+      (await committedChanges(root)).trim())
+    throw Error('请先核实已提交且干净的候选版本。')
+  if (candidate) {
+    if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(candidate)) throw Error('缺少候选提交。')
+    try { await git(root,'--no-replace-objects','merge-base','--is-ancestor',candidate,head) }
+    catch { throw Error('无法证明候选已在本地集成版本中。') }
+  }
+  return head
 }

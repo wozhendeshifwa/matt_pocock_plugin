@@ -586,3 +586,13 @@ html:root body .mattskills-shell .sandbox-tasks [aria-selected=true] { backgroun
   html:root body .mattskills-shell .dsws-layer { grid-template-columns: minmax(0,1fr); }
   html:root body .mattskills-shell .dsws-node .acts { gap: 6px; }
 }
+
+/* Keep factory, acceptance, copy and tracker links reachable in a narrow sidebar. */
+@media (max-width: 520px) {
+  .mattskills-shell .dsws-stickybar:has([data-open-factory]),
+  .mattskills-shell .dsws-stickybar > div:has([data-open-factory]) {
+    flex-wrap: wrap !important;
+    max-width: 100%;
+    box-sizing: border-box;
+  }
+}

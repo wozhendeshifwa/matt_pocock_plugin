@@ -17,7 +17,8 @@ const mapLabel = [{ name: 'wayfinder:map', color: '5319e7' }]
 const rows = [
   { number: 5, title: 'Open map', state: 'OPEN', body: '## Destination\nShip', labels: mapLabel, createdAt: '2026-11-01T00:00:00Z' },
   { number: 4, title: 'Closed map', state: 'CLOSED', body: '## Destination\nDone', labels: mapLabel, createdAt: '2026-10-04T00:00:00Z' },
-  { number: 3, title: 'Closed child', state: 'CLOSED', body: 'Child', labels: [{ name: 'bug', color: 'ff0000' }], parent: { number: 4 }, createdAt: '2026-10-03T00:00:00Z' },
+  { number: 3, title: 'Closed child', state: 'CLOSED', body: 'Child', labels: [{ name: 'bug', color: 'ff0000' }],
+    repository: { nameWithOwner: 'owner/repo' }, parent: { number: 4, repository: { nameWithOwner: 'owner/repo' } }, createdAt: '2026-10-03T00:00:00Z' },
   { number: 2, title: 'Closed issue', state: 'CLOSED', body: 'Issue', labels: [{ name: 'bug', color: 'ff0000' }], createdAt: '2026-10-02T00:00:00Z' },
   { number: 1, title: 'Open issue', state: 'OPEN', body: 'Issue', labels: [], createdAt: '2026-10-01T00:00:00Z' },
 ].map(row => ({ url: `https://github.com/owner/repo/issues/${row.number}`, assignees: [], ...row }))
@@ -91,6 +92,7 @@ try {
   const second = await rpc('wf.issuesPage', { state: 'closed', limit: 1, cursor: first.value.nextCursor })
   assert.deepEqual(second.value.items.map(issue => issue.number), [3])
   assert.equal(second.value.items[0].parentKey, '4')
+  assert.equal(second.value.items[0].parentStatus, 'local')
   assert.equal(second.value.total, 3)
   const filtered = await rpc('wf.issuesPage', { state: 'closed', labels: ['bug'], limit: 10 })
   assert.deepEqual(filtered.value.items.map(issue => issue.number), [3, 2])

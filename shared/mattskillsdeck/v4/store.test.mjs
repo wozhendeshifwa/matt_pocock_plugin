@@ -1,3 +1,4 @@
+import './github-read.fixture.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { cp, mkdir, mkdtemp, realpath, readFile, readdir, rm, symlink, unlink, utimes, writeFile } from 'node:fs/promises'
@@ -5,7 +6,8 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
-import { readFactory, writeFactory } from './store.mjs'
+import { previewId, readFactory, writeFactory } from './store.mjs'
+import { seed } from './acceptance-plan.mjs'
 import { factoryOperation } from './host.mjs'
 
 async function project(t) {
@@ -20,6 +22,33 @@ const create = (criteria = [criterion('a')]) => ({
 })
 const command = ({ projectId, revision }, action) => ({ projectId, revision, requestId: randomUUID(), map: '23', ...action })
 const apply = async (root, action) => writeFactory(root, command(await readFactory(root), action))
+
+for (const legacy of [true,false]) test('paused plan repair retains pause and rechecks on resume, legacy='+legacy, async t => {
+  const root=join(await project(t),'plan-repair')
+  await mkdir(root)
+  const body=join(root,'issue.txt')
+  await writeFile(body,'')
+  await apply(root,{...create(legacy ? [criterion('c1')] : [seed(23,'原目标',0)]),head:(await readFactory(root)).head})
+  await apply(root,{op:'pause'})
+  await writeFile(body,'- [ ] 新目标')
+  const snapshot=await readFactory(root)
+  const request=command(snapshot,{op:'revise',head:snapshot.head,confirmed:true,criteria:[seed(23,'新目标',0)]})
+  await assert.rejects(writeFactory(root,request),/paused/)
+  const confirmed={...request,previewId:previewId(request)}
+  const mixed={...request,counterChanges:[]}
+  await assert.rejects(writeFactory(root,{...mixed,previewId:previewId(mixed)}),/without counter changes/)
+  await assert.rejects(writeFactory(root,{...confirmed,criteria:[seed(23,'篡改',0)]}),/Preview/)
+  await assert.rejects(writeFactory(root,{...confirmed,confirmed:false}),/confirm/)
+  const saved=await writeFactory(root,confirmed)
+  assert.equal(saved.runs[0].paused,true)
+  assert.deepEqual(saved.runs[0].available,[])
+  const other=command(saved,{op:'revise',head:saved.head,confirmed:true,criteria:[...request.criteria,seed(23,'额外目标',1)]})
+  await assert.rejects(writeFactory(root,{...other,previewId:previewId(other)}),/仍有效/)
+  await writeFile(body,'- [ ] 再次变化')
+  await assert.rejects(apply(root,{op:'resume',head:(await readFactory(root)).head}),/原票/)
+  await writeFile(body,'- [ ] 新目标')
+  assert.equal((await apply(root,{op:'resume',head:(await readFactory(root)).head})).runs[0].paused,false)
+})
 
 test('empty reads leave no files and a prepared map is recoverable only in its own project', async t => {
   const root = await project(t)
@@ -169,6 +198,9 @@ test('persistent runs preserve waits, blocked work and pauses without replaying 
   await apply(root, { ...create(plan), strategy: 'persistent' })
   const active = await apply(root, progress('ci', 'running'))
   assert.equal(active.runs[0].status, 'running')
+  for (const state of ['running','ready','waiting','blocked']) {
+    await assert.rejects(apply(root,progress('ci',state,'duplicate','second-host')),/Already running/)
+  }
   await assert.rejects(apply(root, progress('build', 'running')), /depend/)
   await assert.rejects(apply(root, progress('ci', 'waiting', '')), /note/)
   const { runs: [waiting] } = await apply(root, progress('ci', 'waiting', '等待 CI #22 完成后读取结果'))
@@ -211,7 +243,7 @@ test('history capacity includes measurement and checksum before a revision is pu
   while (state.revision < 32) {
     state = await writeFactory(root, command(state, progress('a', 'running', 'step ' + state.revision)))
   }
-  const dir = '.scratch/mattskillsdeck-v4'
+  const dir = '.scratch/mattskillsdeck-v6'
   const proof = dir + '/0000000001.rev/result.log'
   await writeFile(join(root, proof), 'passed')
   const verify = command(state, { ...check, action: 'verify', actor: 'tester', result: 'pass', actual: '无闪烁', proof: proof + ':1' })
@@ -233,11 +265,20 @@ test('history capacity includes measurement and checksum before a revision is pu
 
 test('a planning run accepts definitions and planning progress, never execution or acceptance reports', async t => {
   const root = await project(t)
+  execFileSync('git', ['init','-q'], {cwd:root, windowsHide:true})
+  execFileSync('git', ['remote','add','origin','https://github.com/fixture-team/fixture-project.git'], {cwd:root, windowsHide:true})
   const { head } = await apply(root, { ...create(), scope: 'stage' })
   const check = { op: 'counter', criterion: 'a', caseId: 'flash', head }
   await apply(root, { ...check, action: 'define', input: 'slow load', expected: 'no flash' })
   await apply(root, { op: 'record', section: 'experiment', entry: { type: 'plan' } })
-  const planning = await apply(root, progress('a', 'running', 'Plan a slow-load test'))
+  const planning = await apply(root, progress('a', 'ready', 'Plan a slow-load test'))
+  await assert.rejects(apply(root, progress('a','running')), /planning/i)
+  for (const state of ['running', 'ready', 'waiting', 'blocked']) {
+    const disguised = { ...progress('a', state, 'Planning'), head }
+    await assert.rejects(apply(root, { ...disguised, task: 'implementation' }), /planning/i)
+    await assert.rejects(apply(root, { ...disguised, inputs: { modules: [], dependencies: [] } }), /planning/i)
+  }
+  assert.equal((await readFactory(root)).revision, planning.revision)
   const trial = { op: 'record', section: 'experiment', entry: { type: 'trial', result: 'pass' } }
   for (const action of [
     { ...check, action: 'verify', actor: 'tester', result: 'pass', actual: 'No flash', proof: 'clip:1' },
@@ -427,6 +468,7 @@ test('a started dependent can record a wait or blocker after code changes, but c
   await accept(root, 'a')
   await apply(root, progress('b', 'running'))
   await writeFile(join(root, 'b.js'), 'updated')
+  await assert.rejects(apply(root, progress('a','running')), /stale head/i)
   const waiting = await apply(root, progress('b', 'waiting', 'CI #21 pending, checkpoint 3'))
   assert.equal(waiting.runs[0].criteria[1].status, 'waiting')
   assert.deepEqual(waiting.runs[0].criteria[1].blockedBy, ['a'])
@@ -517,7 +559,7 @@ test('project storage rejects junctions instead of following data through links'
   const root = await project(t)
   const outside = await project(t)
   const scratch = join(root, '.scratch')
-  const dir = join(scratch, 'mattskillsdeck-v4')
+  const dir = join(scratch, 'mattskillsdeck-v6')
   const rev = join(dir, '0000000001.rev')
   const initial = await readFactory(root)
   for (const level of [scratch, dir, rev, join(rev, 'command.json')]) {
@@ -540,7 +582,7 @@ test('project storage rejects foreign and corrupted history instead of silently 
   const outside = await project(t)
   const scratch = join(root, '.scratch')
   const good = await apply(root, create())
-  const data = join(scratch, 'mattskillsdeck-v4')
+  const data = join(scratch, 'mattskillsdeck-v6')
   await cp(scratch, join(outside, '.scratch'), { recursive: true })
   await assert.rejects(readFactory(outside), /projectId/)
   const first = join(data, '0000000001.rev', 'command.json')
@@ -557,7 +599,7 @@ test('project storage rejects foreign and corrupted history instead of silently 
 test('CLI receives exactly one JSON command from stdin and can recover a lost reply across processes', async t => {
   const root = await project(t)
   const initial = await readFactory(root)
-  const cli = (args, input = '') => spawnSync(process.execPath, [initial.cliPath, ...args],
+  const cli = (args, input = '') => spawnSync(process.execPath, ['--import',new URL('./github-read.fixture.mjs',import.meta.url).href,initial.cliPath, ...args],
     { input, encoding: 'utf8', windowsHide: true, cwd: root })
   const help = cli(['help'])
   assert.equal(help.status, 0, help.stderr)
@@ -574,16 +616,20 @@ test('CLI receives exactly one JSON command from stdin and can recover a lost re
     assert.match(bad.stderr, /help/)
   }
   assert.deepEqual(await readdir(root), [])
-  const first = cli(['apply'], request)
+  assert.match(cli(['apply'], request).stderr, /Git/)
+  execFileSync('git', ['init','-q'], {cwd:root,windowsHide:true})
+  assert.match(cli(['apply'], JSON.stringify(command(await readFactory(root),create()))).stderr, /远端/)
+  execFileSync('git', ['remote','add','origin','https://github.com/fixture-team/fixture-project.git'], {cwd:root,windowsHide:true})
+  const boundRequest = JSON.stringify(command(await readFactory(root),create()))
+  const first = cli(['apply'], boundRequest)
   assert.equal(first.status, 0, first.stderr)
   const saved = JSON.parse(first.stdout)
   assert.equal(saved.revision, 1)
-  assert.deepEqual(JSON.parse(cli(['apply'], request).stdout), saved)
+  assert.deepEqual(JSON.parse(cli(['apply'], boundRequest).stdout), saved)
   const waiting = JSON.stringify(command(saved, progress('a', 'waiting', 'CI #23 仍在排队')))
-  assert.equal(cli(['apply'], waiting).status, 0)
+  assert.notEqual(cli(['apply'], waiting).status, 0)
   const resumed = JSON.parse(cli(['status']).stdout)
-  assert.equal(resumed.runs[0].status, 'waiting')
-  assert.equal(resumed.runs[0].events.at(-1).note, 'CI #23 仍在排队')
+  assert.deepEqual(resumed,saved)
 })
 
 test('project storage rejects Git-tracked paths replaced by a linked ancestor', async t => {
@@ -613,7 +659,7 @@ test('simultaneous initial retries recover one committed event even with an inte
   const replies = await Promise.all(Array.from({ length: 10 }, () => writeFactory(root, first)))
   for (const reply of replies) assert.deepEqual(reply, replies[0])
   assert.equal(replies[0].revision, 1)
-  await mkdir(join(root, '.scratch', 'mattskillsdeck-v4', randomUUID() + '.tmp'))
+  await mkdir(join(root, '.scratch', 'mattskillsdeck-v6', randomUUID() + '.tmp'))
   const paused = await apply(root, { op: 'pause' })
   assert.equal(paused.revision, 2)
   assert.deepEqual(await writeFactory(root, first), paused)
@@ -691,7 +737,7 @@ async function historicalProject(t, actions) {
   const { projectId, head } = await readFactory(root)
   let previous = projectId
   for (const [revision, { format = 1, ...action }] of actions.entries()) {
-    const dir = join(root, '.scratch', 'mattskillsdeck-v4', String(revision + 1).padStart(10, '0') + '.rev')
+    const dir = join(root, '.scratch', 'mattskillsdeck-v6', String(revision + 1).padStart(10, '0') + '.rev')
     await mkdir(dir, { recursive: true })
     const entry = { format, previous, command: command({ projectId, revision }, { head, ...action }),
       version: head, at: '2026-12-14T10:00:00.000Z' }
@@ -882,7 +928,7 @@ test('a previously missed trial conflict revokes only its branch after replaying
 // On-disk compatibility contract with the other host while updating both clients.
 async function storedFormat(root, revision) {
   const dir = String(revision).padStart(10, '0') + '.rev'
-  const path = join(root, '.scratch', 'mattskillsdeck-v4', dir, 'command.json')
+  const path = join(root, '.scratch', 'mattskillsdeck-v6', dir, 'command.json')
   return JSON.parse(await readFile(path, 'utf8')).format
 }
 
@@ -974,4 +1020,75 @@ test('cannot return to relaxed legacy validation after a new-format command', as
     const downgrade = await historicalProject(t, [valid, { op: 'pause', format: format - 1 }])
     await assert.rejects(readFactory(downgrade), /format/i)
   }
+})
+
+test('V6 leaves legacy revisions untouched and starts the same map without inherited credit', async t => {
+  const root = await project(t)
+  const before = await readFactory(root)
+  const dir = join(root, '.scratch', 'mattskillsdeck-v4', '0000000001.rev')
+  await mkdir(dir, { recursive: true })
+  const legacy = join(dir, 'command.json')
+  const raw = JSON.stringify({command:{map:'23',op:'pause'},format:4})
+  await writeFile(legacy, raw)
+  assert.deepEqual(await readFactory(root), before)
+  const current = await apply(root, create())
+  assert.equal(current.revision, 1)
+  assert.equal(current.runs[0].status, 'prepared')
+  assert.equal(await readFile(legacy, 'utf8'), raw)
+})
+
+test('archive command reads paused legacy runs without importing or mutating them', async t => {
+  const root = await project(t)
+  const {stat} = await import('node:fs/promises')
+  const {dev,ino} = await stat(root)
+  const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex')
+  const projectId = digest([process.platform==='win32'?root.toLowerCase():root,dev,ino])
+  const {cliPath,head} = await readFactory(root)
+  let previous = projectId
+  for(const [revision,action] of [create(),{op:'pause'}].entries()){
+    const folder=join(root,'.scratch','mattskillsdeck-v4',String(revision+1).padStart(10,'0')+'.rev')
+    await mkdir(folder,{recursive:true})
+    const entry={format:4,previous,command:command({projectId,revision},{head,...action}),version:head,at:'2026-12-14T10:00:00.000Z'}
+    previous=digest(entry)
+    await writeFile(join(folder,'command.json'),JSON.stringify({...entry,checksum:previous}))
+  }
+  const read=()=>JSON.parse(execFileSync(process.execPath,[cliPath,'archive'],{cwd:root,windowsHide:true,encoding:'utf8'}))
+  const archive=read()
+  assert.equal(archive.readOnly,true)
+  assert.deepEqual(archive.history.map(item=>item.action),['create','pause'])
+  assert.equal(archive.history[0].material.criteria[0].id,'a')
+  assert.equal(archive.runs[0].paused,true)
+  assert.equal((await readFactory(root)).revision,0)
+  await apply(root,create())
+  assert.deepEqual(read(),archive)
+  const path = join(root,'.scratch','mattskillsdeck-v4','0000000002.rev','command.json')
+  const bytes = await readFile(path,'utf8')
+  await writeFile(path,bytes.replace('pause','other'))
+  const failed = spawnSync(process.execPath,[cliPath,'archive'],{cwd:root,windowsHide:true,encoding:'utf8'})
+  assert.notEqual(failed.status,0)
+  assert.match(failed.stderr,/corrupt/)
+  assert.equal(await readFile(path,'utf8'),bytes.replace('pause','other'))
+  await writeFile(path,bytes)
+  assert.deepEqual(read(),archive)
+  assert.equal((await readFactory(root)).runs[0].paused,false)
+})
+
+test('a saved plan survives readback and missing checks, stale progress and promotion fail before append', async t => {
+  const root = await project(t)
+  const plan = {source:'#23',negative:'缺少依赖不得开工',test:'移除依赖后检查入口',regression:'auto'}
+  const item = {...criterion('a'),plan}
+  const {head}=await readFactory(root)
+  const missing = {...item,plan:{...plan,test:''}}
+  await assert.rejects(apply(root,{...create([missing]),head}),/测试步骤/)
+  await apply(root,{...create([missing]),head,scope:'stage'})
+  await assert.rejects(apply(root,{op:'promote',confirmed:true,head}),/测试步骤/)
+  await apply(root,{op:'revise',criteria:[item],confirmed:true,head})
+  const planning = await apply(root,{...progress('a','ready','规划建议'),head})
+  assert.equal(planning.runs[0].progressSummary.counts.implemented,0)
+  const promoted = await apply(root,{op:'promote',confirmed:true,head})
+  assert.equal(promoted.runs[0].progressSummary.counts.implemented,0)
+  await assert.rejects(apply(root,progress('a','running')),/stale head/i)
+  const result=await readFactory(root)
+  assert.equal(result.revision,4)
+  assert.deepEqual(result.runs[0].criteria[0].plan,plan)
 })

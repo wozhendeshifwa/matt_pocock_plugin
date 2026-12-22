@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { gunzipSync } from 'node:zlib';
 import { JSDOM } from 'jsdom';
-const client = await readFile(new URL('../dist/client.js', import.meta.url), 'utf8');
+const client = await readFile(process.env.MSD_BOARD_CLIENT || new URL('../dist/client.js', import.meta.url), 'utf8');
 const prefix = client.slice(client.indexOf('const CODEX_SKILL_NAMES'), client.indexOf('window.__ModuleLoader__.load({'));
 const finalRenderer = '(function(){' + prefix + client.slice(client.indexOf('window.__ModuleLoader__.load({')) + '\n})();';
 const legacyRenderer = gunzipSync(await readFile(new URL('legacy-renderer-a7b22b5.js.gz', import.meta.url))).toString();

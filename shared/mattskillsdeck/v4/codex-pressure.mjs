@@ -1,3 +1,6 @@
+import {draftBinding,liveHandoff} from './handoff-binding.mjs'
+const savedKey=Symbol('saved')
+const scopeKey=Symbol('scope')
 import {createHash} from 'node:crypto'
 import {open, lstat, mkdir, realpath, stat, readdir} from 'node:fs/promises'
 import {homedir} from 'node:os'
@@ -71,14 +74,16 @@ const policies = ['zh','en'].map(language => handoffPolicy({host:'codex',languag
 function managed(text) {
   text=text.replaceAll('\r\n','\n')
   const name=/^\$([a-z][a-z0-9-]*)\r?\n/.exec(text)?.[1]
+  // Retired standalone implementation drafts cannot activate automatic relay.
+  if (['implement','implement-spec','tdd'].includes(name)) return false
   if (name && !['handoff','setup-matt-pocock-skills'].includes(name)) {
-    for(const scope of ['stage','workflow'])for(const lang of ['zh','en']){
-      const prefix=compactSkillPrefix(name,'codex','autonomous',scope,lang)
-      if(prefix && (text===prefix || text.startsWith(prefix+'\n')))return true
+    for(const lang of ['zh','en']){
+      const prefix=compactSkillPrefix(name,'codex','autonomous','stage',lang)
+      if(prefix && (text===prefix || text.startsWith(prefix+'\n')))return !changedIntent(text.slice(prefix.length))
     }
   }
   if (!text.includes('deck_context_pressure')) return false
-  if (/^\$wayfinder #[1-9]\d* · /.test(text)) {
+  if (/^\$(?:wayfinder|implement) #[1-9]\d* · /.test(text)) {
     return /^projectId=".*" mode=autonomous scope=(?:stage|workflow) strategy=(?:standard|persistent|parallel)$/m.test(text) &&
       /CLI handoff [1-9]\d*/.test(text)
   }
@@ -87,7 +92,7 @@ function managed(text) {
     try { return JSON.parse(data).mode === 'autonomous' && text.includes('deck_handoff_save') }
     catch { return false }
   }
-  return /^\$[\w-]+\r?\n/.test(text) && /^(?:完全自主、静默输入：|Autonomous: decide routine matters)/m.test(text) &&
+  return /(?:单阶段执行：|Single stage:)/.test(text) && /^\$[\w-]+\r?\n/.test(text) && /^(?:完全自主、静默输入：|Autonomous: decide routine matters)/m.test(text) &&
     !/^(?:按需交互：|Interactive: investigate)/m.test(text) && policies.some(policy => text.includes(policy))
 }
 
@@ -146,10 +151,10 @@ function transferFrom(p, frame) {
       !['deck_context_pressure','create_thread','read_thread','.claim'].every(s => input.includes(s))) return
   const id = /\.scratch[\\/]handoff[\\/](\d{8}-\d{6}-\d{3}-[^<>:"/\\|?*\x00-\x1f]{1,160}?)\.md/.exec(input)?.[1]
   const hashes = input.match(/\b[a-f0-9]{64}\b/ig)
-  if (id && hashes) {
-    // Older manually named records remain readable. Plugin records must match byte for byte.
+  if (id && hashes && /^\d{8}-\d{6}-\d{3}-codex-/.test(id)) {
+    // Manual archives never establish dispatch authority.
     if (/^\d{8}-\d{6}-\d{3}-codex-/.test(id) &&
-      !['zh','en'].some(lang=>[false,true,'v2'].some(legacy=>input===codexContinuation(source,id+'.md',hashes[0],lang,legacy)))) return
+      !['zh','en'].some(lang=>input===codexContinuation(source,id+'.md',hashes[0],lang))) return
     return {source,id,hashes:hashes.map(s => s.toLowerCase())}
   }
 }
@@ -163,7 +168,7 @@ async function readRecord(file, maxBytes) {
   try { return await reader.readFile() } finally { await reader.close() }
 }
 
-async function claimed(frame, dir) {
+async function claimed(frame, dir, adapter) {
   const {source,id,hashes} = frame.transfer
   try {
     const parentFile=await indexedFile(source,frame.root,dir)
@@ -181,10 +186,38 @@ async function claimed(frame, dir) {
         ![receipt.verified,receipt.next].every(s => typeof s === 'string' && /[\p{L}\p{N}].+[\p{L}\p{N}]/u.test(s))) return false
     const note = await readRecord(file,128*1024)
     if (!hashes.includes(digest(note)) || !note.includes(source) || !note.includes(id)) return false
+    if (/^\d{8}-\d{6}-\d{3}-codex-/.test(id)) {
+      const parent=await sampleFile(parentFile,source,frame.root,{},frame.now)
+      const lines=note.toString().split('\n',6)
+      if (lines[1]!=='Codex Desktop · '+frame.root || lines[2]!=='source='+source ||
+          lines[3]!=='turn='+parent.task || frame.parentTurn!==parent.turn || parent.intent || !parent.monitoring ||
+          !parent.dispatch || !hashes.includes(parent.dispatch) ||
+          (!parent.auto && !parent.transfer)) return false
+      const binding=JSON.parse(lines[5].slice('binding='.length))
+      if (binding) {
+        const proof=digest(JSON.stringify([frame.id,parent.dispatch,receipt]))
+        await liveHandoff(frame.root,binding,adapter,frame.confirmed===proof)
+        frame.acceptance=proof
+        frame.binding=binding
+      } else if (parent.binding) return false
+
+    }
     const origin=note.toString().split('\n',5)[4]?.match(/^origin=(.+)$/)?.[1]
     frame.transfer.origin=uuid.test(origin)?origin:source
     return true
   } catch { return false }
+}
+
+function changedIntent(text,map) {
+  const line=text.normalize('NFKC').trim()
+  const other=/^(?:请)?(?:仅|只)(?:暂停|停止)(?:其他|另一张)?地图\s*#(\d+)[。.!！]?$/.exec(line)
+  if (other && map && map!==other[1]) return
+  const task=line.replace(/(?:暂停|停止|取消)(?:自动)?交接|(?:stop|cancel) (?:auto(?:matic)? )?handoff/gi,'')
+  if (/(?:暂停|停止|暂缓|终止|取消|先停|停一下|先别做|不要继续|\b(?:stop|pause|cancel)\b)/i.test(task)) return 'stop'
+  if (/^(?:请|先|这次|现在|立即|暂时|本轮|帮我|麻烦|\s)*(?:不要|别|取消|停止|禁止|无需|不再|撤回|关闭|暂停|勿)(?:再)?(?:自动)?(?:交接|转交|开新会话|新开会话|创建会话)|(?:do not|don't|disable|cancel) (?:auto(?:matic)? )?handoff/i.test(line)) return 'manual'
+  if (/(?:换成|改成|切换到?|改为|用)(?:按需)?交互|switch to interactive/i.test(line)) return 'interactive'
+  if (/(?:暂停|停止|暂缓|终止|取消|先停|停一下|先别做|不要继续|\b(?:stop|pause|cancel)\b)/i.test(line)) return 'stop'
+  if (/(?:交接|撤销授权|撤回授权|改变范围|禁止派发|不要派发|handoff)/i.test(line)) return 'manual'
 }
 
 function consume(frame, row) {
@@ -206,9 +239,10 @@ function consume(frame, row) {
     if (frame.turn !== p.turn_id) {
       frame.retry = p.turn_attribution?.turn_trigger === 'composer' && frame.quotaFailure
         ? {auto:frame.auto,transfer:frame.transfer,key:frame.key,state:frame.state,
-          task:frame.task,monitoring:frame.monitoring} : undefined
+          task:frame.task,monitoring:frame.monitoring,binding:frame.binding,dispatch:frame.dispatch} : undefined
       frame.quotaFailure = false
       frame.monitoring = false
+      frame.saved=frame.confirmed=frame.intent=frame.binding=frame.dispatch=undefined
       frame.task = p.turn_id
       frame.turn = p.turn_id
       frame.key = digest(JSON.stringify(['codex',frame.id,frame.root,p.turn_id]))
@@ -236,9 +270,28 @@ function consume(frame, row) {
       p.error?.codex_error_info==='usage_limit_exceeded' && !!(frame.auto || frame.transfer)
     frame.active = false
   }
+  // Only native tool completions establish the original save and a durable receipt.
+  if (row.type==='event_msg' && p.type==='item_completed' && p.turn_id===frame.turn &&
+      p.item?.type==='McpToolCall' && p.item.server==='deck-sidebar-probe' && !p.item.result?.isError) {
+    const result=p.item.result?.structuredContent
+    if (p.item.tool==='deck_handoff_save' && result?.created && typeof result.prompt==='string' &&
+        result.file===checkpointName(frame.task) && !frame.saved)
+      frame.saved={sha:result.sha256,prompt:digest(result.prompt)}
+    if (p.item.tool==='deck_context_pressure' && result?.autonomous && result.acceptance && frame.transfer)
+      frame.confirmed=result.acceptance
+  }
   if (row.type==='event_msg' && ['item_started','item_completed'].includes(p.type) &&
       p.turn_id===frame.turn && p.item?.type==='McpToolCall' && p.item.server==='codex_app' &&
-      p.item.tool==='create_thread') frame.monitoring=true
+      p.item.tool==='create_thread') {
+    const args=p.item.arguments
+    const hash=typeof args?.prompt==='string' && /^SHA-256 ([a-f0-9]{64})$/m.exec(args.prompt)?.[1]
+    if (hash && frame.saved?.sha===hash && frame.saved.prompt===digest(args.prompt) &&
+        args.target?.type==='project' && uuid.test(args.target.projectId) && args.target.environment?.type==='local' &&
+        ['zh','en'].some(lang=>args.prompt===codexContinuation(frame.id,checkpointName(frame.task),hash,lang))) frame.dispatch=hash
+    // A missing argument list is ambiguous. Never retry an unknown dispatch.
+    if (!args || typeof args.prompt!=='string' ||
+        (args.prompt.includes('-codex-'+frame.task+'.md') && args.prompt.includes(frame.id))) frame.monitoring=true
+  }
   if (row.type === 'response_item' && p.type === 'function_call_output' && p.name === 'create_thread' && frame.first) {
     frame.transfer = transferFrom(p,frame)
     frame.first = false
@@ -271,9 +324,15 @@ function consume(frame, row) {
       if (frame.first) {
         if (frame.lead && frame.retry && /^(?:继续|continue)[。.!！]?$/i.test(text.trim())) Object.assign(frame,frame.retry)
         else frame.auto = frame.lead && !frame.delegated && managed(text)
+        if (frame.auto && !frame.binding) {
+          frame.binding=draftBinding(text)
+        }
         frame.retry=undefined
       }
-      else if (/^\s*(?:请|先|立即)?(?:停止|暂停|取消|改成按需交互|切换到交互|stop\b|pause\b|cancel\b)/i.test(text)) {
+      else if (frame.auto || frame.transfer || frame.intent) {
+        const intent=changedIntent(text,frame.binding?.map)
+        if (!intent) return
+        if (frame.intent!=='stop') frame.intent=intent
         frame.auto = false
         frame.transfer = undefined
       }
@@ -325,7 +384,7 @@ async function sampleFile(file, id, root, env, now) {
           const header=line.toString('utf8',0,260)
           if (/^\s*\{/.test(header) && (/"(session_meta|turn_context|task_started|task_complete|turn_aborted|token_count|compacted|context_compacted)"/.test(header) ||
             /"role":\s*"user"/.test(header) || (frame.first && /"name":\s*"create_thread"/.test(header)) ||
-            (/"item_(started|completed)"/.test(header) && line.toString('utf8',0,600).includes('"create_thread"')))) {
+            (/"item_(started|completed)"/.test(header) && /"(create_thread|deck_handoff_save|deck_context_pressure)"/.test(line.toString('utf8',0,600))))) {
             consume(frame, JSON.parse(line.toString('utf8')))
           }
         }
@@ -359,7 +418,7 @@ async function samplePressure(root,id,identity,options) {
   try {
     if (!uuid.test(id) || !path.isAbsolute(root)) throw Error('Unknown identity')
     frame=await sampleFile(await indexedFile(id,root,dir),id,root,env,now)
-    autonomous=!!(frame.active && (frame.auto || (frame.transfer && await claimed(frame,dir))))
+    autonomous=!!(frame.active && (frame.auto || (frame.transfer && await claimed(frame,dir,options.adapter))))
   } catch (error) { if (options.strict) throw error } // No guessed pressure on missing evidence.
   const lock=latches.get(identity)
   const limits=frame?.limits ?? pressureLimits(env,lock?.limits)
@@ -371,20 +430,46 @@ async function samplePressure(root,id,identity,options) {
   // On a cold read do not manufacture a lock from an expired reading alone.
   const prev=lock?.key===key ? lock : autonomous && valid ? frame.state : undefined
   const state=pressureState(prev,{key,limits,...s,valid,predicted:options.predicted,autonomous})
-  const monitoring=!!(frame?.monitoring && autonomous)
+  const monitoring=!!(frame?.monitoring && (autonomous || frame.dispatch))
   if(monitoring) {state.locked=true;state.phase='handoff'}
   if (state.locked) latches.set(identity,state)
   else if (frame?.turn) latches.delete(identity)
-  return {host:'codex',source:'token_count',guard:true,phase:state.phase,locked:state.locked,
+  return {[savedKey]:frame?.saved,[scopeKey]:frame?.binding,host:'codex',source:'token_count',guard:true,phase:state.phase,locked:state.locked,
     limits,percent:state.percent,used:valid?s.used:null,window:valid?s.window:null,sequence:state.sequence,
-    autonomous,estimated:false,turn:frame?.turn,task:frame?.task,monitoring,
+    ...(frame?.intent && {intent:frame.intent}),autonomous,estimated:false,turn:frame?.turn,task:frame?.task,monitoring,
+    ...(autonomous && frame.acceptance && {acceptance:frame.acceptance}),
     ...(autonomous ? {origin:frame.transfer?.origin ?? id} : {}),
     notice:monitoring ? (options.language==='en' ? 'Dispatch observed. Monitor the original transfer only. Never resend.' :
       '已检测到派发。只核对原投递，不重发、不并写。') : pressureNotice(state,options.language)}
 }
 
+export async function preflightHandoff(root,id,sha256,options={}) {
+  const state=await codexPressure(root,id,options)
+  if (state[savedKey]?.sha!==sha256 || !state.autonomous || state.monitoring || !state.task || !/^[a-f0-9]{64}$/.test(sha256)) throw Error('交接授权已变化。')
+  const file=path.join(root,'.scratch','handoff',checkpointName(state.task))
+  const doc=await readRecord(file,128*1024)
+  if (digest(doc)!==sha256) throw Error('交接文件不匹配。')
+  const lines=doc.toString().split('\n',6)
+  if (lines[1]!=='Codex Desktop · '+root || lines[2]!=='source='+id || lines[3]!=='turn='+state.task ||
+      lines[4]!=='origin='+state.origin || !lines[5].startsWith('binding=')) throw Error('交接来源变化。')
+  const binding=JSON.parse(lines[5].slice(8))
+  if (!!binding!==!!state[scopeKey]) throw Error('交接目标不匹配。')
+  if (binding) {
+    const scope=state[scopeKey]
+    const expected=await liveHandoff(root,scope,options.adapter,!!scope.runId)
+    if (JSON.stringify(expected)!==JSON.stringify(binding)) throw Error('交接范围已变化。')
+  }
+  const live=await codexPressure(root,id,options)
+  if (!live.autonomous || live.monitoring || live.turn!==state.turn || live.origin!==state.origin ||
+      digest(await readRecord(file,128*1024))!==sha256 ||
+      await lstat(file+'.claim').then(()=>true,e=>{if(e.code!=='ENOENT')throw e;return false}))
+    throw Error('停止交接，请核对原投递。')
+  return {verified:true,file:path.basename(file),sha256}
+}
+
 export async function requireBusiness(root,id,options) {
   const state=await codexPressure(root,id,options)
+  if (state.intent==='stop') throw Error('用户已暂停当前任务。')
   if (state.locked || (state.autonomous && state.phase === 'unknown')) {
     throw Error(state.notice+' deck_context_pressure / deck_handoff_save')
   }
@@ -403,12 +488,18 @@ export async function saveCodexHandoff(root,id,summary,options={}) {
   return ordered('save:'+id+':'+state.task,()=>saveRecord(root,id,summary,options,state))
 }
 
-async function saveRecord(root,id,summary,options,state) {
-  const stamp=new Date(parseInt(state.task.replaceAll('-','').slice(0,12),16))
+function checkpointName(task) {
+  const stamp=new Date(parseInt(task.replaceAll('-','').slice(0,12),16))
     .toISOString().replace(/[-:]/g,'').replace('T','-').replace('.','-').slice(0,19)
-  const stem=stamp+'-codex-'+state.task
-  const name=stem+'.md'
-  const doc=['# '+stem,'Codex Desktop · '+root,'source='+id,'turn='+state.task,'origin='+state.origin,summary.trim(),''].join('\n')
+  return stamp+'-codex-'+task+'.md'
+}
+
+async function saveRecord(root,id,summary,options,state) {
+  const name=checkpointName(state.task)
+  const stem=name.slice(0,-3)
+  const scope=state[scopeKey]
+  const binding=await liveHandoff(root,scope,options.adapter,!!scope?.runId)
+  const doc=['# '+stem,'Codex Desktop · '+root,'source='+id,'turn='+state.task,'origin='+state.origin,'binding='+JSON.stringify(binding??null),summary.trim(),''].join('\n')
   let dir=await realpath(root)
   if (!same(dir,root)) throw Error('Invalid project path')
   for (const part of ['.scratch','handoff']) {
@@ -418,6 +509,7 @@ async function saveRecord(root,id,summary,options,state) {
   }
   const file=path.join(dir,name)
   const check=async()=>{
+    if (binding) await liveHandoff(root,binding,options.adapter)
     const live=await codexPressure(root,id,options)
     if (!live.autonomous || (!live.locked && options.early!==true) || live.monitoring || live.turn!==state.turn || live.origin!==state.origin) throw Error('Handoff authorization changed')
     const already=await lstat(file+'.claim').then(()=>true,e=>{if(e.code!=='ENOENT')throw e;return false})

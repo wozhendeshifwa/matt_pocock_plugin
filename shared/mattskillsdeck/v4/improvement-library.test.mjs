@@ -1,3 +1,4 @@
+import './github-read.fixture.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -312,7 +313,7 @@ test('interrupted publication and two clients retrying one decision preserve the
   const [first] = reviewImprovements(await add(correction))
   const original = await read()
   const command = await prepare(decision(first.id, 'adopt'))
-  const interrupted = join(root, '.scratch', 'mattskillsdeck-v4', randomUUID() + '.tmp')
+  const interrupted = join(root, '.scratch', 'mattskillsdeck-v6', randomUUID() + '.tmp')
   await mkdir(interrupted)
   await writeFile(join(interrupted, 'command.json'), '{"format":4,')
   assert.deepEqual(await read(), original)
@@ -328,4 +329,35 @@ test('interrupted publication and two clients retrying one decision preserve the
   const paused = await add(decision(first.id, 'pause'))
   assert.deepEqual(await writeFactory(root, command), paused)
   assert.deepEqual((await read()).improvements.entries[0].history.map(change => change.type), ['adopt', 'pause'])
+})
+
+test('V5 adoption stays auditable without entering same-number current work',async t=>{
+  const {stat}=await import('node:fs/promises')
+  const {createHash}=await import('node:crypto')
+  const {readArchive}=await import('./store.mjs')
+  const {root,read,add}=await project(t)
+  const {dev,ino}=await stat(root)
+  const digest=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex')
+  const projectId=digest([process.platform==='win32'?root.toLowerCase():root,dev,ino])
+  const {head}=await read()
+  let previous=projectId
+  for(const [revision,action] of [create,define,failure,decision(projectId+'/11/3','adopt')].entries()){
+    const path=join(root,'.scratch','mattskillsdeck-v4',String(revision+1).padStart(10,'0')+'.rev')
+    await mkdir(path,{recursive:true})
+    const command={projectId,head,revision,map:'11',requestId:'old-'+revision,...action}
+    const entry={format:8,previous,command,version:head,at:'2026-12-14T10:00:00.000Z'}
+    previous=digest(entry)
+    await writeFile(join(path,'command.json'),JSON.stringify({...entry,checksum:previous}))
+  }
+  const before=await readArchive(root)
+  assert.equal(before.archivedDecisions[0].historicalStatus,'active')
+  assert.equal(before.archivedDecisions[0].scenario,define.input)
+  assert.equal(before.archivedDecisions[0].status,undefined)
+  assert.deepEqual((await read()).improvements.entries,[])
+  await add(define)
+  const [card]=reviewImprovements(await add(failure))
+  await add(decision(card.id,'adopt'))
+  assert.notEqual(card.id,before.archivedDecisions[0].id)
+  assert.equal((await read()).improvements.entries.length,1)
+  assert.deepEqual(await readArchive(root),before)
 })

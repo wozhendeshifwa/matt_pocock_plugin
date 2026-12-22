@@ -365,34 +365,51 @@ function createDshPlugin(React, upstreamPlugin, PACKAGE_ID) {
         },
       }
 
+      let lastWorkspace, workspaceEpoch = 0
+      function observeWorkspace() {
+        const next = JSON.stringify(currentProject().project || null)
+        if (lastWorkspace !== next) {
+          lastWorkspace = next
+          workspaceEpoch++
+        }
+        return next
+      }
       function PanelRuntime(props) {
         runtime.currentSessionId = props?.sessionId || ''
         useObservable(captureStore)
         const language = useObservable(locale)
         const isEnglish = language?.active === 'en'
         const workspace = React.useSyncExternalStore(listener => {
-          const off = [ctx.get('sessions')?.list, ctx.get('workspaces')?.list].map(store => store?.subscribe?.(listener))
+          const changed = () => { observeWorkspace(); listener() }
+          const off = [ctx.get('sessions')?.list, ctx.get('workspaces')?.list].map(store => store?.subscribe?.(changed))
           return () => off.forEach(dispose => dispose?.())
-        }, () => JSON.stringify(currentProject().project || null))
+        }, observeWorkspace)
         const factory = React.useMemo(() => {
           const identity = JSON.parse(workspace)
-          async function call(method, args = {}) {
-            function verify() {
+          const epoch = workspaceEpoch
+          let expectedBinding
+          function verify() {
               const actual = captureTarget()
-              if (!identity || identity.sessionId !== actual.sessionId || identity.workspaceId !== actual.workspaceId ||
+              if (epoch !== workspaceEpoch || !identity || identity.sessionId !== actual.sessionId || identity.workspaceId !== actual.workspaceId ||
+                normalizePath(identity.workspacePath) !== normalizePath(actual.workspacePath) ||
                 normalizePath(identity.cwd) !== normalizePath(actual.cwd)) throw new Error('Session 或 Workspace 已切换。')
             }
+          async function call(method, args = {}) {
             verify()
             const result = await ctx.get('connection').rpc.call('/api', 'dsws', {
               method, payload: { ...args, sessionId: identity.sessionId, workspaceId: identity.workspaceId,
-                expectedWorkspace: identity.workspacePath },
+                expectedWorkspace: identity.workspacePath, expectedBinding },
             })
             verify()
             if (result?.ok !== true) throw new Error(result?.error?.message || 'DSH 工厂记录不可用。')
+            const token = result.value?.binding
+            if (!token || (expectedBinding && expectedBinding !== token)) throw new Error('工厂绑定已失效，请重新打开侧栏。')
+            expectedBinding = token
             return result.value
           }
           return factoryPanel.bind('dsh', identity?.workspacePath, {
-            read: () => call('factoryRead'),
+            knowledge: knowledge => call('factoryRead', { knowledge }),
+            read: verifyTarget => call('factoryRead', {verifyTarget}),
             revision: () => call('factoryRead', { revisionOnly: true }),
             write: command => call('factoryWrite', { command }),
           }, {
@@ -400,9 +417,12 @@ function createDshPlugin(React, upstreamPlugin, PACKAGE_ID) {
             capabilities: { active: typeof conversation?.input?.requestDraftInitialization === 'function' },
             // V4 already renders DSH skill names in the preview. Quoted notes
             // and raw evidence must reach the composer byte for byte.
-            prefill: (target, text, options) => codexActions.prefill(target, text, { ...options, formatted: true }),
+            prefill: (target, text, options) => {
+              verify()
+              return codexActions.prefill(target, text, { ...options, formatted: true })
+            },
           }, draftOperations)
-        }, [workspace])
+        }, [workspace, workspaceEpoch])
         return React.createElement(PanelShell, {
           Panel: captured.panel,
           factory,
@@ -423,7 +443,17 @@ function createDshPlugin(React, upstreamPlugin, PACKAGE_ID) {
         codexActions,
         draftOperations,
         requestPreparation: null,
-        snapshotCache: null,
+        snapshotCache: { async get(key) {
+          const current = captureTarget()
+          if (!current?.cwd || normalizePath(key) !== normalizePath(current.cwd)) return null
+          const reply = await ctx.get('connection').rpc.call('/api', 'dsws', {
+            method: 'boardCache', payload: { cwd: current.cwd },
+          })
+          const active = captureTarget()
+          if (active?.sessionId !== current.sessionId || active?.workspaceId !== current.workspaceId ||
+            normalizePath(active?.cwd) !== normalizePath(current.cwd)) return null
+          return reply?.ok && reply.value?.ok ? { snapshot: reply.value, ts: reply.value.generatedMs } : null
+        } },
         slots,
         locale,
       }

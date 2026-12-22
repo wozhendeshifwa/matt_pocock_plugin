@@ -61,8 +61,8 @@ test('real IPC loses only the bound start reply once, retries deduplicate and sh
     async launch() { launches++; }, async inspect() { return { state: 'running' }; }, async detail() { return {}; } };
   const app = await serve(config, { engine, faults: lease });
   try {
-    const first = await callService(project, 'prepare', { prompt: 'first' }, configFile);
-    const other = await callService(project, 'prepare', { prompt: 'other' }, configFile);
+    const first = await callService(project, 'prepare', { purpose:'explore', prompt: 'first' }, configFile);
+    const other = await callService(project, 'prepare', { purpose:'explore', prompt: 'other' }, configFile);
     armFault(file, { mode: 'drop-start-reply', tokenHash: startTokenHash(first.token) });
     const unaffected = await callService(project, 'start', { token: other.token }, configFile);
     assert.ok(unaffected.id);

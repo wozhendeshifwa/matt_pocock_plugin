@@ -18,6 +18,7 @@ export const PANEL_SHELL_CSS = `
 }
 
 .mattskills-tabs {
+  flex-wrap:wrap;
   display: flex;
   flex: 0 0 auto;
   gap: 4px;
@@ -104,6 +105,9 @@ export function createPanelShell(React) {
     )
     const tabs = [{ id: 'board', label: labels.board, component: Panel }]
     if (factory) tabs.push({ id: 'factory', label: language === 'en' ? 'Factory' : '工厂', component: factory.component })
+    const [knowledgeRequest, setKnowledgeRequest] = React.useState(null)
+    const hasKnowledge = !!factory?.Knowledge && typeof factory.port?.knowledge === 'function'
+    if (hasKnowledge) tabs.push({ id: 'knowledge', label: language === 'en' ? 'Knowledge' : '项目知识', component: factory.Knowledge })
     if (panelProps.sandboxTasks) {
       tabs.push({
         id: 'sandbox',
@@ -114,17 +118,90 @@ export function createPanelShell(React) {
     if (Settings) tabs.push({ id: 'settings', label: labels.settings ?? DEFAULT_PANEL_LABELS.settings, component: Settings })
     if (Status) tabs.push({ id: 'status', label: labels.status, component: Status })
     if (Run) tabs.push({ id: 'run', label: labels.run, component: Run })
+    const [classic, setClassic] = React.useState(true)
     const [active, setActive] = React.useState('board')
+    const session = panelProps.sessionId || panelProps.session?.id
+    const bridge = React.useMemo(() => factory?.boardBridge?.(factory.project, session),
+      [factory?.boardBridge, factory?.project, session])
+    const [section, setSection] = React.useState(null)
+    const switchMode = () => {
+      setActive(classic ? 'home' : tabs.some(tab => tab.id === active) ? active : 'board')
+      setClassic(!classic)
+    }
     const [selection, setSelection] = React.useState(null)
-    React.useEffect(() => factory?.navigation.subscribe(target => {
-      const path = value => String(value || '').replace(/\\/g, '/').replace(/\/+$/, '')
-        .replace(/^[A-Za-z]:.*/, text => text.toLowerCase())
-      if (!target.project || path(target.project) !== path(factory.project)) return
-      setSelection({ ...target, project: factory.project })
-      setActive('factory')
-    }), [factory?.navigation, factory?.project])
-    return React.createElement('div', { className: 'mattskills-shell' },
-      tabs.length > 1
+    React.useEffect(() => {
+      if (!factory?.navigation) return
+      let sequence = 0
+      const unsubscribe = factory.navigation.subscribe(async request => {
+        const path = value => String(value || '').replace(/\\/g, '/').replace(/\/+$/, '')
+          .replace(/^[A-Za-z]:.*/, text => text.toLowerCase())
+        if (!request.project || path(request.project) !== path(factory.project)) throw Error('项目不匹配，请刷新。')
+        if(request.overview) {
+          const {overview}=await factory.port.read('overview:'+request.repository)
+          if(!overview||overview.repo.toLowerCase()!==request.repository.toLowerCase())throw Error('无法核实看板数据')
+          return overview
+        }
+        const token = ++sequence
+        const { number, repository, acceptance, origin } = request
+        const { lookup } = await factory.port.read('board:' + repository + ':' + number)
+        if (token !== sequence || !request.current()) return
+        const target = lookup?.target
+        setSection(null)
+        if(lookup?.status && target?.number===number && (lookup.status.readOnly || request.isMap!==(target.kind==='map') ||
+            request.parent!==undefined && request.parent!==target.parent)){
+          const status={...lookup.status,readOnly:true,lines:['关系冲突或数据不完整，仅供查阅',...lookup.status.lines]}
+          setSelection({target,status,map:String(number),project:factory.project,acceptance:true,origin})
+          setActive('factory')
+          return
+        }
+        if (target?.number !== number || request.isMap !== (target.kind === 'map') ||
+            (request.parent !== undefined && request.parent !== target.parent))
+          throw Error('工单角色或父关系不一致，请刷新。')
+        setSelection({ ...lookup, map:String(number), project:factory.project, acceptance, origin })
+        setActive('factory')
+      })
+      return () => { sequence++; unsubscribe() }
+    }, [factory?.navigation, factory?.project, factory?.port])
+    React.useEffect(() => {
+      if (active === 'board' && selection?.project === factory?.project && selection?.origin?.isConnected)
+        selection.origin.focus({preventScroll:true})
+    }, [active, selection, factory?.project])
+    const pending = React.useRef(0)
+    React.useEffect(() => () => { pending.current++ }, [factory?.project, session, active, classic])
+    const [navigationError, report] = React.useState('')
+    const visit = async (next, target, tool) => {
+      const ticket = ++pending.current
+      report('')
+      if (next === 'knowledge') setKnowledgeRequest({ ...target, project: factory.project, session })
+      if (next === 'factory') {
+        if (!target && tool && active !== 'factory') {
+          report(language === 'en' ? 'Select a run in Factory first.' : '请先在工厂选择运行，再打开对应工具。')
+          return
+        }
+        if (target) {
+          try {
+            const { kind, number, parent } = target.target
+            const result = await factory.port.read('lookup:' + kind + ':' + number + ':' + (parent ?? 0))
+            if (ticket !== pending.current) return
+            const current = result.runs.find(item => item.runId === target.runId)
+            if (!current || current.map !== target.map || current.target.kind !== kind ||
+                current.target.number !== number || current.target.parent !== parent) throw Error()
+            setSelection({ ...result.lookup, map: current.map, project: factory.project, acceptance: tool === 'acceptance' })
+          } catch {
+            if (ticket === pending.current) report(language === 'en' ? 'Refresh and verify the target.' : '请刷新并核对运行目标。')
+            return
+          }
+        }
+        setSection(tool ? { id: tool } : null)
+      }
+      setActive(next)
+    }
+    return React.createElement('div', { className: 'mattskills-shell', 'data-aurora': !classic ? '2.0' : undefined },
+      navigationError && React.createElement('div', {role:'alert'}, navigationError),
+      !classic && factory?.Aurora ? React.createElement(factory.Aurora, {
+        key: JSON.stringify([factory.project, session]), active, visit, tabs, language, factory, bridge, switchMode,
+      }) : null,
+      classic && tabs.length > 1
         ? React.createElement('div', { className: 'mattskills-tabs', role: 'tablist' },
             tabs.map(tab => React.createElement('button', {
               key: tab.id,
@@ -134,7 +211,10 @@ export function createPanelShell(React) {
               'aria-selected': active === tab.id,
               className: active === tab.id ? 'is-active' : '',
               onClick: () => setActive(tab.id),
-            }, tab.label)))
+            }, tab.label)),
+            factory?.Aurora ? React.createElement('button', {
+              type: 'button', 'data-aurora-action': 'aurora', onClick: switchMode,
+            }, 'Aurora 2.0') : null)
         : null,
       tabs.map(tab => React.createElement('div', {
         key: tab.id,
@@ -145,13 +225,21 @@ export function createPanelShell(React) {
         typeof renderTabExtras === 'function'
           ? React.createElement(React.Fragment, { key: `${tab.id}-extras` }, renderTabExtras(tab.id, language))
           : null,
-        tab.id === 'factory'
+        tab.id === 'knowledge'
+          ? React.createElement(tab.component, {
+              key: JSON.stringify([factory.project, session]), factory, language, active: active === tab.id,
+              request: knowledgeRequest && knowledgeRequest.project === factory.project && knowledgeRequest.session === session ? knowledgeRequest : null,
+              bridge, visit,
+            })
+          : tab.id === 'factory'
           ? React.createElement(tab.component, {
               key: factory.project || 'unbound', host: factory.host, port: factory.port,
               buildId: factory.buildId, active: active === tab.id, language,
+              openKnowledge: hasKnowledge ? map => visit('knowledge', { page: 'reviews', map }) : undefined,
+              sectionRequest: section,
               selection: selection?.project === factory.project ? selection : null,
             })
-          : React.createElement(tab.component, { key: 'panel', ...panelProps }),
+          : React.createElement(tab.component, { key: 'panel', ...panelProps, ...(tab.id === 'board' ? { aurora: bridge } : {}) }),
       ]))
     )
   }
