@@ -1,8 +1,10 @@
 import {draftBinding,liveHandoff} from './handoff-binding.mjs'
 const savedKey=Symbol('saved')
+const unverifiedRelay=Symbol('unverifiedRelay')
 const scopeKey=Symbol('scope')
 import {createHash} from 'node:crypto'
 import {readFileSync} from 'node:fs'
+import {fileURLToPath} from 'node:url'
 import {open, lstat, mkdir, realpath, stat, readdir} from 'node:fs/promises'
 import {homedir} from 'node:os'
 import path from 'node:path'
@@ -281,6 +283,32 @@ function changedIntent(text,map) {
   if (/(?:交接|撤销授权|撤回授权|改变范围|禁止派发|不要派发|handoff)/i.test(line)) return 'manual'
 }
 
+// Only accept a completed, direct, no-profile invocation of this release's
+// own client by the active host. Echoed data, shell pipelines, arbitrary
+// programs, worktrees and user text are never tool receipts.
+function localClientReceipt(frame,item) {
+  if ((!frame.binding?.intakeProject && !frame.binding?.relayOwner && !frame.transfer) ||
+      item?.type!=='CommandExecution' || item.source!=='unified_exec_startup' ||
+      item.status!=='completed' || item.exit_code!==0 || item.command?.length!==4) return
+  try {
+    const [shell,profile,flag,cmd]=item.command
+    if (!/^C:\\Program Files\\WindowsApps\\OpenAI\.CodexPrimaryRuntime\.[a-z0-9_.-]+__3k8sg7r9htsxt\\dependencies\\native\\powershell\\pwsh\.exe$/i.test(shell) ||
+        profile!=='-NoProfile' || flag!=='-Command' || !same(fileURLToPath(item.cwd),frame.root)) return
+    const receipt=JSON.parse(item.aggregated_output)
+    if (receipt.sessionId!==frame.id || !['deck_handoff_save','deck_context_pressure'].includes(receipt.tool)) return
+    const client=fileURLToPath(new URL('../../../prototypes/upstream-port/pressure-tools.mjs',import.meta.url))
+    if (/[\u2018-\u201b\r\n]/u.test(cmd)) return
+    const quote=value=>"'"+value.replaceAll("'","''")+"'"
+    const prefix='& '+[process.execPath,client,receipt.tool].map(quote).join(' ')+' '
+    if (!cmd.startsWith(prefix)) return
+    const input=/^'([\w-]+)'$/.exec(cmd.slice(prefix.length))?.[1]
+    if (!input) return
+    const args=JSON.parse(Buffer.from(input,'base64url').toString('utf8'))
+    if (input!==Buffer.from(JSON.stringify(args)).toString('base64url')) return
+    return {tool:receipt.tool,args,result:receipt.result}
+  } catch {return}
+}
+
 function consume(frame, row) {
   const p = row.payload
   if (row.type === 'session_meta') {
@@ -298,6 +326,7 @@ function consume(frame, row) {
   if (row.type === 'event_msg' && p.type === 'task_started') {
     if (!uuid.test(p.turn_id)) throw Error('Invalid turn')
     if (frame.turn !== p.turn_id) {
+      if (frame.dispatch) frame.retired=true
       if (frame.monitoring || frame.dispatch || frame.saved) frame.intake=undefined
       frame.retry = p.turn_attribution?.turn_trigger === 'composer' && frame.quotaFailure
         ? {auto:frame.auto,transfer:frame.transfer,key:frame.key,state:frame.state,
@@ -333,14 +362,19 @@ function consume(frame, row) {
       p.error?.codex_error_info==='usage_limit_exceeded' && !!(frame.auto || frame.transfer)
     frame.active = false
   }
-  // Only native tool completions establish the original save and a durable receipt.
-  if (row.type==='event_msg' && p.type==='item_completed' && p.turn_id===frame.turn &&
-      p.item?.type==='McpToolCall' && p.item.server==='deck-sidebar-probe' && !p.item.result?.isError) {
-    const result=p.item.result?.structuredContent
-    if (p.item.tool==='deck_handoff_save' && result?.created && typeof result.prompt==='string' &&
+  // Trust only actual tool completions recorded by the native host.
+  if (row.type==='event_msg' && p.type==='item_completed' && p.turn_id===frame.turn) {
+    const receipt=p.item?.type==='McpToolCall' && p.item.server==='deck-sidebar-probe' && !p.item.result?.isError
+      ? {tool:p.item.tool,args:p.item.arguments,result:p.item.result?.structuredContent}
+      : localClientReceipt(frame,p.item)
+    const {tool,args,result}=receipt??{}
+    if (tool==='deck_handoff_save' && result?.created && typeof result.prompt==='string' &&
         result.file===checkpointName(frame.task) && !frame.saved)
       frame.saved={sha:result.sha256,prompt:digest(result.prompt)}
-    if (p.item.tool==='deck_context_pressure' && result?.autonomous && result.acceptance && frame.transfer)
+    if (tool==='deck_context_pressure' && frame.saved && result?.verified===true &&
+        result.file===checkpointName(frame.task) && result.sha256===frame.saved.sha &&
+        args?.handoffSha256===frame.saved.sha) frame.saved={...frame.saved,verified:true}
+    if (tool==='deck_context_pressure' && result?.autonomous && result.acceptance && frame.transfer)
       frame.confirmed=result.acceptance
   }
   if (row.type==='event_msg' && ['item_started','item_completed'].includes(p.type) &&
@@ -348,7 +382,7 @@ function consume(frame, row) {
       p.item.tool==='create_thread') {
     const args=p.item.arguments
     const hash=typeof args?.prompt==='string' && /^SHA-256 ([a-f0-9]{64})$/m.exec(args.prompt)?.[1]
-    if (hash && frame.saved?.sha===hash && frame.saved.prompt===digest(args.prompt) &&
+    if (hash && frame.saved?.sha===hash && frame.saved.verified && frame.saved.prompt===digest(args.prompt) &&
         args.target?.type==='project' && uuid.test(args.target.projectId) && args.target.environment?.type==='local' &&
         ['zh','en'].some(lang=>args.prompt===codexContinuation(frame.id,checkpointName(frame.task),hash,lang))) frame.dispatch=hash
     // A missing argument list is ambiguous. Never retry an unknown dispatch.
@@ -464,7 +498,7 @@ async function sampleFile(file, id, root, env, now, dir=home()) {
           const header=line.toString('utf8',0,260)
           if (/^\s*\{/.test(header) && (/"(session_meta|turn_context|task_started|task_complete|turn_aborted|token_count|compacted|context_compacted)"/.test(header) ||
             /"role":\s*"user"/.test(header) || (frame.first && /"name":\s*"create_thread"/.test(header)) ||
-            (/"item_(started|completed)"/.test(header) && /"(create_thread|deck_handoff_save|deck_context_pressure)"/.test(line.toString('utf8',0,600))))) {
+            (/"item_(started|completed)"/.test(header) && /"(create_thread|deck_handoff_save|deck_context_pressure)"|pressure-tools\.mjs/.test(line.toString('utf8',0,1024))))) {
             consume(frame, JSON.parse(line.toString('utf8')))
           }
         }
@@ -510,11 +544,11 @@ async function samplePressure(root,id,identity,options) {
   // On a cold read do not manufacture a lock from an expired reading alone.
   const prev=lock?.key===key ? lock : autonomous && valid ? frame.state : undefined
   const state=pressureState(prev,{key,limits,...s,valid,predicted:options.predicted,autonomous})
-  const monitoring=!!(frame?.monitoring && (autonomous || frame.dispatch))
+  const monitoring=!!(frame?.retired || (frame?.monitoring && (autonomous || frame.dispatch)))
   if(monitoring) {state.locked=true;state.phase='handoff'}
   if (state.locked) latches.set(identity,state)
   else if (frame?.turn) latches.delete(identity)
-  return {[savedKey]:frame?.saved,[scopeKey]:frame?.binding,host:'codex',source:'token_count',guard:true,phase:state.phase,locked:state.locked,
+  return {[unverifiedRelay]:!!frame?.transfer?.id && !autonomous,[savedKey]:frame?.saved,[scopeKey]:frame?.binding,host:'codex',source:'token_count',guard:true,phase:state.phase,locked:state.locked,
     limits,percent:state.percent,used:valid?s.used:null,window:valid?s.window:null,sequence:state.sequence,
     ...(frame?.intent && {intent:frame.intent}),autonomous,estimated:false,turn:frame?.turn,task:frame?.task,monitoring,
     ...(autonomous && frame.acceptance && {acceptance:frame.acceptance}),
@@ -549,6 +583,7 @@ export async function preflightHandoff(root,id,sha256,options={}) {
 
 export async function requireBusiness(root,id,options) {
   const state=await codexPressure(root,id,options)
+  if (state[unverifiedRelay]) throw Error('尚未核实交接或原会话已发生变化，请先复核。')
   if (state.intent==='stop') throw Error('用户已暂停当前任务。')
   if (state.locked || (state.autonomous && state.phase === 'unknown')) {
     throw Error(state.notice+' deck_context_pressure / deck_handoff_save')

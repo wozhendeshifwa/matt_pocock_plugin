@@ -346,6 +346,7 @@ test('ten delegated Codex saves and claims retain one origin and bounded message
     const summary='项目验收，禁止发布。暂停项保持不变。下一步核对证据 '+String(i).padStart(2,'0')
     const a=await saveCodexHandoff(x.root,x.id,summary,x.opt)
     await savedEvent(x,a)
+    await verifiedEvent(x,a,x.opt)
     const path=join(x.root,'.scratch','handoff',a.file)
     const doc=await readFile(path,'utf8')
     assert.ok(doc.includes('origin='+origin)&&doc.includes('source='+x.id))
@@ -492,6 +493,12 @@ function savedEvent(x,result){
     tool:'deck_handoff_save',result:{structuredContent:result}}})
 }
 
+async function verifiedEvent(x,a,opts){
+  const result=await preflightHandoff(x.root,x.id,a.sha256,opts)
+  return x.event({type:'item_completed',turn_id:(await x.read()).turn,item:{type:'McpToolCall',server:'deck-sidebar-probe',
+    tool:'deck_context_pressure',arguments:{handoffSha256:a.sha256},result:{structuredContent:result}}})
+}
+
 test('factory receipt survives cold restart only after a verified native response',async t=>{
   const counter={caseId:'bad',round:0,status:'pending'}
   const item={id:'a',counters:[counter]}
@@ -506,7 +513,7 @@ test('factory receipt survives cold restart only after a verified native respons
   await x.tokens(8100)
   const a=await saveCodexHandoff(x.root,x.id,'Keep this case only and verify it',{...x.opt,adapter})
   await savedEvent(x,a)
-  await preflightHandoff(x.root,x.id,a.sha256,{...x.opt,adapter})
+  await verifiedEvent(x,a,{...x.opt,adapter})
   await x.event({type:'item_completed',turn_id:x.turn_id,item:{type:'McpToolCall',server:'codex_app',tool:'create_thread',
     arguments:{target:{type:'project',projectId:randomUUID(),environment:{type:'local'}},prompt:a.prompt}}})
   const y=await fixture(t,{delegated:true,existingHome:x.home,parentTurn:x.turn_id})
@@ -643,6 +650,7 @@ test('workflow relay: only one live project and run owned by this lead, with rem
   assert.equal(again.prompt,undefined)
   assert.equal(again.sha256,a.sha256)
   const parent=(await x.read()).turn
+  await verifiedEvent(x,a,opts)
   await x.event({type:'item_completed',turn_id:parent,item:{type:'McpToolCall',server:'codex_app',tool:'create_thread',
     arguments:{target:{type:'project',projectId:randomUUID(),environment:{type:'local'}},prompt:a.prompt}}})
   assert.equal((await x.read()).monitoring,true)
@@ -687,4 +695,71 @@ test('workflow relay: only one live project and run owned by this lead, with rem
   assert.equal((await x.read()).autonomous,false)
   await assert.rejects(save)
   assert.equal((await y.read({adapter})).autonomous,false)
+  await assert.rejects(requireBusiness(x.root,x.id,opts))
+  await assert.rejects(requireBusiness(y.root,y.id,{...y.opt,adapter}))
+})
+
+test('workflow relay: recognize the exact local stdio MCP client, not echoed text or an arbitrary shell',async t=>{
+  const x=await startIntake(t)
+  const {fileURLToPath,pathToFileURL}=await import('node:url')
+  const client=fileURLToPath(new URL('../../prototypes/upstream-port/pressure-tools.mjs',import.meta.url))
+  const shell='C:\\Program Files\\WindowsApps\\OpenAI.CodexPrimaryRuntime.v26-1221-1159-0_26.1221.1159.0_x64__3k8sg7r9htsxt\\dependencies\\native\\powershell\\pwsh.exe'
+  const quote=s=>"'"+s.replaceAll("'","''")+"'"
+  const cmd=(tool,args)=>[shell,'-NoProfile','-Command','& '+[process.execPath,client,tool,Buffer.from(JSON.stringify(args)).toString('base64url')].map(quote).join(' ')]
+  const owner='codex-'+createHash('sha256').update(x.id).digest('hex')
+  const active={...run,strategy:'persistent',runId:'stdio',status:'rework',head:project.head,nodes:['verified'],
+    execution:{scope:{owner,phase:'rework'}},criteria:[{id:'scope',status:'rework'}]}
+  const snap={...project,projectId:intakeProject,runs:[active]}
+  const adapter={readFactory:async()=>snap,checkDispatchTarget:async()=>{}}
+  const opts={...x.opt,adapter,early:true}
+  const args={early:true,summary:"Check the project's scope and ‘pending review’"}
+  const saved=await saveCodexHandoff(x.root,x.id,args.summary,opts)
+  const save='deck_handoff_save'
+  const read='deck_context_pressure'
+  const report=(tool,args,result,overrides={})=>x.event({type:'item_completed',turn_id:x.turn_id,item:{
+    type:'CommandExecution',status:'completed',source:'unified_exec_startup',exit_code:0,cwd:pathToFileURL(x.root).href,
+    command:cmd(tool,args),aggregated_output:JSON.stringify({sessionId:x.id,tool,result})+'\r\n',...overrides}})
+  const before=()=>preflightHandoff(x.root,x.id,saved.sha256,opts)
+  const wire=cmd(save,args)
+  const bad=wire.slice(0,3)
+  for(const altered of [{command:[...bad,wire.at(-1)+'; Write-Output 1']},
+    {command:[...bad,wire.at(-1).replace(/'[^']+'$/,"'‘;Write-Output 1;’'")]},
+    {command:[...bad,wire.at(-1).replace('pressure-tools','some-other-tool')]},
+    {command:['C:\\other\\pwsh.exe',...wire.slice(1)]},{command:[shell,...wire.slice(2)]},
+    {command:[...bad,'Write-Output '+quote(JSON.stringify(saved))]},
+    {exit_code:1},{cwd:pathToFileURL(x.home).href},{source:'userShell'},
+    {aggregated_output:JSON.stringify({sessionId:randomUUID(),tool:save,result:saved})}]){
+    await report(save,args,saved,altered)
+    await assert.rejects(before)
+  }
+  await report(save,args,saved)
+  const verified=await before()
+  assert.equal(verified.verified,true)
+  await report(read,{handoffSha256:saved.sha256},verified)
+  const y=await fixture(t,{delegated:true,existingHome:x.home,parentTurn:x.turn_id})
+  await x.event({type:'item_completed',turn_id:x.turn_id,item:{type:'McpToolCall',server:'codex_app',tool:'create_thread',
+    arguments:{target:{type:'project',projectId:randomUUID(),environment:{type:'local'}},prompt:saved.prompt}}})
+  await y.append('response_item',{type:'function_call_output',name:'create_thread',namespace:'codex_app',
+    output:'<codex_delegation>\n<source_thread_id>'+x.id+'</source_thread_id>\n<input>'+saved.prompt+'</input>\n</codex_delegation>'})
+  await writeFile(join(x.root,'.scratch','handoff',saved.file+'.claim'),JSON.stringify({sessionId:y.id,id:saved.id,verified:'核实项目来源',next:'安排独立复核'}),{flag:'wx'})
+  assert.equal((await y.read({adapter})).autonomous,true)
+})
+
+test('handoff remote check retries only a disconnected read, never a write or an ambiguous partial response',async()=>{
+  const {githubRead}=await import('./v4/github-read.mjs')
+  const view=['issue','view','42','--repo','org/project']
+  const query=['api','graphql','-f','query=query($owner:String!){repository(owner:$owner){id}}']
+  const eof={stderr:'Post "https://api.github.com/graphql": EOF\n',stdout:''}
+  for(const [args,error,retry] of [[view,eof,true],[query,eof,true],
+    [['issue','edit','42'],eof,false],[['api','graphql','-f','query=mutation {}'],eof,false],
+    [view,{...eof,stdout:'{'},false],[query,{stderr:'HTTP 403'},false]]){
+    let calls=0
+    const request=()=>githubRead('.',args,async()=>{
+      if (++calls===1) throw error
+      return {stdout:'ok'}
+    })
+    if (retry) assert.equal((await request()).stdout,'ok')
+    else await assert.rejects(request)
+    assert.equal(calls,retry?2:1)
+  }
 })
