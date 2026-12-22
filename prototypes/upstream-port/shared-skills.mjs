@@ -18,7 +18,9 @@ export const sharedSkillOptIn = {schema:1, repository:OFFICIAL_SKILL_SOURCE.repo
 export function codexSkillsHome() { return path.resolve(process.env.CODEX_HOME || path.join(os.homedir(), '.codex')); }
 export function createSharedSkillHost({workspaceRoot, codexHome=codexSkillsHome(), source=OFFICIAL_SKILL_SOURCE}) {
   const targetRoot=path.join(codexHome,'skills');
-  const host=createProductionSkillHost({dataRoot:path.join(codexHome,'mattpocock-library'),workspaceRoot,source,targetRoot});
+  // Upstream removed misc/setup-pre-commit. Keep the pinned binding and local copy.
+  const host=createProductionSkillHost({dataRoot:path.join(codexHome,'mattpocock-library'),workspaceRoot,source,targetRoot,
+    retiredNames:['setup-pre-commit']});
   return {...host, async resolveSkill({name,projectRoot}) {
     if(!SHARED_SKILL_NAMES.includes(name)||await fs.realpath(projectRoot)!==await fs.realpath(workspaceRoot)) return null;
     const file=path.join(targetRoot,name,'SKILL.md');

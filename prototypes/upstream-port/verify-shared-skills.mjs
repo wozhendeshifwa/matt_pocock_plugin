@@ -58,6 +58,14 @@ try {
   assert.equal((await (await createConfiguredSkillHost(options)).resolveSkill({name:'tdd',projectRoot:root})).path,doc.path);
   await fs.writeFile(path.join(home,'mattpocock-library.json'),'{}');
   await assert.rejects(createConfiguredSkillHost(options),/invalid-shared/);
+  git('rm','-r','skills/misc/setup-pre-commit');
+  git('commit','-m','retire setup-pre-commit');
+  assert.equal((await manager.prepare({name:'tdd'})).status,'checked');
+  assert.equal((await manager.prepare({name:'setup-pre-commit'})).status,'source-unbound');
+  assert.match(await fs.readFile(path.join(home,'skills','setup-pre-commit','SKILL.md'),'utf8'),/second/);
+  git('rm','-r','skills/engineering/tdd');
+  git('commit','-m','unexpected missing skill');
+  assert.equal((await manager.prepare({name:'tdd'})).status,'attention');
   await fs.rename(repository,repository+'.offline');
   assert.equal((await manager.prepare()).latest,false);
   assert.match((await service.readDoc({name:'tdd'})).md,/second/);
