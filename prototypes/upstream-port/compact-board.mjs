@@ -129,7 +129,10 @@ function CompactBoard({st,h,rows,render,fold,sort,include}){
     const stats=map&&findMapByIdentity(snapshot?.maps,row.number,effortOf(row))?.stats
     const auto=filtering&&paths.has(id)
     const open=!!auto||expanded.has(id)
-    const metric=(label,n,total)=>h('span',{key:label},label+' '+(n??'—')+'/'+(total??'—'))
+    const metric=(label,n,total)=>{
+      const fraction=total>0&&n!=null?Math.min(1,Math.max(0,n/total)):0
+      return h('span',{key:label,style:{'--done':fraction*100+'%'}},label+' ',h('b',null,(n??'—')+'/'+(total??'—')))
+    }
     const owners=list(row.assignees).map(a=>a.login||a.name||(typeof a==='string'?a:'?')).join(', ')
     const blocks=[...new Set([...list(row.blockedBy).map(d=>d?.number??d?.key??d),...row.dependenciesRead?.openKeys||[]])].filter(n=>typeof n!=='object')
     const uncertain=specDependenciesUnknown(st,row)||row.blockedBy?.totalCount>list(row.blockedBy).length
@@ -141,7 +144,7 @@ function CompactBoard({st,h,rows,render,fold,sort,include}){
       run.state==='passed'?t('本地通过','Locally passed'):null
     return h('article',{key:id,'data-board-item':row.number,'data-origin':id,onClick:e=>remember(e,id),style:{minWidth:0,padding:'10px 0',borderBottom:'1px solid var(--dsw-alias-border-l1)',overflowWrap:'anywhere'}},
       render(row),
-      h('div',{className:'msd-measures'},
+      h('div',{className:'msd-measures msd-progress'},
         map?metric(t('已关票','Closed'),stats?.closed,stats?.total):h('span',null,row.state==='CLOSED'?t('已关票','Closed'):t('开放','Open')),
         metric(t('已实现','Built'),c?.implemented,c?.tasks),
         metric(t('历史验收','Past'),c?.historical,c?.total),
@@ -185,6 +188,8 @@ export function adaptCompactBoard(source){
     render:x=>listIssueRow(h,st,x,x.state!=='CLOSED',narrow,blockOf,colorOf,multiEffort),
     fold:${toggle}}),`
   return (source.slice(0,start)+source.slice(end,render)+body+source.slice(tail))
+    .replace("key: 'stf-' + k,", "key: 'stf-' + k, 'aria-pressed':on,")
+    .replace("key: 'srt-' + k,", "key: 'srt-' + k, 'aria-pressed':on,")
     .replace('const out = st.navStack.length ? st.navStack.pop() : null',match=>match+'\n      if(out && st.compactOrigin?.frame===out) st.compactOrigin.back=true')
     .replaceAll("label => label.name === 'wayfinder:map'", "label => (label.name||label) === 'wayfinder:map'")
     .replace("return l.name === 'wayfinder:map'", "return (l.name||l) === 'wayfinder:map'")
