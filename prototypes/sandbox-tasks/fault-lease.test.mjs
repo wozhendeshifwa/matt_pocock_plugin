@@ -51,7 +51,7 @@ test('idle expiry is persisted, close and a fresh harness invalidate a prior liv
   } finally { lease.close(); fs.rmSync(project, { recursive: true }); }
 });
 
-test('real IPC loses only the bound start reply once, retries deduplicate and shutdown disarms', async () => {
+test('real IPC loses only the bound start reply once, retries deduplicate and shutdown disarms', async t => {
   const { project, file } = fixture(); const events = [];
   const lease = new FaultLease({ project, file, onEvent: event => events.push(event) });
   const config = { directory: path.join(project, 'data'), token: randomBytes(32).toString('hex') };
@@ -73,6 +73,7 @@ test('real IPC loses only the bound start reply once, retries deduplicate and sh
     const replay = await callService(project, 'start', { token: first.token }, configFile);
     assert.equal(original.id, replay.id);
     assert.equal((await callService(project, 'list', {}, configFile)).tasks.length, 2);
+    await t.waitFor(() => assert.equal(launches, 2), { timeout: 5000 });
     assert.equal(launches, 2);
     assert.equal(events.filter(event => event.kind === 'dropped-start-reply').length, 1);
     armFault(file, { mode: 'disconnect', taskId: original.id });
