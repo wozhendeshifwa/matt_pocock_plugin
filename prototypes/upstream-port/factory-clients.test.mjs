@@ -143,6 +143,12 @@ async function client(t, host, draftsAvailable = true, delayedSnapshots, extra =
       store.getSnapshot = () => stable
     }
     f.services.sessions.get = () => f.session
+    f.services.uiWorkspace.connectWorkspace = async () => 'new-session'
+    const retain = f.services.sessions.retain
+    f.services.sessions.retain = sessionId => {
+      const reference = retain(sessionId)
+      return {...reference, binding:{...reference.binding,sessionId}}
+    }
     f.services.conversation.input = draftsAvailable ? { requestDraftInitialization(binding, options) {
       messages.push({ sessionId: binding.sessionId, ...options })
       return 'applied'
@@ -664,4 +670,23 @@ for (const host of ['codex','dsh']) test(host+' environment creates only after p
   assert.equal(calls[2].phase,'confirm')
   if(host==='codex') assert.ok(boardRequests.includes('deck_upstream_write'))
   assert.deepEqual(messages,[])
+})
+test('DSH workflow intake carries the bound project into one unsent new draft', async t => {
+  const {doc, state, messages, changes, until} = await client(t,'dsh')
+  state.projectId = 'a'.repeat(64)
+  const button = label => [...doc.querySelectorAll('button')].find(b=>b.textContent===label)
+  await until(()=>button('+ 需求'))
+  button('+ 需求').click()
+  await until(()=>doc.querySelector('input[value=newWayfinder]'))
+  doc.querySelector('input[value=newWayfinder]').click()
+  await until(()=>doc.querySelector('input[value=workflow]'))
+  doc.querySelector('input[value=autonomous]').click()
+  doc.querySelector('input[value=workflow]').click()
+  await until(()=>doc.querySelector('[data-requirement-dialog] select'))
+  button('填入新聊天').click()
+  await until(()=>messages.length)
+  assert.equal(messages.length,1)
+  assert.equal(messages[0].sessionId,'new-session')
+  assert.ok(messages[0].prompt.includes('intake '+state.projectId+' autonomous standard dsh zh'))
+  assert.deepEqual(changes,[])
 })
