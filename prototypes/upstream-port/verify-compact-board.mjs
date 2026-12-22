@@ -54,12 +54,14 @@ async function scenario(host) {
     return result
   }
   const root = document.querySelector('main')
+  let delay
+  const readProgress=async()=>{await delay;return state}
   if (host === 'codex') {
-    window.MattSkillsCodex.mount(root, { ...fixture.services, factory: { read: async () => state } }, props)
+    window.MattSkillsCodex.mount(root, { ...fixture.services, factory: { read: readProgress } }, props)
   } else {
     const upstream = fixture.services.connection.rpc.call
     fixture.services.connection.rpc.call = async (c, e, r) =>
-      r.method === 'factoryRead' ? { ok: true, value: state } : upstream(c, e, r)
+      r.method === 'factoryRead' ? { ok: true, value: await readProgress() } : upstream(c, e, r)
     window.__ModuleLoader__ = { load(plugin) { plugin.factory(() => window.React).apply(fixture.ctx) } }
     window.loadDsh()
     const panel = fixture.registered.find(entry => entry.name === 'sidebar.right.pane.tab')
@@ -112,6 +114,37 @@ async function scenario(host) {
     for(const el of document.querySelectorAll('[data-head-updated], [data-compact-board], [data-board-item], [data-board-item] button')){
       const r=el.getBoundingClientRect()
       if(r.width&&(r.left<0||r.right>width+1||el.scrollWidth>el.clientWidth+1))throw Error('Overflow '+el.outerHTML.slice(0,130)+' '+r.right+' '+el.scrollWidth+'/'+el.clientWidth)
+    }
+  }
+  for(const width of [320,480]){
+    await new Promise(resolve=>{window.__viewportRequest={width,height:650};window.__viewportDone=resolve})
+    document.documentElement.style.zoom='1'
+    for(const [n,manual] of [[44,false],[45,false],[42,false],[44,true]]){
+      const source=()=>row(n)?.querySelector('.dsws-aggrow')
+      source().scrollIntoView({block:'center'})
+      source().focus({preventScroll:true})
+      const top=source().getBoundingClientRect().top
+      source().click()
+      await wait(()=>!document.querySelector('[data-spec-search]'))
+      const back=()=>[...document.querySelectorAll('button')].find(b=>/^(返回列表|Back to list)$/i.test(b.textContent.trim()))
+      await wait(back)
+      let release
+      if(manual)delay=new Promise(resolve=>{release=resolve})
+      back().click()
+      if(release){
+        await wait(()=>source()&&document.activeElement===source())
+        let scroller=source().parentElement
+        while(scroller&&!/auto|scroll/.test(getComputedStyle(scroller).overflowY))scroller=scroller.parentElement
+        if(!scroller||!scroller.scrollTop)throw Error('Expected a scrolled list')
+        scroller.scrollTop=0
+        release()
+        delay=null
+      }
+      await wait(()=>source()&&row(43)&&row(42).textContent.includes(window.english?'Current —/2':'当前验收 —/2'))
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))
+      if(document.activeElement!==source())throw Error('Lost return focus #'+n)
+      const delta=Math.abs(source().getBoundingClientRect().top-top)
+      if(release?delta<20:delta>2)throw Error('Lost return position #'+n+' delta '+delta)
     }
   }
   const before=performance.now()

@@ -28,6 +28,41 @@ function CompactBoard({st,h,rows,render,fold,sort,include}){
   const isMap=row=>row.type==='map'||list(row.labels).some(l=>(l.name||l)==='wayfinder:map')
   const parents=new Map(),children=new Map()
   const key=specIdentity
+  const board=React.useRef(null)
+  const returning=React.useRef(null)
+  function remember(e,id){
+    const frame=st.navStack?.[0]
+    const trigger=e.target.closest('.dsws-aggrow')
+    if(!frame||!trigger||trigger.closest('article')!==e.currentTarget)return
+    st.compactOrigin={frame,scope,id,top:trigger.getBoundingClientRect().top}
+  }
+  React.useLayoutEffect(()=>{
+    const origin=st.compactOrigin
+    if(origin?.back){
+      delete st.compactOrigin
+      if(origin.scope!==scope)return
+      const item=Array.from(board.current.querySelectorAll('article')).find(el=>el.dataset.origin===origin.id)
+      const trigger=item?.querySelector('.dsws-aggrow')
+      if(!trigger||document.activeElement!==document.body)return
+      trigger.focus({preventScroll:true})
+      returning.current={trigger,top:origin.top}
+    }
+    // The local progress read can change row heights after the list mounts.
+    const saved=returning.current
+    if(!saved)return
+    if(document.activeElement===saved.trigger){
+      for(let el=board.current.parentElement;el;el=el.parentElement){
+        if(el.scrollHeight>el.clientHeight&&/auto|scroll/.test(getComputedStyle(el).overflowY)){
+          if(saved.scrollTop===undefined||saved.scrollTop===el.scrollTop){
+            el.scrollTop+=saved.trigger.getBoundingClientRect().top-saved.top
+            saved.scrollTop=el.scrollTop
+          }
+          break
+        }
+      }
+    }
+    if(result||!navigation)returning.current=null
+  },[scope,result,navigation])
   const conflict=new Set()
   function link(id,parent){
     if(parents.has(id)&&parents.get(id)!==parent)conflict.add(id)
@@ -100,7 +135,7 @@ function CompactBoard({st,h,rows,render,fold,sort,include}){
       label?label+' '+(run.first||''):run?.blocked?t('待核验 ','Check ')+(run.first||run.blocked):
       overview&&!match?.length&&!row.effortId?t('未进入工厂','Not in factory'):!c||c.current==null?t('缺少可核实证据','Evidence unavailable'):
       run.state==='passed'?t('本地通过','Locally passed'):null
-    return h('article',{key:id,'data-board-item':row.number,style:{minWidth:0,padding:'10px 0',borderBottom:'1px solid var(--dsw-alias-border-l1)',overflowWrap:'anywhere'}},
+    return h('article',{key:id,'data-board-item':row.number,'data-origin':id,onClick:e=>remember(e,id),style:{minWidth:0,padding:'10px 0',borderBottom:'1px solid var(--dsw-alias-border-l1)',overflowWrap:'anywhere'}},
       render(row),
       h('div',{className:'msd-measures'},
         map?metric(t('已关票','Closed'),stats?.closed,stats?.total):h('span',null,row.state==='CLOSED'?t('已关票','Closed'):t('开放','Open')),
@@ -122,7 +157,7 @@ function CompactBoard({st,h,rows,render,fold,sort,include}){
       h('h3',{style:{fontSize:14,margin:'16px 0 4px'}},title),
       items.length?items.map(row=>branch(row)):h('small',null,t('暂无匹配项','No matches')))
   }
-  return h('div',{'data-compact-board':'',style:{minWidth:0}},
+  return h('div',{ref:board,'data-compact-board':'',style:{minWidth:0}},
     h('style',null,'[data-head-tier]{flex-wrap:wrap}[data-compact-board] .msd-measures{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;font-size:12px;line-height:1.65;margin-top:4px;font-variant-numeric:tabular-nums}[data-compact-board] .dsws-aggrow{height:auto!important;max-height:none!important;flex-wrap:wrap;min-width:0}[data-compact-board] .dsws-aggrow>div{flex-wrap:wrap!important;min-width:0}[data-compact-board] .dsws-aggrow>div:first-child>span:nth-child(2){flex:1 1 65%!important}[data-compact-board] .dsws-tt-wrap{white-space:normal!important;overflow-wrap:anywhere!important;max-height:none!important;-webkit-line-clamp:unset!important;overflow:visible!important;display:block!important}[data-compact-board] button{max-width:100%;white-space:normal}'),
     h('small',null,repository||project,overview?' · '+t('本地快照，远端待核 · ','Local only · ')+overview.at:t(' · 本地进度未知',' · Local progress unknown')),
     (pending.size>0||conflict.size>0)&&h('div',{role:'status'},t('部分父票待核实，暂不归类','Waiting for parent issues'),
@@ -146,6 +181,7 @@ export function adaptCompactBoard(source){
     render:x=>listIssueRow(h,st,x,x.state!=='CLOSED',narrow,blockOf,colorOf,multiEffort),
     fold:${toggle}}),`
   return (source.slice(0,start)+source.slice(end,render)+body+source.slice(tail))
+    .replace('const out = st.navStack.length ? st.navStack.pop() : null',match=>match+'\n      if(out && st.compactOrigin?.frame===out) st.compactOrigin.back=true')
     .replaceAll("label => label.name === 'wayfinder:map'", "label => (label.name||label) === 'wayfinder:map'")
     .replace("return l.name === 'wayfinder:map'", "return (l.name||l) === 'wayfinder:map'")
     .replace("return ls.indexOf(l.name) >= 0","return ls.indexOf(l.name||l) >= 0")
