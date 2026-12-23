@@ -682,7 +682,14 @@ test('workflow relay: only one live project and run owned by this lead, with rem
   }}
   let attempt=0
   assert.equal((await y.read({adapter:transient})).autonomous,true)
-  assert.equal(attempt,2)
+  assert.equal(attempt,3)
+  let unstable=0
+  const revoked=await y.read({adapter:{...adapter,checkDispatchTarget:async()=>{
+    if (++unstable===1) throw Object.assign(Error('busy'),{code:'SQLITE_BUSY'})
+    if (unstable===3) throw Error('revoked')
+  }},strict:false})
+  assert.equal(revoked.autonomous,false)
+  assert.equal(unstable,3)
   const failed=await y.read({adapter:{...adapter,checkDispatchTarget:async()=>{
     throw Object.assign(Error('timeout'),{code:'ETIMEDOUT'})
   }},strict:false})

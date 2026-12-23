@@ -229,7 +229,7 @@ function transferFrom(p, frame) {
   if (id && hashes && /^\d{8}-\d{6}-\d{3}-codex-/.test(id)) {
     // Manual archives never establish dispatch authority.
     if (/^\d{8}-\d{6}-\d{3}-codex-/.test(id) &&
-      !['zh','en'].some(lang=>input===codexContinuation(source,id+'.md',hashes[0],lang))) return
+      !['zh','en'].some(lang=>[false,'v3'].some(version=>input===codexContinuation(source,id+'.md',hashes[0],lang,version)))) return
     return {source,id,hashes:hashes.map(s => s.toLowerCase())}
   }
 }
@@ -423,7 +423,7 @@ function consume(frame, row) {
     const hash=typeof args?.prompt==='string' && /^SHA-256 ([a-f0-9]{64})$/m.exec(args.prompt)?.[1]
     if (hash && frame.saved?.sha===hash && frame.saved.verified && frame.saved.prompt===digest(args.prompt) &&
         args.target?.type==='project' && uuid.test(args.target.projectId) && args.target.environment?.type==='local' &&
-        ['zh','en'].some(lang=>args.prompt===codexContinuation(frame.id,checkpointName(frame.task),hash,lang))) frame.dispatch=hash
+        ['zh','en'].some(lang=>[false,'v3'].some(version=>args.prompt===codexContinuation(frame.id,checkpointName(frame.task),hash,lang,version)))) frame.dispatch=hash
     // A missing argument list is ambiguous. Never retry an unknown dispatch.
     if (!args || typeof args.prompt!=='string' ||
         (args.prompt.includes('-codex-'+frame.task+'.md') && args.prompt.includes(frame.id))) frame.monitoring=true
@@ -571,14 +571,25 @@ async function samplePressure(root,id,identity,options) {
   const now=options.now ?? Date.now()
   const env=options.env || process.env
   const dir=options.home ?? home()
-  let frame, autonomous=false, unavailable=false
+  let frame, autonomous=false, unavailable=false, recovered
   for(let attempt=0; ;attempt++) try {
     if (!uuid.test(id) || !path.isAbsolute(root)) throw Error('Unknown identity')
     frame=await sampleFile(await indexedFile(id,root,dir),id,root,env,now,dir)
-    autonomous=!!(frame.active && (frame.auto || (frame.transfer && await claimed(frame,dir,options.adapter))))
+    const verified=!!(frame.active && (frame.auto || (frame.transfer && await claimed(frame,dir,options.adapter))))
+    if (attempt && verified && frame.transfer) {
+      const identity=JSON.stringify([frame.turn,frame.task,frame.transfer,frame.binding,frame.acceptance])
+      if (!recovered) {
+        recovered=identity
+        if (attempt<3) continue
+        unavailable=true
+        break
+      }
+      if (identity!==recovered) break
+    }
+    autonomous=verified
     break
   } catch (error) {
-    if (transientRead(error) && attempt<2) {
+    if (!recovered && transientRead(error) && attempt<2) {
       await new Promise(resolve=>setTimeout(resolve,50*(attempt+1)))
       continue
     }
@@ -606,7 +617,7 @@ async function samplePressure(root,id,identity,options) {
     ...(autonomous && frame.acceptance && {acceptance:frame.acceptance}),
     ...(autonomous ? {origin:frame.transfer?.origin ?? id} : {}),
     ...(unavailable && {authorization:'unavailable'}),
-    notice:unavailable ? '授权核验暂不可用，停止派发并重新采样。' : monitoring ? (options.language==='en' ? 'Dispatch observed. Monitor the original transfer only. Never resend.' :
+    notice:unavailable ? '认领后异常先停写，只读复查最多3次。同源同范围连续两次授权为真且无冲突，自动续做未完成项，勿重派。撤权、暂停或仍存疑即停。' : monitoring ? (options.language==='en' ? 'Dispatch observed. Monitor the original transfer only. Never resend.' :
       '已检测到派发。只核对原投递，不重发、不并写。') : pressureNotice(state,options.language)}
 }
 
