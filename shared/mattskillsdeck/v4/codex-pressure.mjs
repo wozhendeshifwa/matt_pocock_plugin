@@ -281,6 +281,7 @@ async function claimed(frame, dir, adapter) {
       const binding=JSON.parse(lines[5].slice('binding='.length))
       if (binding) {
         const proof=digest(JSON.stringify([frame.id,parent.dispatch,receipt]))
+        if (binding.freshReview && (!parent.state?.locked || binding.relayOwner!=='codex-'+digest(source))) return false
         if (frame.renewTicket && (frame.confirmed!==proof || !binding.relayOwner)) return false
         await liveHandoff(frame.root,binding,adapter,frame.confirmed===proof,undefined,{ticket:frame.renewTicket,reader:frame.id})
         frame.acceptance=proof
@@ -304,6 +305,8 @@ function transientRead(error) {
 
 function changedIntent(text,map) {
   const line=text.normalize('NFKC').trim()
+  // Descriptive questions alone cannot grant, revoke or reopen a workflow.
+  if (/^(?:怎么回事[?，,]\s*)?(?:自动)?交接(?:又|是否|是不是|现在|还)*(?:出现问题|出问题|失败|卡住|正常|成功)(?:了|吗|了吗)?[?]$/.test(line)) return
   if (/^(?:请|麻烦)?(?:先)?(?:稍等|等一下|等一等|等等|等会儿|等一会|缓一缓)|范围(?:改了|有变|变了)/.test(line)) return 'stop'
   const other=/^(?:请)?(?:仅|只)(?:暂停|停止)(?:其他|另一张)?地图\s*#(\d+)[。.!！]?$/.exec(line)
   if (other && map && map!==other[1]) return
@@ -673,7 +676,8 @@ export async function preflightHandoff(root,id,sha256,options={}) {
   if (!!binding!==!!state[scopeKey]) throw Error('交接目标不匹配。')
   if (binding) {
     const scope=state[scopeKey]
-    const expected=await liveHandoff(root,scope,options.adapter,!!scope.runId,id)
+    const expected=await liveHandoff(root,scope,options.adapter,!!scope.runId,id,
+      {forced:!!(state.locked && state.acceptance && !state.monitoring)})
     if (JSON.stringify(expected)!==JSON.stringify(binding)) throw Error('交接范围已变化。')
   }
   const live=await codexPressure(root,id,options)
@@ -716,7 +720,8 @@ async function saveRecord(root,id,summary,options,state) {
   const name=checkpointName(state.task)
   const stem=name.slice(0,-3)
   const scope=state[scopeKey]
-  const binding=await liveHandoff(root,scope,options.adapter,!!scope?.runId,id)
+  const binding=await liveHandoff(root,scope,options.adapter,!!scope?.runId,id,
+    {forced:!!(state.locked && state.acceptance && !state.monitoring && !options.early)})
   const doc=['# '+stem,'Codex Desktop · '+root,'source='+id,'turn='+state.task,'origin='+state.origin,'binding='+JSON.stringify(binding??null),summary.trim(),''].join('\n')
   let dir=await realpath(root)
   if (!same(dir,root)) throw Error('Invalid project path')

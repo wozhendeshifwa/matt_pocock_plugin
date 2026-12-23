@@ -616,7 +616,7 @@ test('relay restart must have a single explicit continuation and a positive tick
     assert.equal(ticket(text),undefined)
 })
 
-test('workflow relay: only one live project and run owned by this lead, with remote and preflight rechecks',async t=>{
+for(const lockedReview of [true,false]) test(lockedReview?'workflow relay: forced transfer rechecks clean untested integration for a new independent verification':'workflow relay: only one live project and run owned by this lead, with remote and preflight rechecks',async t=>{
   const x=await startIntake(t)
   await retryTurn(x,{error:null,text:freshRelay})
   const owner='codex-'+createHash('sha256').update(x.id).digest('hex')
@@ -772,7 +772,7 @@ test('workflow relay: only one live project and run owned by this lead, with rem
   active.status='stale'
   active.head='a'.repeat(64)
   active.criteria[0].status='stale'
-  const review={phase:'review',owner:successor,commit:candidate,head:active.head,
+  const review={phase:'review',owner:successor,commit:candidate,candidate:'7'.repeat(64),head:active.head,
     revision:snap.revision,workspace:'d'.repeat(64),executor:'codex-'+('e'.repeat(64))}
   active.execution.scope=review
   assert.equal((await y.read({adapter:verify})).autonomous,true)
@@ -788,6 +788,62 @@ test('workflow relay: only one live project and run owned by this lead, with rem
   active.paused=false
   let reads=0
   assert.equal((await y.read({adapter:{...adapter,integratedCommit:async()=>++reads===1?candidate:'f'.repeat(40)}})).autonomous,false)
+  if (lockedReview) {
+    const opt={...y.opt,adapter:verify}
+    await y.tokens(8200)
+    await y.append('response_item',userText('怎么回事？交接又出现问题了？'))
+    assert.equal((await y.read(opt)).locked,true)
+    await assert.rejects(requireBusiness(y.root,y.id,opt))
+    const transfer=()=>saveCodexHandoff(y.root,y.id,'Review the exact untested candidate with a fresh verifier',opt)
+    for (const delta of [{owner},{phase:'queued'},{phase:'running'},{phase:'stopPending'},
+      {executor:successor},{commit:'c'.repeat(40)},{revision:0},{workspace:undefined}]) {
+      active.execution.scope={...review,...delta}
+      await assert.rejects(transfer)
+    }
+    active.execution.scope=review
+    const doc=await transfer()
+    assert.equal(doc.created,true)
+    await savedEvent(y,doc)
+    active.paused=true
+    await assert.rejects(preflightHandoff(y.root,y.id,doc.sha256,opt))
+    active.paused=false
+    await verifiedEvent(y,doc,opt)
+    await y.event({type:'item_completed',turn_id:y.turn_id,item:{type:'McpToolCall',server:'codex_app',tool:'create_thread',
+      arguments:{target:{type:'project',projectId:randomUUID(),environment:{type:'local'}},prompt:doc.prompt}}})
+    const z=await fixture(t,{delegated:true,existingHome:y.home,parentTurn:y.turn_id})
+    await z.append('response_item',{type:'function_call_output',name:'create_thread',namespace:'codex_app',
+      output:'<codex_delegation>\n<source_thread_id>'+y.id+'</source_thread_id>\n<input>'+doc.prompt+'</input>\n</codex_delegation>'})
+    await z.tokens(1700)
+    assert.equal((await z.read({adapter:verify})).autonomous,false)
+    await writeFile(join(y.root,'.scratch','handoff',doc.file+'.claim'),
+      JSON.stringify({sessionId:z.id,id:doc.id,verified:'已核实原主管交接和提交',next:'独立复验并重新取证'}),{flag:'wx'})
+    const result=await z.read({adapter:verify})
+    assert.equal(result.autonomous,true)
+    assert.equal(result.origin,x.id)
+    await z.event({type:'item_completed',turn_id:z.turn_id,item:{type:'McpToolCall',server:'deck-sidebar-probe',
+      tool:'deck_context_pressure',result:{structuredContent:result}}})
+    assert.equal((await y.read(opt)).monitoring,true)
+    await assert.rejects(requireBusiness(y.root,y.id,opt))
+    await assert.rejects(saveCodexHandoff(z.root,z.id,'Do not forward a second time',{...z.opt,adapter:verify,early:true}))
+    active.execution.scope={...review,commit:'c'.repeat(40)}
+    assert.equal((await z.read({adapter:verify})).autonomous,false)
+    active.execution.scope={phase:'queued',revision:snap.revision+1,owner:'codex-'+createHash('sha256').update(z.id).digest('hex')}
+    active.criteria[0].status=active.status='waiting'
+    active.head=previous
+    snap.revision++
+    const newOwner=active.execution.scope.owner
+    active.execution.scope.owner=owner
+    assert.equal((await z.read({adapter:verify})).autonomous,false)
+    active.execution.scope.owner=newOwner
+    assert.equal((await z.read({adapter:verify})).autonomous,true)
+    active.status=active.criteria[0].status='stale'
+    active.head='4'.repeat(64)
+    active.execution.scope={...review,owner:newOwner,head:active.head,revision:++snap.revision}
+    assert.equal((await z.read({adapter:verify})).autonomous,true)
+    await z.append('response_item',userText('交接又出现问题了？先暂停交接'))
+    assert.equal((await z.read({adapter:verify})).autonomous,false)
+    return
+  }
   active.status='ready'
   active.head=previous
   active.criteria[0].status='ready'

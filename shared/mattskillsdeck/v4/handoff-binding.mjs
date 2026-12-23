@@ -110,9 +110,24 @@ export async function liveHandoff(root,binding,adapter,continuing=false,sender,o
   // A clean fast-forward can temporarily make the whole run stale. Only
   // the already acknowledged coordinator may observe that exact receipt.
   // The factory still verifies the actor, operation, proof and integration.
-  let recheck
+  // Consume the pinned receipt only when the new lead actually commissions
+  // another verification. This also covers later clean integrations.
+  const lead=sender || observation?.reader
+  if (binding.freshReview && snap.revision>binding.revision) {
+    const row=run?.execution?.[binding.freshReview.criterion]
+    if (!continuing || !lead || !row || row.owner!=='codex-'+hash(lead) ||
+        !Number.isSafeInteger(row.revision) || row.revision<=binding.revision) fail()
+    binding={...binding}
+    delete binding.freshReview
+  }
+  let recheck, freshReview
   if (!active(run)) {
-    if (!continuing || sender || !observation?.reader || !binding.relayOwner ||
+    // In a forced relay, the next coordinator may commission fresh verification.
+    // Nothing here conveys the former owner's right to certify any evidence.
+    const issuing=!!(continuing && sender && observation?.forced && !binding.freshReview)
+    const receiving=!!(binding.freshReview && !sender)
+    const inspecting=!!(continuing && !sender && observation?.reader && !binding.freshReview)
+    if (!(inspecting || issuing || receiving) || !binding.relayOwner ||
         !binding.runId || binding.runId!==run?.runId || run.paused || !run.nodes?.length ||
         run.scope!=='workflow' || run.mode!=='autonomous' || run.status!=='stale' ||
         run.head===snap.head) fail()
@@ -120,10 +135,21 @@ export async function liveHandoff(root,binding,adapter,continuing=false,sender,o
     if (rows.length!==1) fail()
     const [[id,row]]=rows
     const item=run.criteria.find(c=>c.id===id)
-    if (row.phase!=='review' || row.owner!=='codex-'+hash(observation.reader) ||
+    const owner=receiving ? binding.relayOwner : 'codex-'+hash(issuing ? sender : observation.reader)
+    if (row.phase!=='review' || row.owner!==owner ||
         !row.workspace || !row.executor || row.owner===row.executor ||
         row.revision!==snap.revision || row.head!==run.head || !row.commit ||
         item?.status!=='stale' || item.blockedBy?.length) fail()
+    if (issuing || receiving) {
+      if (run.target?.kind!=='map' || Object.keys(binding.narrow??{}).length ||
+          !row.candidate || row.integration || !item.counters?.length ||
+          snap.runs.some(other=>other!==run && pendingRows(other).some(([,r])=>
+            ['queued','running','waiting','blocked','stopPending'].includes(r.phase)))) fail()
+      freshReview={criterion:id,commit:row.commit,candidate:row.candidate,workspace:row.workspace,
+        executor:row.executor,prior:row.head,revision:row.revision}
+      if (receiving && (binding.revision!==snap.revision || binding.head!==snap.head ||
+          JSON.stringify(binding.freshReview)!==JSON.stringify(freshReview))) fail()
+    }
     const integrated=adapter?.integratedCommit ?? (await import('./workspace.mjs')).integratedCommit
     recheck=async()=>{ if (await integrated(root,row.commit)!==row.commit) fail() }
     await recheck()
@@ -136,7 +162,10 @@ export async function liveHandoff(root,binding,adapter,continuing=false,sender,o
   // Ordinary reads by an accepted successor can see work in progress. New
   // saves and dispatch checks must verify that the active lead has finished
   // all lead-only work, including when this is the second or a later relay.
-  if (binding.intakeProject || binding.relayOwner) {
+  if (freshReview) {
+    current.relayOwner=sender ? 'codex-'+hash(sender) : binding.relayOwner
+    current.freshReview=freshReview
+  } else if (binding.intakeProject || binding.relayOwner) {
     let owner=binding.intakeProject ? binding.owner : binding.relayOwner
     if (binding.relayOwner && sender && continuing && relayReady(run,'codex-'+hash(sender)))
       owner='codex-'+hash(sender)
@@ -151,6 +180,8 @@ export async function liveHandoff(root,binding,adapter,continuing=false,sender,o
   if (binding.runId) {
     const expected=continuing ? {...binding,revision:snap.revision,head:snap.head} : binding
     if (continuing && sender && binding.relayOwner) expected.relayOwner=current.relayOwner
+    if (freshReview && sender && continuing) expected.freshReview=freshReview
+    if (binding.freshReview && !freshReview) fail()
     if (JSON.stringify(current)!==JSON.stringify(expected)) fail()
     if (narrow.planId && !activeExperiment(snap,run,narrow.planId)) fail()
   }
