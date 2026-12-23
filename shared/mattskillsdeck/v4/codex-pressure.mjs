@@ -282,13 +282,13 @@ async function claimed(frame, dir, adapter) {
       if (binding) {
         const proof=digest(JSON.stringify([frame.id,parent.dispatch,receipt]))
         if (binding.freshReview && (!parent.state?.locked || binding.relayOwner!=='codex-'+digest(source))) return false
-        if (frame.renewTicket && (frame.confirmed!==proof || !binding.relayOwner)) return false
+        if ((frame.renewTicket || frame.resumeClaim) && (frame.confirmed!==proof || !binding.relayOwner || binding.scope!=='workflow')) return false
         const observation={ticket:frame.renewTicket,reader:frame.id}
         const current=await liveHandoff(frame.root,binding,adapter,frame.confirmed===proof,undefined,observation)
         frame.coordination=current.freshReview ? {action:'reverify'} : observation.plan
         frame.acceptance=proof
         frame.binding=binding
-      } else if (parent.binding) return false
+      } else if (parent.binding || frame.resumeClaim) return false
 
     }
     const origin=note.toString().split('\n',5)[4]?.match(/^origin=(.+)$/)?.[1]
@@ -380,7 +380,9 @@ function consume(frame, row) {
       // A completed, acknowledged relay can be renewed only by the lead composer.
       frame.priorRelay=frame.lead && frame.transfer?.id && frame.confirmed && !frame.intent &&
         !frame.saved && !frame.monitoring && !frame.dispatch && !frame.retired && frame.completed
-        ? {transfer:frame.transfer,confirmed:frame.confirmed,parentTurn:frame.parentTurn} : undefined
+        ? {transfer:frame.transfer,confirmed:frame.confirmed,parentTurn:frame.parentTurn,renewTicket:frame.renewTicket} : undefined
+      if (!frame.completed || p.turn_attribution?.turn_trigger!=='composer') frame.pendingClaim=undefined
+      frame.resumeClaim=false
       if (!frame.completed || p.turn_attribution?.turn_trigger!=='composer') frame.discussion=undefined
       frame.completed=false
       frame.renewTicket=undefined
@@ -464,6 +466,26 @@ function consume(frame, row) {
       const directMessage=frame.lead && frame.composer && !frame.delegated &&
         p.content.length===1 && p.content[0].type==='input_text'
       const line=text.trim()
+      // A clarification can retain proof briefly, never grant execution.
+      const held=frame.pendingClaim
+      frame.pendingClaim=undefined
+      if (frame.first && directMessage && !frame.retired) {
+        const now=Date.parse(row.timestamp)
+        const prior=frame.priorRelay ?? (held && now>=held.at && now-held.at<=900000 ? held.relay : undefined)
+        if (prior && /^恢复完全自主模式[，,]继续执行(?:直到|直至)验收[。！!]?$/.test(line)) {
+          Object.assign(frame,prior)
+          frame.resumeClaim=true
+          frame.first=false
+          return
+        }
+        if (frame.priorRelay && /^(?:已经|已)(?:搞定|解决|处理完)了?[，,]继续任务[\p{Script=Han}]{0,2}[。！!]?$/u.test(line) &&
+            !/停|撤|禁|别|不|换|改|取消|仅|只|另|终止|放弃|中断/.test(line))
+          frame.pendingClaim={relay:frame.priorRelay,at:now}
+        if (frame.priorRelay && /^(?:什么|什么是|怎么|为什么)(?:插件)?授权(?:恢复|失败|丢失)[？?]$/.test(line))
+          frame.pendingClaim={relay:frame.priorRelay,at:now,diagnostic:true}
+        if (prior && held?.diagnostic && /^(?:请|快|尽快)?修复[。！!]?$/.test(line))
+          frame.pendingClaim={relay:prior,at:held.at}
+      }
       const pending=frame.discussion
       if (pending) {
         frame.discussion=undefined

@@ -715,6 +715,24 @@ for(const lockedReview of [true,false]) test(lockedReview?'workflow relay: force
   }},strict:false})
   assert.equal(failed.autonomous,false)
   assert.equal(failed.authorization,'unavailable')
+  // An ambiguous follow-up cannot execute work. Explicit renewal must still
+  // prove the acknowledged claim, including after a cold restart.
+  y.turn_id=await retryTurn(y,{error:null,text:'已经搞定了，继续任务之心'})
+  assert.equal((await y.read({adapter})).autonomous,false)
+  y.turn_id=await retryTurn(y,{error:null,text:'恢复完全自主模式，继续执行直到验收。'})
+  const renewedRelay=await y.read({adapter})
+  assert.equal(renewedRelay.autonomous,true)
+  assert.equal(renewedRelay.acceptance,result.acceptance)
+  assert.equal(renewedRelay.origin,x.id)
+  for (const text of ['什么插件授权恢复？','快修复']) {
+    y.turn_id=await retryTurn(y,{error:null,text})
+    assert.equal((await y.read({adapter})).autonomous,false)
+  }
+  y.turn_id=await retryTurn(y,{error:null,text:'恢复完全自主模式，继续执行直到验收。'})
+  assert.equal((await y.read({adapter})).acceptance,result.acceptance)
+  active.paused=true
+  assert.equal((await y.read({adapter})).autonomous,false)
+  active.paused=false
   const resumed='继续，先解决自动交接授权偶尔返回 false 的问题，再补齐 #7 的实战验证，接着做通用模型。全程自主静默执行直到验收，不要再让我手动接力了。'
   active.criteria[0].text='#7 核对通用模型配置'
   y.turn_id=await retryTurn(y,{error:null,text:resumed})
