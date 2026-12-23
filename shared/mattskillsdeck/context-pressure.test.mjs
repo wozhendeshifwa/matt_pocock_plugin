@@ -700,6 +700,26 @@ test('workflow relay: only one live project and run owned by this lead, with rem
   active.paused=false
   const forward=()=>saveCodexHandoff(y.root,y.id,'Only if this work is still transferable',{...y.opt,adapter,early:true})
   const successor='codex-'+createHash('sha256').update(y.id).digest('hex')
+  // Queued work is an observation state, never permission to dispatch.
+  active.status='waiting'
+  active.execution.scope={owner:successor,phase:'queued'}
+  active.criteria[0].status='waiting'
+  assert.equal((await y.read({adapter})).autonomous,true)
+  await assert.rejects(forward)
+  active.paused=true
+  assert.equal((await y.read({adapter})).autonomous,false)
+  active.paused=false
+  active.execution.scope.owner='unrelated'
+  assert.equal((await y.read({adapter})).autonomous,false)
+  active.execution.scope={owner:successor,phase:'blocked'}
+  assert.equal((await y.read({adapter})).autonomous,false)
+  active.status='ready'
+  active.criteria[0].status='accepted'
+  active.criteria.push({id:'next',status:'ready',text:'#8 下一项'})
+  active.execution.scope={owner:successor,phase:'accepted'}
+  assert.equal((await y.read({adapter})).autonomous,true)
+  active.criteria.pop()
+  active.criteria[0].status='ready'
   for (const row of [{owner:successor,phase:'running'},{owner,phase:'stopPending'},{owner:'other',phase:'review'}]) {
     active.execution.scope=row
     assert.equal((await y.read({adapter})).autonomous,true)

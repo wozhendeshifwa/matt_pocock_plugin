@@ -82,12 +82,22 @@ function matchesSubject(run,subjects=[]) {
   })
 }
 
-export async function liveHandoff(root,binding,adapter,continuing=false,sender,renewTicket) {
+export async function liveHandoff(root,binding,adapter,continuing=false,sender,observation) {
   if (!binding) return
   const {readFactory}=adapter ?? await import('./store.mjs')
   const snap=await readFactory(root)
+  // Queueing belongs to the accepted lead's original workflow. This
+  // exception is read-only: initial claims, saves and preflight cannot use it.
+  const observingQueue=r=>{
+    if (!continuing || sender || !binding.relayOwner || !observation?.reader ||
+        r.status!=='waiting' || r.scope!=='workflow') return false
+    const rows=pendingRows(r)
+    const owner='codex-'+hash(observation.reader)
+    return rows.length>0 && rows.every(([id,row])=>row.owner===owner &&
+      row.phase==='queued' && r.criteria.some(c=>c.id===id && c.status==='waiting' && !c.blockedBy?.length))
+  }
   const active=r=>r?.runId && r.nodes?.length && r.mode==='autonomous' &&
-    !r.paused && r.head===snap.head && ['prepared','running','ready','rework'].includes(r.status)
+    !r.paused && r.head===snap.head && (['prepared','running','ready','rework'].includes(r.status) || observingQueue(r))
   let run
   if (binding.intakeProject) {
     if (binding.intakeProject!==snap.projectId || !binding.owner) fail()
@@ -97,8 +107,8 @@ export async function liveHandoff(root,binding,adapter,continuing=false,sender,r
     run=owned[0]
   } else run=snap.runs.find(r=>r.map===binding.map)
   if (!active(run) || snap.workerId || snap.draftBlocked) fail()
-  if (renewTicket && (run.scope!=='workflow' || !run.criteria.some(c=>
-    c.status!=='accepted' && c.text?.split(/\s/)[0]==='#'+renewTicket))) fail()
+  if (observation?.ticket && (run.scope!=='workflow' || !run.criteria.some(c=>
+    c.text?.split(/\s/)[0]==='#'+observation.ticket))) fail()
   const narrow=binding.runId ? binding.narrow : binding.intakeProject ? {} : draftScope(binding,snap,run)
   const current={projectId:snap.projectId,map:run.map,runId:run.runId,scope:run.scope,
     strategy:run.strategy,target:run.target,revision:snap.revision,head:snap.head,narrow}

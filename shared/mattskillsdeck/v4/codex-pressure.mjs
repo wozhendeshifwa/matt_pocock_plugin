@@ -272,7 +272,7 @@ async function claimed(frame, dir, adapter) {
       if (binding) {
         const proof=digest(JSON.stringify([frame.id,parent.dispatch,receipt]))
         if (frame.renewTicket && (frame.confirmed!==proof || !binding.relayOwner)) return false
-        await liveHandoff(frame.root,binding,adapter,frame.confirmed===proof,undefined,frame.renewTicket)
+        await liveHandoff(frame.root,binding,adapter,frame.confirmed===proof,undefined,{ticket:frame.renewTicket,reader:frame.id})
         frame.acceptance=proof
         frame.binding=binding
       } else if (parent.binding) return false
