@@ -596,6 +596,22 @@ test('workflow relay: the installed Wayfinder attachment is data, real and disgu
   await x.append('response_item',userText(attached.replace('6. Stop','请暂停')))
   assert.equal((await x.read()).autonomous,false)
 })
+test('relay restart must have a single explicit continuation and a positive ticket',async ()=>{
+  const {requestedRelayTicket:ticket}=await import('./v4/codex-pressure.mjs')
+  const grant='全程自主静默执行直到验收。'
+  const valid='已重启 Codex，继续检查插件是否加载，再完成 #42 回归验证，继续执行原计划。'
+  assert.equal(ticket(valid+grant),'42')
+  assert.equal(ticket('继续，完成 #3 原生验收。'+grant),'3')
+  for (const text of [valid, '已重启 Codex，'+grant, valid+grant+'暂停',
+    '引用：'+valid+grant, '请不要'+valid+grant, valid+'是否'+grant,
+    valid.replace('继续检查','切换到其他项目继续检查')+grant,
+    valid.replace('#42','#0')+grant,valid.replace('#42','#42 和 #43')+grant,
+    valid.replace('检查插件是否加载','检查插件是否加载并关闭权限')+grant,
+    valid.replace('再完成','取消自动交接，再完成')+grant,
+    valid.replace('继续执行原计划','仅完成本票')+grant])
+    assert.equal(ticket(text),undefined)
+})
+
 test('workflow relay: only one live project and run owned by this lead, with remote and preflight rechecks',async t=>{
   const x=await startIntake(t)
   await retryTurn(x,{error:null,text:freshRelay})
@@ -711,6 +727,18 @@ test('workflow relay: only one live project and run owned by this lead, with rem
   active.status='waiting'
   active.execution.scope={owner:successor,phase:'queued'}
   active.criteria[0].status='waiting'
+  assert.equal((await y.read({adapter})).autonomous,true)
+  await assert.rejects(forward)
+  // A second completed turn and cold launch must still trace back to the
+  // original claim. Neither a host restart nor waiting implies dispatch.
+  const restart='已经重启 Codex，继续核验插件是否实际加载并解决了自动交接问题，然后补齐 #7 实战验证，接着做通用模型。全程自主静默执行直到验收，不要再让我手动接力了。'
+  y.turn_id=await retryTurn(y,{error:null,text:restart})
+  const rebooted=await import('./v4/codex-pressure.mjs?after-restart')
+  const restored=await rebooted.codexPressure(y.root,y.id,{...y.opt,adapter})
+  assert.equal(restored.autonomous,true)
+  assert.equal(restored.origin,x.id)
+  assert.equal(restored.acceptance,result.acceptance)
+  assert.equal(restored.turn,y.turn_id)
   assert.equal((await y.read({adapter})).autonomous,true)
   await assert.rejects(forward)
   active.paused=true

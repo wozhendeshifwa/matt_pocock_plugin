@@ -111,17 +111,26 @@ function wayfinderAttachment(text,dir) {
 
 // A prior workflow identifies the project only. A later turn needs a fresh
 // affirmative instruction to use automatic transfer through acceptance.
-function relayRenewal(line) {
-  // Parse an explicit, ordered continuation. Never infer a grant from a
-  // mention of handoff in a question, quotation or unrelated follow-up.
+// This extracts a ticket, never authority. A restart notice is optional
+// context. A confirmed lead, receipt and live workflow are still required.
+export function requestedRelayTicket(line) {
   if (line.length>240 || /[\r\n?？]/.test(line.trim())) return
-  const parts=line.trim().split(/[，,。.!！]+/).filter(Boolean).map(s=>s.trim())
+  const parts=line.trim().split(/[，,。.!！]+/).map(s=>s.trim()).filter(Boolean)
   if (/^(?:不要再?让我|无需我|不用我)手动(?:接力|交接)了?$/.test(parts.at(-1))) parts.pop()
   if (!/^(?:全程|完全)自主(?:静默)?执行(?:直至|直到|到)验收(?:完成)?$/.test(parts.pop())) return
-  if (!/^(?:请)?(?:继续|恢复)(?:执行)?$/.test(parts.shift())) return
-  if (/^先(?:解决|修复|处理)自动交接(?:授权)?(?:偶尔返回\s*false\s*的|异常|失败|故障)?(?:问题)?$/.test(parts[0])) parts.shift()
+  if (/^(?:我)?(?:已经|已)?(?:手动)?重启(?:了)?\s*Codex(?:\s*桌面端)?(?:了|完成)?$/i.test(parts[0])) parts.shift()
+  const lead=/^(?:请)?(?:继续|恢复)(?:执行)?(.*)$/.exec(parts[0])
+  if (!lead) return
+  if (lead[1]) parts[0]=lead[1].trim()
+  else parts.shift()
+
+  // Only narrowly scoped operational steps may precede the ticket.
+  const repair=/^先(?:解决|修复|处理)自动交接(?:授权)?(?:偶尔返回\s*false\s*的|异常|失败|故障)?(?:问题)?$/
+  const inspect=/^(?:先)?(?:核验|核实|检查|确认)(?:插件|新版本)(?:是否)?(?:实际|已|已经)?加载(?:成功)?(?:并(?:解决|修复|验证)(?:了)?自动交接(?:问题|故障)?)?$/
+  if (repair.test(parts[0]) || inspect.test(parts[0])) parts.shift()
   if (/^(?:然后)?(?:接着做|继续做|继续执行)(?:通用模型|原任务|原计划|本项目)$/.test(parts.at(-1))) parts.pop()
-  return parts.length===1 && /^(?:再|先)?(?:补齐|完成|继续)\s*#([1-9]\d*)\s*(?:的)?(?:实战|原生|回归)?(?:验证|验收)$/.exec(parts[0])
+  if (parts.length!==1) return
+  return /^(?:然后|再|先)?(?:补齐|完成|继续)\s*#([1-9]\d*)\s*(?:的)?(?:实战|原生|回归)?(?:验证|验收)$/.exec(parts[0])?.[1]
 }
 
 function renewWorkflow(line) {
@@ -472,10 +481,10 @@ function consume(frame, row) {
             frame.expectSkill=true
           }
           const renewed=direct && frame.intake && renewWorkflow(text)
-          const follow=direct && frame.priorRelay && relayRenewal(text)
+          const follow=direct && frame.priorRelay && requestedRelayTicket(text)
           if (follow) {
             Object.assign(frame,frame.priorRelay)
-            frame.renewTicket=follow[1]
+            frame.renewTicket=follow
           } else if (intake || renewed) {
             frame.auto=true
             frame.binding=renewed ? {...frame.intake,...renewed} : frame.intake
