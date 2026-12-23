@@ -47,7 +47,14 @@ const resourceRevision = createHash('sha256').update([themeCss, ...scripts, JSON
 const uri = 'ui://deck-sidebar/board-' + resourceRevision + '.html';
 // Codex can restore an existing tab using the URI from the last installed
 // compatibility release. Serve the current page there, but advertise only uri.
+// A thread can still own an older stdio process after Desktop has refreshed
+// the global tool catalog. Every supported server resolves this entry to its
+// own client. Keep the content-addressed resource for discovery and restores.
+const entryUri='ui://deck-sidebar/board.html'
 const uris = new Set([
+  ...['dd872922b22bd128','8ea18f726b1e29df','b22b53e5eaa42dc8','05ad9e2e62cd6957',
+    'bbec28f1d2bec6e9','530b8d7e425c412f','89e43649fb7eaa8b','c9ec5e2e5e03c74f',
+    'd86c8da88503337f','52b144dd12202527'].map(id=>'ui://deck-sidebar/board-'+id+'.html'),
   'ui://deck-sidebar/board-919cbcdd231cb11a.html',
   'ui://deck-sidebar/board-b4fa8a9644d92b32.html',
   'ui://deck-sidebar/board-322bd9aa5ce35900.html', // V6 761e3739aadf
@@ -60,7 +67,7 @@ const uris = new Set([
   'ui://deck-sidebar/board-507a2537a143458a.html',
   'ui://deck-sidebar/board-756159eba400a43d.html',
   'ui://deck-sidebar/board-77768bebeba9d337.html',
-  'ui://deck-sidebar/board.html',
+  entryUri,
   'ui://deck-sidebar/board-v3.html',
   'ui://deck-sidebar/board-v4.html',
 ]);
@@ -121,7 +128,7 @@ async function handle(request) {
       ...pressureTools,
       promptTool,
       { name: "deck_current_project", description: "Resolve this UI request's host-provided thread identity to its local project.", inputSchema: { type: "object", additionalProperties: false }, annotations: { readOnlyHint: true }, _meta: { ui: { visibility: ["app"] } } },
-      { name: "open_deck_sidebar_probe", title: "MattSkillsDeck", description: "Open the original MattSkills sidebar. Each panel follows the active chat's project when the host supplies a trustworthy thread identity.", inputSchema: { type: "object", additionalProperties: false }, annotations: { readOnlyHint: true }, _meta: { ui: { resourceUri: uri }, "openai/ui": { entrypoints: [{ type: "thread" }] } } },
+      { name: "open_deck_sidebar_probe", title: "MattSkillsDeck", description: "Open the original MattSkills sidebar. Each panel follows the active chat's project when the host supplies a trustworthy thread identity.", inputSchema: { type: "object", additionalProperties: false }, annotations: { readOnlyHint: true }, _meta: { ui: { resourceUri: entryUri }, "openai/ui": { entrypoints: [{ type: "thread" }] } } },
       { name: "deck_upstream_read", description: "Read original MattSkills plugin data through the Codex adapter.", inputSchema: { type: "object", required: ["method"], additionalProperties: false, properties: { method: { type: "string" }, payload: { type: "object" } } }, annotations: { readOnlyHint: true }, _meta: { ui: { visibility: ["app"] } } },
       { name: "deck_upstream_write", description: "Run one allowlisted write for this chat's project. Issues, settings and Git retain their confirmation rules; Git push and publication require tool approval. skill.prepare automatically maintains only the trusted bound plugin skill library under the previously authorized maintenance policy, without per-update confirmation; RPC input cannot choose its source or target.", inputSchema: { type: "object", required: ["method"], additionalProperties: false, properties: { method: { type: "string" }, payload: { type: "object" } } }, annotations: { readOnlyHint: false, destructiveHint: true }, _meta: { ui: { visibility: ["app"] } } },
       { name: "deck_rpc_manifest", description: "Return the read/write upstream RPC endpoint manifest used by this port.", inputSchema: { type: "object", additionalProperties: false }, annotations: { readOnlyHint: true }, _meta: { ui: { visibility: ["app"] } } },

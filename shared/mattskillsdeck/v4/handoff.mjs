@@ -1,4 +1,5 @@
-import { randomUUID } from 'node:crypto'
+import {coordination,coordinationNotice} from './handoff-binding.mjs'
+import { createHash, randomUUID } from 'node:crypto'
 import { codexContinuation, handoffPolicy } from '../factory.mjs'
 
 // Read-only. Only a running lead with verified authority may submit the
@@ -10,12 +11,13 @@ export function planHandoff(snapshot, args, env) {
     throw new Error('Expected handoff <map> [en]')
   }
   const run = snapshot.runs.find(item => item.map === map)
-  if (!run || run.mode !== 'autonomous' || run.paused ||
-      !['prepared', 'running', 'ready', 'stale', 'rework'].includes(run.status)) {
-    throw new Error('An active autonomous run is required')
-  }
   const host = env.DSH_SESSION_ID ? 'dsh' : 'codex'
   const source = env.DSH_SESSION_ID || env.CODEX_THREAD_ID
+  const plan=typeof source==='string' && run?.head===snapshot.head && coordination(run,[host+'-'+createHash('sha256').update(source).digest('hex')])
+  if (!run || run.mode !== 'autonomous' || run.paused ||
+      !['prepared', 'running', 'ready', 'stale', 'rework'].includes(run.status) && plan?.action!=='observe') {
+    throw new Error('An active autonomous run is required')
+  }
   if (!source || !/^[\w.-]{1,160}$/.test(source) ||
     (host === 'dsh' ? env.DSH_PROFILE !== 'desktop' || env.CODEX_THREAD_ID : env.DSH_PROFILE)) {
     throw new Error('Verify the active host and source session')
@@ -40,5 +42,6 @@ export function planHandoff(snapshot, args, env) {
       : '仅供预览。统一使用 deck_handoff_save，提前交接加 early:true。只原样转发首次返回的 prompt 一次，不另存第二份，不得投递预览。'
     result.prompt = codexContinuation(source, file, '<SHA-256>', language)
   }
+  if (plan) Object.assign(result,{coordination:plan.action,guidance:coordinationNotice(plan)})
   return result
 }

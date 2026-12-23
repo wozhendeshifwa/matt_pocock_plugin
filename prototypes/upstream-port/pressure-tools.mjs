@@ -25,3 +25,67 @@ export async function pressureAction(name,root,id,args={}) {
 }
 
 export {codexPressure,requireBusiness}
+
+// A desktop connection can keep an older server loaded for the entire turn.
+// This single-use client speaks to the installed MCP server over stdio without
+// reloading the desktop, interrupting a turn or sending a message. It accepts
+// no project, host, session, server, executable or prompt override.
+async function localPressureClient() {
+  const {spawn}=await import('node:child_process')
+  const {createInterface}=await import('node:readline')
+  const {fileURLToPath}=await import('node:url')
+  const {relative,isAbsolute}=await import('node:path')
+  const threadId=process.env.CODEX_THREAD_ID
+  const [tool,input]=process.argv.slice(2)
+  if (!threadId || process.env.DSH_SESSION_ID || process.env.DSH_PROFILE || process.argv.length!==4 ||
+      ![read,save].includes(tool)) throw Error('Expected a Codex pressure or handoff request')
+  const args=JSON.parse(Buffer.from(input,'base64url').toString('utf8'))
+  if (!args || typeof args!=='object' || Array.isArray(args) ||
+      Buffer.from(JSON.stringify(args)).toString('base64url')!==input) throw Error('Expected canonical base64url JSON')
+  const server=fileURLToPath(new URL('./sidebar-server.mjs',import.meta.url))
+  const child=spawn(process.execPath,[server],{windowsHide:true,stdio:['pipe','pipe','inherit'],timeout:210000})
+  const done=new Promise((resolve,reject)=>{
+    child.once('error',reject)
+    child.once('exit',code=>code===0?resolve():reject(Error('MCP disconnected; verify the previous operation first')))
+  })
+  done.catch(()=>{})
+  const rows=createInterface({input:child.stdout})[Symbol.asyncIterator]()
+  let next=0
+  const send=message=>child.stdin.write(JSON.stringify({jsonrpc:'2.0',...message})+'\n')
+  async function request(method,params) {
+    const id=++next
+    send({method,id,params})
+    const row=await rows.next()
+    if (row.done) throw Error('No MCP reply; verify before retrying')
+    const reply=JSON.parse(row.value)
+    if (reply.id!==id || reply.jsonrpc!=='2.0' || reply.error) throw Error('Invalid reply; verify before retrying')
+    return reply.result
+  }
+  async function call(name,parameters) {
+    const message=await request('tools/call',{name,arguments:parameters,_meta:{threadId}})
+    if (message?.isError || !message?.structuredContent)
+      throw Error(message?.content?.[0]?.text || 'No structured tool result')
+    return message.structuredContent
+  }
+  let result
+  try {
+    const hello=await request('initialize',{protocolVersion:'2025-06-18',capabilities:{},clientInfo:{name:'deck-local-pressure',version:'1'}})
+    if (hello.serverInfo?.name!=='deck-sidebar-probe') throw Error('Wrong MCP service')
+    send({method:'notifications/initialized'})
+    const {resolveSessionProject}=await import('./session-project.mjs')
+    const identity=await resolveSessionProject({threadId})
+    if (identity.threadId!==threadId || !identity.associated || identity.sourceConflict ||
+        ![identity.projectRoot,identity.cwd].every(p=>isAbsolute(p)&&!relative(process.cwd(),p)))
+      throw Error('Run from this Codex thread’s verified project root')
+    result=await call(tool,args)
+  } finally {
+    child.stdin.end()
+    await done
+  }
+  process.stdout.write(JSON.stringify({sessionId:threadId,tool,result})+'\n')
+}
+
+if (import.meta.main) localPressureClient().catch(error=>{
+  console.error(error.message)
+  process.exitCode=1
+})

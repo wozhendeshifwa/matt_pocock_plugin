@@ -1,7 +1,10 @@
-import {draftBinding,liveHandoff} from './handoff-binding.mjs'
+import {draftBinding,liveHandoff,coordinationNotice} from './handoff-binding.mjs'
 const savedKey=Symbol('saved')
+const unverifiedRelay=Symbol('unverifiedRelay')
 const scopeKey=Symbol('scope')
 import {createHash} from 'node:crypto'
+import {readFileSync,realpathSync} from 'node:fs'
+import {fileURLToPath} from 'node:url'
 import {open, lstat, mkdir, realpath, stat, readdir} from 'node:fs/promises'
 import {homedir} from 'node:os'
 import path from 'node:path'
@@ -71,6 +74,88 @@ async function indexedFile(id, root, dir) {
 // Only recognize the leading Deck request and its own policy. Titles,
 // experiment data, quoted tool names and later steering do not opt a chat in.
 const policies = ['zh','en'].map(language => handoffPolicy({host:'codex',language}))
+// An intake is not the short, stage-only skill prompt. Compare the entire
+// template; paths are data and the printed CLI is never evaluated here.
+function workflowIntake(text,frame) {
+  const clean=text.replaceAll('\r\n','\n')
+  const project=/^\$wayfinder\n\n(?:项目：|Project: )([^\n]+)\n/.exec(clean)?.[1]
+  if (!same(project,frame.root)) return
+  const match=/^node '(.+)' intake ([a-f0-9]{64}) autonomous (standard|parallel|persistent) codex (zh|en)$/m.exec(clean)
+  if (!match) return
+  const [,printed,projectId,strategy,language]=match
+  const cliPath=printed.replaceAll(printed.startsWith('/') ? "'\\''" : "''","'")
+  let draft
+  try {
+    draft=contextRequest('newWayfinder',{project,host:'codex',mode:'autonomous',executionScope:'workflow',
+      strategy,intake:{cliPath,projectId}},language)
+  } catch {return}
+  if (clean.startsWith(draft+'\n') && clean.slice(draft.length).trim() &&
+      !changedIntent(clean.slice(draft.length))) {
+    return {intakeProject:projectId,strategy,owner:'codex-'+digest(frame.id)}
+  }
+}
+
+// Desktop appends the installed skill as a separate user-role item. A word
+// like “Stop” in that attachment is documentation, not a change of intent.
+// Never read the path supplied by the message or discard unmatched text.
+function wayfinderAttachment(text,dir) {
+  const file=path.join(dir,'skills','wayfinder','SKILL.md')
+  const prefix='<skill>\n<name>wayfinder</name>\n<path>'+file+'</path>\n'
+  const clean=text.replaceAll('\r\n','\n')
+  if (!clean.startsWith(prefix)) return false
+  try {
+    const body=readFileSync(file,'utf8').replaceAll('\r\n','\n')
+    return clean===prefix+body+'\n</skill>'
+  } catch {return false}
+}
+
+// A prior workflow identifies the project only. A later turn needs a fresh
+// affirmative instruction to use automatic transfer through acceptance.
+// This extracts a ticket, never authority. A restart notice is optional
+// context. A confirmed lead, receipt and live workflow are still required.
+export function requestedRelayTicket(line) {
+  if (line.length>240 || /[\r\n?？]/.test(line.trim())) return
+  const parts=line.trim().split(/[，,。.!！]+/).map(s=>s.trim()).filter(Boolean)
+  if (/^(?:不要再?让我|无需我|不用我)手动(?:接力|交接)了?$/.test(parts.at(-1))) parts.pop()
+  if (!/^(?:全程|完全)自主(?:静默)?执行(?:直至|直到|到)验收(?:完成)?$/.test(parts.pop())) return
+  if (/^(?:我)?(?:已经|已)?(?:手动)?重启(?:了)?\s*Codex(?:\s*桌面端)?(?:了|完成)?$/i.test(parts[0])) parts.shift()
+  const lead=/^(?:请)?(?:继续|恢复)(?:执行)?(.*)$/.exec(parts[0])
+  if (!lead) return
+  if (lead[1]) parts[0]=lead[1].trim()
+  else parts.shift()
+
+  // Only narrowly scoped operational steps may precede the ticket.
+  const repair=/^先(?:解决|修复|处理)自动交接(?:授权)?(?:偶尔返回\s*false\s*的|异常|失败|故障)?(?:问题)?$/
+  const inspect=/^(?:先)?(?:核验|核实|检查|确认)(?:插件|新版本)(?:是否)?(?:实际|已|已经)?加载(?:成功)?(?:并(?:解决|修复|验证)(?:了)?自动交接(?:问题|故障)?)?$/
+  const sync=/^(?:先)?(?:把|将)?(?:最新的?)?(?:自动交接|授权|插件)(?:修复|补丁|更新)(?:同步|安装|更新)(?:到|至)\s*Codex\s*(?:和|与|、)\s*DSH\s*(?:两端|双端)?(?:并完成(?:原生|双端)验收)?$/i
+  if (repair.test(parts[0]) || inspect.test(parts[0]) || sync.test(parts[0])) parts.shift()
+  if (/^(?:然后)?(?:接着做|继续做|继续执行)(?:通用模型|原任务|原计划|本项目)$/.test(parts.at(-1))) parts.pop()
+  if (parts.length!==1) return
+  return /^(?:然后|再|先)?(?:补齐|完成|继续)\s*#([1-9]\d*)\s*(?:的)?(?:(?:实战|原生|回归)?(?:验证|验收)|复测登记(?:和独立双审)?)$/.exec(parts[0])?.[1]
+}
+
+function renewWorkflow(line) {
+  line=line.trim()
+  if (line.length>240 || /[?\n\r？"“”「」<>'\x60]|其他项目|另一项目|换项目/.test(line)) return false
+  const text=line.replace(/[，,。！! ]*(?:不要再?让我|无需我|不用我)手动(?:接力|交接)[了。！!]*$/,'')
+  if (/不|别|勿|禁止|手动|撤|暂|停|取消|交互|如果|假如|是否|举例|引用|拒绝|仅|授权|另|其[它他]|换|只|单票|子票|试验|实验|新项目|范围|改成|改为/.test(text)) return false
+  const clauses=text.split(/[。，,！!]+/).map(x=>x.trim()).filter(Boolean)
+  if (!/^(?:全程|完全)自主(?:静默)?执行(?:直到|直至|到)验收(?:完成)?$/.test(clauses.pop())) return false
+  if (!/^(?:请)?(?:继续|恢复)(?:执行)?$/.test(clauses.shift())) return false
+  if (!/^(?:请)?(?:先)?(?:(?:开启|启用|恢复|修复|解决|处理)自动交接(?:的问题|问题|故障)?|把自动交接(?:的问题|问题|故障)?(?:解决|修复|处理)了?)$/.test(clauses.shift())) return false
+  if (!clauses.length) return {}
+  if (clauses.length!==1) return false
+  const task=/^(?:然后|再)?(?:接着做|继续做|继续执行|继续)([\p{L}\p{N} ·_-]{2,64})$/u.exec(clauses[0])?.[1]
+  if (!task) return false
+  if (/^(?:本|当前|原)(?:项目|任务|地图)$/.test(task)) return {}
+  // Require an explicitly named subject to match the active title before
+  // saving. Store only fingerprints; never carry user text into the record.
+  const parts=task.replaceAll(' ','').split('的')
+  if (parts[1]) parts[1]=parts[1].replace(/^(?:通用|共享|统一)/,'')
+  if (parts.length>2 || parts.some(x=>x.length<2)) return false
+  return {subjects:parts.map(value=>({size:value.length,sha:digest(value)}))}
+}
+
 function managed(text) {
   text=text.replaceAll('\r\n','\n')
   const name=/^\$([a-z][a-z0-9-]*)\r?\n/.exec(text)?.[1]
@@ -154,7 +239,7 @@ function transferFrom(p, frame) {
   if (id && hashes && /^\d{8}-\d{6}-\d{3}-codex-/.test(id)) {
     // Manual archives never establish dispatch authority.
     if (/^\d{8}-\d{6}-\d{3}-codex-/.test(id) &&
-      !['zh','en'].some(lang=>input===codexContinuation(source,id+'.md',hashes[0],lang))) return
+      !['zh','en'].some(lang=>[false,'v3'].some(version=>input===codexContinuation(source,id+'.md',hashes[0],lang,version)))) return
     return {source,id,hashes:hashes.map(s => s.toLowerCase())}
   }
 }
@@ -173,7 +258,7 @@ async function claimed(frame, dir, adapter) {
   try {
     const parentFile=await indexedFile(source,frame.root,dir)
     if (frame.transfer.bootstrap) {
-      const parent=await sampleFile(parentFile,source,frame.root,{},frame.now)
+      const parent=await sampleFile(parentFile,source,frame.root,{},frame.now,dir)
       if (!parent.lead || !parent.active || parent.turn!==frame.parentTurn ||
           parent.grant!==frame.transfer.bootstrap ||
           (parent.diagnosticOnly && frame.transfer.skill!=='diagnosing-bugs')) return false
@@ -187,29 +272,44 @@ async function claimed(frame, dir, adapter) {
     const note = await readRecord(file,128*1024)
     if (!hashes.includes(digest(note)) || !note.includes(source) || !note.includes(id)) return false
     if (/^\d{8}-\d{6}-\d{3}-codex-/.test(id)) {
-      const parent=await sampleFile(parentFile,source,frame.root,{},frame.now)
+      const parent=await sampleFile(parentFile,source,frame.root,{},frame.now,dir)
       const lines=note.toString().split('\n',6)
-      if (lines[1]!=='Codex Desktop · '+frame.root || lines[2]!=='source='+source ||
+      if (!same(lines[1]?.match(/^Codex Desktop · (.+)$/)?.[1],frame.root) || lines[2]!=='source='+source ||
           lines[3]!=='turn='+parent.task || frame.parentTurn!==parent.turn || parent.intent || !parent.monitoring ||
           !parent.dispatch || !hashes.includes(parent.dispatch) ||
           (!parent.auto && !parent.transfer)) return false
       const binding=JSON.parse(lines[5].slice('binding='.length))
       if (binding) {
         const proof=digest(JSON.stringify([frame.id,parent.dispatch,receipt]))
-        await liveHandoff(frame.root,binding,adapter,frame.confirmed===proof)
+        if (binding.freshReview && (!parent.state?.locked || binding.relayOwner!=='codex-'+digest(source))) return false
+        if ((frame.renewTicket || frame.resumeClaim) && (frame.confirmed!==proof || !binding.relayOwner || binding.scope!=='workflow')) return false
+        const observation={ticket:frame.renewTicket,reader:frame.id}
+        const current=await liveHandoff(frame.root,binding,adapter,frame.confirmed===proof,undefined,observation)
+        frame.coordination=current.freshReview ? {action:'reverify'} : observation.plan
         frame.acceptance=proof
         frame.binding=binding
-      } else if (parent.binding) return false
+      } else if (parent.binding || frame.resumeClaim) return false
 
     }
     const origin=note.toString().split('\n',5)[4]?.match(/^origin=(.+)$/)?.[1]
     frame.transfer.origin=uuid.test(origin)?origin:source
     return true
-  } catch { return false }
+  } catch (error) {
+    if (transientRead(error)) throw error
+    return false
+  }
+}
+
+function transientRead(error) {
+  return ['SQLITE_BUSY','EBUSY','EAGAIN','ECONNRESET','ETIMEDOUT','GITHUB_READ_TRANSIENT'].includes(error?.code) ||
+    (error?.code==='ERR_SQLITE_ERROR' && [5,6].includes(error.errcode))
 }
 
 function changedIntent(text,map) {
   const line=text.normalize('NFKC').trim()
+  // Descriptive questions alone cannot grant, revoke or reopen a workflow.
+  if (/^(?:怎么回事[?，,]\s*)?(?:自动)?交接(?:又|是否|是不是|现在|还)*(?:出现问题|出问题|失败|卡住|正常|成功)(?:了|吗|了吗)?[?]$/.test(line)) return
+  if (/^(?:请|麻烦)?(?:先)?(?:稍等|等一下|等一等|等等|等会儿|等一会|缓一缓)|范围(?:改了|有变|变了)/.test(line)) return 'stop'
   const other=/^(?:请)?(?:仅|只)(?:暂停|停止)(?:其他|另一张)?地图\s*#(\d+)[。.!！]?$/.exec(line)
   if (other && map && map!==other[1]) return
   const task=line.replace(/(?:暂停|停止|取消)(?:自动)?交接|(?:stop|cancel) (?:auto(?:matic)? )?handoff/gi,'')
@@ -218,6 +318,46 @@ function changedIntent(text,map) {
   if (/(?:换成|改成|切换到?|改为|用)(?:按需)?交互|switch to interactive/i.test(line)) return 'interactive'
   if (/(?:暂停|停止|暂缓|终止|取消|先停|停一下|先别做|不要继续|\b(?:stop|pause|cancel)\b)/i.test(line)) return 'stop'
   if (/(?:交接|撤销授权|撤回授权|改变范围|禁止派发|不要派发|handoff)/i.test(line)) return 'manual'
+}
+
+// Only accept a completed, direct, no-profile invocation of this release's
+// own client by the active host. Echoed data, shell pipelines, arbitrary
+// programs, worktrees and user text are never tool receipts.
+function localClientReceipt(frame,item) {
+  if ((!frame.binding?.intakeProject && !frame.binding?.relayOwner && !frame.transfer) ||
+      item?.type!=='CommandExecution' || item.source!=='unified_exec_startup' ||
+      item.status!=='completed' || item.exit_code!==0 || item.command?.length!==4) return
+  try {
+    const [shell,profile,flag,cmd]=item.command
+    if (!/^C:\\Program Files\\WindowsApps\\OpenAI\.CodexPrimaryRuntime\.[a-z0-9_.-]+__3k8sg7r9htsxt\\dependencies\\native\\powershell\\pwsh\.exe$/i.test(shell) ||
+        profile!=='-NoProfile' || flag!=='-Command' || !same(fileURLToPath(item.cwd),frame.root)) return
+    const receipt=JSON.parse(item.aggregated_output)
+    if (receipt.sessionId!==frame.id || !['deck_handoff_save','deck_context_pressure'].includes(receipt.tool)) return
+    const client=fileURLToPath(new URL('../../../prototypes/upstream-port/pressure-tools.mjs',import.meta.url))
+    if (/[\u2018-\u201b\r\n]/u.test(cmd)) return
+    const quote=value=>"'"+value.replaceAll("'","''")+"'"
+    const commandPrefix=file=>'& '+[process.execPath,file,receipt.tool].map(quote).join(' ')+' '
+    let prefix=commandPrefix(client)
+    if (!cmd.startsWith(prefix)) {
+      // Historical local receipts survive a side-by-side install only for
+      // the exact known predecessor paths with audited CLI bytes.
+      const releases=path.resolve(path.dirname(client),'../../..')
+      if (path.basename(releases)!=='.releases') return
+      const previous=['568a3522c0de','95263374f735','c22b230f2d9e','274ea1607b6d',
+        '96f928260437','d9e4ee9dcf64','e5311e5cee69','a975af03028f']
+        .map(id=>path.join(releases,'v6-relay-'+id,'prototypes','upstream-port','pressure-tools.mjs'))
+        .find(file=>cmd.startsWith(commandPrefix(file)))
+      if (!previous || !same(realpathSync.native(previous),previous)) return
+      prefix=commandPrefix(previous)
+      if (!cmd.startsWith(prefix) ||
+          digest(readFileSync(previous))!=='aa3f11dcef976a521ca5cf92849523020bbcffb731ab502b063d98944f5dbd37') return
+    }
+    const input=/^'([\w-]+)'$/.exec(cmd.slice(prefix.length))?.[1]
+    if (!input) return
+    const args=JSON.parse(Buffer.from(input,'base64url').toString('utf8'))
+    if (input!==Buffer.from(JSON.stringify(args)).toString('base64url')) return
+    return {tool:receipt.tool,args,result:receipt.result}
+  } catch {return}
 }
 
 function consume(frame, row) {
@@ -237,6 +377,17 @@ function consume(frame, row) {
   if (row.type === 'event_msg' && p.type === 'task_started') {
     if (!uuid.test(p.turn_id)) throw Error('Invalid turn')
     if (frame.turn !== p.turn_id) {
+      // A completed, acknowledged relay can be renewed only by the lead composer.
+      frame.priorRelay=frame.lead && frame.transfer?.id && frame.confirmed && !frame.intent &&
+        !frame.saved && !frame.monitoring && !frame.dispatch && !frame.retired && frame.completed
+        ? {transfer:frame.transfer,confirmed:frame.confirmed,parentTurn:frame.parentTurn,renewTicket:frame.renewTicket} : undefined
+      if (!frame.completed || p.turn_attribution?.turn_trigger!=='composer') frame.pendingClaim=undefined
+      frame.resumeClaim=false
+      if (!frame.completed || p.turn_attribution?.turn_trigger!=='composer') frame.discussion=undefined
+      frame.completed=false
+      frame.renewTicket=undefined
+      if (frame.dispatch) frame.retired=true
+      if (frame.monitoring || frame.dispatch || frame.saved) frame.intake=undefined
       frame.retry = p.turn_attribution?.turn_trigger === 'composer' && frame.quotaFailure
         ? {auto:frame.auto,transfer:frame.transfer,key:frame.key,state:frame.state,
           task:frame.task,monitoring:frame.monitoring,binding:frame.binding,dispatch:frame.dispatch} : undefined
@@ -259,6 +410,7 @@ function consume(frame, row) {
         !p.turn_attribution.initiating_agent_path && uuid.test(p.turn_attribution.parent_turn_id)
       frame.transfer = undefined
       frame.auto = false
+      frame.expectSkill = false
       frame.first = true
     }
     frame.active = true
@@ -266,18 +418,24 @@ function consume(frame, row) {
   if (!frame.turn) return
   if (row.type === 'event_msg' && ['task_complete','turn_aborted'].includes(p.type) &&
       (!p.turn_id || p.turn_id === frame.turn)) {
+    frame.completed = frame.active && p.type==='task_complete' && !p.error
     frame.quotaFailure = frame.active && p.type==='task_complete' && !p.last_agent_message &&
       p.error?.codex_error_info==='usage_limit_exceeded' && !!(frame.auto || frame.transfer)
     frame.active = false
   }
-  // Only native tool completions establish the original save and a durable receipt.
-  if (row.type==='event_msg' && p.type==='item_completed' && p.turn_id===frame.turn &&
-      p.item?.type==='McpToolCall' && p.item.server==='deck-sidebar-probe' && !p.item.result?.isError) {
-    const result=p.item.result?.structuredContent
-    if (p.item.tool==='deck_handoff_save' && result?.created && typeof result.prompt==='string' &&
+  // Trust only actual tool completions recorded by the native host.
+  if (row.type==='event_msg' && p.type==='item_completed' && p.turn_id===frame.turn) {
+    const receipt=p.item?.type==='McpToolCall' && p.item.server==='deck-sidebar-probe' && !p.item.result?.isError
+      ? {tool:p.item.tool,args:p.item.arguments,result:p.item.result?.structuredContent}
+      : localClientReceipt(frame,p.item)
+    const {tool,args,result}=receipt??{}
+    if (tool==='deck_handoff_save' && result?.created && typeof result.prompt==='string' &&
         result.file===checkpointName(frame.task) && !frame.saved)
       frame.saved={sha:result.sha256,prompt:digest(result.prompt)}
-    if (p.item.tool==='deck_context_pressure' && result?.autonomous && result.acceptance && frame.transfer)
+    if (tool==='deck_context_pressure' && frame.saved && result?.verified===true &&
+        result.file===checkpointName(frame.task) && result.sha256===frame.saved.sha &&
+        args?.handoffSha256===frame.saved.sha) frame.saved={...frame.saved,verified:true}
+    if (tool==='deck_context_pressure' && result?.autonomous && result.acceptance && frame.transfer)
       frame.confirmed=result.acceptance
   }
   if (row.type==='event_msg' && ['item_started','item_completed'].includes(p.type) &&
@@ -285,9 +443,9 @@ function consume(frame, row) {
       p.item.tool==='create_thread') {
     const args=p.item.arguments
     const hash=typeof args?.prompt==='string' && /^SHA-256 ([a-f0-9]{64})$/m.exec(args.prompt)?.[1]
-    if (hash && frame.saved?.sha===hash && frame.saved.prompt===digest(args.prompt) &&
+    if (hash && frame.saved?.sha===hash && frame.saved.verified && frame.saved.prompt===digest(args.prompt) &&
         args.target?.type==='project' && uuid.test(args.target.projectId) && args.target.environment?.type==='local' &&
-        ['zh','en'].some(lang=>args.prompt===codexContinuation(frame.id,checkpointName(frame.task),hash,lang))) frame.dispatch=hash
+        ['zh','en'].some(lang=>[false,'v3'].some(version=>args.prompt===codexContinuation(frame.id,checkpointName(frame.task),hash,lang,version)))) frame.dispatch=hash
     // A missing argument list is ambiguous. Never retry an unknown dispatch.
     if (!args || typeof args.prompt!=='string' ||
         (args.prompt.includes('-codex-'+frame.task+'.md') && args.prompt.includes(frame.id))) frame.monitoring=true
@@ -299,6 +457,52 @@ function consume(frame, row) {
   if (row.type === 'response_item' && p.type === 'message' && p.role === 'user') {
     const text = p.content?.map(x=>x.text ?? '').join('\n') ?? ''
     if (!text.startsWith('<environment_context>') && !text.startsWith('# AGENTS.md instructions')) {
+      if (frame.expectSkill) {
+        frame.expectSkill=false
+        if (p.content.length===1 && p.content[0].type==='input_text' && wayfinderAttachment(text,frame.dir)) return
+      }
+      // A brief Q&A suspends the same explicitly authorized ticket. No
+      // background event or answer can restart it. Discard on ambiguity.
+      const directMessage=frame.lead && frame.composer && !frame.delegated &&
+        p.content.length===1 && p.content[0].type==='input_text'
+      const line=text.trim()
+      // A clarification can retain proof briefly, never grant execution.
+      const held=frame.pendingClaim
+      frame.pendingClaim=undefined
+      if (frame.first && directMessage && !frame.retired) {
+        const now=Date.parse(row.timestamp)
+        const prior=frame.priorRelay ?? (held && now>=held.at && now-held.at<=900000 ? held.relay : undefined)
+        if (prior && /^恢复完全自主模式[，,]继续执行(?:直到|直至)验收[。！!]?$/.test(line)) {
+          Object.assign(frame,prior)
+          frame.resumeClaim=true
+          frame.first=false
+          return
+        }
+        if (frame.priorRelay && /^(?:已经|已)(?:搞定|解决|处理完)了?[，,]继续任务[\p{Script=Han}]{0,2}[。！!]?$/u.test(line) &&
+            !/停|撤|禁|别|不|换|改|取消|仅|只|另|终止|放弃|中断/.test(line))
+          frame.pendingClaim={relay:frame.priorRelay,at:now}
+        if (frame.priorRelay && /^(?:什么|什么是|怎么|为什么)(?:插件)?授权(?:恢复|失败|丢失)[？?]$/.test(line))
+          frame.pendingClaim={relay:frame.priorRelay,at:now,diagnostic:true}
+        if (prior && held?.diagnostic && /^(?:请|快|尽快)?修复[。！!]?$/.test(line))
+          frame.pendingClaim={relay:prior,at:held.at}
+      }
+      const pending=frame.discussion
+      if (pending) {
+        frame.discussion=undefined
+        const elapsed=Date.parse(row.timestamp)-pending.at
+        if (directMessage && elapsed>=0 && elapsed<=15*60000 && pending.left>0) {
+          if (/^(?:开始|继续执行|恢复执行)(?:吧)?[。！!]?$/.test(line)) {
+            Object.assign(frame,pending.relay)
+            frame.intent=undefined
+            frame.first=false
+            return
+          }
+          const question=/^(?:你能|是否|为什么|如何|怎么|因为我|我想了解|我还不知道)/.test(line) &&
+            /[？?]$|策略$/.test(line) && !/不要|停止|暂|取消|授权|交接|禁止|别|另|项目|改|换|只|仅|撤|范围|开始|执行|继续|[a-z#\n]/i.test(line)
+          if (question || /^(?:很好|好的|明白了|那么[，,]不要让我失望)[。！!]?$/.test(line))
+            frame.discussion={...pending,left:pending.left-1}
+        }
+      }
       // Bind presentation-only follow-ups to the same explicit grant. A
       // different scope, stop or permission change requires fresh authority.
       const styleOnly = text.length<=240 && /提示词|技能说明|技能描述/.test(text) &&
@@ -323,7 +527,24 @@ function consume(frame, row) {
         ?digest(text.trim()):undefined
       if (frame.first) {
         if (frame.lead && frame.retry && /^(?:继续|continue)[。.!！]?$/i.test(text.trim())) Object.assign(frame,frame.retry)
-        else frame.auto = frame.lead && !frame.delegated && managed(text)
+        else {
+          const direct=frame.lead && frame.composer && !frame.delegated && p.content.length===1 && p.content[0].type==='input_text'
+          const intake=direct && workflowIntake(text,frame)
+          if (/^(?:\$[a-z]|完全自主，仅主代理交接本试验。|Autonomous lead only\.)/.test(text) || managed(text)) frame.intake=undefined
+          if (intake) {
+            frame.intake=intake
+            frame.expectSkill=true
+          }
+          const renewed=direct && frame.intake && renewWorkflow(text)
+          const follow=direct && frame.priorRelay && requestedRelayTicket(text)
+          if (follow) {
+            Object.assign(frame,frame.priorRelay)
+            frame.renewTicket=follow
+          } else if (intake || renewed) {
+            frame.auto=true
+            frame.binding=renewed ? {...frame.intake,...renewed} : frame.intake
+          } else frame.auto = frame.lead && !frame.delegated && managed(text)
+        }
         if (frame.auto && !frame.binding) {
           frame.binding=draftBinding(text)
         }
@@ -332,6 +553,12 @@ function consume(frame, row) {
       else if (frame.auto || frame.transfer || frame.intent) {
         const intent=changedIntent(text,frame.binding?.map)
         if (!intent) return
+        if (intent==='stop' && !frame.intent && directMessage && frame.renewTicket &&
+            frame.confirmed && frame.transfer?.id && !frame.saved && !frame.monitoring &&
+            !frame.dispatch && !frame.retired && /^等一下[，,](?:是否|我想问|能否)[^？?\n]{1,100}[？?。]$/.test(line) &&
+            !/撤|取消|交接|授权|暂停|停止|改为|不要|别|其他|禁止|换|范围|仅|只|项目|另|#/i.test(line))
+          frame.discussion={at:Date.parse(row.timestamp),left:6,relay:{transfer:frame.transfer,
+            confirmed:frame.confirmed,parentTurn:frame.parentTurn,renewTicket:frame.renewTicket}}
         if (frame.intent!=='stop') frame.intent=intent
         frame.auto = false
         frame.transfer = undefined
@@ -359,14 +586,14 @@ function consume(frame, row) {
 }
 
 // Parse only relevant rollout rows. Cache counters and identity, never conversation content.
-async function sampleFile(file, id, root, env, now) {
+async function sampleFile(file, id, root, env, now, dir=home()) {
   const meta = await stat(file)
   if (!meta.isFile()) throw Error('Not a transcript')
   const old = cache.get(file)
   const limits = pressureLimits(env,old?.limits)
   const frame = old && old.id===id && same(old.root,root) && old.ino===meta.ino && old.offset<=meta.size &&
     (old.size!==meta.size || old.mtime===meta.mtimeMs) ? {...old,limits,now} :
-    {id,root,seq:0,offset:0,ino:meta.ino,limits,now}
+    {id,root,seq:0,offset:0,ino:meta.ino,limits,now,dir}
   if (meta.size>frame.offset) {
     const f = await open(file,'r')
     try {
@@ -384,7 +611,7 @@ async function sampleFile(file, id, root, env, now) {
           const header=line.toString('utf8',0,260)
           if (/^\s*\{/.test(header) && (/"(session_meta|turn_context|task_started|task_complete|turn_aborted|token_count|compacted|context_compacted)"/.test(header) ||
             /"role":\s*"user"/.test(header) || (frame.first && /"name":\s*"create_thread"/.test(header)) ||
-            (/"item_(started|completed)"/.test(header) && /"(create_thread|deck_handoff_save|deck_context_pressure)"/.test(line.toString('utf8',0,600))))) {
+            (/"item_(started|completed)"/.test(header) && /"(create_thread|deck_handoff_save|deck_context_pressure)"|pressure-tools\.mjs/.test(line.toString('utf8',0,1024))))) {
             consume(frame, JSON.parse(line.toString('utf8')))
           }
         }
@@ -414,12 +641,32 @@ async function samplePressure(root,id,identity,options) {
   const now=options.now ?? Date.now()
   const env=options.env || process.env
   const dir=options.home ?? home()
-  let frame, autonomous=false
-  try {
+  let frame, autonomous=false, unavailable=false, recovered
+  for(let attempt=0; ;attempt++) try {
     if (!uuid.test(id) || !path.isAbsolute(root)) throw Error('Unknown identity')
-    frame=await sampleFile(await indexedFile(id,root,dir),id,root,env,now)
-    autonomous=!!(frame.active && (frame.auto || (frame.transfer && await claimed(frame,dir,options.adapter))))
-  } catch (error) { if (options.strict) throw error } // No guessed pressure on missing evidence.
+    frame=await sampleFile(await indexedFile(id,root,dir),id,root,env,now,dir)
+    const verified=!!(frame.active && (frame.auto || (frame.transfer && await claimed(frame,dir,options.adapter))))
+    if (attempt && verified && frame.transfer) {
+      const identity=JSON.stringify([frame.turn,frame.task,frame.transfer,frame.binding,frame.acceptance])
+      if (!recovered) {
+        recovered=identity
+        if (attempt<3) continue
+        unavailable=true
+        break
+      }
+      if (identity!==recovered) break
+    }
+    autonomous=verified
+    break
+  } catch (error) {
+    if (!recovered && transientRead(error) && attempt<2) {
+      await new Promise(resolve=>setTimeout(resolve,50*(attempt+1)))
+      continue
+    }
+    if (options.strict) throw error
+    unavailable=transientRead(error)
+    break
+  }
   const lock=latches.get(identity)
   const limits=frame?.limits ?? pressureLimits(env,lock?.limits)
   const key=frame?.key ?? lock?.key ?? 'unknown'
@@ -430,16 +677,18 @@ async function samplePressure(root,id,identity,options) {
   // On a cold read do not manufacture a lock from an expired reading alone.
   const prev=lock?.key===key ? lock : autonomous && valid ? frame.state : undefined
   const state=pressureState(prev,{key,limits,...s,valid,predicted:options.predicted,autonomous})
-  const monitoring=!!(frame?.monitoring && (autonomous || frame.dispatch))
+  const monitoring=!!(frame?.retired || (frame?.monitoring && (autonomous || frame.dispatch)))
   if(monitoring) {state.locked=true;state.phase='handoff'}
   if (state.locked) latches.set(identity,state)
   else if (frame?.turn) latches.delete(identity)
-  return {[savedKey]:frame?.saved,[scopeKey]:frame?.binding,host:'codex',source:'token_count',guard:true,phase:state.phase,locked:state.locked,
+  return {[unverifiedRelay]:!!frame?.transfer?.id && !autonomous,[savedKey]:frame?.saved,[scopeKey]:frame?.binding,host:'codex',source:'token_count',guard:true,phase:state.phase,locked:state.locked,
     limits,percent:state.percent,used:valid?s.used:null,window:valid?s.window:null,sequence:state.sequence,
     ...(frame?.intent && {intent:frame.intent}),autonomous,estimated:false,turn:frame?.turn,task:frame?.task,monitoring,
+    ...(autonomous && !monitoring && frame.coordination && {coordination:frame.coordination.action,guidance:coordinationNotice(frame.coordination)}),
     ...(autonomous && frame.acceptance && {acceptance:frame.acceptance}),
     ...(autonomous ? {origin:frame.transfer?.origin ?? id} : {}),
-    notice:monitoring ? (options.language==='en' ? 'Dispatch observed. Monitor the original transfer only. Never resend.' :
+    ...(unavailable && {authorization:'unavailable'}),
+    notice:unavailable ? '认领后异常先停写，只读复查最多3次。同源同范围连续两次授权为真且无冲突，自动续做未完成项，勿重派。撤权、暂停或仍存疑即停。' : monitoring ? (options.language==='en' ? 'Dispatch observed. Monitor the original transfer only. Never resend.' :
       '已检测到派发。只核对原投递，不重发、不并写。') : pressureNotice(state,options.language)}
 }
 
@@ -456,7 +705,8 @@ export async function preflightHandoff(root,id,sha256,options={}) {
   if (!!binding!==!!state[scopeKey]) throw Error('交接目标不匹配。')
   if (binding) {
     const scope=state[scopeKey]
-    const expected=await liveHandoff(root,scope,options.adapter,!!scope.runId)
+    const expected=await liveHandoff(root,scope,options.adapter,!!scope.runId,id,
+      {forced:!!(state.locked && !state.monitoring)})
     if (JSON.stringify(expected)!==JSON.stringify(binding)) throw Error('交接范围已变化。')
   }
   const live=await codexPressure(root,id,options)
@@ -469,6 +719,8 @@ export async function preflightHandoff(root,id,sha256,options={}) {
 
 export async function requireBusiness(root,id,options) {
   const state=await codexPressure(root,id,options)
+  if (state[unverifiedRelay]) throw Error('尚未核实交接或原会话已发生变化，请先复核。')
+  if (state.coordination==='observe') throw Error(state.guidance)
   if (state.intent==='stop') throw Error('用户已暂停当前任务。')
   if (state.locked || (state.autonomous && state.phase === 'unknown')) {
     throw Error(state.notice+' deck_context_pressure / deck_handoff_save')
@@ -498,7 +750,8 @@ async function saveRecord(root,id,summary,options,state) {
   const name=checkpointName(state.task)
   const stem=name.slice(0,-3)
   const scope=state[scopeKey]
-  const binding=await liveHandoff(root,scope,options.adapter,!!scope?.runId)
+  const binding=await liveHandoff(root,scope,options.adapter,!!scope?.runId,id,
+    {forced:!!(state.locked && !state.monitoring && !options.early)})
   const doc=['# '+stem,'Codex Desktop · '+root,'source='+id,'turn='+state.task,'origin='+state.origin,'binding='+JSON.stringify(binding??null),summary.trim(),''].join('\n')
   let dir=await realpath(root)
   if (!same(dir,root)) throw Error('Invalid project path')
