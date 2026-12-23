@@ -82,7 +82,7 @@ function matchesSubject(run,subjects=[]) {
   })
 }
 
-export async function liveHandoff(root,binding,adapter,continuing=false,sender) {
+export async function liveHandoff(root,binding,adapter,continuing=false,sender,renewTicket) {
   if (!binding) return
   const {readFactory}=adapter ?? await import('./store.mjs')
   const snap=await readFactory(root)
@@ -97,6 +97,8 @@ export async function liveHandoff(root,binding,adapter,continuing=false,sender) 
     run=owned[0]
   } else run=snap.runs.find(r=>r.map===binding.map)
   if (!active(run) || snap.workerId || snap.draftBlocked) fail()
+  if (renewTicket && (run.scope!=='workflow' || !run.criteria.some(c=>
+    c.status!=='accepted' && c.text?.split(/\s/)[0]==='#'+renewTicket))) fail()
   const narrow=binding.runId ? binding.narrow : binding.intakeProject ? {} : draftScope(binding,snap,run)
   const current={projectId:snap.projectId,map:run.map,runId:run.runId,scope:run.scope,
     strategy:run.strategy,target:run.target,revision:snap.revision,head:snap.head,narrow}

@@ -677,6 +677,27 @@ test('workflow relay: only one live project and run owned by this lead, with rem
     const cold=await import('./v4/codex-pressure.mjs?worker-casing')
     assert.equal((await cold.requireBusiness(y.root.toUpperCase(),y.id,{...y.opt,adapter})).autonomous,true)
   }
+  const transient={...adapter,checkDispatchTarget:async()=>{
+    if (++attempt===1) throw Object.assign(Error('busy'),{code:'SQLITE_BUSY'})
+  }}
+  let attempt=0
+  assert.equal((await y.read({adapter:transient})).autonomous,true)
+  assert.equal(attempt,2)
+  const failed=await y.read({adapter:{...adapter,checkDispatchTarget:async()=>{
+    throw Object.assign(Error('timeout'),{code:'ETIMEDOUT'})
+  }},strict:false})
+  assert.equal(failed.autonomous,false)
+  assert.equal(failed.authorization,'unavailable')
+  const resumed='继续，先解决自动交接授权偶尔返回 false 的问题，再补齐 #7 的实战验证，接着做通用模型。全程自主静默执行直到验收，不要再让我手动接力了。'
+  active.criteria[0].text='#7 核对通用模型配置'
+  y.turn_id=await retryTurn(y,{error:null,text:resumed})
+  assert.equal((await y.read({adapter})).origin,x.id)
+  active.criteria[0].text='#70 另一项'
+  assert.equal((await y.read({adapter})).autonomous,false)
+  active.criteria[0].text='#7 核对配置'
+  active.paused=true
+  assert.equal((await y.read({adapter})).autonomous,false)
+  active.paused=false
   const forward=()=>saveCodexHandoff(y.root,y.id,'Only if this work is still transferable',{...y.opt,adapter,early:true})
   const successor='codex-'+createHash('sha256').update(y.id).digest('hex')
   for (const row of [{owner:successor,phase:'running'},{owner,phase:'stopPending'},{owner:'other',phase:'review'}]) {

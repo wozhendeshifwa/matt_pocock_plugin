@@ -111,6 +111,19 @@ function wayfinderAttachment(text,dir) {
 
 // A prior workflow identifies the project only. A later turn needs a fresh
 // affirmative instruction to use automatic transfer through acceptance.
+function relayRenewal(line) {
+  // Parse an explicit, ordered continuation. Never infer a grant from a
+  // mention of handoff in a question, quotation or unrelated follow-up.
+  if (line.length>240 || /[\r\n?？]/.test(line.trim())) return
+  const parts=line.trim().split(/[，,。.!！]+/).filter(Boolean).map(s=>s.trim())
+  if (/^(?:不要再?让我|无需我|不用我)手动(?:接力|交接)了?$/.test(parts.at(-1))) parts.pop()
+  if (!/^(?:全程|完全)自主(?:静默)?执行(?:直至|直到|到)验收(?:完成)?$/.test(parts.pop())) return
+  if (!/^(?:请)?(?:继续|恢复)(?:执行)?$/.test(parts.shift())) return
+  if (/^先(?:解决|修复|处理)自动交接(?:授权)?(?:偶尔返回\s*false\s*的|异常|失败|故障)?(?:问题)?$/.test(parts[0])) parts.shift()
+  if (/^(?:然后)?(?:接着做|继续做|继续执行)(?:通用模型|原任务|原计划|本项目)$/.test(parts.at(-1))) parts.pop()
+  return parts.length===1 && /^(?:再|先)?(?:补齐|完成|继续)\s*#([1-9]\d*)\s*(?:的)?(?:实战|原生|回归)?(?:验证|验收)$/.exec(parts[0])
+}
+
 function renewWorkflow(line) {
   line=line.trim()
   if (line.length>240 || /[?\n\r？"“”「」<>'\x60]|其他项目|另一项目|换项目/.test(line)) return false
@@ -258,7 +271,8 @@ async function claimed(frame, dir, adapter) {
       const binding=JSON.parse(lines[5].slice('binding='.length))
       if (binding) {
         const proof=digest(JSON.stringify([frame.id,parent.dispatch,receipt]))
-        await liveHandoff(frame.root,binding,adapter,frame.confirmed===proof)
+        if (frame.renewTicket && (frame.confirmed!==proof || !binding.relayOwner)) return false
+        await liveHandoff(frame.root,binding,adapter,frame.confirmed===proof,undefined,frame.renewTicket)
         frame.acceptance=proof
         frame.binding=binding
       } else if (parent.binding) return false
@@ -267,7 +281,15 @@ async function claimed(frame, dir, adapter) {
     const origin=note.toString().split('\n',5)[4]?.match(/^origin=(.+)$/)?.[1]
     frame.transfer.origin=uuid.test(origin)?origin:source
     return true
-  } catch { return false }
+  } catch (error) {
+    if (transientRead(error)) throw error
+    return false
+  }
+}
+
+function transientRead(error) {
+  return ['SQLITE_BUSY','EBUSY','EAGAIN','ECONNRESET','ETIMEDOUT','GITHUB_READ_TRANSIENT'].includes(error?.code) ||
+    (error?.code==='ERR_SQLITE_ERROR' && [5,6].includes(error.errcode))
 }
 
 function changedIntent(text,map) {
@@ -299,8 +321,18 @@ function localClientReceipt(frame,item) {
     const client=fileURLToPath(new URL('../../../prototypes/upstream-port/pressure-tools.mjs',import.meta.url))
     if (/[\u2018-\u201b\r\n]/u.test(cmd)) return
     const quote=value=>"'"+value.replaceAll("'","''")+"'"
-    const prefix='& '+[process.execPath,client,receipt.tool].map(quote).join(' ')+' '
-    if (!cmd.startsWith(prefix)) return
+    const commandPrefix=file=>'& '+[process.execPath,file,receipt.tool].map(quote).join(' ')+' '
+    let prefix=commandPrefix(client)
+    if (!cmd.startsWith(prefix)) {
+      // Historical local receipts survive a side-by-side install only for
+      // the pinned predecessor, with its original, audited CLI bytes.
+      const releases=path.resolve(path.dirname(client),'../../..')
+      if (path.basename(releases)!=='.releases') return
+      const previous=path.join(releases,'v6-relay-568a3522c0de','prototypes','upstream-port','pressure-tools.mjs')
+      prefix=commandPrefix(previous)
+      if (!cmd.startsWith(prefix) ||
+          digest(readFileSync(previous))!=='aa3f11dcef976a521ca5cf92849523020bbcffb731ab502b063d98944f5dbd37') return
+    }
     const input=/^'([\w-]+)'$/.exec(cmd.slice(prefix.length))?.[1]
     if (!input) return
     const args=JSON.parse(Buffer.from(input,'base64url').toString('utf8'))
@@ -326,6 +358,12 @@ function consume(frame, row) {
   if (row.type === 'event_msg' && p.type === 'task_started') {
     if (!uuid.test(p.turn_id)) throw Error('Invalid turn')
     if (frame.turn !== p.turn_id) {
+      // A completed, acknowledged relay can be renewed only by the lead composer.
+      frame.priorRelay=frame.lead && frame.transfer?.id && frame.confirmed && !frame.intent &&
+        !frame.saved && !frame.monitoring && !frame.dispatch && !frame.retired && frame.completed
+        ? {transfer:frame.transfer,confirmed:frame.confirmed,parentTurn:frame.parentTurn} : undefined
+      frame.completed=false
+      frame.renewTicket=undefined
       if (frame.dispatch) frame.retired=true
       if (frame.monitoring || frame.dispatch || frame.saved) frame.intake=undefined
       frame.retry = p.turn_attribution?.turn_trigger === 'composer' && frame.quotaFailure
@@ -358,6 +396,7 @@ function consume(frame, row) {
   if (!frame.turn) return
   if (row.type === 'event_msg' && ['task_complete','turn_aborted'].includes(p.type) &&
       (!p.turn_id || p.turn_id === frame.turn)) {
+    frame.completed = frame.active && p.type==='task_complete' && !p.error
     frame.quotaFailure = frame.active && p.type==='task_complete' && !p.last_agent_message &&
       p.error?.codex_error_info==='usage_limit_exceeded' && !!(frame.auto || frame.transfer)
     frame.active = false
@@ -433,7 +472,11 @@ function consume(frame, row) {
             frame.expectSkill=true
           }
           const renewed=direct && frame.intake && renewWorkflow(text)
-          if (intake || renewed) {
+          const follow=direct && frame.priorRelay && relayRenewal(text)
+          if (follow) {
+            Object.assign(frame,frame.priorRelay)
+            frame.renewTicket=follow[1]
+          } else if (intake || renewed) {
             frame.auto=true
             frame.binding=renewed ? {...frame.intake,...renewed} : frame.intake
           } else frame.auto = frame.lead && !frame.delegated && managed(text)
@@ -528,12 +571,21 @@ async function samplePressure(root,id,identity,options) {
   const now=options.now ?? Date.now()
   const env=options.env || process.env
   const dir=options.home ?? home()
-  let frame, autonomous=false
-  try {
+  let frame, autonomous=false, unavailable=false
+  for(let attempt=0; ;attempt++) try {
     if (!uuid.test(id) || !path.isAbsolute(root)) throw Error('Unknown identity')
     frame=await sampleFile(await indexedFile(id,root,dir),id,root,env,now,dir)
     autonomous=!!(frame.active && (frame.auto || (frame.transfer && await claimed(frame,dir,options.adapter))))
-  } catch (error) { if (options.strict) throw error } // No guessed pressure on missing evidence.
+    break
+  } catch (error) {
+    if (transientRead(error) && attempt<2) {
+      await new Promise(resolve=>setTimeout(resolve,50*(attempt+1)))
+      continue
+    }
+    if (options.strict) throw error
+    unavailable=transientRead(error)
+    break
+  }
   const lock=latches.get(identity)
   const limits=frame?.limits ?? pressureLimits(env,lock?.limits)
   const key=frame?.key ?? lock?.key ?? 'unknown'
@@ -553,7 +605,8 @@ async function samplePressure(root,id,identity,options) {
     ...(frame?.intent && {intent:frame.intent}),autonomous,estimated:false,turn:frame?.turn,task:frame?.task,monitoring,
     ...(autonomous && frame.acceptance && {acceptance:frame.acceptance}),
     ...(autonomous ? {origin:frame.transfer?.origin ?? id} : {}),
-    notice:monitoring ? (options.language==='en' ? 'Dispatch observed. Monitor the original transfer only. Never resend.' :
+    ...(unavailable && {authorization:'unavailable'}),
+    notice:unavailable ? '授权核验暂不可用，停止派发并重新采样。' : monitoring ? (options.language==='en' ? 'Dispatch observed. Monitor the original transfer only. Never resend.' :
       '已检测到派发。只核对原投递，不重发、不并写。') : pressureNotice(state,options.language)}
 }
 
