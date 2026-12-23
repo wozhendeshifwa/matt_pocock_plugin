@@ -106,7 +106,28 @@ export async function liveHandoff(root,binding,adapter,continuing=false,sender,o
     if (owned.length!==1 || !matchesSubject(owned[0],binding.subjects)) fail()
     run=owned[0]
   } else run=snap.runs.find(r=>r.map===binding.map)
-  if (!active(run) || snap.workerId || snap.draftBlocked) fail()
+  if (snap.workerId || snap.draftBlocked) fail()
+  // A clean fast-forward can temporarily make the whole run stale. Only
+  // the already acknowledged coordinator may observe that exact receipt.
+  // The factory still verifies the actor, operation, proof and integration.
+  let recheck
+  if (!active(run)) {
+    if (!continuing || sender || !observation?.reader || !binding.relayOwner ||
+        !binding.runId || binding.runId!==run?.runId || run.paused || !run.nodes?.length ||
+        run.scope!=='workflow' || run.mode!=='autonomous' || run.status!=='stale' ||
+        run.head===snap.head) fail()
+    const rows=pendingRows(run)
+    if (rows.length!==1) fail()
+    const [[id,row]]=rows
+    const item=run.criteria.find(c=>c.id===id)
+    if (row.phase!=='review' || row.owner!=='codex-'+hash(observation.reader) ||
+        !row.workspace || !row.executor || row.owner===row.executor ||
+        row.revision!==snap.revision || row.head!==run.head || !row.commit ||
+        item?.status!=='stale' || item.blockedBy?.length) fail()
+    const integrated=adapter?.integratedCommit ?? (await import('./workspace.mjs')).integratedCommit
+    recheck=async()=>{ if (await integrated(root,row.commit)!==row.commit) fail() }
+    await recheck()
+  }
   if (observation?.ticket && (run.scope!=='workflow' || !run.criteria.some(c=>
     c.text?.split(/\s/)[0]==='#'+observation.ticket))) fail()
   const narrow=binding.runId ? binding.narrow : binding.intakeProject ? {} : draftScope(binding,snap,run)
@@ -136,5 +157,6 @@ export async function liveHandoff(root,binding,adapter,continuing=false,sender,o
   await (adapter?.checkDispatchTarget ?? checkDispatchTarget)(root,run)
   const next=await readFactory(root)
   if (next.projectId!==snap.projectId || next.revision!==snap.revision || next.head!==snap.head || next.draftBlocked) fail()
+  if (recheck) await recheck()
   return current
 }

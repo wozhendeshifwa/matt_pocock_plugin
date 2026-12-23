@@ -754,6 +754,32 @@ test('workflow relay: only one live project and run owned by this lead, with rem
   active.execution.scope={owner:successor,phase:'accepted'}
   assert.equal((await y.read({adapter})).autonomous,true)
   active.criteria.pop()
+  // Register the re-test of the exact clean candidate, never forward it
+  // as an already reviewed change. A different HEAD invalidates the check.
+  const previous=active.head
+  const candidate='b'.repeat(40)
+  const verify={...adapter,integratedCommit:async()=>candidate}
+  active.status='stale'
+  active.head='a'.repeat(64)
+  active.criteria[0].status='stale'
+  const review={phase:'review',owner:successor,commit:candidate,head:active.head,
+    revision:snap.revision,workspace:'d'.repeat(64),executor:'codex-'+('e'.repeat(64))}
+  active.execution.scope=review
+  assert.equal((await y.read({adapter:verify})).autonomous,true)
+  await assert.rejects(saveCodexHandoff(y.root,y.id,'Do not transfer untested integration',{...y.opt,adapter:verify,early:true}))
+  for(const change of [{owner},{phase:'running'},{commit:'c'.repeat(40)},{head:previous},
+      {revision:snap.revision+1},{workspace:undefined},{executor:successor}]) {
+    active.execution.scope={...review,...change}
+    assert.equal((await y.read({adapter:verify})).autonomous,false)
+  }
+  active.execution.scope=review
+  active.paused=true
+  assert.equal((await y.read({adapter:verify})).autonomous,false)
+  active.paused=false
+  let reads=0
+  assert.equal((await y.read({adapter:{...adapter,integratedCommit:async()=>++reads===1?candidate:'f'.repeat(40)}})).autonomous,false)
+  active.status='ready'
+  active.head=previous
   active.criteria[0].status='ready'
   for (const row of [{owner:successor,phase:'running'},{owner,phase:'stopPending'},{owner:'other',phase:'review'}]) {
     active.execution.scope=row
