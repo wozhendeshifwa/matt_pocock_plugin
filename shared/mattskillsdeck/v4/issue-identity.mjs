@@ -1,5 +1,12 @@
 import {checkPlan} from './acceptance-plan.mjs'
 
+function readFailure(message,error) {
+  const failure=new Error(message)
+  if (!error.stdout && /^Post "https:\/\/api\.github\.com\/graphql": (?:unexpected EOF|EOF|net\/http: TLS handshake timeout|read tcp .*: (?:connection reset by peer|i\/o timeout))$/.test(error.stderr?.trim()))
+    failure.code='GITHUB_READ_TRANSIENT'
+  return failure
+}
+
 export function verifyIssue(repo, target, issue) {
   const url = number => 'https://github.com/' + repo.toLowerCase() + '/issues/' + number
   const check = ok => {
@@ -36,7 +43,7 @@ export async function checkRemoteTarget(root,target,createdAt,expectedNodes,run,
       const {stdout} = await githubRead(root,['issue','view',String(expected.number),'--repo',repo,
         '--json','id,number,url,state,labels,parent,blockedBy,title,body,assignees'])
       issue = JSON.parse(stdout)
-    } catch { throw new Error('无法读取 GitHub 工单或前置关系，已停止本次写入。') }
+    } catch (error) { throw readFailure('无法读取 GitHub 工单或前置关系，已停止本次写入。',error) }
     verifyIssue(repo,expected,issue)
     const [owner,name] = repo.split('/')
     const query = 'query($owner:String!,$name:String!,$n:Int!){repository(owner:$owner,name:$name){issue(number:$n){id timelineItems(last:1,itemTypes:[REOPENED_EVENT]){totalCount nodes{... on ReopenedEvent{createdAt}}}}}}'
@@ -45,7 +52,7 @@ export async function checkRemoteTarget(root,target,createdAt,expectedNodes,run,
       const {stdout} = await githubRead(root,['api','graphql','-f','query='+query,'-f','owner='+owner,'-f','name='+name,'-F','n='+expected.number])
       const reply = JSON.parse(stdout)
       if (!reply.errors) current = reply.data.repository.issue
-    } catch { throw new Error('无法核实工单重开记录。') }
+    } catch (error) { throw readFailure('无法核实工单重开记录。',error) }
     const history = current?.timelineItems
     if (!current?.id || current.id !== issue.id || !Number.isInteger(history?.totalCount) ||
         (history.totalCount && !(Date.parse(history.nodes?.[0]?.createdAt) < Date.parse(createdAt)))) {

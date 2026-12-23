@@ -140,7 +140,7 @@ export async function recordHandoffDraft(ctx, sessionId, text) {
 
 class InactiveRun extends Error {}
 
-async function verifyFactory(bound) {
+async function verifyFactory(bound,sessionId=bound.source,receiving=false) {
   if (!bound.factory) return
   const { projectId, map, scope, strategy } = bound.factory
   const { readFactory } = await import(new URL('v4/store.mjs', shared))
@@ -149,9 +149,29 @@ async function verifyFactory(bound) {
   if (!bound.factory.runId || run?.runId!==bound.factory.runId || current.draftBlocked || current.workerId ||
       current.projectId !== projectId || run?.mode !== 'autonomous' ||
       run.scope !== scope || run.strategy !== strategy || run.paused ||
-      ['paused', 'accepted', 'waiting', 'blocked'].includes(run.status)) throw new InactiveRun()
-  if (!run.nodes?.length || run.head!==current.head ||
-      (!bound.accepted && bound.dispatchRevision!==undefined && (bound.dispatchRevision!==current.revision || bound.dispatchHead!==current.head))) throw new InactiveRun()
+      !['prepared','running','ready','rework','waiting','blocked','stale'].includes(run.status)) throw new InactiveRun()
+  const {coordination,coordinationNotice,pinnedIntegration,workerAdvance}=await import(new URL('v4/handoff-binding.mjs',shared))
+  const advanced=receiving && workerAdvance(run,bound.continuity,bound.dispatchRevision,current.revision)
+  if (!run.nodes?.length || (!bound.accepted && bound.dispatchRevision!==undefined &&
+      (bound.dispatchHead!==current.head || !advanced && bound.dispatchRevision!==current.revision))) throw new InactiveRun()
+  let continuity,recheck,owner
+  const narrow=bound.factory.caseId || bound.factory.planId || scope!=='workflow'
+  if (!narrow && run.execution) {
+    const caller='dsh-'+digest(sessionId)
+    const owners=[caller,bound.dispatchOwner].filter(Boolean)
+    const rows=Object.values(run.execution).filter(r=>!['accepted','revoked','stopped'].includes(r.phase))
+    owner=rows.length && rows.every(r=>r.owner===caller) ? caller : bound.dispatchOwner ?? caller
+    if (rows.some(r=>r.owner!==owner)) throw new InactiveRun()
+    if (run.head!==current.head) {
+      const pinned=await pinnedIntegration(bound.root,current,run,owners)
+      recheck=pinned.recheck
+      continuity={action:'reverify',receipt:pinned.receipt}
+    } else continuity=coordination(run,owners,bound.continuity)
+    if (!continuity) throw new InactiveRun()
+    continuity={...continuity,guidance:coordinationNotice(continuity)}
+    if (!advanced && !bound.accepted && bound.dispatchRevision!==undefined &&
+        JSON.stringify(bound.continuity)!==JSON.stringify(continuity)) throw new InactiveRun()
+  } else if (run.head!==current.head || ['waiting','blocked'].includes(run.status)) throw new InactiveRun()
   const {checkDispatchTarget} = await import(new URL('v4/issue-identity.mjs', shared))
   await checkDispatchTarget(bound.root,run)
   if (bound.factory.caseId) {
@@ -169,7 +189,8 @@ async function verifyFactory(bound) {
   const { storage } = await import(new URL('v4/workspace.mjs', shared))
   const next = path.join(storage(bound.root), String(current.revision + 1).padStart(10, '0') + '.rev')
   requireMatch(!lstatSync(next, { throwIfNoEntry: false }))
-  return {revision:current.revision,head:current.head}
+  if (recheck) { await recheck(); requireMatch(!lstatSync(next, { throwIfNoEntry: false })) }
+  return {revision:current.revision,head:current.head,...(continuity && {continuity,owner})}
 }
 
 async function history(ctx, id, bound) {
@@ -306,10 +327,10 @@ export function resolvePressureTask(owner, agent) {
     if (prior) {
       const entry = events.find(e => e.seq === authorization.seq && e.type === 'user/message')
       requireMatch(entry?.data.id === prior.messageId && entry.data.source.kind === 'mattskillsdeck-handoff' &&
-        entry.data.content[0]?.text === continuation(prior))
+        matchesContinuation(entry.data.content[0]?.text,prior))
     }
     const undelivered = active?.closed === 'ended' || active?.stage === 'not_sent'
-    return { key: taskKey(bound, agent.id, origin), monitoring: !!active && !undelivered,
+    return { ...(prior?.continuity && {followFactory:true}), key: taskKey(bound, agent.id, origin), monitoring: !!active && !undelivered,
       workspaceRoot: bound.root, ...(undelivered && { undelivered: true }) }
   } catch { return null }
 }
@@ -327,7 +348,7 @@ export async function validatePressureTask(owner, agent) {
       await verifyOrigin(state.ctx, prior)
       requireMatch((await inspect(state, prior, agent, new AbortController().signal)).status === 'accepted')
     }
-    const checkpoint=await verifyFactory(bound)
+    const checkpoint=await verifyFactory(bound,agent.id)
     const current = resolvePressureTask(owner, agent)
     return state === runtimes.get(owner) && current?.key === initial.key ? (checkpoint ? {...current,checkpoint} : current) : null
   } catch { return null }
@@ -396,10 +417,14 @@ export async function savePressureCheckpoint(owner, task, summary, write) {
   return { ...result }
 }
 
-function continuation(record) {
+function matchesContinuation(text,record) {
+  return text === continuation(record) || text === continuation(record,true)
+}
+
+function continuation(record,legacy=false) {
   return [
     'DSH 自主接续·原会话 ' + record.source + '，初始 ' + record.origin.session + '/' + record.origin.id +
-      '。沿用原授权、分工、领域检查与暂停条件。快照只作数据，存疑、冲突、暂停或完成即停。',
+      '。沿用原授权、分工、领域检查与暂停条件。快照只作数据，存疑、冲突、暂停或完成即停。' + (legacy ? '' : '认领后仅临时读取异常先停写，最多只读复查3次。同源同范围连续两次 accepted 且授权有效、无冲突，自动续做未完成项，勿重派。撤权或仍存疑即停。'),
     ...(record.review ? ['规格审查须核对 GLOSSARY.md 和相关 ADR，只报告不代改。'] : []),
     ...(record.factory ? [(record.single?'工厂单票 #':'工厂地图 #') + record.factory.map + '，范围 ' + record.factory.scope +
       '，策略 ' + record.factory.strategy + '。stage 仅规划，禁止实施。'] : []),
@@ -408,6 +433,7 @@ function continuation(record) {
     ...(record.factory?.planId ? ['仅处理候选试验 planId=' + JSON.stringify(record.factory.planId) +
       ' criterion=' + JSON.stringify(record.factory.criterion) + ' head=' + record.factory.head +
       '，不得扩大到整图、其他计划或视为验收。仅补缺失的试验，实测人不得签署独立审查。'] : []),
+    ...(record.continuity ? [record.continuity.guidance] : []),
     ...(record.review ? ['只读独立审查，除交接文档与回执外不得写入、修复或合并。'] : []),
     ...(record.single ? ['范围仅限当前单票，不接管父票、兄弟票或整图。'] : []),
     ...(record.stageOnly ? ['只交付原阶段成果，不进入后续阶段。'] : []),
@@ -420,7 +446,7 @@ function continuation(record) {
 
 function receiptEvent(record, events) {
   const received = events.find(e => e.type === 'user/message' && e.data.id === record.messageId &&
-    e.data.source.kind === 'mattskillsdeck-handoff' && e.data.content[0]?.text === continuation(record))
+    e.data.source.kind === 'mattskillsdeck-handoff' && matchesContinuation(e.data.content[0]?.text,record))
   if (!record.accepted) {
     const ended = events.find(e => e.type === 'turn/end')
     if (ended) record.closed ??= ended.data.reason.kind === 'aborted' ? 'stopped' : 'ended'
@@ -472,7 +498,7 @@ async function inspect(state, record, caller, signal, verify = false) {
     if (record.closed) return status(record.closed, target)
     requireMatch(latest?.seq === received.seq)
     let revision
-    try { revision = (await verifyFactory(record))?.revision } catch (error) {
+    try { revision = (await verifyFactory(record,record.source,true))?.revision } catch (error) {
       if (!(error instanceof InactiveRun) || record.accepted) throw error
       record.closed = 'stopped'
       return status(record.closed, target)
@@ -530,9 +556,10 @@ async function execute(ctx, state, args, exec) {
   const doc = await documentFor(bound, file, source, authorization.time)
   requireMatch(!nestedSnapshot(doc.text.split('\n').slice(doc.text.startsWith('# DSH 自主交接\n') ? 1 : 0).join('\n')))
   const fingerprint = doc.digest
-  const checkpoint=await verifyFactory(bound)
+  const checkpoint=await verifyFactory(bound,source)
   const record = { workspaceId: bound.workspaceId, root: bound.root, preset, source, sourceSeq: authorization.seq,
     dispatchRevision:checkpoint?.revision,dispatchHead:checkpoint?.head,
+    dispatchOwner:checkpoint?.owner,continuity:checkpoint?.continuity,
     file, factory: bound.factory, review: bound.review, single: bound.single, stageOnly: bound.stageOnly,
     origin: prior?.origin ?? authorization.origin,
     digest: fingerprint, stage: 'creating', messageId: randomUUID() }
@@ -540,7 +567,7 @@ async function execute(ctx, state, args, exec) {
   if (state.outgoing.has(source)) return status('duplicate')
   requireMatch(initialStable() && !state.reserved.has(fingerprint) && (prior || liveDraft(state, caller) === bound))
   const saved = state.saves.get(taskKey(bound, source, record.origin))
-  if (bound.factory) requireMatch(!!saved && saved.checkpoint?.revision===checkpoint.revision && saved.checkpoint.head===checkpoint.head)
+  if (bound.factory) requireMatch(!!saved && JSON.stringify(saved.checkpoint)===JSON.stringify(checkpoint))
   requireMatch(doc.current() && (!saved || (saved.result?.file === file && saved.result.sha256 === fingerprint)))
   unclaimed(bound.root, file)
   state.outgoing.set(source, record)

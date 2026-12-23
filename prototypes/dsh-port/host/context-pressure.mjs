@@ -208,6 +208,12 @@ export function registerContextPressure(ctx, owner = ctx) {
       const task = active(agent)
       if (!task || !Number.isSafeInteger(args.predicted ?? 0) || (args.predicted ?? 0) < 0) return { status: 'denied' }
       const state = sample(agent.session, agent, task, { predicted: args.predicted })
+      if (task.followFactory && !task.monitoring) {
+        const checked=await validatePressureTask(owner,agent)
+        const plan=checked?.checkpoint?.continuity
+        if (!plan || checked.key!==task.key) return {status:'unverified',autonomous:false}
+        return {...state,coordination:plan.action,guidance:plan.guidance,notice:pressureNotice(state)}
+      }
       return { ...state, notice: pressureNotice(state) }
     })
   const save = tool(saveTool, 'Save and verify one private handoff in this workspace. Current snapshot only. Aim for 2000 characters, preserve critical constraints. No previous prompts. Summarize scope, limits, pending writes, progress, evidence, blockers and next step. Does not send.',
@@ -233,6 +239,10 @@ export function registerContextPressure(ctx, owner = ctx) {
   const report = tool('deck_factory_report','Report current factory execution only. Pass the JSON command as a string. No dispatch or panel controls.',
     {required:['command'],properties:{command:{type:'string'}}}, async ({command}, {agent,signal})=>{
       try {
+        if (active(agent)?.followFactory) {
+          const plan=(await validatePressureTask(owner,agent))?.checkpoint?.continuity
+          if (!plan || plan.action==='observe') return {status:'denied'}
+        }
         const request=JSON.parse(command)
         if (!['progress','evidence'].includes(request?.op) &&
             !(request?.op==='counter' && ['repair','verify'].includes(request.action))) return {status:'denied'}

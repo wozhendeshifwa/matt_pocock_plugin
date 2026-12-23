@@ -113,6 +113,13 @@ export function domainPolicy(en) {
 // Keep sender policy and run details out of the new thread.
 export function codexContinuation(source, file, sha256, language = 'zh', legacy = false) {
   const en = language === 'en'
+  const recovery = legacy ? '' : en ? ' After claim, freeze writes on uncertainty. Recheck read-only up to 3 times. Resume pending work automatically after two consecutive true checks for the same source and scope without conflict. Never redispatch. Stop on revocation, pause or unresolved doubt.' : '异常停写，只读复查至多3次。同源同范围连续两次为真自动续做，勿重派。撤权或存疑即停。'
+  if (!legacy && !en) return [
+    `仅完全自主主代理。read_thread 回查 ${source} 的 create_thread、授权与暂停。只读核对项目、现场、文档。冲突、暂停、完成即停。`,
+    '.scratch/handoff/' + file,
+    'SHA-256 ' + sha256,
+    '认领前 autonomous=false 正常。核验通过后独占建同名 .md.claim（wx UTF-8 JSON：id、sessionId、verified、next，后两项填具体文字）。冲突即停。报编号、核验、下一步。每批查 deck_context_pressure，认领后须 true。'+recovery,
+  ].join('\n')
   return [
     en
       ? `Autonomous lead only. Use read_thread to verify create_thread, user authority and pauses in ${source}. Check project, live state and record read-only. Stop if uncertain, paused or complete.`
@@ -120,8 +127,8 @@ export function codexContinuation(source, file, sha256, language = 'zh', legacy 
     '.scratch/handoff/' + file,
     'SHA-256 ' + sha256,
     en
-      ? (legacy===true ? '' : 'Before claiming, autonomous=false is expected. ') + 'After verification exclusively create the matching .md.claim (wx, UTF-8 JSON: id,sessionId,verified,next). Stop on conflict. Report ID, checks and next step. Continue within original scope. Check deck_context_pressure each batch.' + (legacy===true ? '' : (legacy==='v2'?'':' verified and next require concrete text, never booleans.')+' Require autonomous=true after claiming.')
-      : (legacy===true ? '' : '认领前 autonomous=false 正常。') + '核验通过后独占新建同名 .md.claim（wx，UTF-8 JSON：id、sessionId、verified、next），冲突即停。回报编号、核验结果和下一步，按原范围继续。每批查 deck_context_pressure。' + (legacy===true ? '' : (legacy==='v2'?'':'verified、next 必填具体文字，禁用布尔值。')+'认领后复查须为 true。'),
+      ? (legacy===true ? '' : 'Before claiming, autonomous=false is expected. ') + 'After verification exclusively create the matching .md.claim (wx, UTF-8 JSON: id,sessionId,verified,next). Stop on conflict. Report ID, checks and next step. Continue within original scope. Check deck_context_pressure each batch.' + (legacy===true ? '' : (legacy==='v2'?'':' verified and next require concrete text, never booleans.')+' Require autonomous=true after claiming.') + recovery
+      : (legacy===true ? '' : '认领前 autonomous=false 正常。') + '核验通过后独占新建同名 .md.claim（wx，UTF-8 JSON：id、sessionId、verified、next），冲突即停。回报编号、核验结果和下一步，按原范围继续。每批查 deck_context_pressure。' + (legacy===true ? '' : (legacy==='v2'?'':'verified、next 必填具体文字，禁用布尔值。')+'认领后复查须为 true。') + recovery,
   ].join('\n')
 }
 

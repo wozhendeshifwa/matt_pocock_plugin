@@ -16,7 +16,8 @@ test('Chinese continuation keeps the approved four lines without a policy or dra
   const digest = 'a'.repeat(64)
   const prompt = codexContinuation(source, file, digest)
   assert.ok(prompt.length < 440)
-  assert.equal(prompt, [
+  assert.match(prompt,/同源同范围连续两次为真自动续做，勿重派/ )
+  assert.equal(codexContinuation(source,file,digest,'zh','v3'), [
     `仅完全自主主代理接续。用 read_thread 回查 ${source} 的 create_thread、用户授权和暂停状态。只读核对项目、现场及交接文档，存疑、暂停或已完成即停。`,
     '.scratch/handoff/' + file,
     'SHA-256 ' + digest,
