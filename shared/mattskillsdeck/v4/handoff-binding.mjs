@@ -1,3 +1,5 @@
+import {automaticRepairLimit} from './run.mjs'
+import {isOccupied} from './execution.mjs'
 import {createHash} from 'node:crypto'
 import {factoryPrompt} from './factory-prompt.mjs'
 import {counterDraft} from './counter-view.mjs'
@@ -70,6 +72,99 @@ function relayReady(run,owner) {
   })
 }
 
+// A continuation moves coordination only. Derive the permissions again from
+// the committed execution rows, never from a handoff summary or a draft.
+const actor=id=>/^(codex|dsh)-[a-f0-9]{64}$/.test(id)
+export function coordination(run,owners,prior) {
+  if (!run || run.paused || run.mode!=='autonomous' || run.scope!=='workflow' ||
+      !['prepared','ready','running','waiting','blocked','rework','stale'].includes(run.status)) return
+  const rows=pendingRows(run)
+  if (!rows.length) {
+    if (!run.available?.some(id=>run.criteria.some(c=>c.id===id && !c.blockedBy?.length &&
+        !['accepted','blocked','waiting','running'].includes(c.status)))) return
+    return {action:'next'}
+  }
+  const workers=[]
+  let action='review'
+  for(const [id,row] of rows) {
+    const c=run.criteria.find(c=>c.id===id)
+    if (!c || !owners.includes(row.owner) || !actor(row.owner) || c.blockedBy?.length ||
+        (!c.counters?.length && row.phase!=='rework') || c.counters?.some(k=>k.status==='failed' && k.round>=automaticRepairLimit)) return
+    const before=prior?.workers?.find(w=>w.id===id)
+    if (before && row.owner===before.owner && (!Number.isSafeInteger(row.revision) || row.workspace!==before.workspace ||
+        row.revision<before.revision || before.executor && row.executor!==before.executor)) return
+    if (isOccupied(row)) {
+      if (row.phase==='stopPending' || row.head!==run.head || !/^[a-f0-9]{64}$/.test(row.workspace) ||
+          !Number.isSafeInteger(row.revision) || row.revision<1 || row.owner===row.executor ||
+          (row.phase==='queued' ? row.executor || c.status!=='waiting' : !actor(row.executor) || c.status!==row.phase)) return
+      workers.push({id,owner:row.owner,workspace:row.workspace,revision:row.revision,...(row.executor && {executor:row.executor})})
+      continue
+    }
+    if (row.phase==='rework' && c.status==='rework') {action='rework';continue}
+    if (row.phase!=='review' || c.status!=='ready') return
+    if (c.missing?.length && c.missing.every(k=>['spec','quality'].includes(k)) &&
+        c.counters.every(k=>k.status==='passed')) continue
+    if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(row.commit) || !actor(row.executor) ||
+        row.workspace && (!row.candidate || row.owner===row.executor) ||
+        !row.workspace && run.target.kind==='map') return
+    if (action!=='rework') action='reverify'
+  }
+  if (workers.length) return {action:'observe',workers}
+  if (['waiting','blocked'].includes(run.status)) return
+  return {action}
+}
+
+// Between verified dispatch and receipt, an assigned worker can legitimately
+// report. Only allow a contiguous suffix of reports on the exact pinned jobs.
+// Never use this exception for save/preflight, other maps or a new assignment.
+export function workerAdvance(run,prior,from,to) {
+  if (prior?.action!=='observe' || run.paused || !Number.isSafeInteger(from) ||
+      !Number.isSafeInteger(to) || from>=to || !run.events?.length) return false
+  const pending=new Map(prior.workers.map(w=>[w.id,{...w}]))
+  for (const event of run.events) {
+    if (event.revision<=from) continue
+    const slot=pending.get(event.criterion)
+    if (!slot || event.revision!==++from || !event.execution || event.op!=='progress' ||
+        event.workerId || event.sourceWorker!==slot.workspace || event.head!==run.head ||
+        !actor(event.actor) || event.actor===slot.owner ||
+        !['running','waiting','blocked','ready'].includes(event.state)) return false
+    if (!slot.executor && event.state==='running') slot.executor=event.actor
+    if (slot.executor!==event.actor) return false
+    if (event.state==='ready') pending.delete(event.criterion)
+  }
+  return from===to
+}
+
+export function coordinationNotice(plan) {
+  return ({
+    observe:'只读跟踪原工作区。用 CLI wait 等待回报，变更后重新查 deck_context_pressure，按新状态继续。勿重复派工、改派或代签。',
+    reverify:'按原范围核实提交和集成，另行独立复验。整图由新主管安排独立执行者重新取证，不重复实施、不沿用旧签字。',
+    review:'仅补齐缺失的独立审查，不能代签。',
+    rework:'保留失败记录和返工预算，按原反例修复复测，禁止代签。',
+    next:'重读依赖和可接项，仅继续原范围内未完成的工作。'
+  })[plan?.action] ?? ''
+}
+
+// The only allowed head drift is a clean fast-forward to the one worker
+// commit. The caller verifies the Git result again after the remote read.
+export async function pinnedIntegration(root,snap,run,owners,adapter) {
+  const rows=pendingRows(run)
+  if (run.paused || run.scope!=='workflow' || run.mode!=='autonomous' || !run.nodes?.length ||
+      run.target?.kind!=='map' || run.status!=='stale' || run.head===snap.head || rows.length!==1 ||
+      snap.runs.some(other=>other!==run && pendingRows(other).some(([,row])=>isOccupied(row)))) fail()
+  const [[id,row]]=rows
+  const item=run.criteria.find(c=>c.id===id)
+  if (!owners.includes(row.owner) || !actor(row.owner) || !actor(row.executor) || row.owner===row.executor ||
+      row.phase!=='review' || row.revision!==snap.revision || row.head!==run.head || row.integration ||
+      !row.commit || !row.workspace || !row.candidate || item?.status!=='stale' ||
+      item.blockedBy?.length || !item.counters?.length) fail()
+  const integrated=adapter?.integratedCommit ?? (await import('./workspace.mjs')).integratedCommit
+  const recheck=async()=>{ if (await integrated(root,row.commit)!==row.commit) fail() }
+  await recheck()
+  return {recheck,receipt:{criterion:id,commit:row.commit,candidate:row.candidate,workspace:row.workspace,
+    executor:row.executor,prior:row.head,revision:row.revision}}
+}
+
 function matchesSubject(run,subjects=[]) {
   const title=run.title?.replace(/\s/g,'')??''
   return subjects.every(({size,sha})=>{
@@ -86,8 +181,8 @@ export async function liveHandoff(root,binding,adapter,continuing=false,sender,o
   if (!binding) return
   const {readFactory}=adapter ?? await import('./store.mjs')
   const snap=await readFactory(root)
-  // Queueing belongs to the accepted lead's original workflow. This
-  // exception is read-only: initial claims, saves and preflight cannot use it.
+  // Older receipts may lack worker metadata. Keep the queue visible to
+  // the existing coordinator but never use that exception to transfer it.
   const observingQueue=r=>{
     if (!continuing || sender || !binding.relayOwner || !observation?.reader ||
         r.status!=='waiting' || r.scope!=='workflow') return false
@@ -96,23 +191,35 @@ export async function liveHandoff(root,binding,adapter,continuing=false,sender,o
     return rows.length>0 && rows.every(([id,row])=>row.owner===owner &&
       row.phase==='queued' && r.criteria.some(c=>c.id===id && c.status==='waiting' && !c.blockedBy?.length))
   }
+  const eligible=r=>{
+    if (!r || !['waiting','blocked'].includes(r.status) || !binding.relayOwner && !binding.intakeProject && !binding.continuity && !sender) return false
+    const owners=[binding.relayOwner,binding.owner,continuing && observation?.reader && 'codex-'+hash(observation.reader),
+      sender && 'codex-'+hash(sender)]
+    return coordination(r,owners,binding.continuity)?.action==='observe'
+  }
+  // A prior integration invalidates future criteria too. A stale next item
+  // needs new evidence, but does not mean the current checkout drifted.
+  const betweenTickets=r=>r.status==='stale' && r.available?.length && !pendingRows(r).length &&
+    r.scope==='workflow' && Object.entries(r.execution??{}).some(([id,row])=>row.phase==='accepted' &&
+      r.criteria.some(c=>c.id===id && c.status==='accepted'))
   const active=r=>r?.runId && r.nodes?.length && r.mode==='autonomous' &&
-    !r.paused && r.head===snap.head && (['prepared','running','ready','rework'].includes(r.status) || observingQueue(r))
+    !r.paused && r.head===snap.head && (['prepared','running','ready','rework'].includes(r.status) || observingQueue(r) || eligible(r) || betweenTickets(r))
   let run
   if (binding.intakeProject) {
     if (binding.intakeProject!==snap.projectId || !binding.owner) fail()
-    const owned=snap.runs.filter(r=>active(r) && r.scope==='workflow' && r.strategy===binding.strategy &&
-      pendingRows(r).some(([,row])=>row.owner===binding.owner))
+    const owned=snap.runs.filter(r=>(active(r) || observation?.forced && r.status==='stale' && r.mode==='autonomous' && !r.paused) && r.scope==='workflow' && r.strategy===binding.strategy &&
+      (pendingRows(r).some(([,row])=>row.owner===binding.owner) ||
+        !pendingRows(r).length && Object.values(r.execution??{}).some(row=>row.owner===binding.owner && row.phase==='accepted')))
     if (owned.length!==1 || !matchesSubject(owned[0],binding.subjects)) fail()
     run=owned[0]
   } else run=snap.runs.find(r=>r.map===binding.map)
-  if (snap.workerId || snap.draftBlocked) fail()
-  // A clean fast-forward can temporarily make the whole run stale. Only
-  // the already acknowledged coordinator may observe that exact receipt.
-  // The factory still verifies the actor, operation, proof and integration.
+  if (binding.intakeProject && sender && binding.owner!=='codex-'+hash(sender)) fail()
+  if (!run || snap.workerId || snap.draftBlocked || binding.runId && snap.revision<binding.revision) fail()
   // Consume the pinned receipt only when the new lead actually commissions
   // another verification. This also covers later clean integrations.
   const lead=sender || observation?.reader
+  const advanced=!continuing && !sender && observation?.reader && binding.head===snap.head &&
+    workerAdvance(run,binding.continuity,binding.revision,snap.revision)
   if (binding.freshReview && snap.revision>binding.revision) {
     const row=run?.execution?.[binding.freshReview.criterion]
     if (!continuing || !lead || !row || row.owner!=='codex-'+hash(lead) ||
@@ -124,53 +231,63 @@ export async function liveHandoff(root,binding,adapter,continuing=false,sender,o
   if (!active(run)) {
     // In a forced relay, the next coordinator may commission fresh verification.
     // Nothing here conveys the former owner's right to certify any evidence.
-    const issuing=!!(continuing && sender && observation?.forced && !binding.freshReview)
+    const issuing=!!(sender && observation?.forced && !binding.freshReview && (!binding.owner || binding.owner==='codex-'+hash(sender)))
     const receiving=!!(binding.freshReview && !sender)
     const inspecting=!!(continuing && !sender && observation?.reader && !binding.freshReview)
-    if (!(inspecting || issuing || receiving) || !binding.relayOwner ||
-        !binding.runId || binding.runId!==run?.runId || run.paused || !run.nodes?.length ||
-        run.scope!=='workflow' || run.mode!=='autonomous' || run.status!=='stale' ||
-        run.head===snap.head) fail()
-    const rows=pendingRows(run)
-    if (rows.length!==1) fail()
-    const [[id,row]]=rows
-    const item=run.criteria.find(c=>c.id===id)
-    const owner=receiving ? binding.relayOwner : 'codex-'+hash(issuing ? sender : observation.reader)
-    if (row.phase!=='review' || row.owner!==owner ||
-        !row.workspace || !row.executor || row.owner===row.executor ||
-        row.revision!==snap.revision || row.head!==run.head || !row.commit ||
-        item?.status!=='stale' || item.blockedBy?.length) fail()
+    if (!(inspecting || issuing || receiving) || binding.runId && binding.runId!==run.runId ||
+        Object.keys(binding.runId ? binding.narrow : binding.intakeProject ? {} : draftScope(binding,snap,run)).length) fail()
+    const owner=receiving ? binding.relayOwner : 'codex-'+hash(lead)
+    const owners=[owner]
+    if (receiving && binding.freshReview.priorOwner) owners.push(binding.freshReview.priorOwner)
+    if (binding.continuity?.action==='observe') {
+      const [entry]=pendingRows(run)
+      const prior=binding.continuity.workers.find(w=>w.id===entry?.[0])
+      if (prior && entry[1].workspace===prior.workspace && (!prior.executor || entry[1].executor===prior.executor) &&
+          entry[1].revision>=prior.revision) owners.push(prior.owner)
+    }
+    const pinned=await pinnedIntegration(root,snap,run,owners,adapter)
+    recheck=pinned.recheck
     if (issuing || receiving) {
-      if (run.target?.kind!=='map' || Object.keys(binding.narrow??{}).length ||
-          !row.candidate || row.integration || !item.counters?.length ||
-          snap.runs.some(other=>other!==run && pendingRows(other).some(([,r])=>
-            ['queued','running','waiting','blocked','stopPending'].includes(r.phase)))) fail()
-      freshReview={criterion:id,commit:row.commit,candidate:row.candidate,workspace:row.workspace,
-        executor:row.executor,prior:row.head,revision:row.revision}
+      freshReview=pinned.receipt
+      if (receiving && binding.freshReview.priorOwner) freshReview.priorOwner=run.execution[freshReview.criterion].owner
       if (receiving && (binding.revision!==snap.revision || binding.head!==snap.head ||
           JSON.stringify(binding.freshReview)!==JSON.stringify(freshReview))) fail()
+      if (issuing && run.execution[freshReview.criterion].owner!==owner)
+        freshReview.priorOwner=run.execution[freshReview.criterion].owner
     }
-    const integrated=adapter?.integratedCommit ?? (await import('./workspace.mjs')).integratedCommit
-    recheck=async()=>{ if (await integrated(root,row.commit)!==row.commit) fail() }
-    await recheck()
   }
   if (observation?.ticket && (run.scope!=='workflow' || !run.criteria.some(c=>
     c.text?.split(/\s/)[0]==='#'+observation.ticket))) fail()
   const narrow=binding.runId ? binding.narrow : binding.intakeProject ? {} : draftScope(binding,snap,run)
   const current={projectId:snap.projectId,map:run.map,runId:run.runId,scope:run.scope,
     strategy:run.strategy,target:run.target,revision:snap.revision,head:snap.head,narrow}
-  // Ordinary reads by an accepted successor can see work in progress. New
-  // saves and dispatch checks must verify that the active lead has finished
-  // all lead-only work, including when this is the second or a later relay.
+  // An observer inherits neither execution nor certification. Keep holding
+  // the original identities until the assigned workers report.
   if (freshReview) {
     current.relayOwner=sender ? 'codex-'+hash(sender) : binding.relayOwner
     current.freshReview=freshReview
-  } else if (binding.intakeProject || binding.relayOwner) {
-    let owner=binding.intakeProject ? binding.owner : binding.relayOwner
-    if (binding.relayOwner && sender && continuing && relayReady(run,'codex-'+hash(sender)))
-      owner='codex-'+hash(sender)
-    if ((!continuing || sender) && !relayReady(run,owner)) fail()
-    current.relayOwner=owner
+  } else if (binding.intakeProject || binding.relayOwner || binding.continuity ||
+      (sender && run.scope==='workflow' && !Object.keys(narrow).length && pendingRows(run).length)) {
+    const original=binding.owner ?? binding.relayOwner ?? 'codex-'+hash(sender)
+    const caller=lead && 'codex-'+hash(lead)
+    const owners=[original]
+    if (continuing && caller) owners.push(caller)
+    const plan=coordination(run,owners,binding.continuity)
+    const transferring=!continuing || !!sender
+    if (transferring || binding.continuity?.action==='observe') {
+      const rows=pendingRows(run)
+      const nextOwner=sender && rows.length && rows.every(([,r])=>r.owner===caller) ? caller : original
+      if (sender && rows.some(([,r])=>r.owner!==nextOwner)) fail()
+      if (!plan) fail()
+      if (plan.action==='observe' && sender && !observation?.forced) fail()
+      current.relayOwner=nextOwner
+      if (!relayReady(run,nextOwner) || binding.continuity?.action==='observe') current.continuity=plan
+    } else {
+      current.relayOwner=original
+      if (binding.continuity) current.continuity=binding.continuity
+    }
+    if (observation?.reader && plan && (plan.action!=='observe' ||
+        binding.continuity?.action==='observe' && plan.workers.some(w=>w.owner!==caller))) observation.plan=plan
   }
   if (narrow.caseId) {
     const item=run.criteria.find(c=>c.id===narrow.criterion)
@@ -178,8 +295,17 @@ export async function liveHandoff(root,binding,adapter,continuing=false,sender,o
     if (!counter || counter.status==='passed' || item.status==='accepted') fail()
   }
   if (binding.runId) {
-    const expected=continuing ? {...binding,revision:snap.revision,head:snap.head} : binding
-    if (continuing && sender && binding.relayOwner) expected.relayOwner=current.relayOwner
+    const expected=continuing || advanced ? {...binding,revision:snap.revision,head:snap.head} : binding
+    if (continuing && sender && current.relayOwner) expected.relayOwner=current.relayOwner
+    if ((continuing || advanced) && (sender || current.continuity)) {
+      delete expected.continuity
+      if (current.continuity) expected.continuity=current.continuity
+    }
+    // Old receipts only carried relayOwner. Preserve their strict admission.
+    if (!continuing && binding.relayOwner && !binding.continuity && !binding.freshReview) {
+      if (!relayReady(run,binding.relayOwner)) fail()
+      delete current.continuity
+    }
     if (freshReview && sender && continuing) expected.freshReview=freshReview
     if (binding.freshReview && !freshReview) fail()
     if (JSON.stringify(current)!==JSON.stringify(expected)) fail()
@@ -187,7 +313,10 @@ export async function liveHandoff(root,binding,adapter,continuing=false,sender,o
   }
   await (adapter?.checkDispatchTarget ?? checkDispatchTarget)(root,run)
   const next=await readFactory(root)
-  if (next.projectId!==snap.projectId || next.revision!==snap.revision || next.head!==snap.head || next.draftBlocked) fail()
+  if (next.workerId || next.projectId!==snap.projectId || next.revision!==snap.revision || next.head!==snap.head || next.draftBlocked) fail()
+  const latest=next.runs.find(r=>r.map===run.map)
+  if (!latest || latest.runId!==run.runId || latest.paused || latest.status!==run.status ||
+      JSON.stringify(latest.execution)!==JSON.stringify(run.execution)) fail()
   if (recheck) await recheck()
   return current
 }

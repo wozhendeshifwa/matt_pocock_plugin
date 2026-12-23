@@ -718,3 +718,37 @@ test('only an explicit pause for another map preserves the original submission',
   x.submit('仅暂停地图 #315')
   assert.equal(await validatePressureTask(x.ctx,x.source),null)
 })
+
+test('desktop workflow: observe the existing queue without sending another assignment',async t=>{
+  const x=await setup(t,true)
+  const write=async(fields,identify)=>{
+    const {projectId,head,revision}=await readFactory(x.root)
+    return writeFactory(x.root,{projectId,head,revision,requestId:randomUUID(),map:'42',...fields},undefined,identify)
+  }
+  await write({op:'create',title:'Map',mode:'autonomous',strategy:'standard',scope:'workflow',
+    criteria:[{id:'a',text:'#43 Checks',needs:['test'],dependsOn:[]}]})
+  const snapshot=await write({op:'counter',criterion:'a',action:'define',caseId:'negative',input:'x',expected:'y'})
+  const draft=factoryPrompt(snapshot,snapshot.runs[0],{host:'dsh'})
+  assert.equal(await x.record(draft),true)
+  x.submit(draft)
+  const owner='dsh-'+createHash('sha256').update(x.source.id).digest('hex')
+  await write({op:'progress',criterion:'a',state:'waiting',workerId:'b'.repeat(64),note:'queue'},()=>owner)
+  const target=await x.document()
+  const task=await validatePressureTask(x.ctx,x.source)
+  assert.equal(task.checkpoint.continuity.action,'observe')
+  await savePressureCheckpoint(x.ctx,task,'fixture',async()=>({file,sha256:createHash('sha256').update(await readFile(target)).digest('hex')}))
+  assert.equal((await x.run()).status,'queued')
+  const [{agent,message}]=x.sent
+  assert.equal(message.content[0].text.match(/只读跟踪原工作区/g).length,1)
+  x.add(agent,'user/message',message)
+  await x.executeCheck(agent)
+  await x.claim(agent)
+  assert.equal((await x.run(check,agent)).status,'accepted')
+  assert.equal((await validatePressureTask(x.ctx,agent)).checkpoint.continuity.action,'observe')
+  assert.equal((await x.run()).status,'duplicate')
+  const saved=await readFactory(x.root)
+  assert.equal(saved.revision,3)
+  assert.equal(saved.runs[0].execution.a.owner,owner)
+  await write({op:'pause'})
+  assert.equal(await validatePressureTask(x.ctx,agent),null)
+})

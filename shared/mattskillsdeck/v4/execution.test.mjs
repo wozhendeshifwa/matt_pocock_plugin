@@ -193,3 +193,157 @@ test('a running single ticket must stop before reassignment',()=>{
   assert.equal(write(owner,'a','blocked').a.phase,'stopped')
   assert.equal(write(other,'a','waiting',{workerId:tree}).a.phase,'queued')
 })
+
+test('handoff during isolated work observes the original worker then commissions fresh verification', async()=>{
+  const {liveHandoff}=await import('./handoff-binding.mjs')
+  const {run,write}=fixture()
+  const a=run.criteria[0]
+  Object.assign(run,{mode:'autonomous',map:'42',nodes:['node'],status:'waiting'})
+  const snap={projectId:'project',head:run.head,revision:1,runs:[run]}
+  const adapter={readFactory:async()=>snap, checkDispatchTarget:async()=>{}}
+  const scope={projectId:snap.projectId,map:run.map,runId:run.runId,scope:run.scope,strategy:run.strategy,
+    target:run.target,revision:1,head:run.head,narrow:{},relayOwner:owner}
+  run.execution=write(owner,'a','waiting',{workerId:tree})
+  a.status='waiting'
+  const save=()=>liveHandoff('.',scope,adapter,true,'lead',{forced:true})
+  const receipt=await save()
+  assert.equal(receipt.continuity.action,'observe')
+  assert.deepEqual(await liveHandoff('.',receipt,adapter),receipt)
+  run.execution=write(worker,'a','running',{sourceWorker:tree})
+  snap.revision++; a.status=run.status='running'
+  await assert.rejects(liveHandoff('.',receipt,adapter))
+  const accept=()=>liveHandoff('.',receipt,adapter,false,undefined,{reader:'receiver'})
+  assert.equal((await accept()).continuity.action,'observe')
+  const event=run.events.at(-1)
+  for (const delta of [{actor:owner},{sourceWorker:'6'.repeat(64)},{op:'pause'},{revision:4}]) {
+    run.events[1]={...event,...delta}
+    await assert.rejects(accept)
+  }
+  run.events[1]=event
+  const read=()=>liveHandoff('.',receipt,adapter,true,undefined,{reader:'receiver'})
+  assert.equal((await read()).continuity.action,'observe')
+  assert.throws(()=>write(other,'a','waiting',{workerId:tree}))
+  const live=run.execution.a
+  for(const delta of [{workspace:'5'.repeat(64)},{owner:other},{phase:'stopPending'}]){
+    run.execution.a={...live,...delta}
+    await assert.rejects(read)
+  }
+  run.execution.a=live
+  run.execution=write(worker,'a','ready',{sourceWorker:tree,workerHead:tree,commit:'b'.repeat(40)})
+  snap.revision++; a.status=run.status='ready'; a.missing=['test','spec','quality']
+  assert.equal((await read()).continuity.action,'reverify')
+  assert.equal((await accept()).continuity.action,'reverify')
+  assert.throws(()=>authorizeExecution([run],run,{actor:other,criterion:'a',op:'evidence',kind:'test'}))
+  a.missing=['quality']; a.counters[0].status='passed'
+  assert.equal((await read()).continuity.action,'review')
+  a.status='accepted'; run.execution=executionFacts(run); run.available=['b']
+  assert.equal((await save()).continuity.action,'next')
+  run.status='accepted'
+  await assert.rejects(save)
+})
+
+test('real forced relay across integration, new worker, fresh counter and next ticket',async t=>{
+  const {mkdir,mkdtemp,rm,realpath,writeFile}=await import('node:fs/promises')
+  const {execFileSync}=await import('node:child_process')
+  const {join}=await import('node:path')
+  const {tmpdir}=await import('node:os')
+  const {createHash}=await import('node:crypto')
+  const {liveHandoff}=await import('./handoff-binding.mjs')
+  const {readFactory,writeFactory}=await import('./store.mjs')
+  const base=await mkdtemp(join(await realpath(tmpdir()),'factory-handoff-'))
+  t.after(()=>rm(base,{recursive:true,force:true}))
+  const root=join(base,'child-routing'), work=join(base,'worker'), test=join(base,'verify')
+  await mkdir(root)
+  const git=(cwd,...args)=>execFileSync('git',['-c','user.name=Fixture','-c','user.email=test@example.invalid',...args],
+    {cwd,windowsHide:true,encoding:'utf8',stdio:'pipe'}).trim()
+  git(root,'init','-q')
+  git(root,'remote','add','origin','https://github.com/fixture-team/fixture-project.git')
+  await writeFile(join(root,'.gitignore'),'.scratch/\n')
+  git(root,'add','.gitignore')
+  git(root,'commit','-qm','baseline')
+  git(root,'worktree','add','-q','-b','worker',work)
+  const apply=async (path,actor,fields)=>{
+    const {projectId,revision,head}=await readFactory(path)
+    return writeFactory(path,{projectId,revision,head,map:'42',requestId:'step-'+revision,...fields},undefined,actor && (()=>actor))
+  }
+  const who=id=>'codex-'+createHash('sha256').update(id).digest('hex')
+  const initial=await apply(root,null,{op:'create',title:'Map',mode:'autonomous',strategy:'persistent',scope:'workflow',
+    criteria:[{id:'a',text:'#43 check',needs:['test'],dependsOn:[]},{id:'b',text:'#45 next',needs:['test'],dependsOn:['a']}]})
+  const {map,runId,scope,strategy,target}=initial.runs[0]
+  const prior={projectId:initial.projectId,map,runId,scope,strategy,target,revision:1,head:initial.head,narrow:{},relayOwner:who('old')}
+  const check={criterion:'a',op:'counter',caseId:'case'}
+  await apply(root,null,{...check,action:'define',input:'x',expected:'y'})
+  const step={op:'progress',criterion:'a',note:'check existing work'}
+  const queue=async (path,id)=>apply(root,who(id),{...step,state:'waiting',workerId:(await readFactory(path)).workerId})
+  await queue(work,'old')
+  await apply(work,worker,{...step,state:'running'})
+  await writeFile(join(work,'feature'),'sample')
+  git(work,'add','feature')
+  git(work,'commit','-qm','feature')
+  await apply(work,worker,{...step,state:'ready'})
+  git(root,'merge','--ff-only',git(work,'rev-parse','HEAD'))
+  const transfer=await liveHandoff(root,prior,null,true,'old',{forced:true})
+  assert.equal(transfer.freshReview.commit,git(root,'rev-parse','HEAD'))
+  await liveHandoff(root,transfer,null,false,undefined,{reader:'new'})
+  const read=()=>liveHandoff(root,transfer,null,true,undefined,{reader:'new'})
+  const verify={...check,action:'verify',result:'pass',actual:'反例输入 x 输出 y，已独立重新运行',proof:'.scratch/mattskillsdeck-v6/0000000001.rev/retest.md:1'}
+  await assert.rejects(apply(root,who('new'),verify),/主管/)
+  git(root,'worktree','add','-q','-b','verify',test)
+  await queue(test,'new')
+  await read()
+  await apply(test,other,{...step,state:'running'})
+  await read()
+  await apply(test,other,{...step,state:'ready'})
+  await read()
+  await writeFile(join(root,verify.proof.slice(0,-2)),[verify.actual,'复验树检查 17 项回归均通过','逐条核对需求 43 的输入和输出','已确认本次提交未修改工作区外文件'].join('\n'))
+  await assert.rejects(apply(root,who('old'),verify),/主管/)
+  await apply(root,who('new'),verify)
+  await read()
+  const sign=(id,kind,n)=>apply(root,who(id),{op:'evidence',criterion:'a',kind,result:'pass',proof:verify.proof.slice(0,-1)+n})
+  await sign('new','test',2)
+  await assert.rejects(sign('new','spec',3),/独立/)
+  await sign('spec','spec',3)
+  await read()
+  const done=await sign('quality','quality',4)
+  assert.equal(done.runs[0].criteria[0].status,'accepted')
+  assert.deepEqual(done.runs[0].available,['b'])
+  const gap=await liveHandoff(root,transfer,null,true,'new',{forced:true})
+  assert.equal(gap.continuity.action,'next')
+  await liveHandoff(root,gap,null,false,undefined,{reader:'third'})
+  assert.equal(git(root,'rev-parse','HEAD'),transfer.freshReview.commit)
+})
+
+test('parallel, waiting, blocked, stop, rework and exhausted budget have distinct routes',async()=>{
+  const {coordination}=await import('./handoff-binding.mjs')
+  const {run,write}=fixture('parallel')
+  Object.assign(run,{mode:'autonomous',status:'waiting'})
+  const plan=()=>coordination(run,[owner])?.action
+  write(owner,'a','waiting',{workerId:tree})
+  run.execution=write(owner,'b','waiting',{workerId:'5'.repeat(64)})
+  const [a,b]=run.criteria
+  a.status=b.status='waiting'
+  assert.equal(plan(),'observe')
+  assert.equal(coordination(run,[owner]).workers.length,2)
+  assert.equal(coordination(run,[other]),undefined)
+  run.execution=write(worker,'a','running',{sourceWorker:tree})
+  run.status=a.status='running'
+  assert.equal(plan(),'observe')
+  for(const state of ['waiting','blocked']) {
+    run.execution=write(worker,'a',state,{sourceWorker:tree})
+    run.status=a.status=state
+    assert.equal(plan(),'observe')
+  }
+  run.events.push({op:'pause'})
+  run.execution=executionFacts(run)
+  assert.equal(plan(),undefined)
+  run.execution={a:{owner,phase:'rework'}}
+  run.status=a.status='rework'
+  a.counters=[{status:'failed',round:1}]
+  assert.equal(plan(),'rework')
+  a.counters[0].round=2
+  assert.equal(plan(),undefined)
+  a.counters[0].status='retest'
+  assert.equal(plan(),'rework')
+  run.paused=true
+  assert.equal(plan(),undefined)
+})

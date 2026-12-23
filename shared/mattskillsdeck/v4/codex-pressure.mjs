@@ -1,9 +1,9 @@
-import {draftBinding,liveHandoff} from './handoff-binding.mjs'
+import {draftBinding,liveHandoff,coordinationNotice} from './handoff-binding.mjs'
 const savedKey=Symbol('saved')
 const unverifiedRelay=Symbol('unverifiedRelay')
 const scopeKey=Symbol('scope')
 import {createHash} from 'node:crypto'
-import {readFileSync} from 'node:fs'
+import {readFileSync,realpathSync} from 'node:fs'
 import {fileURLToPath} from 'node:url'
 import {open, lstat, mkdir, realpath, stat, readdir} from 'node:fs/promises'
 import {homedir} from 'node:os'
@@ -283,7 +283,9 @@ async function claimed(frame, dir, adapter) {
         const proof=digest(JSON.stringify([frame.id,parent.dispatch,receipt]))
         if (binding.freshReview && (!parent.state?.locked || binding.relayOwner!=='codex-'+digest(source))) return false
         if (frame.renewTicket && (frame.confirmed!==proof || !binding.relayOwner)) return false
-        await liveHandoff(frame.root,binding,adapter,frame.confirmed===proof,undefined,{ticket:frame.renewTicket,reader:frame.id})
+        const observation={ticket:frame.renewTicket,reader:frame.id}
+        const current=await liveHandoff(frame.root,binding,adapter,frame.confirmed===proof,undefined,observation)
+        frame.coordination=current.freshReview ? {action:'reverify'} : observation.plan
         frame.acceptance=proof
         frame.binding=binding
       } else if (parent.binding) return false
@@ -338,10 +340,14 @@ function localClientReceipt(frame,item) {
     let prefix=commandPrefix(client)
     if (!cmd.startsWith(prefix)) {
       // Historical local receipts survive a side-by-side install only for
-      // the pinned predecessor, with its original, audited CLI bytes.
+      // the exact known predecessor paths with audited CLI bytes.
       const releases=path.resolve(path.dirname(client),'../../..')
       if (path.basename(releases)!=='.releases') return
-      const previous=path.join(releases,'v6-relay-568a3522c0de','prototypes','upstream-port','pressure-tools.mjs')
+      const previous=['568a3522c0de','95263374f735','c22b230f2d9e','274ea1607b6d',
+        '96f928260437','d9e4ee9dcf64','e5311e5cee69','a975af03028f']
+        .map(id=>path.join(releases,'v6-relay-'+id,'prototypes','upstream-port','pressure-tools.mjs'))
+        .find(file=>cmd.startsWith(commandPrefix(file)))
+      if (!previous || !same(realpathSync.native(previous),previous)) return
       prefix=commandPrefix(previous)
       if (!cmd.startsWith(prefix) ||
           digest(readFileSync(previous))!=='aa3f11dcef976a521ca5cf92849523020bbcffb731ab502b063d98944f5dbd37') return
@@ -656,6 +662,7 @@ async function samplePressure(root,id,identity,options) {
   return {[unverifiedRelay]:!!frame?.transfer?.id && !autonomous,[savedKey]:frame?.saved,[scopeKey]:frame?.binding,host:'codex',source:'token_count',guard:true,phase:state.phase,locked:state.locked,
     limits,percent:state.percent,used:valid?s.used:null,window:valid?s.window:null,sequence:state.sequence,
     ...(frame?.intent && {intent:frame.intent}),autonomous,estimated:false,turn:frame?.turn,task:frame?.task,monitoring,
+    ...(autonomous && !monitoring && frame.coordination && {coordination:frame.coordination.action,guidance:coordinationNotice(frame.coordination)}),
     ...(autonomous && frame.acceptance && {acceptance:frame.acceptance}),
     ...(autonomous ? {origin:frame.transfer?.origin ?? id} : {}),
     ...(unavailable && {authorization:'unavailable'}),
@@ -677,7 +684,7 @@ export async function preflightHandoff(root,id,sha256,options={}) {
   if (binding) {
     const scope=state[scopeKey]
     const expected=await liveHandoff(root,scope,options.adapter,!!scope.runId,id,
-      {forced:!!(state.locked && state.acceptance && !state.monitoring)})
+      {forced:!!(state.locked && !state.monitoring)})
     if (JSON.stringify(expected)!==JSON.stringify(binding)) throw Error('交接范围已变化。')
   }
   const live=await codexPressure(root,id,options)
@@ -691,6 +698,7 @@ export async function preflightHandoff(root,id,sha256,options={}) {
 export async function requireBusiness(root,id,options) {
   const state=await codexPressure(root,id,options)
   if (state[unverifiedRelay]) throw Error('尚未核实交接或原会话已发生变化，请先复核。')
+  if (state.coordination==='observe') throw Error(state.guidance)
   if (state.intent==='stop') throw Error('用户已暂停当前任务。')
   if (state.locked || (state.autonomous && state.phase === 'unknown')) {
     throw Error(state.notice+' deck_context_pressure / deck_handoff_save')
@@ -721,7 +729,7 @@ async function saveRecord(root,id,summary,options,state) {
   const stem=name.slice(0,-3)
   const scope=state[scopeKey]
   const binding=await liveHandoff(root,scope,options.adapter,!!scope?.runId,id,
-    {forced:!!(state.locked && state.acceptance && !state.monitoring && !options.early)})
+    {forced:!!(state.locked && !state.monitoring && !options.early)})
   const doc=['# '+stem,'Codex Desktop · '+root,'source='+id,'turn='+state.task,'origin='+state.origin,'binding='+JSON.stringify(binding??null),summary.trim(),''].join('\n')
   let dir=await realpath(root)
   if (!same(dir,root)) throw Error('Invalid project path')
