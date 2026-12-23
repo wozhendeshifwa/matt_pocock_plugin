@@ -599,6 +599,10 @@ test('workflow relay: the installed Wayfinder attachment is data, real and disgu
 test('relay restart must have a single explicit continuation and a positive ticket',async ()=>{
   const {requestedRelayTicket:ticket}=await import('./v4/codex-pressure.mjs')
   const grant='全程自主静默执行直到验收。'
+  const update='继续，先把最新的授权修复同步到 Codex 和 DSH 两端并完成原生验收，然后完成 #7 的复测登记和独立双审，接着做通用模型。'
+  assert.equal(ticket(update+grant),'7')
+  for (const bad of ['只做','取消','禁止','跳过','停止','发布','推送','其他项目','修改权限','改到 #8'])
+    assert.equal(ticket(update.replace('同步到',bad+'同步到')+grant),undefined)
   const valid='已重启 Codex，继续检查插件是否加载，再完成 #42 回归验证，继续执行原计划。'
   assert.equal(ticket(valid+grant),'42')
   assert.equal(ticket('继续，完成 #3 原生验收。'+grant),'3')
@@ -756,6 +760,12 @@ test('workflow relay: only one live project and run owned by this lead, with rem
   active.criteria.pop()
   // Register the re-test of the exact clean candidate, never forward it
   // as an already reviewed change. A different HEAD invalidates the check.
+  y.turn_id=await retryTurn(y,{error:null,text:'继续，先把最新的授权修复同步到 Codex 和 DSH 两端并完成原生验收，然后完成 #7 的复测登记和独立双审，接着做通用模型。全程自主静默执行直到验收，不要再让我手动接力了。'})
+  await y.append('response_item',userText('等一下，是否需要示范？'))
+  assert.equal((await y.read({adapter})).autonomous,false)
+  y.turn_id=await retryTurn(y,{error:null,text:'如何测试策略？'})
+  assert.equal((await y.read({adapter})).autonomous,false)
+  await y.append('response_item',userText('开始吧'))
   const previous=active.head
   const candidate='b'.repeat(40)
   const verify={...adapter,integratedCommit:async()=>candidate}

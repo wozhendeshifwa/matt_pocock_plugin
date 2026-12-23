@@ -127,10 +127,11 @@ export function requestedRelayTicket(line) {
   // Only narrowly scoped operational steps may precede the ticket.
   const repair=/^先(?:解决|修复|处理)自动交接(?:授权)?(?:偶尔返回\s*false\s*的|异常|失败|故障)?(?:问题)?$/
   const inspect=/^(?:先)?(?:核验|核实|检查|确认)(?:插件|新版本)(?:是否)?(?:实际|已|已经)?加载(?:成功)?(?:并(?:解决|修复|验证)(?:了)?自动交接(?:问题|故障)?)?$/
-  if (repair.test(parts[0]) || inspect.test(parts[0])) parts.shift()
+  const sync=/^(?:先)?(?:把|将)?(?:最新的?)?(?:自动交接|授权|插件)(?:修复|补丁|更新)(?:同步|安装|更新)(?:到|至)\s*Codex\s*(?:和|与|、)\s*DSH\s*(?:两端|双端)?(?:并完成(?:原生|双端)验收)?$/i
+  if (repair.test(parts[0]) || inspect.test(parts[0]) || sync.test(parts[0])) parts.shift()
   if (/^(?:然后)?(?:接着做|继续做|继续执行)(?:通用模型|原任务|原计划|本项目)$/.test(parts.at(-1))) parts.pop()
   if (parts.length!==1) return
-  return /^(?:然后|再|先)?(?:补齐|完成|继续)\s*#([1-9]\d*)\s*(?:的)?(?:实战|原生|回归)?(?:验证|验收)$/.exec(parts[0])?.[1]
+  return /^(?:然后|再|先)?(?:补齐|完成|继续)\s*#([1-9]\d*)\s*(?:的)?(?:(?:实战|原生|回归)?(?:验证|验收)|复测登记(?:和独立双审)?)$/.exec(parts[0])?.[1]
 }
 
 function renewWorkflow(line) {
@@ -371,6 +372,7 @@ function consume(frame, row) {
       frame.priorRelay=frame.lead && frame.transfer?.id && frame.confirmed && !frame.intent &&
         !frame.saved && !frame.monitoring && !frame.dispatch && !frame.retired && frame.completed
         ? {transfer:frame.transfer,confirmed:frame.confirmed,parentTurn:frame.parentTurn} : undefined
+      if (!frame.completed || p.turn_attribution?.turn_trigger!=='composer') frame.discussion=undefined
       frame.completed=false
       frame.renewTicket=undefined
       if (frame.dispatch) frame.retired=true
@@ -448,6 +450,28 @@ function consume(frame, row) {
         frame.expectSkill=false
         if (p.content.length===1 && p.content[0].type==='input_text' && wayfinderAttachment(text,frame.dir)) return
       }
+      // A brief Q&A suspends the same explicitly authorized ticket. No
+      // background event or answer can restart it. Discard on ambiguity.
+      const directMessage=frame.lead && frame.composer && !frame.delegated &&
+        p.content.length===1 && p.content[0].type==='input_text'
+      const line=text.trim()
+      const pending=frame.discussion
+      if (pending) {
+        frame.discussion=undefined
+        const elapsed=Date.parse(row.timestamp)-pending.at
+        if (directMessage && elapsed>=0 && elapsed<=15*60000 && pending.left>0) {
+          if (/^(?:开始|继续执行|恢复执行)(?:吧)?[。！!]?$/.test(line)) {
+            Object.assign(frame,pending.relay)
+            frame.intent=undefined
+            frame.first=false
+            return
+          }
+          const question=/^(?:你能|是否|为什么|如何|怎么|因为我|我想了解|我还不知道)/.test(line) &&
+            /[？?]$|策略$/.test(line) && !/不要|停止|暂|取消|授权|交接|禁止|别|另|项目|改|换|只|仅|撤|范围|开始|执行|继续|[a-z#\n]/i.test(line)
+          if (question || /^(?:很好|好的|明白了|那么[，,]不要让我失望)[。！!]?$/.test(line))
+            frame.discussion={...pending,left:pending.left-1}
+        }
+      }
       // Bind presentation-only follow-ups to the same explicit grant. A
       // different scope, stop or permission change requires fresh authority.
       const styleOnly = text.length<=240 && /提示词|技能说明|技能描述/.test(text) &&
@@ -498,6 +522,12 @@ function consume(frame, row) {
       else if (frame.auto || frame.transfer || frame.intent) {
         const intent=changedIntent(text,frame.binding?.map)
         if (!intent) return
+        if (intent==='stop' && !frame.intent && directMessage && frame.renewTicket &&
+            frame.confirmed && frame.transfer?.id && !frame.saved && !frame.monitoring &&
+            !frame.dispatch && !frame.retired && /^等一下[，,](?:是否|我想问|能否)[^？?\n]{1,100}[？?。]$/.test(line) &&
+            !/撤|取消|交接|授权|暂停|停止|改为|不要|别|其他|禁止|换|范围|仅|只|项目|另|#/i.test(line))
+          frame.discussion={at:Date.parse(row.timestamp),left:6,relay:{transfer:frame.transfer,
+            confirmed:frame.confirmed,parentTurn:frame.parentTurn,renewTicket:frame.renewTicket}}
         if (frame.intent!=='stop') frame.intent=intent
         frame.auto = false
         frame.transfer = undefined
