@@ -112,3 +112,22 @@ test('paused and incomplete runs remain distinct from absent records on every pr
   assert.equal(overviewRows(snapshot).length,2)
   assert.match(read(),/进度未知/)
 })
+
+test('execution and acceptance stay distinct after a worker commit on map 6',async()=>{
+  const {overviewRows}=await import('./quality.mjs')
+  const {run,snapshot}=fixture()
+  run.head='previous'
+  run.map='6'
+  run.target={...run.target,number:6}
+  run.criteria[0].text='#7 scope'
+  run.criteria[0].status='stale'
+  run.execution.i2={phase:'review',commit:'7'.repeat(40)}
+  for (const phase of ['review','running','queued','waiting','blocked','rework']) {
+    run.execution.i2.phase=phase
+    const rows=overviewRows(snapshot)
+    assert.deepEqual(rows.map(r=>r.number),[6,7])
+    assert.ok(rows.every(r=>r.execution===phase && r.state==='stale' && r.counts.current===null))
+  }
+  run.paused=true
+  assert.ok(overviewRows(snapshot).every(r=>r.execution==='paused'))
+})

@@ -843,6 +843,27 @@ for(const lockedReview of [true,false]) test(lockedReview?'workflow relay: force
     assert.equal((await y.read(opt)).monitoring,true)
     await assert.rejects(requireBusiness(y.root,y.id,opt))
     await assert.rejects(saveCodexHandoff(z.root,z.id,'Do not forward a second time',{...z.opt,adapter:verify,early:true}))
+    // A pinned review survives status questions, an interruption, a desktop
+    // restart and subsequent ordinary conversation. Rebuild from disk.
+    for (const text of ['什么插件授权恢复？','快修复','快一点吧','我重启了Codex','ugh','到底在干啥']) {
+      z.turn_id=await retryTurn(z,{text,error:null,end:text==='我重启了Codex'?'turn_aborted':'task_complete'})
+      assert.equal((await z.read({adapter:verify})).autonomous,false)
+      await assert.rejects(requireBusiness(z.root,z.id,{...z.opt,adapter:verify}))
+    }
+    z.turn_id=await retryTurn(z,{text:'继续推进主线任务',error:null})
+    const cold=await import('./v4/codex-pressure.mjs?cold-replay')
+    const again=await cold.codexPressure(z.root,z.id,{...z.opt,adapter:verify})
+    assert.equal(again.autonomous,true)
+    assert.equal(again.acceptance,result.acceptance)
+    assert.equal(again.coordination,'reverify')
+    assert.equal(again.origin,x.id)
+    active.paused=true
+    assert.equal((await z.read({adapter:verify})).autonomous,false)
+    active.paused=false
+    const originalRun=active.runId
+    active.runId='unrelated'
+    assert.equal((await z.read({adapter:verify})).autonomous,false)
+    active.runId=originalRun
     active.execution.scope={...review,commit:'c'.repeat(40)}
     assert.equal((await z.read({adapter:verify})).autonomous,false)
     active.execution.scope={phase:'queued',revision:snap.revision+1,owner:'codex-'+createHash('sha256').update(z.id).digest('hex')}
@@ -859,6 +880,8 @@ for(const lockedReview of [true,false]) test(lockedReview?'workflow relay: force
     active.execution.scope={...review,owner:newOwner,head:active.head,revision:++snap.revision}
     assert.equal((await z.read({adapter:verify})).autonomous,true)
     await z.append('response_item',userText('交接又出现问题了？先暂停交接'))
+    assert.equal((await z.read({adapter:verify})).autonomous,false)
+    z.turn_id=await retryTurn(z,{error:null,text:'继续推进主线任务'})
     assert.equal((await z.read({adapter:verify})).autonomous,false)
     return
   }

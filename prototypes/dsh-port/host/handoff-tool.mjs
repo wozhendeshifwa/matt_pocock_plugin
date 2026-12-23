@@ -1,17 +1,19 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { lstatSync } from 'node:fs'
+import { DATA_NAMESPACE } from './data-store.mjs'
+import { mkdirSync, readFileSync, realpathSync, writeFileSync, lstatSync } from 'node:fs'
 import { lstat, open, realpath } from 'node:fs/promises'
 import path from 'node:path'
 import { dshSkillText } from './skill-invocation.mjs'
 import { VENDOR_SKILL_NAMES, SUPPLEMENTAL_SKILL_NAMES } from './skill-catalog.mjs'
 
 // Desktop 0.2.2 session controller, session query and tools contracts. A draft
-// alone never grants permission. No authorization survives plugin disposal.
+// alone never grants permission. Only verified receipt identities survive disposal.
 const runtimes = new WeakMap()
 const maxAge = 30 * 60_000
 const clockTick = 20 // Windows file timestamps can straddle a system clock tick.
 const shared = new URL(import.meta.url.includes('/prototypes/dsh-port/host/')
   ? '../../../shared/mattskillsdeck/' : '../shared/mattskillsdeck/', import.meta.url)
+const {resumeRequest,relayBoundary}=await import(new URL('context-pressure.mjs',shared))
 const namePattern = /^\d{8}-\d{6}-\d{3}-[\p{L}\p{N}_-]{1,64}\.md$/u
 const digest = value => createHash('sha256').update(value).digest('hex')
 const same = (a, b) => path.isAbsolute(a) && path.isAbsolute(b) && path.relative(a, b) === ''
@@ -287,7 +289,75 @@ async function verifyOrigin(ctx, record) {
     unchanged(events, seq, record.factory?.map))
 }
 
+// The host profile holds a lookup record, never a replacement for the two
+// native histories, original message, immutable snapshot and exclusive claim.
+function receiptPath(state,id) {
+  const profile=state.ctx.get('profileContext')
+  const home=profile.home || profile.dir
+  if (!home || !path.isAbsolute(home)) return
+  return path.join(home,DATA_NAMESPACE,'workflow-receipts',digest(id)+'.json')
+}
+function renewable(record) {
+  return record?.factory?.scope==='workflow' && record.continuity &&
+    !record.factory.caseId && !record.factory.planId && !record.stageOnly
+}
+function persistReceipt(state,record) {
+  if (!renewable(record)) return
+  const file=receiptPath(state,record.target)
+  if (!file) return
+  mkdirSync(path.dirname(file),{recursive:true,mode:0o700})
+  requireMatch(same(path.dirname(file),realpathSync.native(path.dirname(file))))
+  writeFileSync(file,JSON.stringify(record),{flag:'wx',mode:0o600})
+}
+function restoreReceiver(state,agent) {
+  if (!state || !agent || state.incoming.has(agent.id) || state.drafts.has(agent.id) ||
+      state.outgoing.has(agent.id)) return
+  try {
+    const file=receiptPath(state,agent.id)
+    if (!file || lstatSync(file+'.forwarded',{throwIfNoEntry:false})) return
+    const info=lstatSync(file,{throwIfNoEntry:false})
+    if (!info?.isFile() || info.nlink!==1 || info.size>131072 || !same(file,realpathSync.native(file))) return
+    const record=JSON.parse(readFileSync(file,'utf8'))
+    requireMatch(renewable(record) && record.target===agent.id && record.attempted &&
+      record.accepted?.hash && record.verified && namePattern.test(record.file))
+    verifyRoot(state.ctx,agent,record)
+    const received=receiptEvent(record,agent.session.ownEvents())
+    requireMatch(received && received.seq===record.accepted.seq && received.seq===record.verified.seq)
+    state.incoming.set(agent.id,record)
+  } catch { /* A missing or invalid receipt cannot authorize execution. */ }
+}
+
+// Ignore status chatter for identity, never for execution. After a turn ends
+// require a fresh owner input with the matching inbox admission.
+function renewedAuthorization(events,prior) {
+  let active=true
+  const admissions=new Map()
+  for (const e of events) {
+    if (e.seq<=prior.accepted.seq) continue
+    if (e.type==='turn/end') { active=false; continue }
+    if (!changesTask(e,prior.factory.map)) continue
+    if (e.type==='agent/inbox/spliced') {
+      for (const msg of e.data.inserted) {
+        requireMatch(msg.source.kind==='user' && msg.source.rpcId && msg.source.principal===undefined)
+        admissions.set(msg.id,msg)
+      }
+      continue
+    }
+    const msg=e.data, admitted=admissions.get(msg.id)
+    requireMatch(admitted && msg.source.kind==='user' && msg.source.principal===undefined &&
+      admitted.source.rpcId===msg.source.rpcId && JSON.stringify(msg.content)===JSON.stringify(admitted.content) &&
+      msg.content.length===1 && msg.content[0].type==='text')
+    admissions.delete(msg.id)
+    const line=msg.content[0].text.trim()
+    requireMatch(!relayBoundary(line))
+    active=resumeRequest(line)
+  }
+  requireMatch(active && !admissions.size)
+  return prior.accepted
+}
+
 function activeAuthorization(events, prior, bound, source) {
+  if (prior?.accepted && renewable(prior)) return renewedAuthorization(events,prior)
   const authorization = prior ? prior.accepted : submitted(events, { ...bound, source })
   requireMatch(authorization && unchanged(events, authorization.seq, bound.factory?.map) &&
     !events.some(event => event.seq > authorization.seq && event.type === 'turn/end'))
@@ -296,8 +366,15 @@ function activeAuthorization(events, prior, bound, source) {
 
 // Synchronous guard for Desktop's tools.guard. This grants no write: the
 // actual save/dispatch must separately validate persisted history and scope.
+export function hasWorkflowReceipt(owner,agent) {
+  const state=runtimes.get(owner)
+  restoreReceiver(state,agent)
+  return !!state && renewable(state.incoming.get(agent.id))
+}
+
 export function isHandoffCandidate(owner, agent) {
   const state = runtimes.get(owner)
+  restoreReceiver(state,agent)
   return !!state && (state.drafts.has(agent.id) || state.incoming.has(agent.id))
 }
 
@@ -316,6 +393,7 @@ function liveDraft(state, agent) {
 export function resolvePressureTask(owner, agent) {
   try {
     const state = runtimes.get(owner)
+    restoreReceiver(state,agent)
     const prior = state.incoming.get(agent.id)
     const active = state.outgoing.get(agent.id)
     const bound = prior || liveDraft(state, agent)
@@ -520,7 +598,11 @@ async function inspect(state, record, caller, signal, verify = false) {
         file, sha256: doc.digest, ...(revision !== undefined && { revision }) }
     }
     requireMatch(receipt.current())
-    record.accepted ??= { seq: received.seq, time: received.time, hash: receipt.digest }
+    if (!record.accepted) {
+      const accepted={seq:received.seq,time:received.time,hash:receipt.digest}
+      persistReceipt(state,{...record,accepted})
+      record.accepted=accepted
+    }
   }
   requireMatch(runtimes.get(state.owner) === state && record.accepted.hash === receipt.digest)
   return status('accepted', target)
@@ -534,6 +616,7 @@ async function execute(ctx, state, args, exec) {
     Object.keys(args).every(key => key === 'file' || key === 'check' || key === 'verify'))
   const file = args.file
   const source = caller.id
+  restoreReceiver(state,caller)
   const prior = state.incoming.get(source)
   const active = state.outgoing.get(source)
   const bound = prior || liveDraft(state, caller)
@@ -543,6 +626,9 @@ async function execute(ctx, state, args, exec) {
   if (args.check) {
     const record = prior?.file === file ? prior : active
     requireMatch(record?.file === file)
+    if (record===prior && record.accepted && renewable(record)) {
+      requireMatch(await validatePressureTask(state.owner,caller))
+    }
     return inspect(state, record, caller, exec.signal, args.verify)
   }
   if (active) return status('duplicate', active.target)
@@ -570,6 +656,9 @@ async function execute(ctx, state, args, exec) {
   if (bound.factory) requireMatch(!!saved && JSON.stringify(saved.checkpoint)===JSON.stringify(checkpoint))
   requireMatch(doc.current() && (!saved || (saved.result?.file === file && saved.result.sha256 === fingerprint)))
   unclaimed(bound.root, file)
+  const archive=prior && renewable(prior) && receiptPath(state,source)
+  // Fence an ambiguous onward delivery before creating the next chat.
+  if (archive) writeFileSync(archive+'.forwarded',fingerprint,{flag:'wx',mode:0o600})
   state.outgoing.set(source, record)
   state.reserved.add(fingerprint)
   try {

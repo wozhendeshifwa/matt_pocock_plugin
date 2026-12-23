@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { lstat, mkdir, open, realpath } from 'node:fs/promises'
 import path from 'node:path'
-import { executionSession, nestedSnapshot, isHandoffCandidate, resolvePressureTask, savePressureCheckpoint, validatePressureTask } from './handoff-tool.mjs'
+import { executionSession, nestedSnapshot, hasWorkflowReceipt, isHandoffCandidate, resolvePressureTask, savePressureCheckpoint, validatePressureTask } from './handoff-tool.mjs'
 
 const shared = new URL(import.meta.url.includes('/prototypes/dsh-port/host/')
   ? '../../../shared/mattskillsdeck/' : '../shared/mattskillsdeck/', import.meta.url)
@@ -212,7 +212,7 @@ export function registerContextPressure(ctx, owner = ctx) {
         const checked=await validatePressureTask(owner,agent)
         const plan=checked?.checkpoint?.continuity
         if (!plan || checked.key!==task.key) return {status:'unverified',autonomous:false}
-        return {...state,coordination:plan.action,guidance:plan.guidance,notice:pressureNotice(state)}
+        return {...state,coordination:plan.action,guidance:plan.guidance,notice:pressureNotice(state) || plan.guidance}
       }
       return { ...state, notice: pressureNotice(state) }
     })
@@ -239,7 +239,8 @@ export function registerContextPressure(ctx, owner = ctx) {
   const report = tool('deck_factory_report','Report current factory execution only. Pass the JSON command as a string. No dispatch or panel controls.',
     {required:['command'],properties:{command:{type:'string'}}}, async ({command}, {agent,signal})=>{
       try {
-        if (active(agent)?.followFactory) {
+        if (hasWorkflowReceipt(owner,agent)) {
+          if (!active(agent)?.followFactory || active(agent).monitoring) return {status:'denied'}
           const plan=(await validatePressureTask(owner,agent))?.checkpoint?.continuity
           if (!plan || plan.action==='observe') return {status:'denied'}
         }

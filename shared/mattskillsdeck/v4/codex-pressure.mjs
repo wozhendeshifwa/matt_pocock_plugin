@@ -8,7 +8,7 @@ import {fileURLToPath} from 'node:url'
 import {open, lstat, mkdir, realpath, stat, readdir} from 'node:fs/promises'
 import {homedir} from 'node:os'
 import path from 'node:path'
-import {pressureLimits, pressureNotice, pressureState} from '../context-pressure.mjs'
+import {pressureLimits, pressureNotice, pressureState, resumeRequest, relayBoundary} from '../context-pressure.mjs'
 import {codexContinuation,handoffPolicy} from '../factory.mjs'
 import {contextRequest,compactSkillPrefix} from '../context-requests.mjs'
 
@@ -344,7 +344,7 @@ function localClientReceipt(frame,item) {
       const releases=path.resolve(path.dirname(client),'../../..')
       if (path.basename(releases)!=='.releases') return
       const previous=['568a3522c0de','95263374f735','c22b230f2d9e','274ea1607b6d',
-        '96f928260437','d9e4ee9dcf64','e5311e5cee69','a975af03028f']
+        '96f928260437','d9e4ee9dcf64','e5311e5cee69','a975af03028f','4ce49e08c173','963f4937489c']
         .map(id=>path.join(releases,'v6-relay-'+id,'prototypes','upstream-port','pressure-tools.mjs'))
         .find(file=>cmd.startsWith(commandPrefix(file)))
       if (!previous || !same(realpathSync.native(previous),previous)) return
@@ -358,6 +358,17 @@ function localClientReceipt(frame,item) {
     if (input!==Buffer.from(JSON.stringify(args)).toString('base64url')) return
     return {tool:receipt.tool,args,result:receipt.result}
   } catch {return}
+}
+
+// Keep an acknowledged workflow distinct from permission for a turn. Its
+// only durable source is the native receipt in this thread's history. Never
+// infer a claim from conversational text or from a file alone.
+function rememberRelay(frame) {
+  if (frame.intent || frame.saved || frame.monitoring || frame.dispatch || frame.retired ||
+      !frame.lead || frame.discussion) return
+  if (frame.transfer?.id && frame.confirmed)
+    return {transfer:frame.transfer,confirmed:frame.confirmed,parentTurn:frame.parentTurn,renewTicket:frame.renewTicket}
+  return frame.heldRelay
 }
 
 function consume(frame, row) {
@@ -377,11 +388,8 @@ function consume(frame, row) {
   if (row.type === 'event_msg' && p.type === 'task_started') {
     if (!uuid.test(p.turn_id)) throw Error('Invalid turn')
     if (frame.turn !== p.turn_id) {
-      // A completed, acknowledged relay can be renewed only by the lead composer.
-      frame.priorRelay=frame.lead && frame.transfer?.id && frame.confirmed && !frame.intent &&
-        !frame.saved && !frame.monitoring && !frame.dispatch && !frame.retired && frame.completed
-        ? {transfer:frame.transfer,confirmed:frame.confirmed,parentTurn:frame.parentTurn,renewTicket:frame.renewTicket} : undefined
-      if (!frame.completed || p.turn_attribution?.turn_trigger!=='composer') frame.pendingClaim=undefined
+      frame.priorRelay=p.turn_attribution?.turn_trigger==='composer' ? rememberRelay(frame) : undefined
+      frame.heldRelay=undefined
       frame.resumeClaim=false
       if (!frame.completed || p.turn_attribution?.turn_trigger!=='composer') frame.discussion=undefined
       frame.completed=false
@@ -466,25 +474,25 @@ function consume(frame, row) {
       const directMessage=frame.lead && frame.composer && !frame.delegated &&
         p.content.length===1 && p.content[0].type==='input_text'
       const line=text.trim()
-      // A clarification can retain proof briefly, never grant execution.
-      const held=frame.pendingClaim
-      frame.pendingClaim=undefined
-      if (frame.first && directMessage && !frame.retired) {
-        const now=Date.parse(row.timestamp)
-        const prior=frame.priorRelay ?? (held && now>=held.at && now-held.at<=900000 ? held.relay : undefined)
-        if (prior && /^恢复完全自主模式[，,]继续执行(?:直到|直至)验收[。！!]?$/.test(line)) {
+      if (frame.priorRelay) {
+        const prior=frame.priorRelay
+        // Replay retains only identity across ordinary conversation. A
+        // stop, delegation, replacement task or change of scope is a fence.
+        const fence=!directMessage || changedIntent(line) || relayBoundary(line)
+        if (frame.first && !fence && resumeRequest(line) && !frame.retired) {
           Object.assign(frame,prior)
           frame.resumeClaim=true
           frame.first=false
           return
         }
-        if (frame.priorRelay && /^(?:已经|已)(?:搞定|解决|处理完)了?[，,]继续任务[\p{Script=Han}]{0,2}[。！!]?$/u.test(line) &&
-            !/停|撤|禁|别|不|换|改|取消|仅|只|另|终止|放弃|中断/.test(line))
-          frame.pendingClaim={relay:frame.priorRelay,at:now}
-        if (frame.priorRelay && /^(?:什么|什么是|怎么|为什么)(?:插件)?授权(?:恢复|失败|丢失)[？?]$/.test(line))
-          frame.pendingClaim={relay:frame.priorRelay,at:now,diagnostic:true}
-        if (prior && held?.diagnostic && /^(?:请|快|尽快)?修复[。！!]?$/.test(line))
-          frame.pendingClaim={relay:prior,at:held.at}
+        frame.heldRelay=fence ? undefined : prior
+        if (fence && frame.resumeClaim && !frame.first) {
+          frame.intent=changedIntent(line) || 'stop'
+          frame.transfer=undefined
+          frame.resumeClaim=false
+        }
+        // Explicit ticket renewal below validates against the live map.
+        if (fence && !(frame.first && directMessage && requestedRelayTicket(line))) frame.priorRelay=undefined
       }
       const pending=frame.discussion
       if (pending) {
@@ -681,7 +689,7 @@ async function samplePressure(root,id,identity,options) {
   if(monitoring) {state.locked=true;state.phase='handoff'}
   if (state.locked) latches.set(identity,state)
   else if (frame?.turn) latches.delete(identity)
-  return {[unverifiedRelay]:!!frame?.transfer?.id && !autonomous,[savedKey]:frame?.saved,[scopeKey]:frame?.binding,host:'codex',source:'token_count',guard:true,phase:state.phase,locked:state.locked,
+  return {[unverifiedRelay]:!!(frame?.transfer?.id || frame?.heldRelay) && !autonomous,[savedKey]:frame?.saved,[scopeKey]:frame?.binding,host:'codex',source:'token_count',guard:true,phase:state.phase,locked:state.locked,
     limits,percent:state.percent,used:valid?s.used:null,window:valid?s.window:null,sequence:state.sequence,
     ...(frame?.intent && {intent:frame.intent}),autonomous,estimated:false,turn:frame?.turn,task:frame?.task,monitoring,
     ...(autonomous && !monitoring && frame.coordination && {coordination:frame.coordination.action,guidance:coordinationNotice(frame.coordination)}),
@@ -689,7 +697,8 @@ async function samplePressure(root,id,identity,options) {
     ...(autonomous ? {origin:frame.transfer?.origin ?? id} : {}),
     ...(unavailable && {authorization:'unavailable'}),
     notice:unavailable ? '认领后异常先停写，只读复查最多3次。同源同范围连续两次授权为真且无冲突，自动续做未完成项，勿重派。撤权、暂停或仍存疑即停。' : monitoring ? (options.language==='en' ? 'Dispatch observed. Monitor the original transfer only. Never resend.' :
-      '已检测到派发。只核对原投递，不重发、不并写。') : pressureNotice(state,options.language)}
+      '已检测到派发。只核对原投递，不重发、不并写。') : pressureNotice(state,options.language) ||
+      (autonomous && frame.resumeClaim && frame.coordination ? coordinationNotice(frame.coordination) : '')}
 }
 
 export async function preflightHandoff(root,id,sha256,options={}) {

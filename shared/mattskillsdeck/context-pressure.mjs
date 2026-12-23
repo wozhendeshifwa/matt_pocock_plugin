@@ -55,3 +55,16 @@ export function pressureNotice(state, language = 'zh') {
   }
   return (en ? 'Context ' : '上下文 ') + reading + ' · ' + msg[state.phase][en ? 1 : 0]
 }
+
+export function resumeRequest(line) {
+  // Only a direct imperative pointing back to this work may activate it.
+  // A question or a restart notice alone has no execution rights.
+  return /^(?:请|现在|请你)?(?:恢复完全自主模式[，,])?(?:继续|恢复|接着)(?:推进|执行|完成|做)?(?:原|原来的?|当前|之前的|主线|原主线|这个)?(?:任务|工作|主线|地图|项目)?(?:直到验收|直至验收)?[吧。！!]*$/.test(line) ||
+    /^(?:please )?(?:resume|continue)(?: (?:the )?(?:original |current |main )?(?:task|work|workflow))?[.!]?$/i.test(line)
+}
+
+// An unrelated request cannot spend a suspended workflow claim.
+export function relayBoundary(line) {
+  return /(?:放一放|先别|先不|改做|改为|重新授权|转到|改用|换成|先去|另外|请写|帮我|写一|写封|写个|新建|调整范围|别继续|不许|不用继续|等一下|稍等|停一停|到此为止|不同意|不允许|换到|改一下范围|改成|撤权|撤回|撤销|作废|终止|切换|换个|换一|别再|不要|禁止|仅限|仅做|只做|新任务|另一|换项目|重新开始|结束任务|改范围|取消|放弃|停止|新项目|暂停|暂缓|先停|不再|停下|手动|交互模式|\b(?:pause|stop|cancel|hold|wait|instead|different|new task|revoke|switch|do not)\b)/i.test(line) ||
+    /^(?:\$|<|#)|#\d+|[\r\n]/.test(line)
+}
