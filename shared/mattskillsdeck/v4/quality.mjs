@@ -44,6 +44,16 @@ export function qualityIndex(snapshot){
   })
 }
 
+// Execution belongs to a worker or coordinator. Acceptance belongs to
+// the revision being checked. A new checkout can invalidate only the latter.
+function executionPhase(run, entries, state) {
+  if (state==='conflict') return 'unknown'
+  if (run.paused || run.status==='paused') return 'paused'
+  const phases=entries.map(({c})=>run.execution?.[c?.id]?.phase ?? c?.status)
+  return ['stopPending','running','queued','review','rework','waiting','blocked'].find(p=>phases.includes(p)) ??
+    (phases.every(p=>p==='accepted') ? 'accepted' : phases.includes('ready') ? 'ready' : 'unknown')
+}
+
 export function overviewRows(snapshot){
   const entries=collect(snapshot)
   const rows=[]
@@ -60,7 +70,7 @@ export function overviewRows(snapshot){
       const passed=subset.filter(e=>e.state==='passed').length
       rows.push({number,parent,paused:run.paused,state,
         counts:{...counts,current:uncertain||!counts.total||counts.current!==passed?null:passed},
-        first:first?.c?.id,blocked:subset.length-passed})
+        execution:executionPhase(run,subset,state),first:first?.c?.id,blocked:subset.length-passed})
     }
     append(run.target.number,run.target.parent,all,summary?.counts??{})
     for(const entry of all.filter(e=>e.child)){
@@ -77,7 +87,7 @@ export function overviewRows(snapshot){
 export function qualityLabel(t,state){
   return ({
     conflict:t('归属冲突','Conflicting ownership'),failed:t('失败','Failed'),paused:t('暂停','Paused'),
-    blocked:t('阻塞','Blocked'),stale:t('已过期','Expired'),unknown:t('证据不全','Unverified'),
+    blocked:t('阻塞','Blocked'),stale:t('当前版本待复验','Recheck current version'),unknown:t('证据不全','Unverified'),
     pending:t('待验证','Pending'),passed:t('本地通过','Locally passed'),absent:t('未进入工厂','Not in factory')
   })[state]
 }

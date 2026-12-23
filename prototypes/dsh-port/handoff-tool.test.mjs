@@ -728,6 +728,7 @@ test('desktop workflow: observe the existing queue without sending another assig
   await write({op:'create',title:'Map',mode:'autonomous',strategy:'standard',scope:'workflow',
     criteria:[{id:'a',text:'#43 Checks',needs:['test'],dependsOn:[]}]})
   const snapshot=await write({op:'counter',criterion:'a',action:'define',caseId:'negative',input:'x',expected:'y'})
+  x.services.profileContext.home=path.join(path.dirname(x.root),'desktop-profile')
   const draft=factoryPrompt(snapshot,snapshot.runs[0],{host:'dsh'})
   assert.equal(await x.record(draft),true)
   x.submit(draft)
@@ -749,6 +750,30 @@ test('desktop workflow: observe the existing queue without sending another assig
   const saved=await readFactory(x.root)
   assert.equal(saved.revision,3)
   assert.equal(saved.runs[0].execution.a.owner,owner)
+  const input=text=>{
+    const data={id:randomUUID(),role:'user',source:{kind:'user',rpcId:randomUUID()},content:[{type:'text',text}]}
+    x.add(agent,'agent/inbox/spliced',{inserted:[data]})
+    x.add(agent,'user/message',data)
+  }
+  x.add(agent,'turn/end',{reason:{kind:'completed'}})
+  input('进度怎么样？')
+  assert.equal(await validatePressureTask(x.ctx,agent),null)
+  x.add(agent,'turn/end',{reason:{kind:'completed'}})
+  x.stop()
+  t.after(registerHandoffTool({get:x.ctx.get},x.ctx))
+  input('继续推进主线任务')
+  const restored=await validatePressureTask(x.ctx,agent)
+  assert.equal(restored?.checkpoint?.continuity?.action,'observe')
+  assert.equal(x.sent.length,1)
+  assert.equal((await x.run(check,agent)).status,'accepted')
+  const header=agent.session.header
+  agent.session.header={...header,cwd:path.dirname(x.root)}
+  assert.equal(await validatePressureTask(x.ctx,agent),null)
+  agent.session.header=header
+  assert.equal((await validatePressureTask(x.ctx,agent)).checkpoint.continuity.action,'observe')
+  input('暂停执行')
+  input('继续推进主线任务')
+  assert.equal(await validatePressureTask(x.ctx,agent),null)
   await write({op:'pause'})
   assert.equal(await validatePressureTask(x.ctx,agent),null)
 })

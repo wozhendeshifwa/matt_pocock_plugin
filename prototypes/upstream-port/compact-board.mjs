@@ -136,7 +136,14 @@ function CompactBoard({st,h,rows,render,fold,sort,include}){
     const owners=list(row.assignees).map(a=>a.login||a.name||(typeof a==='string'?a:'?')).join(', ')
     const blocks=[...new Set([...list(row.blockedBy).map(d=>d?.number??d?.key??d),...row.dependenciesRead?.openKeys||[]])].filter(n=>typeof n!=='object')
     const uncertain=specDependenciesUnknown(st,row)||row.blockedBy?.totalCount>list(row.blockedBy).length
-    const label={conflict:t('归属冲突','Conflict'),failed:t('失败','Failed'),stale:t('已过期','Expired'),
+    const phase=run?.paused?'paused':run?.execution
+    const progress={
+      running:t('执行中','In progress'),queued:t('已排队','Queued'),review:t('已提交，待审查','Submitted for review'),
+      paused:t('已暂停','Paused'),stopPending:t('正在停止','Stopping'),waiting:t('等待中','Waiting'),
+      blocked:t('执行受阻','Execution blocked'),rework:t('返工中','Rework'),ready:t('待执行','Ready'),
+      accepted:t('已完成实施','Implemented')
+    }[phase]
+    const label={conflict:t('归属冲突','Conflict'),failed:t('失败','Failed'),stale:t('当前版本待复验','Recheck current version'),
       pending:t('待验证','Pending'),blocked:t('阻塞','Blocked'),unknown:t('证据不全','Unverified')}[run?.state]
     const warning=run?.paused?t('已暂停','Paused'):uncertain?t('依赖未知','Unknown dependencies'):blocks.length?t('核对前置 ','Check dependencies ')+blocks.map(n=>'#'+n).join(', '):
       label?label+' '+(run.first||''):run?.blocked?t('待核验 ','Check ')+(run.first||run.blocked):
@@ -150,7 +157,9 @@ function CompactBoard({st,h,rows,render,fold,sort,include}){
         metric(t('历史验收','Past'),c?.historical,c?.total),
         metric(t('当前验收','Current'),c?.current,c?.total)),
       h('div',{className:'msd-measures'},
-        owners&&h('span',null,owners),label&&warning&&!warning.includes(label)&&h('strong',null,label),warning&&h('strong',null,warning),
+        owners&&h('span',null,owners),
+        progress&&!run.paused&&h('span',{'data-execution':phase},t('执行 · ','Work · '),progress),
+        label&&warning&&!warning.includes(label)&&h('strong',null,label),warning&&h('strong',null,label&&warning.startsWith(label)?t('验收 · ','Checks · '):'',warning),
         nested.length>0&&h('button',{type:'button','aria-expanded':open,disabled:!!auto,className:'dsws-btn',
           onClick:()=>toggle(id)},(open?t('收起','Collapse'):t('展开','Expand'))+' · '+nested.length)),
       (row.childrenRead&&row.childrenRead.state!=='complete'||map&&stats?.total>all.length)&&
@@ -164,7 +173,7 @@ function CompactBoard({st,h,rows,render,fold,sort,include}){
       h('h3',{style:{fontSize:14,margin:'16px 0 4px'}},title),
       items.length?items.map(row=>branch(row)):h('small',null,t('暂无匹配项','No matches')))
   }
-  return h('div',{ref:board,'data-compact-board':'',style:{minWidth:0}},
+  return h('div',{ref:board,'data-compact-board':'',style:{minWidth:0,overflowAnchor:'none'}},
     h('style',null,'[data-head-tier]{flex-wrap:wrap}[data-compact-board] .msd-measures{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;font-size:12px;line-height:1.65;margin-top:4px;font-variant-numeric:tabular-nums}[data-compact-board] .dsws-aggrow{height:auto!important;max-height:none!important;flex-wrap:wrap;min-width:0}[data-compact-board] .dsws-aggrow>div{flex-wrap:wrap!important;min-width:0}[data-compact-board] .dsws-aggrow>div:first-child>span:nth-child(2){flex:1 1 65%!important}[data-compact-board] .dsws-tt-wrap{white-space:normal!important;overflow-wrap:anywhere!important;max-height:none!important;-webkit-line-clamp:unset!important;overflow:visible!important;display:block!important}[data-compact-board] button{max-width:100%;white-space:normal}'),
     h('small',null,repository||project,overview?' · '+t('本地快照，远端待核 · ','Local only · ')+overview.at:t(' · 本地进度未知',' · Local progress unknown')),
     (pending.size>0||conflict.size>0)&&h('div',{role:'status'},t('部分父票待核实，暂不归类','Waiting for parent issues'),

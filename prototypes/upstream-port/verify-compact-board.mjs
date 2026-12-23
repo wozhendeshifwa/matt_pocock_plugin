@@ -38,10 +38,10 @@ async function scenario(host) {
     state:number===43?'CLOSED':'OPEN',type:'issue',labels:number===42?['wayfinder:map']:[],
     assignees:[{login:'owner'}],blockedBy:number===44?[43,45]:[],parentKey:[43,44].includes(number)?'42':null}))
   const state={binding:'layout-fixture',overview:{repo:'fixture/repo',at:'2026-12-21',rows:[
-    {number:42,parent:null,counts:{implemented:1,tasks:2,historical:1,current:null,total:2},blocked:2,state:'unknown'},
+    {number:42,parent:null,counts:{implemented:1,tasks:2,historical:1,current:null,total:2},blocked:2,execution:'review',state:'stale',first:'scope'},
     {number:43,parent:42,state:'unknown',counts:{implemented:0,tasks:1,historical:0,current:null,total:1}},
     {number:44,parent:42,state:'blocked',counts:{implemented:1,tasks:1,historical:1,current:0,total:1}},
-    {number:45,parent:null,state:'stale',counts:{implemented:1,tasks:1,historical:1,current:null,total:1}}]}}
+    {number:45,parent:null,execution:'review',state:'stale',counts:{implemented:1,tasks:1,historical:1,current:null,total:1}}]}}
   const calls=[]
   const rpc=fixture.services.connection.rpc
   const original=rpc.call
@@ -95,11 +95,13 @@ async function scenario(host) {
     await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))
     await new Promise(resolve=>{window.__screenshotRequest=host+(window.english?'-en':'')+'-'+width+'-'+theme;window.__screenshotDone=resolve})
     const measures=[
-      ['已关票 1/2','已实现 1/2','历史验收 1/2','当前验收 —/2'],
+      ['已关票 1/2','已实现 1/2','历史验收 1/2','当前验收 —/2','已提交，待审查','当前版本待复验 scope'],
       ['已关票','已实现 0/1','历史验收 0/1','当前验收 —/1','证据不全'],
       ['开放','已实现 1/1','历史验收 1/1','当前验收 0/1','阻塞'],
-      ['开放','已实现 1/1','历史验收 1/1','当前验收 —/1','已过期']
+      ['开放','已实现 1/1','历史验收 1/1','当前验收 —/1','已提交，待审查','当前版本待复验']
     ]
+    if(window.english && (!row(42).textContent.includes('Submitted for review') ||
+      !row(42).textContent.includes('Recheck current version scope')))throw Error('Execution and acceptance must both be visible')
     if(!window.english)measures.forEach((labels,i)=>{
       const text=Array.from(row(42+i).querySelectorAll(':scope > .msd-measures')).map(el=>el.textContent).join(' ')
       for(const label of labels)if(!text.includes(label))throw Error('Missing '+label+' in '+text)

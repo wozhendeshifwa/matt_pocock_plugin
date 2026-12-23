@@ -35,7 +35,7 @@ const terms = {
   codex: ['Codex 原生', 'Native Codex'], dsh: ['DSH 原生', 'Native DSH'],
   prepared: ['已准备', 'Prepared'], ready: ['可接续', 'Ready'], running: ['执行中', 'Running'],
   waiting: ['等待中', 'Waiting'], blocked: ['受阻', 'Blocked'], paused: ['已暂停', 'Paused'],
-  stale: ['已过期', 'Out of date'], rework: ['需返工', 'Needs rework'], accepted: ['已验收', 'Accepted'],
+  stale: ['当前版本待复验', 'Recheck current version'], rework: ['需返工', 'Needs rework'], accepted: ['已验收', 'Accepted'],
   pass: ['通过', 'Pass'], fail: ['失败', 'Fail'], progress: ['进展', 'Progress'], evidence: ['证据', 'Evidence'],
   create: ['创建', 'Create'], pause: ['暂停', 'Pause'], resume: ['解除暂停', 'Resume'],
   promote: ['转入全流程', 'Switch to full workflow'], revise: ['修订', 'Revision'], record: ['记录', 'Record'],
