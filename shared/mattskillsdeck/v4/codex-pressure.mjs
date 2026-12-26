@@ -316,13 +316,17 @@ function transientRead(error) {
     (error?.code==='ERR_SQLITE_ERROR' && [5,6].includes(error.errcode))
 }
 
+function otherMapPause(line,map) {
+  const other=/^(?:请)?(?:仅|只)(?:暂停|停止)(?:其他|另一张)?地图\s*#(\d+)[。.!！]?$/.exec(line)
+  return !!(other && map && map!==other[1])
+}
+
 function changedIntent(text,map) {
   const line=text.normalize('NFKC').trim()
   // Descriptive questions alone cannot grant, revoke or reopen a workflow.
   if (/^(?:怎么回事[?，,]\s*)?(?:自动)?交接(?:又|是否|是不是|现在|还)*(?:出现问题|出问题|失败|卡住|正常|成功)(?:了|吗|了吗)?[?]$/.test(line)) return
   if (/^(?:请|麻烦)?(?:先)?(?:稍等|等一下|等一等|等等|等会儿|等一会|缓一缓)|范围(?:改了|有变|变了)/.test(line)) return 'stop'
-  const other=/^(?:请)?(?:仅|只)(?:暂停|停止)(?:其他|另一张)?地图\s*#(\d+)[。.!！]?$/.exec(line)
-  if (other && map && map!==other[1]) return
+  if (otherMapPause(line,map)) return
   const task=line.replace(/(?:暂停|停止|取消)(?:自动)?交接|(?:stop|cancel) (?:auto(?:matic)? )?handoff/gi,'')
   if (/(?:暂停|停止|暂缓|终止|取消|先停|停一下|先别做|不要继续|\b(?:stop|pause|cancel)\b)/i.test(task)) return 'stop'
   if (/^(?:请|先|这次|现在|立即|暂时|本轮|帮我|麻烦|\s)*(?:不要|别|取消|停止|禁止|无需|不再|撤回|关闭|暂停|勿)(?:再)?(?:自动)?(?:交接|转交|开新会话|新开会话|创建会话)|(?:do not|don't|disable|cancel) (?:auto(?:matic)? )?handoff/i.test(line)) return 'manual'
@@ -596,6 +600,7 @@ function consume(frame, row) {
         frame.retry=undefined
       }
       else if (frame.auto || frame.transfer || frame.intent) {
+        if (frame.directGrant && directMessage && otherMapPause(line.normalize('NFKC'),frame.binding?.map)) return
         const intent=changedIntent(text,frame.binding?.map) ||
           (frame.directGrant && (!directMessage || !/^(?:继续(?:吧|做|执行)?[。！!]?|(?:当前)?进度[?？]?)$/.test(line)) && 'stop')
         if (!intent) return

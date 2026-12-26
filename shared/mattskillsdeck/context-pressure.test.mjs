@@ -1035,6 +1035,8 @@ test('global pressure: direct map scope verifies the owner, child, and live run 
   }
   snap.runs=[active]
   assert.equal((await x.read(opt)).autonomous,true)
+  await x.append('response_item',userText('仅暂停其他地图 #83'))
+  assert.equal((await x.read(opt)).autonomous,true)
   await x.append('response_item',userText('等一下，为什么没有上下文预警和自动交接'))
   assert.equal((await x.read(opt)).autonomous,false)
   await assert.rejects(saveCodexHandoff(x.root,x.id,'Validate scope after stop',opt))
