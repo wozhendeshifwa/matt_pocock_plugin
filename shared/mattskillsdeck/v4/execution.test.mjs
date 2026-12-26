@@ -157,6 +157,16 @@ test('linked worktree starts independently and its candidate must belong to the 
   assert.equal(integrated.runs[0].registrations[0].status,'registered')
   assert.equal((await readFactory(root)).runs[0].registrations[0].revision,revision+2)
   assert.equal(integrated.runs[0].execution.a.integration,commit)
+  // A legacy report can lack an intent. Restore only the original verified
+  // entry, never an additional passing event or a replacement proof.
+  const {createHash}=await import('node:crypto')
+  const receiptDir=join(root,folder,'registration-'+createHash('sha256').update(report.requestId).digest('hex'))
+  const {rename}=await import('node:fs/promises')
+  await rename(receiptDir,join(root,folder,'legacy-fixture'))
+  assert.equal((await readFactory(root)).runs[0].registrations,undefined)
+  const recovered=await apply(root,owner,verify)
+  assert.equal(recovered.revision,integrated.revision)
+  assert.deepEqual(recovered.runs[0].registrations,[{...integrated.runs[0].registrations[0],failures:[]}])
   await assert.rejects(apply(root,owner,{...verify,result:'fail'}),/冲突/)
   assert.equal((await readFactory(root)).revision,integrated.revision)
   await apply(root,owner,{...verify,result:'fail',actual:'错误实现被采纳',proof:'观察到反例失败，输出错误'})
@@ -180,12 +190,23 @@ test('linked worktree starts independently and its candidate must belong to the 
     proof:folder+'desktop.md:1',observation:{checks:[row]}})
   assert.equal(reported.runs[0].schedule.requests.find(r=>r.id===request.id)?.status,'passed')
   await assert.rejects(sign(other,'spec',2),/复用/)
-  await sign(other,'spec',3)
   const fourth='codex-'+'5'.repeat(64)
+  const stage=(actor,kind,n)=>apply(root,actor,{...item,op:'evidence',kind,result:'pass',proof:source+':'+n,
+    requestId:'stage-'+kind,stageOnly:true})
+  await stage(other,'spec',3)
+  const staged=await stage(fourth,'quality',5)
+  const waiting=staged.runs[0].registrations.filter(row=>row.status==='pending')
+  assert.equal(waiting.length,2)
+  const first=await writeFactory(root,waiting.find(row=>row.kind==='spec').retry,undefined,()=>other)
+  const second=first.runs[0].registrations.find(row=>row.requestId==='stage-quality')
+  assert.equal(second.status,'pending')
+  assert.equal(second.retry.revision,first.revision)
   await assert.rejects(sign(fourth,'quality',3),/复用/)
   await assert.rejects(sign(fourth,'quality',4),/原始观察/)
   await assert.rejects(sign(worker,'quality',5),/独立/)
-  const passed=await sign(fourth,'quality',5)
+  const passed=await writeFactory(root,second.retry,undefined,()=>fourth)
+  assert.equal(passed.runs[0].registrations.find(row=>row.result==='fail').proofState,'unverified')
+  assert.equal(passed.runs[0].registrations.find(row=>row.requestId==='stage-quality').status,'registered')
   assert.equal(passed.runs[0].status,'accepted')
   assert.equal(passed.runs[0].criteria[0].acceptance.sources.length,5)
   const history=passed.runs[0].registrations
@@ -204,6 +225,20 @@ test('linked worktree starts independently and its candidate must belong to the 
   const changed=await readFactory(root)
   assert.notEqual(changed.runs[0].status,'accepted')
   assert.notEqual(changed.runs[0].execution.a.phase,'accepted')
+})
+
+test('a revised condition cannot reuse the earlier observation, whose original binding remains readable',async()=>{
+  const {duplicateReport,registration}=await import('./registration.mjs')
+  const plan=id=>[{id:'a',text:'#43 draft',plan:{conditions:[{id,checks:[]}]}}]
+  const command={op:'evidence',map:'42',revision:1,criterion:'a',execution:true,requestId:'source',actor:owner,
+    kind:'test',head:tree,result:'pass',proof:'tests.md:1'}
+  const log=[{}, {command}]
+  const run={target:{kind:'map'},map:'42',criteria:plan('new'),events:[
+    {op:'create',criteria:plan('original'),revision:1},
+    {...command,revision:2},
+    {op:'revise',criteria:plan('new'),revision:3,affected:['a']}]}
+  assert.deepEqual(registration(run,log[1]).conditions,['original'])
+  assert.equal(duplicateReport(log,run,{...command,requestId:'reuse',revision:3}),undefined)
 })
 
 test('deployment readback needs current acceptance, latest success and exact integration',async()=>{

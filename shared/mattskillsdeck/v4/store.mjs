@@ -1,4 +1,4 @@
-import { checkRegistration, duplicateReport, registration, prepareRegistration, registrations } from './registration.mjs'
+import { checkRegistration, duplicateReport, registration, prepareRegistration, registrations, hasRegistration } from './registration.mjs'
 import {hasObservation,normalizedText} from './observation.mjs'
 import {automaticObservation,nativeMethod,originalHost,reviewedPlan} from './native-check.mjs'
 import {isOccupied,authorizeExecution,executionFacts,verifyExecutionTicket} from './execution.mjs'
@@ -523,6 +523,27 @@ export function previewId({ projectId, map, revision, head, criteria, counterCha
   return hash(JSON.stringify([projectId, map, revision, head, criteria, counterChanges]))
 }
 
+// Older execution logs have no intent directory. Backfill only a current,
+// independently rechecked original, without appending another passing event.
+async function recoverReceipt(state,run,entry,verify,identify) {
+  const {command}=entry
+  const folder=join(state.dir,revisionName(run.events[0].revision))
+  const io={directory,readLocal}
+  const intent=registration(run,entry)
+  if(await hasRegistration(folder,intent,io)) return
+  const item=run.criteria.find(i=>i.id===command.criterion)
+  if(run.paused || !item || command.head!==state.head || command.result!=='pass' ||
+     !entry.measurement || entry.measurement!==entry.currentDigest ||
+     !command.certification || command.certification.binding.revision!==criterionRevision(run,item) ||
+     duplicateReport(state.log,run,command)!==entry ||
+     await integratedCommit(state.root)!==command.integration ||
+     await verifyExecutionTicket(state.root,run,command)!==command.ticketNode)
+    throw Error('无法补登记，需重新核实原始凭据和当前版本。')
+  if(verify) await verify()
+  if(await identify()!==command.actor) throw Error('Execution session changed')
+  await prepareRegistration(folder,run,intent,io)
+}
+
 export async function writeFactory(root, command, verify, identify) {
   const original = ownCommand(command)
   command = {...original}
@@ -555,9 +576,10 @@ export async function writeFactory(root, command, verify, identify) {
     if (identify) for (const key of ['ticketNode','commit','integration','certification']) if(previous.command[key]) command[key]=previous.command[key]
     if (!isDeepStrictEqual(previous.command, command)) throw new Error('requestId was used for another command')
     if (reporting && previous.measurement!==previous.currentDigest) throw Error('原始凭据变化')
-    if (reporting && expected!==undefined) {
+    if (reporting) {
       const run=snapshot(state).runs.find(r=>r.map===command.map)
       checkRegistration(expected,registration(run,previous))
+      await recoverReceipt(state,run,previous,verify,identify)
     }
     return scheduled(state, command.revision + 1 === state.log.length && previous.version === state.head ? command : null)
   }
@@ -587,7 +609,9 @@ export async function writeFactory(root, command, verify, identify) {
     if (duplicate) {
       checkRegistration(expected,registration(prior,duplicate))
       if (duplicate.measurement!==duplicate.currentDigest) throw Error('原始凭据变化')
-      return scheduled(state,duplicate===state.log.at(-1) ? duplicate.command : null)
+      await recoverReceipt(state,prior,duplicate,verify,identify)
+      const result=await scheduled(state,duplicate===state.log.at(-1) ? duplicate.command : null)
+      return {...result,registeredRequestId:duplicate.command.requestId}
     }
   }
   if (['revise','retire'].includes(command.op) && Object.values(prior?.execution ?? {}).some(isOccupied))

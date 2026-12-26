@@ -59,17 +59,27 @@ async function readIntent(folder,name,{directory,readLocal}) {
 }
 
 // Only unrelated writes may advance the append cursor. Never rebase across
-// pauses, revisions, reassignment, or other reports on the same criterion.
-function canRetry(run,request,revision) {
-  return revision>=request.revision && !run.events.some(e=>
-    e.revision>request.revision && e.revision<=revision && e.op!=='record' &&
-    (!e.criterion || e.criterion===request.criterion))
+// pauses, changes to this criterion, or reassignment. A passing review
+// from the other signer is independent. Admission rechecks both sources.
+function canRetry(run,{request,actor},revision) {
+  const partner=request.kind==='spec'?'quality':request.kind==='quality'?'spec':null
+  return revision>=request.revision && !run.events.some(e=>{
+    if(e.revision<=request.revision || e.revision>revision || e.op==='record') return false
+    if(e.op==='revise') return e.affected.includes(request.criterion)
+    if(e.criterion && e.criterion!==request.criterion) return false
+    return !(partner && e.op==='evidence' && e.kind===partner && e.result==='pass' &&
+      e.execution && e.actor!==actor && e.head===request.head)
+  })
 }
 
 function matches(run,saved,current) {
   const revision=current.request.revision
-  return canRetry(run,saved.request,revision) &&
+  return canRetry(run,saved,revision) &&
     isDeepStrictEqual({...saved,request:{...saved.request,revision}},current)
+}
+
+export async function hasRegistration(folder,intent,io) {
+  return io.directory(join(folder,key(intent.requestId)))
 }
 
 export async function prepareRegistration(folder, run, intent, io) {
@@ -115,7 +125,7 @@ export async function registrations(folder, run, log, io) {
     })
     const entry=byRequest.get(intent.requestId)
     if (!entry) {
-      const live=canRetry(run,request,log.length)
+      const live=canRetry(run,intent,log.length)
       rows.push(live ? {...summary,status:'pending',retry:{...request,revision:log.length,registration:scope(intent)}}
         : {...summary,status:'invalidated'})
       continue
@@ -125,7 +135,8 @@ export async function registrations(folder, run, log, io) {
         matches(run,intent,registration(run,entry))) {
       status=entry.measurement && entry.currentDigest!==entry.measurement ? 'invalidated' : 'registered'
     }
-    rows.push({...summary,status,revision:entry.command.revision+1})
+    const proofState=!entry.measurement?'unverified':entry.measurement===entry.currentDigest?'intact':'missing-or-changed'
+    rows.push({...summary,status,proofState,revision:entry.command.revision+1})
   }
   return rows
 }

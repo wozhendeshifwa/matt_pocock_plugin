@@ -14,6 +14,16 @@ const saveTool = 'deck_handoff_save'
 const meterTool = 'deck_context_pressure'
 const instructions = '用 deck_handoff_save({summary}) 保存并校验，按返回的 file 调用一次 deck_handoff_start({file})。只用 check:true 监看。'
 
+export function reportResult(result,request){
+  const {revision}=result
+  if(request.op!=='evidence' && request.action!=='verify') return {status:'recorded',revision}
+  const run=result.runs.find(r=>r.map===request.map)
+  const receipt=run?.registrations?.find(row=>row.requestId===(result.registeredRequestId??request.requestId))
+  if(!receipt) return {status:'unverified',revision}
+  if(receipt.status!=='registered') return {status:receipt.status,revision}
+  return {status:receipt.proofState==='intact'?'recorded':'unverified',revision}
+}
+
 function route(selection) {
   return selection?.provider && selection.model ? JSON.stringify([selection.provider, selection.model]) : ''
 }
@@ -292,8 +302,7 @@ export function registerContextPressure(ctx, owner = ctx, notify = desktopNotice
         }
         const {writeFactory}=await import(new URL('v4/store.mjs',shared))
         const result=await writeFactory(session.root,request,undefined,identify)
-        const receipt=result.runs.find(r=>r.map===request.map)?.registrations?.find(row=>row.requestId===request.requestId)
-        return {status:receipt?.status==='pending' ? 'pending' : 'recorded',revision:result.revision}
+        return reportResult(result,request)
       } catch {return {status:'unverified',reason:'核实会话、工厂版本和责任方，先读 status，勿重复回报。'}}
     })
   const disposers = [tools.register(report,{when:({agent})=>{

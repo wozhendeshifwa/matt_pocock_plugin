@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } f
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
-import { registerContextPressure, readContextPressure } from './host/context-pressure.mjs'
+import { registerContextPressure, readContextPressure, reportResult } from './host/context-pressure.mjs'
 import { registerHandoffTool, recordHandoffDraft } from './host/handoff-tool.mjs'
 import { mapExecutionRequest } from '../../shared/mattskillsdeck/map-execution-prompt.mjs'
 import { dshSkillText } from './host/skill-invocation.mjs'
@@ -14,6 +14,23 @@ import { createReadRpc } from './host/read-rpc.mjs'
 import { readFactory, writeFactory } from '../../shared/mattskillsdeck/v4/store.mjs'
 
 // Desktop 0.2.2 event, projection and guard contracts. No external sessions.
+test('DSH only acknowledges the matching registration after durable readback',()=>{
+  const request={map:'42',op:'evidence',requestId:'item'}
+  const row={requestId:'item',status:'registered',proofState:'intact'}
+  const result={revision:7,runs:[{map:'42',registrations:[row]}]}
+  assert.equal(reportResult(result,request).status,'recorded')
+  for(const status of ['pending','invalidated','conflict']){
+    row.status=status
+    assert.equal(reportResult(result,request).status,status)
+  }
+  row.status='registered'
+  row.proofState='unverified'
+  assert.equal(reportResult(result,request).status,'unverified')
+  row.requestId='another'
+  row.proofState='intact'
+  assert.equal(reportResult(result,request).status,'unverified')
+})
+
 async function fixture(t, mode = 'autonomous') {
   const dir = await mkdtemp(path.join(await realpath(tmpdir()), 'dsh-pressure-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
