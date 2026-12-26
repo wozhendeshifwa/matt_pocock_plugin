@@ -1,5 +1,5 @@
 import {hasObservation,normalizedText} from './observation.mjs'
-import {reviewedPlan} from './native-check.mjs'
+import {automaticObservation,nativeMethod,originalHost,reviewedPlan} from './native-check.mjs'
 import {isOccupied,authorizeExecution,executionFacts,verifyExecutionTicket} from './execution.mjs'
 import {verificationSummary,compactPlan,checkRegressions} from './acceptance-plan.mjs'
 import {checkRemoteTarget,checkDispatchTarget} from './issue-identity.mjs'
@@ -244,19 +244,37 @@ function bindSource(state,run,command,line,measurement) {
     const planHosts=planEndorsement(item,kind,line)
     if (planHosts) return {binding,observation,planHosts}
   }
-  if (['codex','dsh'].includes(kind) && rows.some(row=>row.trace?.field==='planReview')) {
+  const native=['codex','dsh'].includes(kind)
+  const method=native && item.needs.includes(kind) ? nativeMethod(item) : 'legacy'
+  if (method==='blocked') throw Error('当前验证计划无法完整核实。')
+  if (method==='independent') {
     const [row]=rows
     const event={...command,certification:{binding}}
     const intact=item.evidence.every(e=>{
       const entry=state.log[e.revision-1]
       return entry?.measurement && entry.measurement===entry.currentDigest
     })
-    if (!intact || rows.length!==1 || !reviewedPlan(item,event,row,command.revision+1))
+    if (!intact || rows.length!==1 || row.trace?.field!=='planReview' || !reviewedPlan(item,event,row,command.revision+1))
       throw Error('缺少本轮独立签署或原始凭据已变化。')
     if (line!==JSON.stringify({actual:row.actual,findings:row.findings}))
       throw Error('请逐项封存原生实测与位置。')
-  }
+  } else if (native && rows.some(row=>row.trace?.field==='planReview')) throw Error('当前计划未指定独立复核。')
   return {binding,observation}
+}
+
+// Never let a supplemental regression or an older, less strict receipt stand
+// in for the original request when the saved plan requires its own check.
+function nativeSource(item,event,requests,method) {
+  return requests.some(r=>{
+    if (r.check.stage!=='native' || r.check.host!==event.kind || !r.check.criteria.includes(item.id) ||
+        r.status!=='passed' || r.actor!==event.actor || r.revision!==event.revision) return false
+    if (method==='legacy' || !item.needs.includes(event.kind)) return true
+    if (!originalHost(r.check,item.id,event.kind)) return false
+    const row=event.observation?.checks?.find(entry=>entry.id===r.id)
+    if (!row?.trace) return false
+    if (method==='automatic') return automaticObservation(item,r.check,row.trace)
+    return method==='independent' && row.trace.field==='planReview' && reviewedPlan(item,event,row,event.revision)
+  })
 }
 
 function reports(run,item){
@@ -432,18 +450,17 @@ async function scheduled(state, command) {
       const fact=run.execution[item.id]
       const terminal=!run.criteria.some(c=>c.dependsOn.includes(item.id))
       const sources=reports(run,item).filter(e=>e?.result==='pass')
+      const method=nativeMethod(item)
+      if (method==='blocked' && sources.length) (item.sourceGaps??=[]).push('verification-plan')
       for(const e of sources) {
         const b=e.certification?.binding
         const entry=state.log[e.revision-1]
         const native=['codex','dsh'].includes(e.kind)
-        const planned=native && e.observation?.checks?.find(row=>row.trace?.field==='planReview')
         const gap=!fact || !e.execution || !b || !entry.measurement || entry.measurement!==entry.currentDigest ||
           b.projectId!==state.projectId || b.runId!==run.runId || b.ticket!==e.ticketNode ||
           b.revision!==criterionRevision(run,item) || b.criterion!==item.id || b.kind!==(e.kind ?? 'counter:'+e.caseId) || b.actor!==e.actor ||
           b.head!==e.head || b.integration!==e.integration || (terminal && (!integration || integration!==e.integration)) ||
-          (planned && !reviewedPlan(item,e,planned,e.revision)) ||
-          (native && !run.schedule.requests.some(r=>(!planned || r.id===planned.id) && r.check.stage==='native' && r.check.host===e.kind &&
-            r.check.criteria.includes(item.id) && r.status==='passed' && r.actor===e.actor && r.revision===e.revision))
+          (native && !nativeSource(item,e,run.schedule.requests,method))
         if(gap) (item.sourceGaps??=[]).push(b?.kind ?? e.kind ?? e.caseId)
       }
     }
