@@ -36,6 +36,8 @@ const help = [
   '      "criterion":"ui","state":"waiting","head":"…","workerId":"…","note":"整图主管排队，待隔离执行者确认开始"}',
   '写入结果不明先查 events.requestId。仅完全相同的请求可重试。冲突时重读，切勿盲目重放工作。',
   '',
+  '子票和独立票从 verification-plan JSON 围栏读取，逐条沿用原复选框 text 和稳定 id，plan.conditions=[{id,requirement,checks:[{id,expected,method,procedure,role,environment,evidence,version}]}]。',
+  'method 用 automatic、independent 或 unsupported。整图每个 #子票 只建一个任务，conditions 收齐该票原文。回读 acceptance.verification 核对条件数、检查数与缺口。看板按工厂条目计数，检查不增加分母，计划不证明通过。',
   '验收计划：criteria 每项 text 对照原票预期，plan 带 source（如 #23）、negative（负例）、test（步骤）、regression（auto）。',
   '有勾选项的工单逐项保留原文；插件须 needs 包含 test、codex、dsh。简单无勾选项工单可由 text 生成精简计划。',
   'intake <projectId> <interactive|autonomous> <standard|parallel|persistent> <codex|dsh> <zh|en> 从标准输入读取当前 revision、head、map、target。',

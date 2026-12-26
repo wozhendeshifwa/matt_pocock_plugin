@@ -1,3 +1,4 @@
+import {checkChildConditions} from './acceptance-plan.mjs'
 import {checkRemoteTarget} from './issue-identity.mjs'
 
 const active = new Set(['queued','running','waiting','blocked','stopPending'])
@@ -104,6 +105,7 @@ export async function verifyExecutionTicket(root, run, event) {
   const details={}
   const nodes=await checkRemoteTarget(root,target,run.createdAt,run.target.kind==='map'?null:run.nodes,null,details)
   if (!details.availableTask || !run.nodes?.length || run.target.kind==='map' && nodes[1]!==run.nodes[0]) reject('工单已分配或不可接。')
+  if (run.target.kind==='map') checkChildConditions(item,details.specification)
   const first=run.events.find(e=>e.criterion===event.criterion && e.execution)
   if (first && first.ticketNode!==nodes[0]) reject('工单身份已变化。')
   return nodes[0]

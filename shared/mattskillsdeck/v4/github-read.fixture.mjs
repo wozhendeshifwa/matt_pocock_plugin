@@ -23,6 +23,7 @@ registerHooks({
           if (args[0]!=='issue') issue.data.repository.issue.id='id'+id
           else {
             issue.id='id'+id
+            if (id===49) issue.body=await (await import('node:fs/promises')).readFile(root+'/issue.txt','utf8')
             if (id>=50) Object.assign(issue,{
               labels:[{name:id===51?'wontfix':'ready-for-agent'}],assignees:id===52?[{login:'owner'}]:[]
             })

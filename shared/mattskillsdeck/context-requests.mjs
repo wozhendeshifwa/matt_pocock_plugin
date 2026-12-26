@@ -5,7 +5,7 @@ import { factoryPreparation, factoryOptions, factoryPolicy, domainPolicy, handof
 
 export const CONTEXT_REQUEST_VERSION = 3
 
-export function compactSkillPrefix(skill,host,mode,scope,language='zh') {
+export function compactSkillPrefix(skill,host,mode,scope,language='zh',planOnly=false) {
 const skillGoals = new Map(Object.entries({
   wayfinder: ['画出决策地图，逐项厘清未知。', 'Map decisions and resolve open questions.'],
   'diagnosing-bugs': ['复现问题，定位根因，提出回归场景。', 'Reproduce the bug, isolate the cause and propose regression cases.'],
@@ -21,11 +21,16 @@ const skillGoals = new Map(Object.entries({
 }))
 
   const en=language==='en'
+  const verification = (en
+    ? 'For child and standalone tickets write one checkbox per requirement and a fenced verification-plan JSON array. Preserve stable IDs and exact checkbox text. Re-read after saving. Copy into plan.conditions per criterion (group all child conditions under one #N map task). '
+    : '子票和独立票逐条写复选框，附 verification-plan 围栏代码块，内容为 JSON 数组。保留稳定 ID 和复选框原文，保存后回读。逐项填入 plan.conditions，整图同一 #票号 归入一个任务。') +
+    '[{id,requirement,checks:[{id,expected,method,procedure,role,environment,evidence,version}]}] method=automatic|independent|unsupported'
+  if (planOnly) return verification
   const auto=mode==='autonomous'
   const preparation = factoryPreparation(skill,language)
   if (preparation) return preparation
   const goal=skillGoals.get(skill) || ['按技能规则完成指定目标。','Follow the skill for the requested goal.']
-  return ['$'+skill,'🎯 '+goal[Number(en)],
+  return ['$'+skill,'🎯 '+goal[Number(en)],skill==='to-tickets' && verification,
     (auto ? (en?'Autonomous':'自主') : (en?'Interactive':'按需交互'))+' · '+
       (en?'Single stage':'单阶段执行')+
       (en?', within authority.':'，限已授权范围。'),
@@ -62,6 +67,9 @@ Only implement within authority after verification. Follow the returned prompt i
 ${command}
 核验通过且获授权才实施，在本会话按返回的 prompt 推进至验收。配置冲突、暂停、写入不明或缺授权先核对，禁止覆盖、重复创建或擅自恢复。`
   }
+  if (intake) boundary += language==='en'
+    ? '\nWhen creating tickets, follow verification-plan in CLI help and read back plan.conditions per requirement.'
+    : '\n新建票按 CLI help 写 verification-plan，逐条回读 plan.conditions。'
   const auto = options.mode === 'autonomous'
   const en = language === 'en'
   const goalHint = auto && options.host === 'dsh' && (['newWayfinder', 'newRequirementDiscussion', 'newBugWayfinder'].includes(id) ||
@@ -195,6 +203,7 @@ ${command}
   }
   lines.push(factoryPolicy(options, { compact: !!intake, single, readOnly, skill: a[0], transfer: a[0] !== 'handoff' && id !== 'fixate' }))
   if (['grill-with-docs', 'domain-modeling', 'improve-codebase-architecture', 'to-spec', 'wayfinder'].includes(a[0]) && !map) lines.push(domainPolicy(en))
+  if (a[0]==='to-tickets') lines.push(compactSkillPrefix('to-tickets',options.host,options.mode,'stage',language,true))
   if (a[0] === 'code-review') lines.push(en ? 'Use independent reviewers for spec and standards. Pin base and head. Report evidence, severity and gaps. No fixes or merge.' : '固定比较基线与最新提交，由非作者分别独立审查规格和代码质量，报告定位证据、严重程度和验证缺口。只报告，不代改或合并。')
   if (id === 'fixate' || a[0] === 'handoff') lines.push(en ? 'Record the original host, thread, project, mode, scope, strategy and pauses. Do not dispatch from this archival action.' : '注明原宿主、会话、项目、模式、执行范围、策略与暂停项。本次存档不派发任务。')
   if (issue || map) lines.push((en ? 'Target: ' : '目标：') + v('url', '{url}'), (en ? 'Scope: this target; related maps and tickets are context, not additional authorization.' : '范围：仅此目标；关联地图和票据仅作背景，不扩大授权。'))

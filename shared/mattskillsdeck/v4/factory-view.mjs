@@ -82,7 +82,7 @@ function createPreparation(React) {
       const checks = goals(selection?.specification)
       if (!checks.length && selection?.title) checks.push(selection.title)
       if (checks.length>100) return [empty(0)]
-      return checks.length ? checks.map((goal,index)=>seed(key,goal,index,[selection.title,selection.specification].join('\n'),selection.dependencies)) : [empty(0)]
+      return checks.length ? checks.map((goal,index)=>seed(key,goal,index,[selection.title,selection.specification].join('\n'),selection.dependencies,selection.specification)) : [empty(0)]
     })
     const targetKey=JSON.stringify([kind,map,parent])
     const requested=React.useRef()
@@ -99,7 +99,7 @@ function createPreparation(React) {
         keepBackup(previous=>previous ?? {title,criteria})
         setTitle(details.title)
         setCriteria(checks.map((goal,index)=>seed(map,goal,index,
-          [details.title,details.specification].join('\n'),details.dependencies)))
+          [details.title,details.specification].join('\n'),details.dependencies,details.specification)))
 
       } catch(error) { setLookupError(error.message) }
       finally { setLoading(false) }
@@ -289,6 +289,17 @@ export function createFactoryView(React, extensions = {}) {
         h('strong', null, item.id + ' · ' + item.text),
         item.acceptance && h('div',null,describe({plan:item.acceptance}), ' · ',item.needs.map(t.term).join(' / '),
           ' · ',item.acceptance.checks.join(', ')),
+        item.acceptance?.verification && h('details',null,
+          h('summary',null,t('验证计划 · 条件 ','Verification plan · conditions '),
+            item.acceptance.verification.conditionCount ?? '—', t(' · 检查 ',' · checks '),
+            item.acceptance.verification.checkCount ?? '—',
+            item.acceptance.verification.gaps.length ? t(' · 有缺口',' · gaps') : ''),
+          h('div',null,t('看板按工厂条目计数，检查不重复计入。','Board totals count factory entries once, regardless of checks.')),
+          item.acceptance.verification.gaps.map(gap=>h('div',{key:gap},gap)),
+          item.plan?.conditions?.map(c=>h('div',{key:c.id},c.id,' · ',c.requirement,
+            c.checks.map(check=>h('div',{key:check.id,className:'v4-meta'},
+              [check.id,check.method,check.expected,check.procedure,check.role,check.environment,
+                check.evidence,check.version].join(' · ')))))),
         !unsafe && !!item.acceptance?.sources?.length && h('details',null,
           h('summary',null,t('证据来源与适用版本','Evidence and version')),
           item.acceptance.sources.map(source=>h('div',{key:source.kind,className:'v4-meta'},

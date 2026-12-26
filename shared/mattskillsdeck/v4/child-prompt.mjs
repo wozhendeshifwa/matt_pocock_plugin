@@ -1,7 +1,7 @@
 import { readFactory } from './store.mjs'
 import { factoryPrompt } from './factory-prompt.mjs'
 import { checkRemoteTarget } from './issue-identity.mjs'
-import { checkRegressions } from './acceptance-plan.mjs'
+import { checkChildConditions, checkRegressions } from './acceptance-plan.mjs'
 
 // A ticket number alone is never an execution capability. Require an explicit
 // child reference in the saved plan and re-read live ownership and dependencies.
@@ -24,6 +24,7 @@ export async function childPrompt(root, {factoryMap, child, runId, revision, lan
   const details = {}
   const [node,parent] = await checkRemoteTarget(root,target,run.createdAt,null,null,details)
   if (parent!==run.nodes[0] || node===parent || !details.availableTask) reject()
+  checkChildConditions(item,details.specification)
   const latest = await readFactory(root)
   if (latest.projectId!==snapshot.projectId || latest.revision!==snapshot.revision || latest.head!==snapshot.head ||
       latest.workerId || latest.draftBlocked) reject()

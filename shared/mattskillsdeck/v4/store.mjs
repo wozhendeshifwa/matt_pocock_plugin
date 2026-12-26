@@ -1,6 +1,6 @@
 import {hasObservation,normalizedText} from './observation.mjs'
 import {isOccupied,authorizeExecution,executionFacts,verifyExecutionTicket} from './execution.mjs'
-import {compactPlan,checkRegressions} from './acceptance-plan.mjs'
+import {verificationSummary,compactPlan,checkRegressions} from './acceptance-plan.mjs'
 import {checkRemoteTarget,checkDispatchTarget} from './issue-identity.mjs'
 import {matchImprovements} from './improvement-match.mjs'
 import {progressTracker,capture,summarize} from './progress-summary.mjs'
@@ -408,6 +408,7 @@ async function scheduled(state, command) {
     for (const item of run.criteria) {
       item.acceptance = {
         ...item.plan ?? compactPlan(run,item),
+        verification:verificationSummary(run,item),
         sources:reports(run,item).filter(e=>e?.certification).map(e=>{
           const entry=state.log[e.revision-1]
           return {...e.certification.binding,proof:e.proof,digest:entry.measurement,

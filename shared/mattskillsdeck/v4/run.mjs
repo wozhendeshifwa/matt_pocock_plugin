@@ -1,3 +1,4 @@
+import { sameConditions } from './acceptance-plan.mjs'
 import { hasObservation, normalizedText } from './observation.mjs'
 import { measuredCriterion, recognizedInFormat3 } from './experiment.mjs'
 
@@ -24,6 +25,30 @@ function slug(value, key, limit = 64) {
   check(/^[a-zA-Z0-9][a-zA-Z0-9_.:-]*$/.test(value), 'Invalid ' + key)
 }
 
+function validateConditions(conditions) {
+  check(Array.isArray(conditions) && conditions.length && conditions.length <= 100, 'Invalid conditions')
+  const ids = new Set()
+  for (const condition of conditions) {
+    fields(condition, ['id','requirement','checks'])
+    slug(condition.id, 'condition id')
+    check(!ids.has(condition.id), 'Duplicate condition')
+    ids.add(condition.id)
+    text(condition.requirement, 'requirement', 2000)
+    const checks = condition.checks
+    check(Array.isArray(checks) && checks.length && checks.length <= 100, 'Invalid checks')
+    const seen = new Set()
+    for (const entry of checks) {
+      const details = ['expected','procedure','role','environment','evidence','version']
+      fields(entry, ['id','method',...details])
+      slug(entry.id, 'check id')
+      check(!seen.has(entry.id), 'Duplicate check')
+      seen.add(entry.id)
+      check(['automatic','independent','unsupported'].includes(entry.method), 'Invalid method')
+      for (const key of details) text(entry[key], key, 2000)
+    }
+  }
+}
+
 function definitions(criteria) {
   check(Array.isArray(criteria) && criteria.length && criteria.length <= 100, 'Expected 1–100 criteria')
   const items = new Map()
@@ -40,8 +65,12 @@ function definitions(criteria) {
     const required = kinds.filter(k => needs.includes(k) || k === 'spec' || k === 'quality')
     const { plan } = definition
     if (plan !== undefined) {
-      fields(plan, ['source','negative','test','regression'])
+      fields(plan, ['source','negative','test','regression','conditions'])
       for (const key of Object.keys(plan)) {
+        if (key==='conditions') {
+          validateConditions(plan.conditions)
+          continue
+        }
         check(typeof plan[key] === 'string' && plan[key].length <= 2000 && !plan[key].includes('\0'), 'Invalid plan ' + key)
       }
     }
@@ -327,7 +356,8 @@ export function revisionImpact(previous, next, counterChanges = []) {
   const changed = []
   for (const item of before) {
     const match = after.find(c => c.id === item.id)
-    if (byCriterion.has(item.id) || !match || match.text !== item.text || ['source','negative','test','regression'].some(key=>match.plan?.[key] !== item.plan?.[key]) || match.needs.join() !== item.needs.join() ||
+    if (byCriterion.has(item.id) || !match || match.text !== item.text || ['source','negative','test','regression'].some(key=>match.plan?.[key] !== item.plan?.[key]) ||
+        !sameConditions(match.plan?.conditions,item.plan?.conditions) || match.needs.join() !== item.needs.join() ||
         match.dependsOn.slice().sort().join() !== item.dependsOn.slice().sort().join()) changed.push(item.id)
   }
   for (const item of after) if (!before.some(c => c.id === item.id)) changed.push(item.id)
@@ -350,6 +380,7 @@ function revise(run, event) {
   run.criteria = next.map(item => {
     const previous = run.criteria.find(c => c.id === item.id)
     if (!previous) return item
+    if (previous.plan?.conditions && !item.plan?.conditions) throw new Error('Retain verification conditions when revising')
     if (previous.plan && !item.plan) throw new Error('Retain the acceptance plan when revising')
     Object.assign(previous, criterionDefinition(item))
     // A changed expectation is not a repair. Preserve failure, budget and

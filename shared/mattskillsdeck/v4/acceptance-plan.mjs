@@ -19,13 +19,49 @@ function requiredHosts(text) {
   return hosts.filter(([,pattern])=>pattern.test(relevant)).map(([name])=>name)
 }
 
-export function seed(number, goal, index, title='', dependencies=[]) {
+function authoredConditions(body) {
+  const blocks = [...String(body).matchAll(/^```verification-plan[ \t]*\r?\n([\s\S]*?)^```[ \t]*\r?$/gm)]
+  const markers = String(body).match(/^```verification-plan\b/gm)
+  if (!markers) return []
+  if (markers.length===1 && blocks.length===1) {
+    try {
+      const entries = JSON.parse(blocks[0][1])
+      const required = goals(body)
+      if (Array.isArray(entries) && entries.length && entries.length===required.length &&
+          entries.every(c=>typeof c?.id==='string' && /^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,63}$/.test(c.id)) &&
+          new Set(entries.map(c=>c.id)).size===entries.length &&
+          required.every(goal=>entries.filter(c=>c.requirement===goal).length===1) &&
+          new Set(required).size===required.length) return entries
+    } catch { /* Report malformed ticket data at the save boundary. */ }
+  }
+  throw Error('请核对 verification-plan JSON、稳定 ID 和逐项对应的原文')
+}
+
+// Compare JSON data independent of object key order. Array order is retained.
+export function sameConditions(left,right) {
+  const encode = value => JSON.stringify(value, (_,entry)=>
+    entry && typeof entry==='object' && !Array.isArray(entry)
+      ? Object.fromEntries(Object.keys(entry).sort().map(key=>[key,entry[key]])) : entry)
+  return encode(left)===encode(right)
+}
+
+export function checkChildConditions(item,body) {
+  const authored=authoredConditions(body)
+  if (authored.length && !sameConditions(item.plan?.conditions,authored))
+    throw Error('verification-plan 与子票原文不符，请核对 '+item.id)
+}
+
+export function seed(number, goal, index, title='', dependencies=[], body='') {
+  let condition
+  // An invalid remote draft must not break rendering. checkPlan rejects it on save.
+  try { condition=authoredConditions(body).find(c=>c.requirement===goal) } catch {}
+
   const label=title+'\n'+goal
   const plugin = pluginChange(label)
   const needs=['test',...(plugin ? ['codex','dsh'] : requiredHosts(label))]
-  return {id:'c'+(index+1), text:goal, dependsOn:[],
+  return {id:condition?.id ?? 'c'+(index+1), text:goal, dependsOn:[],
     needs,
-    plan:{source:reference(number,dependencies),
+    plan:{...(condition && {conditions:[condition]}),source:reference(number,dependencies),
       negative:'在前置未满足时复测「'+goal.slice(0,180)+'」，不得误报通过',
       test:'复现「'+goal.slice(0,180)+'」，记录实际结果与预期差异',regression:'auto'}}
 }
@@ -44,6 +80,22 @@ export function editPlan(h, item, update, disabled, t) {
       onChange:e=>update({plan:{...item.plan,[key]:e.target.value}}),
     }))
   })
+}
+
+export function verificationSummary(run,item) {
+  const child = run.target.kind==='map' && /^#([1-9]\d*)(?:\s|$)/.exec(item.text.trim())
+  const ticket = child ? Number(child[1]) : run.target.number
+  const conditions = item.plan?.conditions
+  if (!conditions) return {ticket,conditionCount:null,checkCount:null,gaps:['conditions:missing']}
+  const gaps = []
+  let checkCount = 0
+  for (const condition of conditions) {
+    checkCount += condition.checks.length
+    for (const check of condition.checks) {
+      if (check.method==='unsupported') gaps.push(condition.id+'.'+check.id+':unsupported')
+    }
+  }
+  return {ticket,conditionCount:conditions.length,checkCount,gaps}
 }
 
 export function describe(item) {
@@ -87,6 +139,12 @@ export function checkPlan(run, issue, repo) {
   const problem = planProblem(run)
   if (problem) throw Error(problem)
   if (!run.criteria?.length || String(issue.number)!==run.map) throw Error('请核对目标并填写验收计划')
+  const authored = authoredConditions(issue.body)
+  for (const condition of authored) {
+    const item=run.criteria.find(c=>c.text.trim()===condition.requirement)
+    if (item?.id!==condition.id || !sameConditions(item?.plan?.conditions,[condition]))
+      throw Error('verification-plan 与原票不符，请重新核对 '+condition.id)
+  }
   const required = goals(issue.body)
   const plugin = pluginChange(issue.title) || repo.toLowerCase()==='wozhendeshifwa/matt_pocock_plugin'
   const source = reference(issue.number,issue.blockedBy?.nodes ?? [])
