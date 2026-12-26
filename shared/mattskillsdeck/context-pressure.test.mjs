@@ -1011,7 +1011,9 @@ test('host hook blocks business at 80% independently of Deck calls', async t=>{
   assert.deepEqual(await call('mcp__deck-sidebar-probe__deck_handoff_save'),{})
   const y=await fixture(t,{interactive:true})
   await y.tokens(9500)
-  assert.deepEqual(await pressureHook({hook_event_name:'PreToolUse',session_id:y.id,cwd:y.root,tool_name:'Bash'},y.opt),{})
+  const ordinary=await pressureHook({hook_event_name:'PreToolUse',session_id:y.id,cwd:y.root,tool_name:'Bash'},y.opt)
+  assert.match(ordinary.systemMessage,/不会自动派发/)
+  assert.equal(ordinary.hookSpecificOutput.permissionDecision,undefined)
 })
 test('global pressure: warning visible once per threshold, ordinary chats never launch',async t=>{
   const {pressureHook}=await import('./v4/pressure-hook.mjs')
