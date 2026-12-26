@@ -1,5 +1,9 @@
 import {codexPressure} from './codex-pressure.mjs'
 import {fork} from 'node:child_process'
+import {mkdir,writeFile} from 'node:fs/promises'
+import {homedir} from 'node:os'
+import path from 'node:path'
+import {createHash} from 'node:crypto'
 import {pathToFileURL} from 'node:url'
 
 const closeout = new Set(['deck_context_pressure','deck_handoff_save'].flatMap(name =>
@@ -12,6 +16,20 @@ export async function pressureHook(input,options={}) {
   if (!id || !cwd || options.excluded?.includes(id) ||
       !['PreModelRequest','PreCompact','PreToolUse','PostToolUse','Stop'].includes(event)) return {}
   const state=await codexPressure(cwd,id,options)
+  if (input.turn_id && input.turn_id!==state.turn) return {}
+  if (event==='PreModelRequest' && state.turn && state.phase==='warn' && !state.locked &&
+      state.notice && !state.monitoring) {
+    // Hooks run in separate processes. Never store the prompt in a marker.
+    const root=options.home || process.env.CODEX_HOME || path.join(homedir(),'.codex')
+    const folder=path.join(root,'deck-relay-v1','notices')
+    const threshold=state.percent>=state.limits.force ? state.limits.force : state.limits.warn
+    const key=createHash('sha256').update(JSON.stringify([id,state.turn,threshold])).digest('hex')
+    try {
+      await mkdir(folder,{recursive:true})
+      await writeFile(path.join(folder,key),String(threshold),{flag:'wx',mode:0o600})
+    } catch(error) { if(error.code==='EEXIST')return {} }
+    return {systemMessage:state.notice+(state.autonomous?'':' 当前未核实自动交接授权，不会自动派发。')}
+  }
   if (!state.autonomous || !state.locked ||
       (input.turn_id && input.turn_id!==state.turn)) return {}
   if (options.launch || state.monitoring) {

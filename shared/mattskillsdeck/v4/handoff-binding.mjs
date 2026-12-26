@@ -58,6 +58,21 @@ function draftScope(binding,snapshot,run) {
 const pendingRows=run=>Object.entries(run.execution??{}).filter(([,row])=>
   !['accepted','revoked','stopped'].includes(row.phase))
 
+// A direct request names a map, not a global grant over any runnable project.
+// Recheck on both sampling and dispatch, since a worker can stop in between.
+export function ownsRequestedMap(snap,binding) {
+  const matches=snap.runs.filter(r=>r.map===binding.map)
+  if (matches.length!==1 || snap.workerId || snap.draftBlocked) return false
+  const [run]=matches
+  if (run.target?.kind!=='map' || String(run.target.number)!==binding.map ||
+      !run.runId || !run.nodes?.length || run.paused || run.scope!=='workflow' ||
+      run.mode!=='autonomous' || run.status==='accepted' || !run.criteria.length) return false
+  if (binding.child && run.criteria.filter(c=>c.text.trim().split(/\s/)[0]==='#'+binding.child).length!==1) return false
+  const pending=pendingRows(run)
+  return pending.length ? pending.every(([,r])=>r.owner===binding.owner) :
+    Object.values(run.execution??{}).some(r=>r.phase==='accepted' && r.owner===binding.owner)
+}
+
 function relayReady(run,owner) {
   const rows=pendingRows(run)
   if (!rows.length || run.scope!=='workflow') return false
@@ -205,12 +220,17 @@ export async function liveHandoff(root,binding,adapter,continuing=false,sender,o
   const active=r=>r?.runId && r.nodes?.length && r.mode==='autonomous' &&
     !r.paused && r.head===snap.head && (['prepared','running','ready','rework'].includes(r.status) || observingQueue(r) || eligible(r) || betweenTickets(r))
   let run
+  if (binding.directMap) {
+    if (!ownsRequestedMap(snap,binding)) fail()
+    binding={...binding,intakeProject:snap.projectId,strategy:snap.runs.find(r=>r.map===binding.map).strategy}
+  }
   if (binding.intakeProject) {
     if (binding.intakeProject!==snap.projectId || !binding.owner) fail()
     const owned=snap.runs.filter(r=>(active(r) || observation?.forced && r.status==='stale' && r.mode==='autonomous' && !r.paused) && r.scope==='workflow' && r.strategy===binding.strategy &&
       (pendingRows(r).some(([,row])=>row.owner===binding.owner) ||
         !pendingRows(r).length && Object.values(r.execution??{}).some(row=>row.owner===binding.owner && row.phase==='accepted')))
-    if (owned.length!==1 || !matchesSubject(owned[0],binding.subjects)) fail()
+    if (owned.length!==1 || (binding.directMap && owned[0].map!==binding.map) ||
+        !matchesSubject(owned[0],binding.subjects)) fail()
     run=owned[0]
   } else run=snap.runs.find(r=>r.map===binding.map)
   if (binding.intakeProject && sender && binding.owner!=='codex-'+hash(sender)) fail()

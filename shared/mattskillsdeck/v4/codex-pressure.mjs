@@ -1,4 +1,4 @@
-import {draftBinding,liveHandoff,coordinationNotice} from './handoff-binding.mjs'
+import {draftBinding,liveHandoff,coordinationNotice,ownsRequestedMap} from './handoff-binding.mjs'
 const savedKey=Symbol('saved')
 const unverifiedRelay=Symbol('unverifiedRelay')
 const scopeKey=Symbol('scope')
@@ -8,7 +8,7 @@ import {fileURLToPath} from 'node:url'
 import {open, lstat, mkdir, realpath, stat, readdir} from 'node:fs/promises'
 import {homedir} from 'node:os'
 import path from 'node:path'
-import {pressureLimits, pressureNotice, pressureState, resumeRequest, relayBoundary} from '../context-pressure.mjs'
+import {pressureLimits, pressureNotice, pressureState, resumeRequest, relayBoundary, directFactoryScope, directAutonomy} from '../context-pressure.mjs'
 import {codexContinuation,handoffPolicy} from '../factory.mjs'
 import {contextRequest,compactSkillPrefix} from '../context-requests.mjs'
 
@@ -565,6 +565,8 @@ function consume(frame, row) {
             line.length<=1000 && !changedIntent(line) &&
             !/[\r\n?？“”「」"<>]|示例|引用|翻译|复述|提示词|如果|假设|不要|禁止|不得|撤销|取消|暂停|交接|仅当|无须|无需/.test(line) &&
             /(?:^|[。！])(?:请)?(?:继续|全程|完全)自主(?:推进|执行)[，,]?直到验收(?:通过)?(?:[。！]|$)/.test(line)
+          const plain=direct && !frame.retired && !frame.monitoring && !changedIntent(line)
+          const requested=plain && directFactoryScope(line)
           const intake=direct && workflowIntake(text,frame)
           if (/^(?:\$[a-z]|完全自主，仅主代理交接本试验。|Autonomous lead only\.)/.test(text) || managed(text)) frame.intake=undefined
           if (intake) {
@@ -573,13 +575,17 @@ function consume(frame, row) {
           }
           const renewed=direct && frame.intake && renewWorkflow(text)
           const follow=direct && frame.priorRelay && requestedRelayTicket(text)
-          if (follow) {
+          if (requested) {
+            frame.intake=undefined
+            frame.auto=true
+            frame.binding={...requested,directMap:true,owner:'codex-'+digest(frame.id)}
+          } else if (follow) {
             Object.assign(frame,frame.priorRelay)
             frame.renewTicket=follow
           } else if (intake || renewed) {
             frame.auto=true
             frame.binding=renewed ? {...frame.intake,...renewed} : frame.intake
-          } else frame.auto = explicitLead || (frame.lead && !frame.delegated && managed(text))
+          } else frame.auto = explicitLead || (plain && directAutonomy(line)) || (frame.lead && !frame.delegated && managed(text))
         }
         if (frame.auto && !frame.expectSkill) frame.expectSkill=/^\$([a-z][a-z0-9-]*)\r?\n/.exec(text)?.[1]
         if (frame.auto && !frame.binding) {
@@ -690,6 +696,10 @@ async function samplePressure(root,id,identity,options) {
         frame.parentTurn=turn
         frame.transfer={source,id:proof.file.slice(0,-3),hashes:[proof.sha],server:true}
       }
+    }
+    if (frame.active && frame.auto && frame.binding?.directMap) {
+      const {readFactory}=options.adapter ?? await import('./store.mjs')
+      frame.auto=ownsRequestedMap(await readFactory(root),frame.binding)
     }
     const verified=!!(frame.active && (frame.auto || (frame.transfer && await claimed(frame,dir,options.adapter))))
     if (attempt && verified && frame.transfer) {

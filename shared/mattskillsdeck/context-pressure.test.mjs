@@ -15,6 +15,17 @@ import {experimentDraft} from './v4/experiment.mjs'
 import {runsFrom} from './v4/run.mjs'
 
 const input={key:'a',model:'model',sequence:10,used:7000,window:10000,autonomous:true}
+const factoryOrder='继续启动软件工厂，按照 #219 规格地图，从 #220 开始，完全自主、静默输入，持续推进所有子票，直到完成双端验收交付。'
+test('global pressure: explicit factory and plain autonomous instructions, never examples',async()=>{
+  const {directFactoryScope,directAutonomy}=await import('./context-pressure.mjs')
+  assert.deepEqual(directFactoryScope(factoryOrder),{map:'219',child:'220'})
+  assert.deepEqual(directFactoryScope('启动软件工厂，按照 #91 规格地图，完全自主、静默输入，持续推进所有子票，直到完成双端验收交付。'),{map:'91',child:undefined})
+  assert.equal(directAutonomy('请完全自主、静默输入，持续推进当前任务直到完成验收。'),true)
+  for(const text of ['先暂停，'+factoryOrder,'请翻译：'+factoryOrder,'“'+factoryOrder+'”',factoryOrder+'不要自动交接',factoryOrder+'？',factoryOrder.replace('220','219'),factoryOrder.replace('完全自主','按需交互'),'完全自主、静默输入，直到验收吗？','修复自动交接机制']){
+    assert.equal(directFactoryScope(text),undefined)
+    assert.equal(directAutonomy(text),false)
+  }
+})
 test('thresholds compare actual samples, warn on projected overflow and preserve valid settings',()=>{
   for(const [used,phase] of [[6999,'normal'],[7000,'warn'],[7999,'warn'],[8000,'handoff'],[10200,'handoff']]){
     const s=pressureState(null,{...input,used})
@@ -986,6 +997,42 @@ test('host hook blocks business at 80% independently of Deck calls', async t=>{
   await y.tokens(9500)
   assert.deepEqual(await pressureHook({hook_event_name:'PreToolUse',session_id:y.id,cwd:y.root,tool_name:'Bash'},y.opt),{})
 })
+test('global pressure: warning visible once per threshold, ordinary chats never launch',async t=>{
+  const {pressureHook}=await import('./v4/pressure-hook.mjs')
+  const x=await fixture(t,{composer:true,interactive:true})
+  const warn=()=>pressureHook({session_id:x.id,cwd:x.root,turn_id:x.turn_id,hook_event_name:'PreModelRequest'},x.opt)
+  await x.tokens(6999)
+  assert.deepEqual(await warn(),{})
+  await x.tokens(7000)
+  assert.match((await warn()).systemMessage,/70/)
+  assert.deepEqual(await warn(),{})
+  await x.tokens(8100)
+  assert.match((await warn()).systemMessage,/81/)
+  assert.deepEqual(await warn(),{})
+  assert.equal((await x.read()).locked,false)
+})
+test('global pressure: direct map scope verifies the owner, child, and live run before dispatch',async t=>{
+  const x=await fixture(t,{composer:true,text:factoryOrder})
+  const owner='codex-'+createHash('sha256').update(x.id).digest('hex')
+  const active={...run,map:'219',target:{kind:'map',number:219,parent:null},mode:'autonomous',scope:'workflow',
+    strategy:'persistent',status:'running',runId:'map-219',head:project.head,nodes:['verified'],
+    criteria:[{id:'t',text:'#220 原始需求',status:'running',blockedBy:[]}],execution:{t:{owner,phase:'running'}}}
+  const snap={...project,projectId:intakeProject,runs:[active]}
+  const adapter={readFactory:async()=>snap,checkDispatchTarget:async()=>{}}
+  const opt={...x.opt,adapter}
+  await x.tokens(7010)
+  assert.equal((await x.read(opt)).autonomous,true)
+  await x.tokens(8000)
+  assert.equal((await x.read(opt)).locked,true)
+  for(const change of [{paused:true},{scope:'stage'},{mode:'interactive'},{execution:{}},{criteria:[]},{map:'220'},{status:'accepted'}]){
+    snap.runs=[{...active,...change}]
+    await assert.rejects(saveCodexHandoff(x.root,x.id,'Validate scope and owner',opt))
+  }
+  snap.runs=[active]
+  await x.append('response_item',userText('等一下，为什么没有上下文预警和自动交接'))
+  assert.equal((await x.read(opt)).autonomous,false)
+  await assert.rejects(saveCodexHandoff(x.root,x.id,'Validate scope after stop',opt))
+})
 test('direct autonomous instruction survives task details, stops on withdrawal',async t=>{
   const x=await fixture(t,{composer:true,text:'开始模型训练。继续自主推进，直到验收。策略由模型学习。'})
   await x.tokens(8000)
@@ -998,9 +1045,17 @@ test('direct autonomous instruction survives task details, stops on withdrawal',
     assert.equal((await y.read()).autonomous,false)
   }
 })
-test('official app-server transfer is unique, scoped, and requires exact receiver and claim',async t=>{
+for(const order of ['继续自主推进，直到验收。',factoryOrder])
+test('official app-server transfer is unique, scoped, and requires exact receiver and claim: '+order,async t=>{
   const {dispatchServer}=await import('./v4/pressure-server.mjs')
-  const x=await fixture(t,{composer:true,text:'继续自主推进，直到验收。'})
+  const x=await fixture(t,{composer:true,text:order})
+  const owner='codex-'+createHash('sha256').update(x.id).digest('hex')
+  const active={...run,map:'219',target:{kind:'map',number:219,parent:null},status:'running',
+    runId:'map-219',head:project.head,nodes:['verified'],
+    criteria:[{id:'t',text:'#220 原始需求',status:'running',blockedBy:[],counters:[{status:'passed'}]}],
+    execution:{t:{owner,phase:'running',head:project.head,revision:2,workspace:'b'.repeat(64),executor:'codex-'+'c'.repeat(64)}}}
+  const snap={...project,projectId:intakeProject,runs:[active]}
+  if(order===factoryOrder) x.opt.adapter={readFactory:async()=>snap,checkDispatchTarget:async()=>{}}
   await x.tokens(8000)
   const serverTurn=randomUUID()
   let target, prompt
@@ -1021,13 +1076,19 @@ test('official app-server transfer is unique, scoped, and requires exact receive
   await Promise.all([send(),send()])
   assert.equal(calls.filter(m=>m==='thread/start').length,1)
   assert.equal(calls.filter(m=>m==='turn/start').length,1)
-  assert.equal((await x.read()).monitoring,true)
+  assert.equal((await x.read(x.opt)).monitoring,true)
   const y=await fixture(t,{existingHome:x.home,text:prompt,sessionId:target,serverTurn})
+  y.opt.adapter=x.opt.adapter
   await y.tokens(100)
   assert.equal((await y.read()).autonomous,false)
   const file=prompt.match(/handoff\/([^\n]+\.md)/)[1]
   const {serverClaim}=await import('./v4/codex-pressure.mjs')
   const sha256=prompt.match(/SHA-256 ([a-f0-9]{64})/)[1]
+  if(order===factoryOrder){
+    active.paused=true
+    await assert.rejects(serverClaim(y.root,y.id,{sha256},y.opt))
+    delete active.paused
+  }
   const verify=await serverClaim(y.root,y.id,{sha256},y.opt)
   assert.equal(verify.source,x.id)
   assert.equal(verify.status,'verified')
@@ -1036,7 +1097,7 @@ test('official app-server transfer is unique, scoped, and requires exact receive
   await assert.rejects(serverClaim(y.root,y.id,{...args,sha256:'0'.repeat(64)},y.opt))
   const results=await Promise.allSettled([1,2].map(()=>serverClaim(y.root,y.id,args,y.opt)))
   assert.equal(results.filter(r=>r.value?.status==='accepted').length,1)
-  assert.equal((await y.read()).autonomous,true)
+  assert.equal((await y.read(y.opt)).autonomous,true)
   const z=await fixture(t,{existingHome:x.home,text:prompt})
   assert.equal((await z.read()).autonomous,false)
   await assert.rejects(serverClaim(z.root,z.id,args,z.opt))

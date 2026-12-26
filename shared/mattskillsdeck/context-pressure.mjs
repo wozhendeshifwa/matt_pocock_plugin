@@ -16,6 +16,26 @@ export function pressureLimits(env = process.env, previous = defaultLimits) {
   return validLimits(values) ? values : { ...fallback }
 }
 
+// Only entire, affirmative composer instructions. Quoted examples, negatives
+// and attached text are not authorization. The host must still verify origin.
+function directive(text) {
+  if (typeof text!=='string' || text.length>1000 || /[\r\n]/.test(text)) return ''
+  return text.normalize('NFKC').trim().replace(/[ \t]+/g,'').replace(/[、，]/g,',')
+}
+
+export function directFactoryScope(text) {
+  const line=directive(text)
+  const found=/^(?:请)?(?:继续)?(?:启动|运行|接续)软件工厂,?按(?:照)?#([1-9]\d*)(?:规格)?地图,(?:从#([1-9]\d*)开始,)?完全自主,静默输入,(?:持续|继续)推进(?:所有|全部)子票,?(?:直到|直至)(?:完成)?(?:双端)?验收(?:交付|通过)?[。!]?$/u.exec(line)
+  if (!found) return
+  const [,map,child]=found
+  if (map===child || ![map,child].filter(Boolean).every(n=>Number.isSafeInteger(Number(n)))) return
+  return {map,child}
+}
+
+export function directAutonomy(text) {
+  return /^(?:请)?(?:继续)?完全自主(?:,静默输入)?,?(?:持续|继续)?(?:推进|执行)(?:本次任务|当前任务|本任务|该任务)?,?(?:直到|直至)(?:完成(?:验收(?:交付)?)?|验收(?:通过|交付)?)[。!]?$/u.test(directive(text))
+}
+
 export function pressureState(previous, input) {
   const { key, model, sequence, used, window, predicted = 0 } = input
   if (typeof key !== 'string' || !key.trim()) throw new Error('Missing context task identity')
