@@ -42,14 +42,10 @@ export function sameConditions(left,right) {
   return encode(left)===encode(right)
 }
 
-function coversChecklist(conditions,required,items) {
+function coversChecklist(conditions,required) {
   if (!Array.isArray(conditions) || !conditions.length ||
       new Set(conditions.map(c=>c.id)).size!==conditions.length ||
       new Set(conditions.map(c=>c.requirement.trim())).size!==conditions.length) return false
-  // No checklist is valid for a compact ticket unless the saved procedure
-  // preserved a matching checkbox that has since disappeared.
-  if (!required.length && items) return !items.some(item=>
-    goals(item.plan?.test).some(goal=>conditions.some(c=>c.requirement===goal)))
   return conditions.length===required.length &&
     new Set(required).size===required.length &&
     required.every(goal=>conditions.some(c=>c.requirement===goal))
@@ -60,7 +56,7 @@ export function checkChildConditions(item,body) {
   const conditions=item.plan?.conditions
   const required=goals(body)
   if (!authored.length && conditions===undefined) return
-  if (!coversChecklist(conditions,required,[item]) ||
+  if (!coversChecklist(conditions,required) ||
       authored.some(c=>!sameConditions(c,conditions.find(saved=>saved.id===c.id))))
     throw Error('verification-plan 与子票原文不符，请核对 '+item.id)
 }
@@ -164,9 +160,9 @@ export function checkPlan(run, issue, repo) {
   // ticket binds each outer item to exactly one goal in this body.
   if (run.target?.kind!=='map' && run.criteria.some(item=>item.plan?.conditions!==undefined)) {
     const conditions=run.criteria.flatMap(item=>item.plan?.conditions ?? [])
-    if (!coversChecklist(conditions,required,run.criteria) || (required.length &&
+    if (!coversChecklist(conditions,required) ||
         run.criteria.some(item=>item.plan?.conditions?.length!==1 ||
-          item.plan.conditions[0].requirement!==item.text.trim())))
+          item.plan.conditions[0].requirement!==item.text.trim()))
       throw Error('verification-plan 与原票验收条件未逐项对应，请核对原文与唯一编号')
   }
   const plugin = pluginChange(issue.title) || repo.toLowerCase()==='wozhendeshifwa/matt_pocock_plugin'

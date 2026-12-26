@@ -207,8 +207,12 @@ test('a compound draft requirement needs comparable digests as well as the other
 test('factory seals both independent originals before the owner reports either host and audits them on reload', async t=>{
   const base=await mkdtemp(join(await realpath(tmpdir()),'plan-observation-'))
   t.after(()=>rm(base,{recursive:true,force:true}))
-  const root=join(base,'child-routing')
-  await mkdir(root)
+  const root=join(base,'recheck-child-routing'), work=join(base,'worker')
+  await mkdir(join(root,'.scratch'),{recursive:true})
+  await writeFile(join(root,'.scratch','remote.json'),JSON.stringify({
+    42:{title:'窗口管理',body:'实施票 #43'},
+    43:{title:'窗口管理',body:'## 验收条件\n- [ ] 仅打开一次\n- [ ] 保持焦点'}
+  }))
   const git=(...args)=>execFileSync('git',['-c','user.name=Fixture','-c','user.email=test@example.invalid',...args],
     {cwd:root,windowsHide:true,stdio:'pipe'})
   git('init','-q')
@@ -216,19 +220,22 @@ test('factory seals both independent originals before the owner reports either h
   await writeFile(join(root,'.gitignore'),'.scratch/\n')
   git('add','.gitignore')
   git('commit','-qm','baseline')
+  git('worktree','add','-q','-b','worker',work)
   let snapshot=await readFactory(root)
-  const apply=async (who,action)=>{
+  const apply=async (who,action,path=root)=>{
     const {projectId,revision,head}=snapshot
-    snapshot=await writeFactory(root,{projectId,revision,head,map:'50',requestId:'step-'+revision,...action},
+    snapshot=await writeFactory(path,{projectId,revision,head,map:'42',requestId:'step-'+revision,...action},
       undefined,who && (()=>who))
   }
-  const plan={...fixture().item.plan,source:'#50',test:'窗口回放',negative:'窗口重复',regression:'auto'}
-  await apply(null,{op:'create',target:{kind:'standalone',number:50,parent:null},title:'窗口管理',
+  const plan={...fixture().item.plan,source:'#42',test:'窗口回放',negative:'窗口重复',regression:'auto'}
+  await apply(null,{op:'create',target:{kind:'map',number:42,parent:null},title:'窗口管理',
     mode:'interactive',strategy:'standard',scope:'workflow',
-    criteria:[{id:'c',text:'窗口管理',needs:['test','codex','dsh'],dependsOn:[],plan}]})
+    criteria:[{id:'c',text:'#43 窗口管理',needs:['test','codex','dsh'],dependsOn:[],plan}]})
   const counter={op:'counter',caseId:'duplicate',criterion:'c'}
   await apply(null,{...counter,action:'define',input:'双击',expected:'单窗口'})
-  for (const state of ['running','ready']) await apply(actor,{op:'progress',criterion:'c',state,note:'窗口管理'})
+  const step={op:'progress',criterion:'c',note:'窗口管理'}
+  await apply(actor,{...step,state:'waiting',workerId:(await readFactory(work)).workerId})
+  for (const state of ['running','ready']) await apply('codex-'+'4'.repeat(64),{...step,state},work)
   const folder='.scratch/mattskillsdeck-v6/0000000001.rev/'
   const save=async (key,line)=>{
     await writeFile(join(root,folder+key+'.md'),line)
@@ -243,7 +250,7 @@ test('factory seals both independent originals before the owner reports either h
   const reports={},hosts={}
   for (const kind of ['codex','dsh']) {
     const request=run.schedule.requests.find(r=>r.check.host===kind && r.check.stage==='native')
-    const loaded={...builds[kind],projectId:snapshot.projectId,map:'50',head:snapshot.head}
+    const loaded={...builds[kind],projectId:snapshot.projectId,map:'42',head:snapshot.head}
     const row=native.bindPlanObservation(run,request,{
       ...refreshObservation(request,loaded),sent:false,draftPreserved:true,result:'pass'
     },{actor,location:kind+'.png#frame2',findings})

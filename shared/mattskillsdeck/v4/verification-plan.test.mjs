@@ -67,7 +67,9 @@ test('a standalone checklist binds each item once even without a verification-pl
   const check=(items,body=issue.body)=>checkPlan({target:{kind:'standalone'},map:'50',criteria:items},
     {...issue,body},'team/project')
   check(criteria)
-  check(criteria,'')
+  assert.throws(()=>check(criteria,''),/verification-plan/)
+  assert.throws(()=>check(criteria,'保留草稿，且仅打开一次'),/verification-plan/)
+  check([seed(50,'旧简票',0)],'')
   const saved=structuredClone(criteria)
   saved[0].plan.test=issue.body
   assert.throws(()=>check(saved,''),/verification-plan/)
@@ -113,7 +115,7 @@ test('map execution rechecks the child requirements against the live verificatio
   // Plain child checklists have one outer map item and one condition per goal.
   item.plan.conditions=structuredClone(conditions)
   const body='- [x] 保留草稿\n- [ ] 仅打开一次'
-  item.plan.test='按以下验收原文复测\n'+body
+  item.plan.test='按验证步骤复测窗口状态'
   await writeFile(join(root,'issue.txt'),body)
   assert.equal(await verify(),'id49')
   for (const changed of ['',body.replace('保留草稿','恢复焦点'),body+'\n- [ ] 新要求',body.split('\n')[0]]) {
