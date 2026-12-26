@@ -87,7 +87,7 @@ export function createEvidence(React) {
     }
     const levels = []
     items.forEach(c => (levels[layer(c)] ||= []).push(c))
-    const card = 144, pitch = card + 36
+    const card = 200, pitch = card + 36
     const bypass = items.some(c => c.dependsOn.some(id => depth.get(id) < layer(c) - 1))
     const top = bypass ? 22 : 0
     const width = pitch * levels.length - 20

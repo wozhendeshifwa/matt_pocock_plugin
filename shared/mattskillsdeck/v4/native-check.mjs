@@ -1,3 +1,4 @@
+import { vocabulary } from './aurora-symbols.mjs'
 import { refreshObservation } from './native-observation.mjs'
 import { createHash } from 'node:crypto'
 import { hasObservation, normalizedText } from './observation.mjs'
@@ -65,8 +66,64 @@ export function bindObservation(request, row, {actor, location, field, value, be
 
 // Only directly comparable measurements can pass. Unsupported predicates
 // remain unverified; a free-text assertion is never an evaluator.
-function agrees(expected, {field, value, before}) {
+// Only interpret complete, supported display requirements. Additional behaviour
+// needs a separate evaluator. Match all cards against the current snapshot.
+function dependencyLines(expected, value, run, item, before) {
+  const clauses = expected.replace(/。$/, '').split('。')
+  if (!/^(?:在软件工厂)?依赖线路(?:节点)?保留状态图标，常显条件编号、短标题和文字状态$/.test(clauses.shift())) return false
+  const layout = '验证并列、串联、缩放、键盘切换、窄栏及中英文，连线不遮挡文字'
+  const supported = new Set(['长文可截断，选中可读全文和阻塞来源', layout,
+    '保持依赖和验收逻辑不变','同步 Codex 和 DSH 并原生验收，不发送测试任务'])
+  if (clauses.some(clause => !supported.has(clause))) return false
+  let data
+  try { data = JSON.parse(value) } catch { return false }
+  if (!['zh','en'].includes(data?.lang) || !Array.isArray(data.nodes) ||
+      data.nodes.length !== run.criteria.length || data.selected !== item.id ||
+      data.detail !== item.text || JSON.stringify(data.blockers) !== JSON.stringify(item.blockedBy ?? [])) return false
+  const t = vocabulary(data.lang)
+  for (const [i, c] of run.criteria.entries()) {
+    const node = data.nodes[i]
+    if (!Array.isArray(node) || node.length !== 4) return false
+    const [id, icon, label, title] = node
+    if (id !== c.id || icon !== t.icon(c.status) || icon === 'missing' || label !== t.label(c.status) ||
+        typeof title !== 'string' || !title.trim() || !c.text.startsWith(title) ||
+        [...title].length < Math.min(6, [...c.text].length)) return false
+  }
+  if (clauses.includes('保持依赖和验收逻辑不变')) {
+    const rules = run.criteria.map(c => [c.id, c.dependsOn, c.needs])
+    if (before !== JSON.stringify(rules) || JSON.stringify(data.rules) !== before) return false
+  }
+  if (clauses.includes('同步 Codex 和 DSH 并原生验收，不发送测试任务') &&
+      !['codex','dsh'].every(host => item.needs?.includes(host))) return false
+  // Supplemental geometry measurements are required for layout claims.
+  // Each row records viewport, graph edges, key selections, zoom levels and collisions.
+  if (clauses.includes(layout)) {
+    for (const lang of ['zh','en']) {
+      const sample = data.layout?.[lang]
+      if (!Number.isInteger(sample?.width) || sample.width <= 0 || sample.width > 360 ||
+          sample.collisions !== 0 || !Array.isArray(sample.edges) ||
+          !Array.isArray(sample.selection) || !Array.isArray(sample.zoom)) return false
+      const [a,b,c,d] = sample.selection
+      const local = vocabulary(lang)
+      if (sample.running !== local.label('running') || sample.blocked !== local.label('blocked') ||
+          sample.waiting !== local('等待前置条件 ', 'Waiting on ') + a ||
+          typeof sample.title !== 'string' || sample.title.length < 6 ||
+          typeof sample.full !== 'string' || !sample.full.startsWith(sample.title) ||
+          !sample.full.includes(b) || sample.full.length <= sample.title.length ||
+          !Number.isInteger(sample.idWidth) || !Number.isInteger(sample.idContent) ||
+          sample.idContent <= 0 || sample.idWidth < sample.idContent) return false
+      if (![a,b,c,d].every(id => typeof id === 'string' && id.trim()) || new Set([a,b,c,d]).size !== 4 ||
+          ![[a,b],[a,c],[b,d],[c,d]].every(([from,to]) => sample.edges.some(edge =>
+            Array.isArray(edge) && edge[0] === from && edge[1] === to)) ||
+          ![72,100,138,180].every(level => sample.zoom.includes(level))) return false
+    }
+  }
+  return true
+}
+
+function agrees(expected, {field, value, before}, run, item) {
   if (typeof value !== 'string') return false
+  if (field === 'dependencyLines') return dependencyLines(expected, value, run, item, before)
   const precision = /^(金额|汇率|单价|税额|总价|数量|价格)?(?:保留|精确到|精度为)(?:([零一二两三四五六七八九]|\d{1,3})位小数|小数点后([零一二两三四五六七八九]|\d{1,3})位)。?$/.exec(expected)
   if (precision) {
     const key = {金额:'amount',汇率:'rate',单价:'unitPrice',税额:'tax',总价:'total',数量:'quantity',价格:'price'}
@@ -136,7 +193,7 @@ export async function executeNative(request, { snapshot, command, sealed=false }
         trace.location !== row.proof || trace.actor !== actor || trace.kind !== kind ||
         trace.id !== id || trace.fingerprint !== fingerprint || trace.head !== head ||
         trace.input !== check.scenario || row.input !== trace.input || row.observed !== trace.value ||
-        !agrees(check.expected,trace)) return blocked('缺少可复核的行为或审查实测依据')
+        !agrees(check.expected,trace,run,item)) return blocked('缺少可复核的行为或审查实测依据')
     if (native && row.refresh !== refreshObservation(request,row.loaded).actual) return blocked('缺少刷新观察')
     if (row.actual !== bindObservation(request,row,trace).actual) return blocked('观察与逐项结论不一致')
   }

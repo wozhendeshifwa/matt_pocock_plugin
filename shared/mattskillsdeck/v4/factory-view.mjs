@@ -617,12 +617,13 @@ export function createFactoryView(React, extensions = {}) {
       h('strong',null,t('隔离工作树','Linked worktree')),
       h('p',null,t('请在主工作树管理运行。此处仅可通过 CLI 回报主工作树已授权的验收项。','Manage runs in the main worktree. Only assigned progress reports are allowed here.')),
       h('code',null,snapshot.workerId))
+    const observations = active && !busy && !stale && !error && !paused &&
+        capture?.snapshot === snapshot && capture.map === map && capture.host === host && capture.buildId === buildId
+        ? JSON.stringify(capture.rows) : undefined
     return h('section', {
       className: 'msd-v4 v4-stack',
       ref: panel, onCopyCapture:copyPreview, onToggleCapture:trackPreview,
-      'data-factory-observations': active && !busy && !stale && !error && !paused &&
-        capture?.snapshot === snapshot && capture.map === map && capture.host === host && capture.buildId === buildId
-        ? JSON.stringify(capture.rows) : undefined,
+      'data-factory-observations': observations,
       // Read by the active desktop executor. No writes or dispatch on render.
       'data-factory-loaded': active && run && !busy && !stale && !error && !paused
         ? JSON.stringify({ source: host + ':factory-panel', build: buildId,
@@ -633,6 +634,10 @@ export function createFactoryView(React, extensions = {}) {
         h('strong', null, t('软件工厂', 'Software factory')),
         h('span', { className: 'v4-meta' }, host === 'codex' ? 'Codex' : 'DSH', ' · V4 ', buildId),
         h('button', { type: 'button', onClick: refresh, disabled: busy }, t('刷新', 'Refresh'))),
+      observations && capture.rows.length > 0 && h('details', null,
+        h('summary', null, t('原生刷新记录', 'Native refresh record')),
+        h('textarea', { readOnly: true, rows: 5, value: observations,
+          'aria-label': t('原生刷新记录', 'Native refresh record'), style: { width: '100%' } })),
       contextStatus(h, t, language, snapshot?.contextPressure),
       outdated && h('div',{role:'status'},t('看板快照失效，请从原项目重新进入。','Board snapshot expired. Reopen from the original project.')),
       board && !outdated &&

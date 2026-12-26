@@ -192,3 +192,49 @@ test('sealed local host report still requires a separate frame location',async()
   f.row.proof=f.command.proof
   assert.equal((await executeNative(f.req,{...f,sealed:true})).status,'blocked')
 })
+
+const lineGoal = '依赖线路保留状态图标，常显条件编号、短标题和文字状态。长文可截断，选中可读全文和阻塞来源。'
+const lineSample = {
+  lang:'zh', nodes:[['c','blocked','受阻','依赖线路保留状态图标']], selected:'c',
+  detail:lineGoal, blockers:['a']
+}
+async function lines(changes={}, extra='', kind='codex', before) {
+  const f=fixture(kind)
+  f.req.check.expected = f.item.text = lineGoal + extra
+  Object.assign(f.item,{status:'blocked',blockedBy:['a'],dependsOn:['a'],needs:['test','codex','dsh']})
+  Object.assign(f.row,bindObservation(f.req,f.row,{actor:'operator',location:'panel.md#L2',
+    field:'dependencyLines',before,value:JSON.stringify({...lineSample,...changes})}))
+  return (await f.run()).status
+}
+test('dependency observations match visible labels, icons, selection and full detail',async()=>{
+  for (const kind of ['codex','dsh','spec','quality']) assert.equal(await lines({},'',kind),'passed')
+  assert.equal(await lines({lang:'en',nodes:[['c','blocked','Blocked','依赖线路保留状态图标']]}),'passed')
+  for(const changes of [
+    {nodes:[]},{nodes:[['d','blocked','受阻','依赖线路保留状态图标']]},
+    {nodes:[['c','pass','受阻','依赖线路保留状态图标']]},
+    {nodes:[['c','blocked','已验收','依赖线路保留状态图标']]},
+    {nodes:[['c','blocked','受阻','依']]},{nodes:[['c','blocked','受阻','其他线路条件']]},
+    {selected:'d'},{detail:'依赖线路'},{blockers:[]},{lang:'de'}
+  ]) assert.equal(await lines(changes),'blocked')
+  assert.equal(await lines({},'并支持导出。'),'blocked')
+})
+
+test('layout assertions need bilingual narrow keyboard and edge measurements',async()=>{
+  const goal='验证并列、串联、缩放、键盘切换、窄栏及中英文，连线不遮挡文字。'
+  const sample={running:'上报执行中',blocked:'受阻',waiting:'等待前置条件 a',title:'核实所有前置',full:'核实所有前置 b',idWidth:40,idContent:30,width:300,edges:[['a','b'],['a','c'],['c','d'],['b','d']],selection:['a','b','c','d'],zoom:[72,100,138,180],collisions:0}
+  const en={...sample,running:'Reported running',blocked:'Blocked',waiting:'Waiting on a',title:'Verify',full:'Verify b'}
+  assert.equal(await lines({detail:lineGoal+goal,layout:{zh:sample,en}},goal),'passed')
+  for (const bad of [{waiting:''},{running:'上报执行中'},{idWidth:8},{full:''},{width:600},{edges:[]},{selection:['a']},{zoom:[100]},{collisions:1}]) {
+    assert.equal(await lines({detail:lineGoal+goal,layout:{zh:sample,en:{...en,...bad}}},goal),'blocked')
+  }
+})
+
+test('require both host gates and unchanged dependency and evidence rules',async()=>{
+  const goal='保持依赖和验收逻辑不变。同步 Codex 和 DSH 并原生验收，不发送测试任务。'
+  const rules=[['c',['a'],['test','codex','dsh']]]
+  const match=(before,after)=>lines({detail:lineGoal+goal,rules:after},goal,'dsh',JSON.stringify(before))
+  assert.equal(await match(rules,rules),'passed')
+  assert.equal(await match([],rules),'blocked')
+  assert.equal(await match(rules,[]),'blocked')
+  assert.equal(await match([],[]),'blocked')
+})
