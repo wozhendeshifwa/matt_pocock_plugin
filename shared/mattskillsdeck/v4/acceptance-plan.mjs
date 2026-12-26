@@ -27,11 +27,8 @@ function authoredConditions(body) {
     try {
       const entries = JSON.parse(blocks[0][1])
       const required = goals(body)
-      if (Array.isArray(entries) && entries.length && entries.length===required.length &&
-          entries.every(c=>typeof c?.id==='string' && /^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,63}$/.test(c.id)) &&
-          new Set(entries.map(c=>c.id)).size===entries.length &&
-          required.every(goal=>entries.filter(c=>c.requirement===goal).length===1) &&
-          new Set(required).size===required.length) return entries
+      if (coversChecklist(entries,required) &&
+          entries.every(c=>typeof c?.id==='string' && /^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,63}$/.test(c.id))) return entries
     } catch { /* Report malformed ticket data at the save boundary. */ }
   }
   throw Error('请核对 verification-plan JSON、稳定 ID 和逐项对应的原文')
@@ -45,9 +42,26 @@ export function sameConditions(left,right) {
   return encode(left)===encode(right)
 }
 
+function coversChecklist(conditions,required,items) {
+  if (!Array.isArray(conditions) || !conditions.length ||
+      new Set(conditions.map(c=>c.id)).size!==conditions.length ||
+      new Set(conditions.map(c=>c.requirement.trim())).size!==conditions.length) return false
+  // No checklist is valid for a compact ticket unless the saved procedure
+  // preserved a matching checkbox that has since disappeared.
+  if (!required.length && items) return !items.some(item=>
+    goals(item.plan?.test).some(goal=>conditions.some(c=>c.requirement===goal)))
+  return conditions.length===required.length &&
+    new Set(required).size===required.length &&
+    required.every(goal=>conditions.some(c=>c.requirement===goal))
+}
+
 export function checkChildConditions(item,body) {
   const authored=authoredConditions(body)
-  if (authored.length && !sameConditions(item.plan?.conditions,authored))
+  const conditions=item.plan?.conditions
+  const required=goals(body)
+  if (!authored.length && conditions===undefined) return
+  if (!coversChecklist(conditions,required,[item]) ||
+      authored.some(c=>!sameConditions(c,conditions.find(saved=>saved.id===c.id))))
     throw Error('verification-plan 与子票原文不符，请核对 '+item.id)
 }
 
@@ -146,6 +160,15 @@ export function checkPlan(run, issue, repo) {
       throw Error('verification-plan 与原票不符，请重新核对 '+condition.id)
   }
   const required = goals(issue.body)
+  // A map binds its conditions to each child body at dispatch. A single
+  // ticket binds each outer item to exactly one goal in this body.
+  if (run.target?.kind!=='map' && run.criteria.some(item=>item.plan?.conditions!==undefined)) {
+    const conditions=run.criteria.flatMap(item=>item.plan?.conditions ?? [])
+    if (!coversChecklist(conditions,required,run.criteria) || (required.length &&
+        run.criteria.some(item=>item.plan?.conditions?.length!==1 ||
+          item.plan.conditions[0].requirement!==item.text.trim())))
+      throw Error('verification-plan 与原票验收条件未逐项对应，请核对原文与唯一编号')
+  }
   const plugin = pluginChange(issue.title) || repo.toLowerCase()==='wozhendeshifwa/matt_pocock_plugin'
   const source = reference(issue.number,issue.blockedBy?.nodes ?? [])
   const remaining = run.criteria.map(item=>item.text.trim())

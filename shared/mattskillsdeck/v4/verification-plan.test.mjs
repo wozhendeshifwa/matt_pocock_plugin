@@ -18,11 +18,12 @@ const conditions=[
   {id:'draft',requirement:'保留草稿',checks:[{...automatic,method:'unsupported',procedure:'no draft probe',expected:'draft unchanged'}]},
 ]
 
-async function save(t,target,item){
+async function save(t,target,item,body){
   const base=await mkdtemp(join(await realpath(tmpdir()),'verification-'))
   t.after(()=>rm(base,{recursive:true,force:true}))
-  const root=join(base,'child-routing')
-  await mkdir(root)
+  const root=join(base,body?'recheck-child-routing':'child-routing')
+  await mkdir(join(root,'.scratch'),{recursive:true})
+  if (body) await writeFile(join(root,'.scratch','remote.json'),JSON.stringify({[target.number]:{body}}))
   const {projectId,revision,head}=await readFactory(root)
   await writeFactory(root,{op:'create',projectId,revision,head,map:String(target.number),target,
     requestId:'start',title:'Windows',mode:'interactive',strategy:'standard',scope:'workflow',criteria:Array.isArray(item)?item:[item]})
@@ -49,11 +50,39 @@ test('split prompt and standalone prefill preserve authored IDs despite checklis
   const issue={number:50,title:'Windows',body}
   const items=goals(body).map((goal,i)=>seed(50,goal,i,issue.title,[],body))
   assert.deepEqual(items.map(c=>c.id),['draft','once'])
-  const run=await save(t,{kind:'standalone',number:50,parent:null},items)
+  const run=await save(t,{kind:'standalone',number:50,parent:null},items,body)
   assert.deepEqual(run.criteria[1].plan.conditions,[conditions[0]])
   assert.equal(run.criteria[1].acceptance.verification.ticket,50)
   checkPlan(run,issue,'team/project')
   assert.throws(()=>checkPlan(run,{...issue,body:body.replace('build-17','build-18')},'team/project'),/verification-plan/)
+})
+
+test('a standalone checklist binds each item once even without a verification-plan fence',()=>{
+  const issue={number:50,title:'Windows',body:'- [ ] 保留草稿\n- [ ] 仅打开一次'}
+  const criteria=conditions.map((c,i)=>{
+    const item=seed(50,c.requirement,i)
+    item.plan.conditions=[structuredClone(c)]
+    return item
+  })
+  const check=(items,body=issue.body)=>checkPlan({target:{kind:'standalone'},map:'50',criteria:items},
+    {...issue,body},'team/project')
+  check(criteria)
+  check(criteria,'')
+  const saved=structuredClone(criteria)
+  saved[0].plan.test=issue.body
+  assert.throws(()=>check(saved,''),/verification-plan/)
+  assert.throws(()=>check(criteria,'- [ ] 保留草稿'),/verification-plan/)
+  for (const change of [
+    ([a])=>delete a.plan.conditions,
+    ([a,b])=>a.plan.conditions[0].id=b.plan.conditions[0].id,
+    ([a,b])=>[a.plan.conditions,b.plan.conditions]=[b.plan.conditions,a.plan.conditions],
+    items=>items.push({...structuredClone(items[0]),id:'extra'}),
+    ([a,b])=>a.plan.conditions.push(...b.plan.conditions),
+  ]) {
+    const items=structuredClone(criteria)
+    change(items)
+    assert.throws(()=>check(items),/verification-plan/)
+  }
 })
 
 test('legacy plan stays intact with unknown verification coverage',async t=>{
@@ -80,6 +109,17 @@ test('map execution rechecks the child requirements against the live verificatio
   assert.equal(await verify(),'id49')
   item.plan.conditions[0].requirement='other'
   await assert.rejects(verify(),/verification-plan/)
+
+  // Plain child checklists have one outer map item and one condition per goal.
+  item.plan.conditions=structuredClone(conditions)
+  const body='- [x] 保留草稿\n- [ ] 仅打开一次'
+  item.plan.test='按以下验收原文复测\n'+body
+  await writeFile(join(root,'issue.txt'),body)
+  assert.equal(await verify(),'id49')
+  for (const changed of ['',body.replace('保留草稿','恢复焦点'),body+'\n- [ ] 新要求',body.split('\n')[0]]) {
+    await writeFile(join(root,'issue.txt'),changed)
+    await assert.rejects(verify(),/verification-plan/)
+  }
 })
 
 test('invalid checks cannot smuggle results, duplicate IDs or omit evidence',()=>{
