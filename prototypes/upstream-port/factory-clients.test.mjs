@@ -98,7 +98,15 @@ async function client(t, host, draftsAvailable = true, delayedSnapshots, extra =
     } else reads.push(payload)
     return { ...structuredClone(state), binding: 'test-project' }
   }
-  const upstream = ({ method, payload }) => setup && ['chain','initPublish'].includes(method) ? setup(method,payload) : ({
+  const handoff = { file: null, opens: [], queries: [] }
+  function readHandoff(method, payload) {
+    handoff.onRead?.()
+    handoff.queries.push({ method, payload })
+    return { ok: true, value: { ok: true, file: handoff.file } }
+  }
+  const upstream = ({ method, payload }) => ['handoffLatest', 'handoffResolve'].includes(method)
+    ? readHandoff(method, payload)
+    : setup && ['chain','initPublish'].includes(method) ? setup(method,payload) : ({
     ok: true, value: ['snapshot', 'refresh'].includes(method) ? board
       : method === 'issueDetail' ? { ok: true, issue: { ...issue, body: 'Map body', comments: { nodes: [] } } }
       : { ok: true, cwd: route.cwd, workspaceRoot: route.projectRoot },
@@ -112,10 +120,11 @@ async function client(t, host, draftsAvailable = true, delayedSnapshots, extra =
     w.postMessage = request => {
       if (!request.id) return
       const { name, arguments: input } = request.params
+      if (request.method === 'ui/open-link') handoff.opens.push(new URL(request.params.url))
       if (request.method === 'ui/message') messages.push(request.params)
       if (name === 'deck_upstream_read') boardRequests.push(input.method)
       else if (name && !['deck_current_project','deck_factory_read','deck_factory_write'].includes(name)) boardRequests.push(name)
-      const result = request.method === 'ui/initialize' ? { hostCapabilities: draftsAvailable ? { experimental: { 'openai/message': { draft: {} } } } : {} }
+      const result = request.method === 'ui/initialize' ? { hostCapabilities: draftsAvailable ? { openLinks: {}, experimental: { 'openai/message': { draft: {} } } } : {} }
         : name === 'deck_current_project' ? { structuredContent: { ...route } }
         : name === 'deck_factory_read' || name === 'deck_factory_write' ? { structuredContent: snapshot(input, name === 'deck_factory_write') }
         : name === 'deck_upstream_read' || setup && name==='deck_upstream_write' ? { structuredContent: upstream(input) } : {}
@@ -143,7 +152,7 @@ async function client(t, host, draftsAvailable = true, delayedSnapshots, extra =
       store.getSnapshot = () => stable
     }
     f.services.sessions.get = () => f.session
-    f.services.uiWorkspace.connectWorkspace = async () => 'new-session'
+    f.services.uiWorkspace.connectWorkspace = async (...args) => { handoff.opens.push(args); return 'new-session' }
     const retain = f.services.sessions.retain
     f.services.sessions.retain = sessionId => {
       const reference = retain(sessionId)
@@ -182,8 +191,98 @@ async function client(t, host, draftsAvailable = true, delayedSnapshots, extra =
     }
     assert.fail('Timed out: ' + (doc.querySelector('.msd-v4')?.outerHTML || doc.body.textContent).slice(-2000))
   }
-  return { doc, w, messages, reads, changes, switchProject, roundTrip, until, state, boardRequests }
+  return { handoff, doc, w, messages, reads, changes, switchProject, roundTrip, until, state, boardRequests }
 }
+
+for (const host of ['codex', 'dsh']) test(host + ' board handoff fills only the active chat draft', async t => {
+  const { doc, messages, until, changes } = await client(t, host)
+  await until(() => doc.querySelector('[data-draft-toolbar]'))
+  const buttons = doc.querySelectorAll('[data-draft-toolbar] button')
+  assert.equal(buttons.length, 5)
+  const handoff = buttons[3]
+  assert.equal(handoff.textContent, '交接')
+  assert.equal(handoff.type, 'button')
+  handoff.focus()
+  assert.equal(doc.activeElement, handoff)
+  handoff.click()
+  await until(() => messages.length === 1)
+  const [draft] = messages
+  const prompt = host === 'codex' ? draft.content[0].text : draft.prompt
+  assert.ok(prompt.startsWith(host === 'codex' ? '$handoff' : '/handoff'))
+  assert.match(prompt, /\.scratch\/handoff\/\d{8}-\d{6}-\d{3}-<短标题>\.md/)
+  assert.ok(prompt.includes(host === 'codex' ? 'thread-A' : 'session-a'))
+  if (host === 'codex') assert.equal(draft._meta['openai/message'].send, false)
+  else {
+    assert.equal(draft.sessionId, 'session-a')
+    assert.equal(draft.whenDraftExists, 'append')
+  }
+  assert.deepEqual(changes, [])
+})
+
+for (const host of ['codex', 'dsh']) test(host + ' accepts handoff only after rechecking the current project file', async t => {
+  const { doc, handoff, messages, until } = await client(t, host)
+  const old = handoff.file = '20261220-120000-000-old.md'
+  const accept = () => doc.querySelector('[data-draft-toolbar] button:last-child')
+  const reopen = async () => {
+    doc.querySelector('[data-mattskills-tab="factory"]').click()
+    await until(() => doc.querySelector('[data-mattskills-panel="board"]').hidden)
+    doc.querySelector('[data-mattskills-tab="board"]').click()
+    await until(() => !doc.querySelector('[data-mattskills-panel="board"]').hidden)
+  }
+  await until(() => accept()?.textContent === '接受交接' && !accept().disabled)
+  handoff.file = null
+  const count = handoff.queries.length
+  accept().click()
+  await until(() => handoff.queries.length > count && accept().disabled)
+  assert.equal(handoff.opens.length, 0)
+  handoff.file = old
+  await reopen()
+  await until(() => !accept().disabled)
+  accept().previousElementSibling.click()
+  await until(() => messages.length === 1 && handoff.queries.at(-1)?.method === 'handoffResolve')
+  const draft = host === 'codex' ? messages[0].content[0].text : messages[0].prompt
+  const ts = draft.match(/\d{8}-\d{6}-\d{3}/)[0]
+  assert.equal(handoff.queries.at(-1).payload.name, ts + '*')
+  assert.ok(accept().disabled)
+  handoff.file = ts + '-actual.md'
+  await reopen()
+  await until(() => !accept().disabled)
+  accept().focus()
+  assert.equal(doc.activeElement, accept())
+  accept().click()
+  accept().click()
+  await until(() => handoff.opens.length && (host === 'codex' || messages.length === 2))
+  const link = handoff.opens[0]
+  if (host === 'codex') {
+    assert.equal(link.host, 'new')
+    assert.equal(link.searchParams.get('projectId'), 'desktop-A')
+    assert.equal(link.searchParams.get('path'), 'C:/Project/Repo')
+    assert.equal(messages.length, 1)
+  } else {
+    assert.equal(link[0], 'workspace-a')
+    assert.equal(messages[1].sessionId, 'new-session')
+    assert.equal(messages[1].whenDraftExists, 'append')
+  }
+  const prompt = host === 'codex' ? link.searchParams.get('prompt') : messages[1].prompt
+  assert.ok(prompt.replaceAll('\\','/').includes('/.scratch/handoff/' + handoff.file))
+  assert.ok(!prompt.includes(old))
+  await until(() => !accept().previousElementSibling.disabled)
+  assert.ok(accept().disabled)
+  assert.equal(handoff.opens.length, 1)
+})
+
+for (const host of ['codex', 'dsh']) test(host + ' accepts handoff only while the original project stays bound', async t => {
+  const { doc, handoff, messages, until, switchProject } = await client(t, host)
+  handoff.file = '20261220-120000-000-existing.md'
+  const accept = () => doc.querySelector('[data-draft-toolbar] button:last-child')
+  await until(() => accept()?.disabled === false)
+  let switched = false
+  handoff.onRead = () => { switchProject(); switched = true }
+  accept().click()
+  await until(() => switched && !accept().previousElementSibling.disabled)
+  assert.deepEqual(handoff.opens, [])
+  assert.deepEqual(messages, [])
+})
 
 test('Codex discards a delayed board snapshot after pagehide without an unhandled rejection', async t => {
   const delayed = []

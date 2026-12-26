@@ -134,7 +134,8 @@ export function retireBoardCommands(source) {
   if (source.split(head).length !== 2) throw Error('Draft toolbar header changed');
   source = source.replace(head, `s.cwd && !_showBackendFullscreen && h('div', { 'data-draft-toolbar': '', role: 'group', 'aria-label': promptLang() === 'en' ? 'New draft' : '新建草稿' },
           [['panel.newWayfinder', ''], ['panel.newArchitecture', 'newArchitectureReview'], ['panel.newBug', 'newBugWayfinder']].map(([label, entry]) =>
-            h('button', { key:label, type:'button', className:'dsws-btn', onClick:()=>openRequirementChoice(s,entry) }, label==='panel.newBug'?'+ Bug':tr(label)))),
+            h('button', { key:label, type:'button', className:'dsws-btn', onClick:()=>openRequirementChoice(s,entry) }, label==='panel.newBug'?'+ Bug':tr(label))),
+          h(HandoffButtons, { st:s, sid })),
         ` + head);
   remove('// #255 · 详情页评论提交', '// #690 · 历史票按页取');
   remove('const cmtErrTextOf = function', 'return [\n        // #693');
