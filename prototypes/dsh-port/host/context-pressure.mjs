@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { lstat, mkdir, open, realpath } from 'node:fs/promises'
 import path from 'node:path'
-import { currentPressureTask, dispatchPressureCheckpoint, executionSession, nestedSnapshot, hasWorkflowReceipt, isHandoffCandidate, resolvePressureTask, savePressureCheckpoint, validatePressureTask } from './handoff-tool.mjs'
+import { currentPressureTask, dispatchPressureCheckpoint, executionSession, nestedSnapshot, hasWorkflowReceipt, isHandoffCandidate, pressureGuardTask, resolvePressureTask, savePressureCheckpoint, validatePressureTask } from './handoff-tool.mjs'
 
 const shared = new URL(import.meta.url.includes('/prototypes/dsh-port/host/')
   ? '../../../shared/mattskillsdeck/' : '../shared/mattskillsdeck/', import.meta.url)
@@ -138,7 +138,7 @@ export function registerContextPressure(ctx, owner = ctx) {
     s.cut = undefined
     if (!eventSample && !settlement) return
     const agent = agents.get(session.id)
-    const task = agent?.session === session && active(agent)
+    const task = agent?.session === session && pressureGuardTask(owner,agent)
     if (task) sample(session, agent, task, { eventSample })
   }
 
@@ -163,12 +163,13 @@ export function registerContextPressure(ctx, owner = ctx) {
   }
 
   function guard(exec) {
-    const task = active(exec.agent)
+    const task = pressureGuardTask(owner,exec.agent)
     if (!task) return
     const state = sample(exec.agent.session, exec.agent, task)
     // PTC's sole outer transport is run_code. Its nested tools each traverse
     // this same guard with their own immutable name and arguments.
     if ((exec.name === 'run_code' && exec.parent === undefined) || exec.name === meterTool) return
+    if (task.needsRecheck && state.locked) return pressureNotice(state) + '工厂修订已变化，须先重新核实授权和进度。'
     if (task.monitoring) {
       if (exec.name === rootTool && exec.arguments?.check === true) return
       return '交接已发起。只用 deck_handoff_start({file,check:true}) 核对结果，勿重发或并写。'

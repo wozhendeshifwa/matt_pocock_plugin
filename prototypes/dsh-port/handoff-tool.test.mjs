@@ -720,7 +720,7 @@ test('only an explicit pause for another map preserves the original submission',
   assert.equal(await validatePressureTask(x.ctx,x.source),null)
 })
 
-test('direct factory transfer retains the actual source and accepted receipt without a composer draft',async t=>{
+async function queuedFactoryTransfer(t) {
   const x=await setup(t,true)
   const {projectId,head}=await readFactory(x.root)
   await writeFactory(x.root,{projectId,revision:0,head,requestId:randomUUID(),map:'42',
@@ -737,6 +737,11 @@ test('direct factory transfer retains the actual source and accepted receipt wit
   const [{agent,message}]=x.sent
   assert.match(message.content[0].text,/工厂地图 #42/)
   x.add(agent,'user/message',message)
+  return {x,agent}
+}
+
+test('direct factory transfer retains the actual source and accepted receipt without a composer draft',async t=>{
+  const {x,agent}=await queuedFactoryTransfer(t)
   await x.executeCheck(agent)
   await x.claim(agent)
   assert.equal((await x.run(check,agent)).status,'accepted')
@@ -746,6 +751,31 @@ test('direct factory transfer retains the actual source and accepted receipt wit
   assert.equal((await validatePressureTask(x.ctx,agent)).checkpoint.continuity.action,'next')
   x.submit('暂停')
   assert.equal(await validatePressureTask(x.ctx,agent),null)
+})
+
+test('automatic factory closeout permits a completed sender but still requires receiver verification and claim',async t=>{
+  const {x,agent}=await queuedFactoryTransfer(t)
+  x.add(x.source,'turn/end',{reason:{kind:'completed'}})
+  assert.equal((await x.run(check,agent)).status,'unverified')
+  await x.executeCheck(agent)
+  assert.equal((await x.run(check,agent)).status,'unverified')
+  await x.claim(agent)
+  assert.equal((await x.run(check,agent)).status,'accepted')
+  assert.equal((await x.run(check)).status,'accepted')
+  assert.equal((await x.run()).status,'duplicate')
+  assert.equal(x.created.length,1)
+})
+
+for(const kind of ['aborted','error','pause','restart']) test('automatic factory closeout refuses '+kind+' before claim',async t=>{
+  const {x,agent}=await queuedFactoryTransfer(t)
+  await x.executeCheck(agent)
+  x.add(x.source,'turn/end',{reason:{kind:kind==='pause'||kind==='restart'?'completed':kind}})
+  if (kind==='pause') x.submit('暂停')
+  if (kind==='restart') x.add(x.source,'turn/start',{})
+  await x.claim(agent)
+  assert.equal((await x.run(check,agent)).status,'stopped')
+  assert.equal((await x.run(check)).status,'stopped')
+  assert.equal(x.created.length,1)
 })
 
 test('direct factory authorization cannot replace the owner of an active assignment',async t=>{
