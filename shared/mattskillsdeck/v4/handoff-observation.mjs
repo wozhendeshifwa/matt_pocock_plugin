@@ -26,7 +26,12 @@ export async function observeHandoff(read) {
   const source=origin?.projectId
   const initial=origin?.sentCount
   const file=path(before?.handoffPath)
-  const expected=file && /\/\.scratch\/handoff\/[^/\r\n]+\.md$/i.test(file) ? hash(canonical(file)) : null
+  // The active host's project root must be read independently of both the
+  // handoff link and the prefilled document. Keep only a digest of the file.
+  const root=path(origin?.projectRoot)
+  const folder=file?.match(/^(.*)\/\.scratch\/handoff\/[^/:\r\n]+\.md$/i)?.[1]
+  const expected=root && /^(?:[a-z]:)?\//i.test(root) && !/(?:^|\/)\.{1,2}(?:\/|$)/.test(root) &&
+    folder!==undefined && canonical(folder)===canonical(root.replace(/\/+$/,'')) ? hash(canonical(file)) : null
   const id=origin?.id
   return async ()=>{
     const after=await read()

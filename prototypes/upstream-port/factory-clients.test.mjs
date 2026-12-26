@@ -364,7 +364,7 @@ for (const host of ['codex', 'dsh']) test(host + ' accepts handoff only after re
   await reopen()
   await until(() => !accept().disabled)
   assert.equal(accept().dataset.handoffFile,handoff.file)
-  const source={id:'original',projectId:host==='codex'?'desktop-A':'workspace-a',draft,sentCount:0}
+  const source={id:'original',projectId:host==='codex'?'desktop-A':'workspace-a',projectRoot:'C:/Project/Repo',draft,sentCount:0}
   const finish=await observeHandoff(async()=>({
     active:handoff.opens.length?'new-session':'original',
     handoffPath:(host==='codex'?'C:/Project/Repo':'c:/project/repo')+'/.scratch/handoff/'+accept().dataset.handoffFile,

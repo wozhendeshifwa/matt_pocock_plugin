@@ -29,7 +29,7 @@ const help = [
   '先验证反例并登记 test，再按 status 的 run 和 schedule.requests 逐端实测。用 native-check.mjs 导出的 bindPlanObservation(run,request,refreshRow,{actor:run.execution[request.criterion].owner,location,findings}) 得 row。',
   'refreshRow 取刷新事实，另附实际核对的 result、sent、draftPreserved。保留草稿须附 draftDigests:{before,after} 两个相同 SHA-256 摘要，禁止记录原稿。location 如 desktop.png#frame2。',
   '依赖线路从选中后的 .au-lines 读取 data-dependency-lines。自动检查以该 JSON 为 dependencyLines 的 value，独立检查解析为对应 finding.measurement。',
-  '交接独立检查用 native-check.mjs 的 finish=await observeHandoff(read)，操作后把 await finish() 放入对应 finding.measurement。read 只读两次宿主快照 {active,sessions:[{id,projectId,draft,sentCount}],handoffPath}，active 为当前会话 ID，projectId 用工厂项目身份，handoffPath 取原项目 .scratch/handoff 下已核实的 data-handoff-file。清点全部会话和已发送数，勿保存快照或原稿。draftDigests 取 measurement 的 before、after。',
+  '交接独立检查用 native-check.mjs 的 finish=await observeHandoff(read)，操作后把 await finish() 放入对应 finding.measurement。read 只读两次宿主快照 {active,sessions:[{id,projectId,projectRoot,draft,sentCount}],handoffPath}，active 为当前会话 ID，projectId 用工厂项目身份，来源会话的 projectRoot 独立读取宿主当前项目的绝对路径，不从交接文件或预填内容推断，handoffPath 取原项目 .scratch/handoff 下已核实的 data-handoff-file。清点全部会话和已发送数，勿保存快照或原稿。draftDigests 取 measurement 的 before、after。',
   'findings 按计划顺序覆盖该端每项，如 [{"condition":"window","check":"view","actual":"窗口数为 1","location":"desktop.md#L12"}]。逐端封存 JSON.stringify({actual:row.actual,findings:row.findings}) 为 .md 原始行。',
   '两名独立审查者各自核对同一批原件并重算 row.trace.value。各自封存 JSON.stringify({planReview:1,kind,actual,hosts}) 一行，kind 为 spec 或 quality，actual 写个人审查发现，hosts 以所需宿主名 codex、dsh 为键填入对应摘要。各自用本行 proof 回报 evidence。',
   '两份签署完整后主管用各端原始行 proof 和 observation.checks:[row] 分别登记。缺项停止，发现不符按 fail 回报。回读 schedule.gate、criteria[].acceptance.sources 与当前状态，生成摘要不代表通过。',

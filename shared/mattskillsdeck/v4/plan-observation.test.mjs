@@ -280,6 +280,42 @@ test('factory seals both independent originals before the owner reports either h
   await save('spec','签署后修改')
   assert.notEqual((await read()).status,'accepted')
 })
+test('only the measured graph schema can be signed',()=>{
+  const f=fixture()
+  const condition=f.item.plan.conditions[0]
+  condition.requirement=condition.checks[0].expected='核对节点编号、状态、摘要、选中详情和阻塞来源'
+  Object.assign(f.item,{status:'blocked',blockedBy:['dep']})
+  const graph={lang:'zh',nodes:[['c','blocked','受阻',f.item.text]],selected:'c',detail:f.item.text,blockers:['dep']}
+  const finding=f.options.findings[0]
+  for(const extra of [{draft:'fixture'},{rules:[{draft:'fixture'}]},{layout:{zh:{draft:'fixture'}}},
+      {nodes:[[...graph.nodes[0],{draft:'fixture'}]]},{blockers:[{draft:'fixture'}]}]){
+    finding.measurement={...graph,...extra}
+    assert.throws(f.bind)
+  }
+})
+
+test('split and English behavioral requirements cannot be signed as text alone',()=>{
+  for(const [method,first,second] of [
+    ['dependencyLines','核对节点状态','选中详情和阻塞来源'],
+    ['handoff','仅在同项目打开一个新会话','预填未发送，保留原稿'],
+    ['dependencyLines','Check dependency node IDs, statuses, summary and blockers','Keep focus'],
+    ['handoff','同项目交接，只打开一次，不自动发送','保持焦点'],
+    ['handoff','Open a new conversation in the same project','Prefill without sending'],
+  ]){
+    const f=fixture()
+    f.refresh.draftDigests={before:hash('fixture'),after:hash('fixture')}
+    f.item.plan.conditions[0].requirement=first
+    f.item.plan.conditions[1].requirement=second
+    assert.throws(f.bind,new RegExp('missing .*'+method),first)
+  }
+})
+
+test('handoff filename validation alone does not claim a window operation',()=>{
+  const f=fixture()
+  f.item.plan.conditions[0].requirement='交接文件的路径不得含非法字符'
+  assert.equal(f.bind().trace.field,'planReview')
+})
+
 test('planned graph findings are measured before signing and rechecked on execution',async()=>{
   const f=reviewed(({item,options})=>{
     const condition=item.plan.conditions[0]
@@ -321,7 +357,7 @@ test('handoff review compares host readbacks even if the original draft stayed i
     const condition=f.item.plan.conditions[0]
     condition.requirement=condition.checks[0].expected=f.item.text
     const file='C:/project/.scratch/handoff/20261226-120000-100-note.md'
-    const origin={id:'origin',projectId:'project',draft:'private fixture',sentCount:2}
+    const origin={id:'origin',projectId:'project',projectRoot:'C:/project',draft:'private fixture',sentCount:2}
     const target={id:'new',projectId:'project',draft:'Read handoff record '+file+' (file '+file.split('/').at(-1)+').\n\nProject: C:/project',sentCount:0}
     const finding=f.options.findings[0]
     f.refresh.draftDigests={before:hash(origin.draft),after:hash(origin.draft)}
@@ -338,6 +374,20 @@ test('handoff review compares host readbacks even if the original draft stayed i
     await measure()
     const valid=f.bind()
     assert.equal(valid.trace.field,'planReview')
+    const mixed=fixture()
+    const graph=mixed.item.plan.conditions[0]
+    graph.requirement=graph.checks[0].expected='核对节点编号、状态、摘要、选中详情和阻塞来源'
+    Object.assign(mixed.item,{status:'blocked',blockedBy:[]})
+    mixed.options.findings[0].measurement={lang:'zh',nodes:[['c','blocked','受阻',mixed.item.text]],
+      selected:'c',detail:mixed.item.text,blockers:[]}
+    const handoff=mixed.item.plan.conditions[1]
+    handoff.requirement=handoff.checks[0].expected='核对项目、交接文件、新会话数量、预填未发送和原稿保留，草稿摘要相同但项目错误不能通过'
+    mixed.options.findings[1].measurement=structuredClone(finding.measurement)
+    mixed.item.plan.conditions.push({id:'privacy',requirement:'使用隔离数据，不发送真实消息，不记录草稿原文',
+      checks:[{...handoff.checks[0],expected:'隔离数据不会泄露'}]})
+    mixed.options.findings.push({condition:'privacy',check:'view',actual:'报告仅包含两个不可逆摘要',location:'review.md#L14'})
+    mixed.refresh.draftDigests=f.refresh.draftDigests
+    assert.equal(mixed.bind().trace.field,'planReview')
     const signed=reviewed(g=>{
       g.item.plan=f.item.plan
       g.options.findings=structuredClone(f.options.findings)
@@ -360,5 +410,12 @@ test('handoff review compares host readbacks even if the original draft stayed i
     assert.throws(f.bind,/mismatch window.view.original/)
     await measure({...target,sentCount:undefined})
     assert.throws(f.bind,/missing window.view.sent/)
+    for(const root of ['C:/other','C:/project2','C:/project/../other']){
+      state={active:'origin',sessions:[origin],handoffPath:file.replace('C:/project',root)}
+      const finishWrong=await native.observeHandoff(read)
+      state={active:'new',sessions:[origin,{...target,draft:target.draft.replaceAll('C:/project',root)}]}
+      finding.measurement=await finishWrong()
+      assert.throws(f.bind,/window.view.file/)
+    }
   }
 })

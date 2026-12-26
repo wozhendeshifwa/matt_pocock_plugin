@@ -121,14 +121,35 @@ export function automaticObservation(item,check,trace) {
     (trace?.field!=='draftDigest' || simpleDraft.test(check.expected))
 }
 
-const handoffRule = text => /交接|接续|handoff/i.test(text) && /文件|文档|新会话|预填|草稿|原稿|file|draft|prefill/i.test(text)
-const graphRule = text => /节点|依赖线路/.test(text) && /编号|摘要|短标题|阻塞来源/.test(text)
+// Classify by the operation and its observable outcome together. A path
+// validation rule alone does not describe an interaction with the composer.
+const transfer = /交接|接续|同一?项目|handoff|same project/i
+const sessionAction = /新会话|新对话|预填|new (?:chat|session|conversation)|prefill/i
+const effect = text=>sessionAction.test(text) || /打开|发送|草稿|原稿|open|draft|send/i.test(text)
+const graph = /节点|依赖线路|依赖图|dependency (?:lines?|graph|nodes?)|\bnodes?\b/i
+const detail = /编号|状态|摘要|短标题|阻塞来源|选中详情|\b(?:ids?|status(?:es)?|summar(?:y|ies)|blockers?|selection)\b/i
+
+const handoffRule = text => transfer.test(text) && effect(text)
+const graphRule = text => graph.test(text) && detail.test(text)
+
+function measurements(conditions,host){
+  const rows=conditions.flatMap(c=>c.checks.filter(check=>hostNames[host].test(check.environment))
+    .map(check=>[check,c.requirement+' '+check.expected]))
+  const text=rows.map(([,line])=>line).join('\n')
+  const transferPlan=handoffRule(text)
+  const graphPlan=graphRule(text)
+  return new Map(rows.map(([check,line])=>[check,{
+    handoff:transferPlan && (sessionAction.test(line) || (transfer.test(line) && effect(line))),
+    graph:graphPlan && (graph.test(line) || /阻塞来源|选中详情|blockers?|selected detail/i.test(line)),
+  }]))
+}
 
 class ObservationGap extends Error {}
 
 function coversPlan(run,item, host, findings, drafts,request) {
   const conditions = item.plan?.conditions
   if (nativeMethod(item)!=='independent' || !Array.isArray(findings)) return false
+  const required=measurements(conditions,host)
   const measured=new Set()
   let index = 0
   for (const {id,requirement,checks} of conditions) {
@@ -140,8 +161,7 @@ function coversPlan(run,item, host, findings, drafts,request) {
       const found = findings[index++]
       const key=id+'.'+check.id
       if (found?.condition!==id || found.check!==check.id) throw new ObservationGap('missing '+key)
-      const handoff=[requirement,check.expected].some(handoffRule)
-      const graph=[requirement,check.expected].some(graphRule)
+      const {handoff,graph}=required.get(check)
       if (handoff && graph) throw new ObservationGap('unsupported '+key)
       const gaps=handoff ? handoffGaps(found.measurement,request.projectId,drafts) :
         graph ? (found.measurement ? graphGaps(found.measurement,run,item) : ['missing dependencyLines']) : []
@@ -211,8 +231,14 @@ export function reviewedPlan(item, event, row, revision) {
 // remain unverified; a free-text assertion is never an evaluator.
 // Only interpret complete, supported display requirements. Additional behaviour
 // needs a separate evaluator. Match all cards against the current snapshot.
-function graphGaps(data,run,item) {
+const onlyFields=(obj,keys)=>obj && typeof obj==='object' && !Array.isArray(obj) &&
+  Object.keys(obj).every(key=>keys.includes(key))
+const graphFields=['lang','nodes','selected','heading','detail','blockers']
+const layoutFields=['running','blocked','waiting','title','full','idWidth','idContent','width','edges','selection','zoom','collisions']
+
+function graphGaps(data,run,item,extras=[]) {
   const gaps=[]
+  if(!onlyFields(data,[...graphFields,...extras])) gaps.push('unsupported dependencyLines')
   const compare=(field,value,ok)=> {
     if (!ok) gaps.push((value==null || value==='' ? 'missing ' : 'mismatch ')+field)
   }
@@ -251,7 +277,10 @@ function dependencyLines(expected, value, run, item, before) {
   if (clauses.some(clause => !supported.has(clause))) return false
   let data
   try { data = JSON.parse(value) } catch { return false }
-  if (graphGaps(data,run,item).length) return false
+  const extras=[]
+  if (clauses.includes('保持依赖和验收逻辑不变')) extras.push('rules')
+  if (clauses.includes(layout)) extras.push('layout')
+  if (graphGaps(data,run,item,extras).length) return false
   if (clauses.includes('保持依赖和验收逻辑不变')) {
     const rules = run.criteria.map(c => [c.id, c.dependsOn, c.needs])
     if (before !== JSON.stringify(rules) || JSON.stringify(data.rules) !== before) return false
@@ -261,11 +290,16 @@ function dependencyLines(expected, value, run, item, before) {
   // Supplemental geometry measurements are required for layout claims.
   // Each row records viewport, graph edges, key selections, zoom levels and collisions.
   if (clauses.includes(layout)) {
+    if(!onlyFields(data.layout,['zh','en'])) return false
     for (const lang of ['zh','en']) {
       const sample = data.layout?.[lang]
+      if(!onlyFields(sample,layoutFields)) return false
       if (!Number.isInteger(sample?.width) || sample.width <= 0 || sample.width > 360 ||
           sample.collisions !== 0 || !Array.isArray(sample.edges) ||
-          !Array.isArray(sample.selection) || !Array.isArray(sample.zoom)) return false
+          !Array.isArray(sample.selection) || sample.selection.length!==4 ||
+          !Array.isArray(sample.zoom) || !sample.zoom.every(Number.isFinite) ||
+          !sample.edges.every(edge=>Array.isArray(edge) && edge.length===2 &&
+            edge.every(id=>sample.selection.includes(id)))) return false
       const [a,b,c,d] = sample.selection
       const local = vocabulary(lang)
       if (sample.running !== local.label('running') || sample.blocked !== local.label('blocked') ||
@@ -361,7 +395,7 @@ export async function executeNative(request, { snapshot, command, sealed=false, 
     if (trace?.field==='dependencyLines') {
       let data
       try { data=JSON.parse(trace.value) } catch { return blocked('missing dependencyLines') }
-      const gaps=graphGaps(data,visible,card)
+      const gaps=graphGaps(data,visible,card,['layout','rules'])
       if (gaps.length) return blocked(gaps.join(', '))
     }
     // The store already checked the map-specific revision, file and line.

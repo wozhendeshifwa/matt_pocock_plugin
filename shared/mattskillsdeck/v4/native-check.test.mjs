@@ -253,6 +253,9 @@ test('layout assertions need bilingual narrow keyboard and edge measurements',as
   const sample={running:'上报执行中',blocked:'受阻',waiting:'等待前置条件 a',title:'核实所有前置',full:'核实所有前置 b',idWidth:40,idContent:30,width:300,edges:[['a','b'],['a','c'],['c','d'],['b','d']],selection:['a','b','c','d'],zoom:[72,100,138,180],collisions:0}
   const en={...sample,running:'Reported running',blocked:'Blocked',waiting:'Waiting on a',title:'Verify',full:'Verify b'}
   assert.equal(await lines({detail:lineGoal+goal,layout:{zh:sample,en}},goal),'passed')
+  for(const bad of [{draft:'fixture'},{selection:[...en.selection,'extra']},
+      {edges:[...en.edges,['a','b',{draft:'fixture'}]]},{zoom:[...en.zoom,{draft:'fixture'}]}])
+    assert.equal(await lines({detail:lineGoal+goal,layout:{zh:sample,en:{...en,...bad}}},goal),'blocked')
   for (const bad of [{waiting:''},{running:'上报执行中'},{idWidth:8},{full:''},{width:600},{edges:[]},{selection:['a']},{zoom:[100]},{collisions:1}]) {
     assert.equal(await lines({detail:lineGoal+goal,layout:{zh:sample,en:{...en,...bad}}},goal),'blocked')
   }
@@ -292,6 +295,10 @@ test('draft equality cannot prove compound handoff obligations with arbitrary ti
     assert.match((await f.run()).actual,/unsupported/)
     f.req.check.expected='新建一张发票，保留草稿'
     assert.match((await f.run()).actual,/unsupported/)
+    f.req.check.expected='同项目中打开一次新会话，读取正确文件，预填未发送并保留原有草稿'
+    assert.match((await f.run()).actual,/unsupported/)
+    f.req.check.expected='保留原有草稿'
+    assert.equal((await f.run()).status,'passed')
     f.req.check.expected='显示币种'
     Object.assign(f.row,bindObservation(f.req,f.row,{actor:'operator',field:'currency',value:'123',location:'native.md#L2'}))
     assert.match((await f.run()).actual,/mismatch currency/)
