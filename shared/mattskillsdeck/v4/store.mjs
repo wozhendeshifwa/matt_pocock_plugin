@@ -169,6 +169,26 @@ function criterionRevision(run,item) {
   return run.events.findLast(e=>e.op==='revise' && e.affected?.includes(item.id))?.revision ?? run.events[0].revision
 }
 
+// Only a sealed acceptance of this exact implementation can authorize
+// remeasurement after closure. It supplies no evidence for the new head.
+function priorAcceptance(log,run,command) {
+  const id=command.criterion
+  if (run.target.kind!=='map' || !(command.op==='evidence' ||
+      command.op==='counter' && command.action==='verify') ||
+      !run.criteria.some(item=>item.dependsOn.includes(id))) return
+  const accepted=run.acceptanceHistory.get(id)
+  if (!accepted || accepted.head===command.head) return
+  const start=Math.max(run.execution[id].revision,criterionRevision(run,{id}))
+  // The closure follows the first approval, not later remeasurements.
+  return run.events.find(e=>{
+    if (e.revision<=start || e.revision>accepted.revision || e.criterion!==id ||
+        e.op!=='evidence' || !e.execution || !log[e.revision-1].acceptance) return false
+    const binding=e.certification?.binding
+    return binding?.runId===run.runId && binding.criterion===id &&
+      binding.ticket===e.ticketNode && binding.integration===e.integration
+  })
+}
+
 // Bind evidence at admission. Never infer a host session from the author's label.
 function bindSource(state,run,command,line,measurement) {
   if (!hasObservation(line,4096) ||
@@ -510,13 +530,16 @@ export async function writeFactory(root, command, verify, identify) {
         prior.criteria.find(i=>i.id===command.criterion).status='ready'
     }
     authorizeExecution(runs,prior,command)
+    const accepted=priorAcceptance(state.log,prior,command)
     if (prior.execution?.[command.criterion]?.phase==='stopPending' && command.state==='blocked') command.ticketNode=prior.events.find(e=>e.criterion===command.criterion && e.execution)?.ticketNode
-    else command.ticketNode=await verifyExecutionTicket(state.root,prior,command)
+    else command.ticketNode=await verifyExecutionTicket(state.root,prior,command,accepted?.at)
     if (command.state==='ready') command.commit=await integratedCommit(root)
     if (command.op!=='progress') {
       const receipt=prior.execution?.[command.criterion]
       if (!receipt?.commit) throw Error('缺少实施提交。')
       command.integration=await integratedCommit(state.root,receipt.commit)
+      if (accepted && await integratedCommit(state.root,accepted.integration)!==command.integration)
+        throw Error('复验期间集成版本变化。')
     }
   } else if (prior?.execution && (['progress','evidence'].includes(command.op) || command.op==='counter' && command.action!=='define')) throw Error('Missing verified session')
   if (command.op === 'revise' && prior?.criteria.some(item =>
