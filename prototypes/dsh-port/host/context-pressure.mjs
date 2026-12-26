@@ -6,6 +6,7 @@ import { currentPressureTask, dispatchPressureCheckpoint, executionSession, nest
 const shared = new URL(import.meta.url.includes('/prototypes/dsh-port/host/')
   ? '../../../shared/mattskillsdeck/' : '../shared/mattskillsdeck/', import.meta.url)
 const { pressureState, pressureNotice, pressureLimits } = await import(new URL('context-pressure.mjs', shared))
+const {desktopNotice}=await import(new URL('v4/desktop-notice.mjs',shared))
 const hosts = new WeakMap()
 const source = 'sessionProjections.contextPressure'
 const rootTool = 'deck_handoff_start'
@@ -79,7 +80,7 @@ function tool(name, description, input, execute) {
       render: (_, result) => [{ type: 'text', text: JSON.stringify(result) }] }, execute }
 }
 
-export function registerContextPressure(ctx, owner = ctx) {
+export function registerContextPressure(ctx, owner = ctx, notify = desktopNotice) {
   const projections = ctx.get('sessionProjections')
   const tools = ctx.get('tools')
   const agents = ctx.get('agents')
@@ -197,6 +198,15 @@ export function registerContextPressure(ctx, owner = ctx) {
       (await validatePressureTask(owner, agent))?.undelivered === true
     if (signal.aborted || active(agent)?.key !== task?.key) return decision
     const state = sample(agent.session, agent, task, { resume })
+    if (!task?.monitoring && state.percent!==null) {
+      const threshold=state.percent>=state.limits.force ? state.limits.force :
+        state.percent>=state.limits.warn ? state.limits.warn : 0
+      if (!threshold) s.notified=undefined
+      else if (!s.notified || s.notified<threshold) {
+        s.notified=threshold
+        notify('DSH',state)
+      }
+    }
     if (state.locked && !task.monitoring && !task.undelivered) {
       if (s.pending?.key !== task.key) {
         const seq = agent.session.seq

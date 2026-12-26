@@ -1033,6 +1033,22 @@ test('global pressure: warning visible once per threshold, ordinary chats never 
   assert.deepEqual(await warn(),{})
   assert.equal((await x.read()).locked,false)
 })
+test('global pressure: observer notifies the desktop once even without a normal tool; never consumes model warnings',async t=>{
+  const {pressureHook}=await import('./v4/pressure-hook.mjs')
+  const x=await fixture(t,{composer:true,interactive:true})
+  const notices=[]
+  const input={session_id:x.id,cwd:x.root,turn_id:x.turn_id,hook_event_name:'PreModelRequest'}
+  const invoke=()=>pressureHook(input,{...x.opt,notify:(host,s)=>notices.push([host,s.percent])})
+  await x.tokens(6999)
+  await invoke()
+  await x.tokens(7000)
+  await Promise.all([invoke(),invoke()])
+  assert.match((await pressureHook({...input,hook_event_name:'PreToolUse'},x.opt)).systemMessage,/70/)
+  await x.tokens(8030)
+  await invoke()
+  await invoke()
+  assert.deepEqual(notices,[['Codex',70],['Codex',80.3]])
+})
 test('global pressure: direct map scope verifies the owner, child, and live run before dispatch',async t=>{
   const x=await fixture(t,{composer:true,text:factoryOrder})
   const owner='codex-'+createHash('sha256').update(x.id).digest('hex')

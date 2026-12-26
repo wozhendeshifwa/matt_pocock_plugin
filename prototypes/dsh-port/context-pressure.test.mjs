@@ -61,7 +61,8 @@ async function fixture(t, mode = 'autonomous') {
   const owner = { get: name => services[name], on: listen }
   const injected = { ...owner }
   t.after(registerHandoffTool(injected, owner))
-  const stop = registerContextPressure(injected, owner)
+  const notices=[]
+  const stop = registerContextPressure(injected, owner,(host,state)=>notices.push([host,state.percent]))
   t.after(stop)
   function add(type, data = {}, pressure, time = Date.now()) {
     const event = { type, data, seq: session.seq++, time,
@@ -95,7 +96,7 @@ async function fixture(t, mode = 'autonomous') {
     hooks.get('agent/pre-step')({ agent, signal, step: 2, messages: [] }, async () => decision)
   const run = (name, args) => definitions.get(name).definition.execute(args, { agent, signal })
   return { agent, session, dir, definitions, add, usage, events, cut, submit, read, guard, step,
-    run, owner, stop, injected, created: () => created, hooks }
+    run, owner, stop, injected, created: () => created, hooks, notices }
 }
 
 const start='启动软件工厂，按照 #219 规格地图，完全自主、静默输入，持续推进所有子票，直到完成双端验收交付。'
@@ -154,6 +155,7 @@ test('ordinary DSH chats see warnings without a transfer or a business lock',asy
   x.usage(7000)
   assert.match((await x.step()).messages[0]?.content[0].text ?? '',/70%.*预警/)
   assert.equal((await x.step()).messages.length,0)
+  assert.deepEqual(x.notices,[['DSH',70]])
   x.usage(8300)
   assert.match((await x.step()).messages[0]?.content[0].text ?? '',/83%.*预警/)
   assert.equal((await x.step()).messages.length,0)
