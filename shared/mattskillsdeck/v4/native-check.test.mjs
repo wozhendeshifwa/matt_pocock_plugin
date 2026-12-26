@@ -238,3 +238,21 @@ test('require both host gates and unchanged dependency and evidence rules',async
   assert.equal(await match(rules,[]),'blocked')
   assert.equal(await match([],[]),'blocked')
 })
+
+test('last native report compares cards before the evidence changes readiness', async () => {
+  const f=fixture()
+  f.req.check.expected=f.item.text=lineGoal
+  Object.assign(f.item,{status:'ready',blockedBy:[]})
+  const observationSnapshot=structuredClone(f.snapshot)
+  f.item.status='accepted'
+  const check=async (icon, label, prior=observationSnapshot)=>{
+    const value=JSON.stringify({...lineSample,nodes:[['c',icon,label,'依赖线路保留状态图标']],blockers:[]})
+    Object.assign(f.row,bindObservation(f.req,f.row,{actor:'operator',location:'panel.md#L2',field:'dependencyLines',value}))
+    return (await executeNative(f.req,{snapshot:f.snapshot,command:f.command,observationSnapshot:prior})).status
+  }
+  assert.equal(await check('run','可接续'),'passed')
+  assert.equal(await check('pass','已验收'),'blocked')
+  assert.equal(await check('run','可接续',{...observationSnapshot,head:'old'}),'blocked')
+  assert.equal(await check('run','可接续',{...observationSnapshot,projectId:'wrong'}),'blocked')
+  assert.equal(await check('run','可接续',{...observationSnapshot,runs:[]}),'blocked')
+})

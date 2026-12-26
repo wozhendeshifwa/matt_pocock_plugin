@@ -144,7 +144,7 @@ function agrees(expected, {field, value, before}, run, item) {
 }
 // Only the active executor reports an observation. The panel and read-only
 // preview cannot submit evidence. The coordinator owns persistence and retries.
-export async function executeNative(request, { snapshot, command, sealed=false }) {
+export async function executeNative(request, { snapshot, command, sealed=false, observationSnapshot=snapshot }) {
   const { id, projectId, map, head, criterion, check, fingerprint, version } = request
   const native = check.stage === 'native'
   const kind = native ? check.host : check.runner
@@ -180,6 +180,11 @@ export async function executeNative(request, { snapshot, command, sealed=false }
     if (!independent(item, kind, actor)) return blocked('测试未完成或审查身份不独立')
     if (command.result !== 'pass' && !(command.result === 'fail' &&
         rows.some(other => other?.id !== id && other?.result === 'fail'))) return blocked('缺少一致的逐项结论')
+    const visible = observationSnapshot.runs.find(r => r.map === map)
+    const card = visible?.criteria.find(c => c.id === criterion)
+    if (observationSnapshot.head !== head || observationSnapshot.projectId !== projectId ||
+        !card || visible.paused || visible.runId !== run.runId || card.text !== item.text)
+      return blocked('缺少登记前的同源界面状态')
     const gap = native && nativeGap(check, row, task)
     if (gap) return blocked(gap)
     const trace = row.trace
@@ -193,7 +198,7 @@ export async function executeNative(request, { snapshot, command, sealed=false }
         trace.location !== row.proof || trace.actor !== actor || trace.kind !== kind ||
         trace.id !== id || trace.fingerprint !== fingerprint || trace.head !== head ||
         trace.input !== check.scenario || row.input !== trace.input || row.observed !== trace.value ||
-        !agrees(check.expected,trace,run,item)) return blocked('缺少可复核的行为或审查实测依据')
+        !agrees(check.expected,trace,visible,card)) return blocked('缺少可复核的行为或审查实测依据')
     if (native && row.refresh !== refreshObservation(request,row.loaded).actual) return blocked('缺少刷新观察')
     if (row.actual !== bindObservation(request,row,trace).actual) return blocked('观察与逐项结论不一致')
   }

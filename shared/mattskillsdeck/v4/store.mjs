@@ -370,6 +370,10 @@ async function scheduled(state, command) {
     run.schedule = await schedule(result, run, {
       root:state.root, folder, hosts, original, inventory:state.inventory, current,
       command:selected, skip,
+      // The last passing report can provisionally turn ready into accepted.
+      // Reconstruct the visible state from the trusted log, never from the report.
+      observationSnapshot: selected?.op === 'evidence' && ['codex','dsh'].includes(selected.kind)
+        ? await scheduled({...state, log:state.log.slice(0,-1)}) : undefined,
       sealed:!!entry?.measurement && entry.command.requestId===selected.requestId && entry.measurement===entry.currentDigest,
     })
     const records = await applicationRecords(folder)

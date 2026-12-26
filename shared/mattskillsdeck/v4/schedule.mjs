@@ -104,7 +104,7 @@ function ordinaryReceipt(request, command, rows, exactCounter) {
   }
 }
 
-async function dispatch(request, snapshot, {command, folder, root, current, sealed}) {
+async function dispatch(request, snapshot, {command, folder, root, current, sealed, observationSnapshot}) {
   const directory = join(folder,'checks')
   const info = await inspect(directory)
   if (info && !info.isDirectory()) throw new Error('Unsafe check directory')
@@ -139,7 +139,7 @@ async function dispatch(request, snapshot, {command, folder, root, current, seal
   const automated = command.op === 'resume' && stage === 'regression' &&
     ['proof-base','proof-variants','host-disposal'].includes(runner)
   const actor = automated ? 'factory:regression' : command.actor ?? request.actor
-  const options = { root, snapshot, command, directory, sealed }
+  const options = { root, snapshot, command, directory, sealed, observationSnapshot }
   let receipt
   try {
     if (ordinary) receipt = ordinaryReceipt(request,command,rows,exactCounter)
