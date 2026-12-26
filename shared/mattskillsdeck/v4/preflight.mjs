@@ -14,11 +14,30 @@ const recovery={
 function specified(value,field){
   if(!hasObservation(value,2000,2)) return false
   if(/^(?:不可用|待补充|缺失|待分配|未指定|缺少|unavailable|offline|missing)$/i.test(value.trim())) return false
-  return field!=='environment' || !/(?:不可用|离线|unavailable|offline)$/i.test(value.trim())
+  return !['environment','role','evidence'].includes(field) || !resourceGap(value)
 }
 
 export function startsWork(event){
   return event.op==='progress' && (event.state==='running' || event.workerId || event.inputs || event.task)
+}
+
+// Only capacity declarations make a claim about resources. A status can come
+// before or after the resource name, or in a clause of a longer confirmation.
+function resourceGap(value){
+  const text=normalizedText(value).replace(/\b(is|are|has|have|was|were)n['’]t\b/gu,'$1 not')
+    .replace(/[\p{P}\p{S}\s]+/gu,' ').trim()
+  const compact=text.replace(/ /g,'')
+  const unconfirmed=/(?:未|待|没有|没能|无法)(?:明确|指定|分配|安排|提供|补充?|确认|核实|核验|验证|落实|就绪|准备好|通过|具备)/u
+  const missing=/(?:缺|无|没有|未找到|未配备|不符合|不满足)(?:可用的?)?(?:独立)?(?:复核|审查|审核|执行|测试|验证)?(?:人员?|者|员)?的?(?:资格|资质|凭据|证据|证明|环境|角色|权限)/u
+  const absent=/(?:缺|无|没有|未找到|未配备)(?:可用的?|合格的?)?(?:独立)?(?:复核|审查|审核|执行|测试|验证)(?:人员?|者|员)/u
+  const invalid=/(?:资格|资质|凭据|证据|环境|角色|执行者|复核人)(?:暂?无|没有|不足|不符|未知|不满足)/u
+  if([unconfirmed,missing,absent,invalid].some(pattern=>pattern.test(compact)) ||
+      /不可用|无法使用|离线|缺失|缺少|缺乏|不具备|不具有|待定|不合格/u.test(compact)) return true
+
+  return /\b(?:unassigned|unspecified|unqualified|unavailable|unverified|unconfirmed|offline|missing|ineligible)\b/u.test(text) ||
+    /\b(?:tbd|todo|pending|unknown|undefined|null|none|n ?a)\b/u.test(text) ||
+    /\bnot (?:yet )?(?:been )?(?:assigned|specified|qualified|eligible|confirmed|verified|checked|provided|available|ready)\b/u.test(text) ||
+    /\bno (?:available |qualified )?(?:independent )?(?:review(?:er)? )?(?:qualifications?|credentials?|reviewers?|executors?|roles?|environment|evidence|proof|access)\b/u.test(text)
 }
 
 // Use the same gate for new confirmations and older, still readable records.
@@ -27,14 +46,7 @@ export function confirmationGap(entry,method){
   for(const field of ['proof','qualification']){
     if(field==='qualification' && method!=='independent' && entry[field]===undefined) continue
     const value=entry[field]
-    if(!hasObservation(value)) return field
-    const text=normalizedText(value)
-    const compact=text.replace(/\s/g,'')
-    if(!specified(text.replace(/[。.!]+$/u,''),'environment') ||
-       /(?:未|待)(?:指定|分配|安排|补充)|(?:资格|资质):?(?:无|不足|不符|未核实|待确认)/u.test(compact) ||
-       /(?:不具备|不具有|没有|无|缺乏|缺少|不符合)(?:独立)?(?:复核|审查|审核)?(?:人员?|者)?的?(?:资格|资质)/u.test(compact) ||
-       /(?:无|没有|缺少|缺乏|未找到|未配备)(?:可用的?)?(?:独立)?(?:复核|审查|审核)(?:人员?|者|员)/u.test(compact) ||
-       /\b(?:unassigned|unspecified|unqualified|not (?:assigned|specified|qualified)|no (?:review )?qualifications?|no (?:independent )?reviewers?)\b/u.test(text)) return field
+    if(!hasObservation(value) || resourceGap(value)) return field
   }
 }
 

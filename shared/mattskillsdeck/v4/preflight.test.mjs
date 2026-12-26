@@ -91,10 +91,31 @@ test('one missing condition blocks the entire single ticket even when the select
   assert.deepEqual((await read()).available,['c1','draft'])
 })
 test('negative scenarios in the expected behavior are not availability declarations',async t=>{
-  const item=ticket(50,'Restore focus',{expected:'环境不可用时应阻止开工',procedure:'移除证据并检查缺失提示'})
+  const item=ticket(50,'Restore focus',{expected:'环境不可用时应阻止开工',procedure:'模拟未指定执行者、未核实复核人资格和 missing evidence'})
   const {apply,read}=await factory(t,standalone,[item])
   await apply(confirm(),owner)
   assert.deepEqual((await read()).available,['c1'])
+})
+test('confirmation does not replace a missing role, environment or evidence plan',async t=>{
+  const {apply,read}=await factory(t,standalone,[ticket(50,'Restore focus')])
+  await apply(confirm(),owner)
+  const run=await read()
+  const item=run.criteria[0],head=run.records.at(-1).head
+  const plan=item.plan.conditions[0].checks[0]
+  const cases={
+    role:['未指定执行者','缺少执行者','未确认执行角色','无复核人','缺执行角色','role: none','unassigned reviewer','no executor'],
+    environment:['Codex 和 DSH 环境不可用。','未核实测试环境','环境：无','environment unspecified','Windows: not available'],
+    evidence:['未指定证据','未提供凭据','证据要求未明确','无证据','证据待补','evidence not specified','proof: N/A','no evidence'],
+  }
+  for(const [field,values] of Object.entries(cases)){
+    const saved=plan[field]
+    for(const value of values){
+      plan[field]=value
+      assert.ok(preflight(run,item,head).some(gap=>gap.includes('focus.inspect · '+field)),value)
+    }
+    plan[field]=saved
+  }
+  assert.deepEqual(preflight(run,item,head),[])
 })
 test('a structured map cannot omit one ticket plan or confirm an unsupported method into service',async t=>{
   const a=ticket(42,'#43 Focus',{method:'unsupported'})
@@ -157,6 +178,23 @@ test('explicitly absent reviewers are not available for independent review',()=>
   for(const qualification of ['无独立复核人','没有独立复核人员','暂无独立审查者','no independent reviewer'])
     assert.equal(confirmationGap({...entry,qualification},'independent'),'qualification',qualification)
   assert.equal(confirmationGap({...entry,qualification:'独立复核人员未参与实施，已核对资质'},'independent'),undefined)
+})
+
+test('an available flag cannot override unconfirmed qualifications or missing resources',()=>{
+  const entry={available:true,proof:'VM-17 ready',qualification:'独立复核人已核实资质，未参与实施'}
+  for(const [field,values] of Object.entries({
+    qualification:['复核人资格未确认','未核实复核人资格','复核资质：尚未确认。','尚未验证审核人资质',
+      '资格：无，待恢复','复核人资格无效','复核人资格未通过核验','复核人不满足资格要求',
+      'reviewer qualifications not yet confirmed','unverified reviewer credentials','reviewer: TBD',
+      'reviewer has not been verified','no qualified reviewer','reviewer is not eligible'],
+    proof:['现场核对，环境不可用，请恢复后重试','Codex 和 DSH 环境不可用。','无可用执行者','登录凭据未核实',
+      'VM-17 is offline, retry later','environment not confirmed','no credentials','missing evidence','environment: undefined'],
+  })){
+    for(const value of values)
+      assert.equal(confirmationGap({...entry,[field]:value},'independent'),field,value)
+  }
+  assert.equal(confirmationGap(entry,'independent'),undefined)
+  assert.equal(confirmationGap({...entry,available:false,proof:'环境不可用'},'independent'),undefined)
 })
 
 test('a positive preflight requires concrete proof and reviewer eligibility, also on readback',async t=>{
