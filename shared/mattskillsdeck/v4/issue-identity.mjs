@@ -7,13 +7,16 @@ function readFailure(message,error) {
   return failure
 }
 
-export function verifyIssue(repo, target, issue) {
+export function verifyIssue(repo, target, issue, acceptedAt) {
   const url = number => 'https://github.com/' + repo.toLowerCase() + '/issues/' + number
   const check = ok => {
     if (!ok) throw new Error('工单归属、角色、状态或依赖不符，请刷新后核对 #' + target.number)
   }
   check(issue?.number === target.number && issue.url?.toLowerCase() === url(target.number))
-  check(issue.state === 'OPEN' && Array.isArray(issue.labels) && issue.labels.every(l=>typeof l?.name==='string'))
+  // GitHub timestamps have second precision.
+  check(issue.state === 'OPEN' || (target.kind==='child' && issue.state==='CLOSED' &&
+    issue.stateReason==='COMPLETED' && Date.parse(issue.closedAt)>=Math.floor(Date.parse(acceptedAt)/1000)*1000))
+  check(Array.isArray(issue.labels) && issue.labels.every(l=>typeof l?.name==='string'))
   const labels = issue.labels.map(l=>l.name.toLowerCase())
   const map = labels.includes('wayfinder:map')
   check(labels.filter(l=>l.startsWith('wayfinder:')).length <= 1)
@@ -32,7 +35,7 @@ export function verifyIssue(repo, target, issue) {
     deps.nodes.every(d=>d?.state === 'CLOSED' && Number.isSafeInteger(d.number) && d.url?.toLowerCase() === url(d.number)))
 }
 
-export async function checkRemoteTarget(root,target,createdAt,expectedNodes,run,details,pausedPlan) {
+export async function checkRemoteTarget(root,target,createdAt,expectedNodes,run,details,pausedPlan,acceptedAt) {
   const {githubRead,githubRepository} = await import('./github-read.mjs')
   const repo = await githubRepository(root)
 
@@ -41,12 +44,13 @@ export async function checkRemoteTarget(root,target,createdAt,expectedNodes,run,
     let issue
     try {
       const {stdout} = await githubRead(root,['issue','view',String(expected.number),'--repo',repo,
-        '--json','id,number,url,state,labels,parent,blockedBy,title,body,assignees'])
+        '--json','id,number,url,state,stateReason,closedAt,labels,parent,blockedBy,title,body,assignees'])
       issue = JSON.parse(stdout)
     } catch (error) { throw readFailure('无法读取 GitHub 工单或前置关系，已停止本次写入。',error) }
-    verifyIssue(repo,expected,issue)
+    verifyIssue(repo,expected,issue,expected===target?acceptedAt:undefined)
     const [owner,name] = repo.split('/')
-    const query = 'query($owner:String!,$name:String!,$n:Int!){repository(owner:$owner,name:$name){issue(number:$n){id timelineItems(last:1,itemTypes:[REOPENED_EVENT]){totalCount nodes{... on ReopenedEvent{createdAt}}}}}}'
+    const closure=issue.state==='CLOSED'?'state stateReason closedAt blockedBy(first:100){totalCount nodes{number state stateReason repository{nameWithOwner}}}':''
+    const query = 'query($owner:String!,$name:String!,$n:Int!){repository(owner:$owner,name:$name){issue(number:$n){id '+closure+' timelineItems(last:1,itemTypes:[REOPENED_EVENT]){totalCount nodes{... on ReopenedEvent{createdAt}}}}}}'
     let current
     try {
       const {stdout} = await githubRead(root,['api','graphql','-f','query='+query,'-f','owner='+owner,'-f','name='+name,'-F','n='+expected.number])
@@ -54,6 +58,13 @@ export async function checkRemoteTarget(root,target,createdAt,expectedNodes,run,
       if (!reply.errors) current = reply.data.repository.issue
     } catch (error) { throw readFailure('无法核实工单重开记录。',error) }
     const history = current?.timelineItems
+    if (closure) {
+      const deps=current?.blockedBy
+      if (current?.state!=='CLOSED' || current.stateReason!=='COMPLETED' || current.closedAt!==issue.closedAt ||
+          !Array.isArray(deps?.nodes) || deps.totalCount!==deps.nodes.length || deps.totalCount!==issue.blockedBy.totalCount ||
+          !issue.blockedBy.nodes.every(d=>deps.nodes.some(n=>n.number===d.number && n.repository?.nameWithOwner===repo &&
+            n.state==='CLOSED' && n.stateReason==='COMPLETED'))) throw Error('前置工单关闭状态变化或未正常完成。')
+    }
     if (!current?.id || current.id !== issue.id || !Number.isInteger(history?.totalCount) ||
         (history.totalCount && !(Date.parse(history.nodes?.[0]?.createdAt) < Date.parse(createdAt)))) {
       throw new Error('工单曾在运行期间重开或身份未知，停止使用旧运行。')

@@ -31,6 +31,12 @@ registerHooks({
               labels:[{name:'wayfinder:task'},{name:'ready-for-agent'}],assignees:id===44?[{login:'owner'}]:[]
             })
           }
+          if (root.endsWith('recheck-child-routing')) {
+            const {readFile}=await import('node:fs/promises')
+            const remote=JSON.parse(await readFile(root+'/.scratch/remote.json','utf8'))
+            const facts={state:'OPEN',stateReason:null,closedAt:null,blockedBy:{totalCount:0,nodes:[]},...remote[id]}
+            Object.assign(args[0]==='issue'?issue:issue.data.repository.issue,facts)
+          }
         }
         return {stdout:JSON.stringify(issue)}
       }`}

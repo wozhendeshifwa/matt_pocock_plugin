@@ -92,7 +92,7 @@ export function authorizeExecution(runs,run,event) {
 }
 
 
-export async function verifyExecutionTicket(root, run, event) {
+export async function verifyExecutionTicket(root, run, event, acceptedAt) {
   const item = run.criteria.find(c=>c.id===event.criterion)
   const match = c => /^#([1-9]\d*)(?:\s|$)/.exec(c.text.trim())?.[1]
   let target = run.target
@@ -102,7 +102,7 @@ export async function verifyExecutionTicket(root, run, event) {
     target={kind:'child',number:Number(ticket),parent:run.target.number}
   }
   const details={}
-  const nodes=await checkRemoteTarget(root,target,run.createdAt,run.target.kind==='map'?null:run.nodes,null,details)
+  const nodes=await checkRemoteTarget(root,target,run.createdAt,run.target.kind==='map'?null:run.nodes,null,details,undefined,acceptedAt)
   if (!details.availableTask || !run.nodes?.length || run.target.kind==='map' && nodes[1]!==run.nodes[0]) reject('工单已分配或不可接。')
   const first=run.events.find(e=>e.criterion===event.criterion && e.execution)
   if (first && first.ticketNode!==nodes[0]) reject('工单身份已变化。')
