@@ -185,6 +185,31 @@ async function client(t, host, draftsAvailable = true, delayedSnapshots, extra =
   return { doc, w, messages, reads, changes, switchProject, roundTrip, until, state, boardRequests }
 }
 
+for (const host of ['codex', 'dsh']) test(host + ' board handoff fills only the active chat draft', async t => {
+  const { doc, messages, until, changes } = await client(t, host)
+  await until(() => doc.querySelector('[data-draft-toolbar]'))
+  const buttons = doc.querySelectorAll('[data-draft-toolbar] button')
+  assert.equal(buttons.length, 4)
+  const handoff = buttons[3]
+  assert.equal(handoff.textContent, '交接')
+  assert.equal(handoff.type, 'button')
+  handoff.focus()
+  assert.equal(doc.activeElement, handoff)
+  handoff.click()
+  await until(() => messages.length === 1)
+  const [draft] = messages
+  const prompt = host === 'codex' ? draft.content[0].text : draft.prompt
+  assert.ok(prompt.startsWith(host === 'codex' ? '$handoff' : '/handoff'))
+  assert.match(prompt, /\.scratch\/handoff\/\d{8}-\d{6}-\d{3}-<短标题>\.md/)
+  assert.ok(prompt.includes(host === 'codex' ? 'thread-A' : 'session-a'))
+  if (host === 'codex') assert.equal(draft._meta['openai/message'].send, false)
+  else {
+    assert.equal(draft.sessionId, 'session-a')
+    assert.equal(draft.whenDraftExists, 'append')
+  }
+  assert.deepEqual(changes, [])
+})
+
 test('Codex discards a delayed board snapshot after pagehide without an unhandled rejection', async t => {
   const delayed = []
   const { doc, w, until, reads, messages, changes, boardRequests } = await client(t, 'codex', true, delayed)
