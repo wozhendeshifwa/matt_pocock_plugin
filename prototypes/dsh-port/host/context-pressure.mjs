@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { lstat, mkdir, open, realpath } from 'node:fs/promises'
 import path from 'node:path'
-import { dispatchPressureCheckpoint, executionSession, nestedSnapshot, hasWorkflowReceipt, isHandoffCandidate, resolvePressureTask, savePressureCheckpoint, validatePressureTask } from './handoff-tool.mjs'
+import { currentPressureTask, dispatchPressureCheckpoint, executionSession, nestedSnapshot, hasWorkflowReceipt, isHandoffCandidate, resolvePressureTask, savePressureCheckpoint, validatePressureTask } from './handoff-tool.mjs'
 
 const shared = new URL(import.meta.url.includes('/prototypes/dsh-port/host/')
   ? '../../../shared/mattskillsdeck/' : '../shared/mattskillsdeck/', import.meta.url)
@@ -159,7 +159,7 @@ export function registerContextPressure(ctx, owner = ctx) {
         s.checked = true
       }
     }
-    return sample(session, agent, active(agent))
+    return sample(session, agent, await currentPressureTask(owner,agent))
   }
 
   function guard(exec) {
@@ -183,14 +183,18 @@ export function registerContextPressure(ctx, owner = ctx) {
 
   async function preStep({ agent, signal, messages, step }, next) {
     const decision = await next()
-    if (decision.kind !== 'enter' || signal.aborted ||
+    if (decision.kind !== 'enter' || signal.aborted) return decision
+    const task = await currentPressureTask(owner,agent) || active(agent)
+    if (signal.aborted || hosts.get(owner)!==runtime ||
         (!decision.messages.length && (step === 1 || messages.length))) return decision
-    const task = active(agent)
-    if (!task) return decision
+    if (!task) {
+      // A warning never grants permission to save, dispatch or stop work.
+      try { executionSession(ctx,agent) } catch { return decision }
+    }
     const s = slot(agent.session)
-    const resume = task.undelivered && s.compacted > s.lockedAt && s.usage?.seq > s.compacted &&
+    const resume = task?.undelivered && s.compacted > s.lockedAt && s.usage?.seq > s.compacted &&
       (await validatePressureTask(owner, agent))?.undelivered === true
-    if (signal.aborted || active(agent)?.key !== task.key) return decision
+    if (signal.aborted || active(agent)?.key !== task?.key) return decision
     const state = sample(agent.session, agent, task, { resume })
     if (state.locked && !task.monitoring && !task.undelivered) {
       if (s.pending?.key !== task.key) {
@@ -213,10 +217,11 @@ export function registerContextPressure(ctx, owner = ctx) {
         source:{kind:'mattskillsdeck-pressure'}, content:[{type:'text',text:
           '强制交接已触发。' + result + '。停止业务，勿重复保存或投递。仅核验原交接，未确认时报告阻碍。'}] }] }
     }
-    const marker = JSON.stringify([task.key, state.phase, task.monitoring])
+    const marker = JSON.stringify([task?.key, state.phase, task?.monitoring,
+      !task && state.percent!==null && state.percent>=state.limits.force])
     if (s.notice === marker) return decision
     s.notice = marker
-    if (task.monitoring || state.phase === 'normal') return decision
+    if (task?.monitoring || state.phase === 'normal' || !task && state.phase!=='warn') return decision
     const text = pressureNotice(state) + (state.locked ? instructions : '')
     return { ...decision, messages: [...decision.messages, { id: randomUUID(), role: 'user',
       source: { kind: 'mattskillsdeck-pressure' }, content: [{ type: 'text', text }] }] }

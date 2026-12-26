@@ -5,7 +5,8 @@ import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile, utimes, link } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { registerHandoffTool, recordHandoffDraft, isHandoffCandidate, resolvePressureTask, savePressureCheckpoint, validatePressureTask } from './host/handoff-tool.mjs'
+import { registerHandoffTool, recordHandoffDraft, isHandoffCandidate, resolvePressureTask,
+  savePressureCheckpoint, validatePressureTask, currentPressureTask, dispatchPressureCheckpoint } from './host/handoff-tool.mjs'
 import { factoryPrompt } from '../../shared/mattskillsdeck/v4/factory-prompt.mjs'
 import { counterDraft } from '../../shared/mattskillsdeck/v4/counter-view.mjs'
 import { activeExperiment, experimentDraft } from '../../shared/mattskillsdeck/v4/experiment.mjs'
@@ -717,6 +718,50 @@ test('only an explicit pause for another map preserves the original submission',
   assert.ok(await validatePressureTask(x.ctx,x.source))
   x.submit('仅暂停地图 #315')
   assert.equal(await validatePressureTask(x.ctx,x.source),null)
+})
+
+test('direct factory transfer retains the actual source and accepted receipt without a composer draft',async t=>{
+  const x=await setup(t,true)
+  const {projectId,head}=await readFactory(x.root)
+  await writeFactory(x.root,{projectId,revision:0,head,requestId:randomUUID(),map:'42',
+    op:'create',title:'Map',mode:'autonomous',strategy:'standard',scope:'workflow',
+    criteria:[{id:'a',text:'#43 Checks',needs:['test'],dependsOn:[]}]})
+  x.submit('启动软件工厂，按照 #42 规格地图，从 #43 开始，完全自主、静默输入，持续推进所有子票，直到完成双端验收交付。')
+  assert.ok(await currentPressureTask(x.ctx,x.source))
+  const task=await validatePressureTask(x.ctx,x.source)
+  assert.equal(task.checkpoint.continuity.action,'next')
+  const target=await x.document()
+  await savePressureCheckpoint(x.ctx,task,'fixture',async()=>({file,sha256:createHash('sha256').update(await readFile(target)).digest('hex')}))
+  const transfer=await dispatchPressureCheckpoint(x.ctx,x.source,new AbortController().signal,task.key,file)
+  assert.equal(transfer.status,'queued')
+  const [{agent,message}]=x.sent
+  assert.match(message.content[0].text,/工厂地图 #42/)
+  x.add(agent,'user/message',message)
+  await x.executeCheck(agent)
+  await x.claim(agent)
+  assert.equal((await x.run(check,agent)).status,'accepted')
+  assert.equal((await x.run(check)).status,'accepted')
+  assert.equal((await x.run()).status,'duplicate')
+  assert.equal(x.created.length,1)
+  assert.equal((await validatePressureTask(x.ctx,agent)).checkpoint.continuity.action,'next')
+  x.submit('暂停')
+  assert.equal(await validatePressureTask(x.ctx,agent),null)
+})
+
+test('direct factory authorization cannot replace the owner of an active assignment',async t=>{
+  const x=await setup(t,true)
+  const {projectId,head}=await readFactory(x.root)
+  const write=(revision,action,identify)=>writeFactory(x.root,{projectId,revision,head,
+    requestId:randomUUID(),map:'42',...action},undefined,identify)
+  await write(0,{op:'create',title:'Map',mode:'autonomous',strategy:'standard',scope:'workflow',
+    criteria:[{id:'a',text:'#43 Checks',needs:['test'],dependsOn:[]}]})
+  await write(1,{op:'counter',criterion:'a',action:'define',caseId:'negative',input:'x',expected:'y'})
+  await write(2,{op:'progress',criterion:'a',state:'waiting',workerId:'b'.repeat(64),note:'queue'},
+    ()=>'dsh-'+'a'.repeat(64))
+  x.submit('启动软件工厂，按照 #42 规格地图，从 #43 开始，完全自主、静默输入，持续推进所有子票，直到完成双端验收交付。')
+  assert.equal(await currentPressureTask(x.ctx,x.source),null)
+  assert.equal((await x.run()).status,'denied')
+  assert.equal(x.created.length,0)
 })
 
 test('desktop workflow: observe the existing queue without sending another assignment',async t=>{
