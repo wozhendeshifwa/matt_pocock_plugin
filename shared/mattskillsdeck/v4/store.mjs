@@ -1,3 +1,4 @@
+import { checkRegistration, duplicateReport, registration, prepareRegistration, registrations } from './registration.mjs'
 import {hasObservation,normalizedText} from './observation.mjs'
 import {automaticObservation,nativeMethod,originalHost,reviewedPlan} from './native-check.mjs'
 import {isOccupied,authorizeExecution,executionFacts,verifyExecutionTicket} from './execution.mjs'
@@ -488,6 +489,8 @@ async function scheduled(state, command) {
         checks:run.schedule.requests.filter(r=>r.check.criteria.includes(item.id)).map(r=>r.check.id),
       }
     }
+    const receipts=await registrations(folder,run,state.log,{directory,readLocal})
+    if (receipts.length) run.registrations=receipts
     attempts.push(...records)
   }
   result.applications = applicationReport(result,attempts,state.log)
@@ -542,10 +545,20 @@ export async function writeFactory(root, command, verify, identify) {
     command.sourceWorker = state.workerId
     command.workerHead = await fingerprint(state.workerRoot)
   }
+  const reporting=identify && (command.op==='evidence' || command.op==='counter' && command.action==='verify')
+  const expected=command.registration
+  const stageOnly=reporting && command.stageOnly===true
+  if (stageOnly) delete command.stageOnly
+  if (reporting) delete command.registration
   const previous = state.log.find(e => e.command.requestId === command.requestId)
   if (previous) {
     if (identify) for (const key of ['ticketNode','commit','integration','certification']) if(previous.command[key]) command[key]=previous.command[key]
     if (!isDeepStrictEqual(previous.command, command)) throw new Error('requestId was used for another command')
+    if (reporting && previous.measurement!==previous.currentDigest) throw Error('原始凭据变化')
+    if (reporting && expected!==undefined) {
+      const run=snapshot(state).runs.find(r=>r.map===command.map)
+      checkRegistration(expected,registration(run,previous))
+    }
     return scheduled(state, command.revision + 1 === state.log.length && previous.version === state.head ? command : null)
   }
   if (command.revision !== state.log.length) throw new Error('revision conflict; read status before retrying')
@@ -569,6 +582,14 @@ export async function writeFactory(root, command, verify, identify) {
   }
   const runs=snapshot(state).runs
   const prior=runs.find(r=>r.map===command.map)
+  if (reporting && prior && !prior.paused && command.head===state.head) {
+    const duplicate=duplicateReport(state.log,prior,command)
+    if (duplicate) {
+      checkRegistration(expected,registration(prior,duplicate))
+      if (duplicate.measurement!==duplicate.currentDigest) throw Error('原始凭据变化')
+      return scheduled(state,duplicate===state.log.at(-1) ? duplicate.command : null)
+    }
+  }
   if (['revise','retire'].includes(command.op) && Object.values(prior?.execution ?? {}).some(isOccupied))
     throw Error('先暂停并由执行者确认停止，不能替在途任务签收。')
   if (identify) {
@@ -649,6 +670,7 @@ export async function writeFactory(root, command, verify, identify) {
   }
   const needsProofGate = result.runs.some(run => run.events.some(event => event.rejectedAtFormat === 5))
   entry.format = Math.max(state.log.at(-2)?.format ?? 1, entry.basis||entry.measurement||command.task ? 8 : pausedControl ? 6 : needsProofGate ? 5 : 4)
+  let recordFailure
   try {
     if (!['pause','retire'].includes(command.op) && command.result !== 'fail' && (explicitPlan || bindingWork || !['waiting','blocked'].includes(command.state))) {
       const run = result.runs.find(item => item.map === command.map)
@@ -662,6 +684,17 @@ export async function writeFactory(root, command, verify, identify) {
       const nodes = await checkRemoteTarget(state.root,run.target,run.createdAt,run.nodes,run,undefined,repair ? prior : undefined)
       if (!run.nodes) entry.nodes = nodes
     }
+    if (reporting) {
+      const folder=join(state.dir,revisionName(prior.events[0].revision))
+      const intent=registration(prior,entry)
+      checkRegistration(expected,intent)
+      if (stageOnly) {
+        if (verify) await verify()
+        if (await identify()!==command.actor) throw Error('Execution session changed')
+      }
+      recordFailure=await prepareRegistration(folder,prior,intent,{directory,readLocal})
+      if (stageOnly) return readFactory(root)
+    }
     await append(state.dir, entry, state.inventory, state.size, async () => {
 
       if (command.certification && (await proofDigest(state.dir,prior.events[0].revision,command.proof)!==entry.measurement ||
@@ -674,10 +707,27 @@ export async function writeFactory(root, command, verify, identify) {
       if (current.projectId !== state.projectId) throw new Error('Factory projectId changed')
     })
   } catch (error) {
+    if (recordFailure) await recordFailure('append')
     if (!['EEXIST', 'EPERM', 'ENOTEMPTY'].includes(error.code) ||
         (await load(root)).log.length <= command.revision) throw error
     if (state.workerId) throw new Error('Concurrent worktree report, read status')
     return writeFactory(root, original, verify, identify)
+  }
+  if (reporting) {
+    try {
+      const fresh=await load(root)
+      const saved=fresh.log[command.revision]
+      if (!isDeepStrictEqual(saved,entry) || saved.measurement!==saved.currentDigest)
+        throw Error('Registration readback mismatch')
+      const current=fresh.log.length===command.revision+1 && fresh.head===command.head
+      const view=await scheduled(fresh,current ? saved.command : null)
+      const receipt=view.runs.find(r=>r.runId===prior.runId)?.registrations?.find(r=>r.requestId===command.requestId)
+      if (receipt?.status!=='registered') throw Error('Registration not confirmed')
+      return view
+    } catch (error) {
+      await recordFailure('readback')
+      throw error
+    }
   }
   if (['evidence', 'counter', 'revise', 'promote'].includes(command.op)) {
     const now = await fingerprint(state.root)

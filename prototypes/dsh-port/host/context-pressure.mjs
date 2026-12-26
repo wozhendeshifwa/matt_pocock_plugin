@@ -292,7 +292,8 @@ export function registerContextPressure(ctx, owner = ctx, notify = desktopNotice
         }
         const {writeFactory}=await import(new URL('v4/store.mjs',shared))
         const result=await writeFactory(session.root,request,undefined,identify)
-        return {status:'recorded',revision:result.revision}
+        const receipt=result.runs.find(r=>r.map===request.map)?.registrations?.find(row=>row.requestId===request.requestId)
+        return {status:receipt?.status==='pending' ? 'pending' : 'recorded',revision:result.revision}
       } catch {return {status:'unverified',reason:'核实会话、工厂版本和责任方，先读 status，勿重复回报。'}}
     })
   const disposers = [tools.register(report,{when:({agent})=>{

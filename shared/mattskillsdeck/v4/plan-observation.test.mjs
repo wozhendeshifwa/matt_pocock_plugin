@@ -276,6 +276,17 @@ test('factory seals both independent originals before the owner reports either h
   await apply(actor,reports.dsh)
   const read=async ()=>(await readFactory(root)).runs[0]
   assert.equal((await read()).status,'accepted',JSON.stringify(snapshot.runs[0].schedule.gate))
+  const {registrations}=await read()
+  assert.equal(registrations.length,6)
+  for (const receipt of registrations) {
+    assert.equal(receipt.status,'registered')
+    assert.deepEqual(receipt.conditions,['window','focus'])
+    if (['codex','dsh'].includes(receipt.kind)) {
+      assert.equal(receipt.host,receipt.kind)
+      assert.deepEqual(receipt.findings,findings)
+      assert.equal(receipt.loaded[0].build,builds[receipt.host].build)
+    }
+  }
   await save('spec','签署后修改')
   assert.notEqual((await read()).status,'accepted')
 })

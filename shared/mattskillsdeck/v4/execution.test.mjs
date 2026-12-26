@@ -122,8 +122,43 @@ test('linked worktree starts independently and its candidate must belong to the 
   verify.proof=source+':1'
   await assert.rejects(apply(root,owner,verify),/原始观察/)
   verify.actual='反例输入 x 输出 y，未采纳错误实现'
-  const integrated=await apply(root,owner,verify)
+  const {projectId,revision,head}=await readFactory(root)
+  const report={projectId,revision,head,map:'42',requestId:'register-case',...verify}
+  // Lose the executor immediately before publication. Only a pending intent may survive.
+  await assert.rejects(writeFactory(root,report,()=>{throw Error('interrupted')},()=>owner),/interrupted/)
+  const pending=await readFactory(root)
+  assert.equal(pending.revision,revision)
+  const [intent]=pending.runs[0].registrations
+  assert.equal(intent.status,'pending')
+  assert.equal(intent.failures[0].step,'append')
+  assert.equal(intent.runId,pending.runs[0].runId)
+  assert.equal(intent.ticket,43)
+  assert.deepEqual(intent.conditions,['a'])
+  assert.equal(intent.actor,owner)
+  // An unrelated note may advance the project revision before the restart.
+  await apply(root,null,{op:'record',section:'correction',entry:{
+    criterion:'a',method:'counter:case',change:'保留现场验收记录以供复查',proof:'fixture feedback #43'}})
+  const retry=(await readFactory(root)).runs[0].registrations[0].retry
+  assert.equal(retry.revision,revision+1)
+  assert.equal(retry.requestId,report.requestId)
+  await assert.rejects(writeFactory(root,retry,undefined,()=>other),/主管|身份/)
+  for (const wrong of [{ticket:45},{host:'dsh'},{conditions:['b']},{runId:'another'}]) {
+    await assert.rejects(writeFactory(root,{...retry,registration:{...retry.registration,...wrong}},undefined,()=>owner),/登记/)
+  }
+  await assert.rejects(writeFactory(root,{...retry,head:tree},undefined,()=>owner),/stale/)
+  await assert.rejects(writeFactory(root,{...retry,result:'fail'},undefined,()=>owner),/Conflicting/)
+  // Discard the response, then replay after a full reload.
+  await writeFactory(root,retry,undefined,()=>owner)
+  const integrated=await writeFactory(root,retry,undefined,()=>owner)
+  assert.equal(integrated.revision,revision+2)
+  assert.equal((await apply(root,owner,verify)).revision,revision+2)
+  assert.equal(integrated.runs[0].registrations.length,1)
+  assert.deepEqual(integrated.runs[0].registrations[0].failures,intent.failures)
+  assert.equal(integrated.runs[0].registrations[0].status,'registered')
+  assert.equal((await readFactory(root)).runs[0].registrations[0].revision,revision+2)
   assert.equal(integrated.runs[0].execution.a.integration,commit)
+  await assert.rejects(apply(root,owner,{...verify,result:'fail'}),/冲突/)
+  assert.equal((await readFactory(root)).revision,integrated.revision)
   await apply(root,owner,{...verify,result:'fail',actual:'错误实现被采纳',proof:'观察到反例失败，输出错误'})
   await apply(root,owner,{...check,action:'repair',diagnosis:'预期值选择有误',fix:'修正夹具并重跑'})
   await assert.rejects(apply(root,owner,verify),/复用/)
@@ -139,6 +174,8 @@ test('linked worktree starts independently and its candidate must belong to the 
   const row=bindObservation(request,{...refreshObservation(request,loaded),result:'pass',sent:false,draftPreserved:true},
     {actor:owner,field:'draftDigest',before:tree,value:tree,location:'desktop.png#frame7'})
   await writeFile(join(root,folder+'desktop.md'),row.actual)
+  await assert.rejects(apply(root,owner,{...item,op:'evidence',kind:'codex',result:'pass',
+    proof:folder+'desktop.md:1',observation:{checks:[{...row,host:'dsh'}]}}),/宿主/)
   const reported=await apply(root,owner,{...item,op:'evidence',kind:'codex',result:'pass',
     proof:folder+'desktop.md:1',observation:{checks:[row]}})
   assert.equal(reported.runs[0].schedule.requests.find(r=>r.id===request.id)?.status,'passed')
@@ -151,7 +188,15 @@ test('linked worktree starts independently and its candidate must belong to the 
   const passed=await sign(fourth,'quality',5)
   assert.equal(passed.runs[0].status,'accepted')
   assert.equal(passed.runs[0].criteria[0].acceptance.sources.length,5)
+  const history=passed.runs[0].registrations
+  assert.equal(history.length,7)
+  assert.ok(history.every(r=>r.status==='registered' && r.ticket===43 && r.integration===commit))
+  assert.equal(history.filter(r=>r.result==='fail').length,1)
+  assert.equal(history.find(r=>r.kind==='spec').actor,other)
+  assert.equal(history.find(r=>r.kind==='quality').actor,fourth)
+  assert.equal(history.find(r=>r.kind==='codex').host,'codex')
   await writeFile(join(root,folder+'desktop.md'),'修改后的记录')
+  assert.equal((await readFactory(root)).runs[0].registrations.find(r=>r.kind==='codex').status,'invalidated')
   assert.notEqual((await readFactory(root)).runs[0].status,'accepted')
   await writeFile(join(root,folder+'desktop.md'),row.actual)
   assert.equal((await readFactory(root)).runs[0].status,'accepted')

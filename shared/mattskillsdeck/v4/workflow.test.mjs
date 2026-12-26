@@ -111,7 +111,18 @@ test('resume a paused rehearsal, repair a counterexample and verify a correction
       await writeFile(join(cwd,proof(name,kind).slice(0,-2)),actual)
     }
   }
-  const result = apply({ ...verify, result: 'pass', actual: 'Independent child remains visible', proof:proof('preview','counter') })
+  const submission=command({ ...verify, result:'pass', actual:'Independent child remains visible', proof:proof('preview','counter') })
+  const staged=cli('apply',{...submission,stageOnly:true})
+  assert.equal(staged.revision,submission.revision)
+  const before=cli('status').runs[0]
+  assert.equal(before.registrations.find(r=>r.result==='fail').status,'registered')
+  const pending=before.registrations.find(r=>r.status==='pending')
+  assert.equal(pending.kind,'counter:without-parent')
+  assert.equal(before.criteria[1].counters[0].status,'retest')
+  cli('apply',pending.retry)
+  const result=cli('apply',pending.retry)
+  assert.equal(result.revision,submission.revision+1)
+  assert.equal(result.runs[0].registrations.filter(r=>r.requestId===submission.requestId).length,1)
   const followed = await record('retro', {
     type: 'verify', suggestion: card.id, decisionId, evidenceId: result.runs[0].records.at(-1).requestId,
     application: 'Replayed the missing-parent case after change.txt',
