@@ -95,6 +95,10 @@ node $cli child 40 42 $run.runId $latest.revision zh
 真实发生状态变化时，通过标准输入向 `node $cli apply` 传一个 UTF-8 JSON 对象。整图全流程在依赖满足、反例已登记且目标未被占用时，由主树主管按 CLI help 的 progress 示例传入实际 workerId 和 waiting 排队。替换项目、目标、验收项、版本和请求编号，执行身份由宿主核实。排队不会启动会话。获授权的执行者在对应隔离树确认 running，完成后回报 ready。DSH 正式回报使用 deck_factory_report 的 command 字符串。
 
 - 回读返回的完整快照。遇到冲突或写入结果不明，先到 `events` 核对 `requestId`，不得重放未知操作。核对 `available` 与 `next`，有独立工作时先推进。
+- 主树主管与独立审查者分别用自己的活动会话提交 `counter verify` 或 `evidence`。工厂自动暂存、写入、回读并比对。只暂存可加 `stageOnly:true`。暂存不会增加业务修订号，须用 `status` 查看，不能依靠 `wait` 唤醒。旧报告也须由原责任方通过相同入口核验原件和当前版本，不能仅凭报告、合并或关票签收。
+- 在目标运行的 `registrations` 按 `requestId` 查回执。`pending` 表示实测待登记。核对 `projectId`、`runId`、票号、条件、集成版本、宿主、执行者与原件后，原会话把该行的 `retry` 对象原样送入 `apply` 的标准输入，或序列化为 DSH 的 `command`。不要复制其他人的身份或运行证据文字。无关写入后重新读取最新请求。若显示 `invalidated` 或 `conflict`，先查版本、原件和事件，不得改编号强行重放。
+- `registered` 表示回读匹配，结论看 `result`，失败尝试看 `failures`。原生项还可查 `findings` 与 `loaded`。若正式事件已存在而调度中断，核对最新事件和版本未变后由原会话重发完全相同请求。最终逐项核对 `schedule.gate` 和 `criteria[].acceptance.sources`。创建修订目录内的 `registration-*` 仅供恢复与对账，不产生验收结论。
+- `proofState` 区分原件摘要一致（`intact`）、未核实（`unverified`）和缺失或变化（`missing-or-changed`）。失败声明可保留记录，缺摘要时不得作为已核实证据。重复提交返回 `registeredRequestId` 时，按该原始编号核对。两位独立审查者可同版暂存，一位登记后，另一位重新读取自己的 `retry`，由工厂复核当前绑定。
 - 无独立项时可用 `node $cli wait 40 $latest.revision 30` 等待本地新记录，范围 1–120 秒。返回快照和 `wake`，分别为 `paused`、`changed`、`timeout`。后两种也须另查真实 CI 或外部作业，不能推断成功。已开工时若改动导致依赖过期，仍可报 `waiting` 或 `blocked` 留下检查点。先重新验收前置项，等待解除后按实际进度回报，完成实现才报 `ready`，再按实测版本提交证据。
 - 全流程实施前为每个目标至少登记一条反例，用 `counter` 的 `define`、`verify`、`repair` 回报定义、实测和修复。登记后才能回报 `pass`，审查通过前所有反例都需实测通过。允许先报告失败。验收、试验推荐和复盘都要求具体观察或可核查位置。「没跑测试」「已跳过，无结果」「tests skipped」「no data」等缺证说明即使组合起来也不能代替实测。「无闪现」「第 1–40 帧无闪现，见 after.webm」可作为观察。自动校验按词类过滤常见状态、语气词和符号，只检查措辞。具体结论、实测身份和引用位置是否真实，仍须审查者核对原始材料。预算耗尽后停止自动修复，只有真实人工处置后才补 `manualProof`。
 - 使用 `evidence` 逐项回报。同一人可执行测试和两端原生实测。规格和质量审查由两位不同的独立审查者完成，均不得是该项的实施者或实测者。已签署通过的人发现失败也应附凭据回报 `fail`，撤回当前项和下游验收。符合当前计划、版本与目标的候选单轮实测也受此限制。实测者不能为同项签署审查通过，已签署者也不能为同项补报候选实测。由真实执行会话回报，不能自行指定他人身份。通用 `record` 不能用作验收，候选试验也不替代测试回报。
