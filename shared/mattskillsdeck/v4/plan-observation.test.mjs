@@ -123,6 +123,62 @@ test('only two distinct current signatories can approve exactly this sealed host
   }
 })
 
+function ordinary(expected,field,value,method) {
+  const f=fixture()
+  f.item.text=f.request.check.scenario=f.request.check.expected=expected
+  const [condition]=f.item.plan.conditions
+  condition.requirement=expected
+  Object.assign(condition.checks[0],{expected,method})
+  f.item.plan.conditions=[condition]
+  const row=native.bindObservation(f.request,f.refresh,{actor,location:'desktop.png#frame1',field,before:value,value})
+  const command={op:'evidence',map:'42',criterion:'c',kind:'codex',actor,proof:'desktop.md#L1',
+    result:'pass',observation:{checks:[row]}}
+  const snapshot={projectId:'project',head:'v1',runs:[f.run]}
+  return {...f,condition,runCheck:async()=>(await native.executeNative(f.request,{snapshot,command})).status}
+}
+
+test('the saved method controls currency receipts even when an adoption shares the original',async()=>{
+  for (const method of ['unsupported','independent','unknown',undefined,'automatic']) {
+    const f=ordinary('显示币种','currency','CNY',method)
+    const expected=method==='automatic'?'passed':'blocked'
+    assert.equal(await f.runCheck(),expected,method)
+    f.request.check.sources=[{id:'additional'}]
+    assert.equal(await f.runCheck(),expected,method)
+    f.request.check.originals=[]
+    assert.equal(await f.runCheck(),'passed','standalone historical regression still runs')
+  }
+})
+
+test('a simple automatic value must cover the entire requirement and one check per required host',async()=>{
+  const draft=text=>ordinary(text,'draftDigest',hash('fixture'),'automatic')
+  assert.equal(await draft('保留草稿').runCheck(),'passed')
+  assert.equal(await draft('保留草稿并恢复窗口焦点').runCheck(),'blocked')
+  assert.equal(await draft('依赖线路节点保留状态图标，常显条件编号、短标题和文字状态。保留草稿').runCheck(),'blocked')
+  assert.equal(await ordinary('金额保留两位小数','amount','12.39','automatic').runCheck(),'passed')
+  for (const change of [
+    f=>f.item.plan.conditions.push({...f.condition,id:'focus',requirement:'恢复焦点'}),
+    f=>f.condition.checks.push({...f.condition.checks[0],id:'focus',expected:'恢复焦点'}),
+    f=>f.condition.checks[0].expected='同一项目且保留草稿',
+    f=>f.condition.requirement='同一项目且保留草稿',
+    f=>f.condition.checks[0].environment='Codex',
+    f=>f.condition.checks[0].environment='Windows',
+    f=>f.item.needs.splice(f.item.needs.indexOf('dsh'),1),
+    f=>f.condition.checks[0].evidence='未提供',
+    f=>f.condition.checks.push({...f.condition.checks[0],id:'extra',method:'unsupported'}),
+    f=>f.condition.checks.push({...f.condition.checks[0],id:'extra',method:'independent'}),
+  ]) {
+    const f=draft('保留草稿')
+    change(f)
+    assert.equal(await f.runCheck(),'blocked',String(change))
+  }
+  const split=draft('保留草稿')
+  split.condition.checks[0].environment='Codex'
+  split.condition.checks.push({...split.condition.checks[0],id:'second',environment:'DSH'})
+  assert.equal(await split.runCheck(),'passed')
+  split.condition.checks[1].method='independent'
+  assert.equal(await split.runCheck(),'blocked')
+})
+
 test('an existing simple draft receipt cannot replace the rest of an independent plan',async()=>{
   const f=reviewed()
   f.request.check.expected='保留草稿和窗口焦点'
@@ -196,6 +252,11 @@ test('factory seals both independent originals before the owner reports either h
     reports[kind]={...evidence,kind,proof,observation:{checks:[row]}}
   }
   await assert.rejects(apply(actor,reports.codex),/签署/)
+  const original=reports.codex.observation.checks[0]
+  const request=run.schedule.requests.find(r=>r.id===original.id)
+  const legacy=native.bindObservation(request,original,{actor,location:original.proof,field:'currency',value:'CNY'})
+  const proof=await save('legacy',legacy.actual)
+  await assert.rejects(apply(actor,{...reports.codex,proof,observation:{checks:[legacy]}}),/签署/)
   const sign=async (kind,n,actual)=>{
     const proof=await save(kind,JSON.stringify({planReview:1,kind,actual,hosts}))
     await apply('codex-'+String(n).repeat(64),{...evidence,kind,proof})

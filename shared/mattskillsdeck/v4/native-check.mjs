@@ -75,20 +75,59 @@ function allowsReview(text, drafts) {
     drafts.before === drafts.after && Object.keys(drafts).length === 2
 }
 const hostNames = {codex:/\bCodex\b/i,dsh:/\bDSH\b|\bDeepSeek Harness\b/i}
+const simpleDraft = /^(?:保留(?:用户|原有|原|当前|宿主)?草稿|(?:用户|原有|原|当前|宿主)?草稿(?:保持一致|与构建一致))。?$/
+
+// The saved plan selects the evaluator, never the reporter's choice of field.
+export function nativeMethod(item) {
+  const conditions = item.plan?.conditions
+  if (conditions === undefined) return 'legacy'
+  const method = conditions?.[0]?.checks?.[0]?.method
+  if (!['automatic','independent'].includes(method)) return 'blocked'
+  const hosts = item.needs.filter(name=>Object.hasOwn(hostNames,name))
+  if (!hosts.length) return 'blocked'
+  for (const {requirement,checks} of conditions) {
+    if (!Array.isArray(checks) || !checks.length || !hasObservation(requirement,2000,2)) return 'blocked'
+    for (const check of checks) {
+      if (check.method!==method ||
+          ![check.expected,check.procedure,check.role,check.environment,check.evidence,check.version]
+            .every(detail=>hasObservation(detail,2000,2)) ||
+          !hosts.some(name=>hostNames[name].test(check.environment)) ||
+          Object.keys(hostNames).some(name=>!hosts.includes(name) && hostNames[name].test(check.environment))) return 'blocked'
+    }
+    for (const name of hosts) {
+      const count = checks.filter(check=>hostNames[name].test(check.environment)).length
+      if (!count || (method==='automatic' && count!==1)) return 'blocked'
+    }
+    // Each built-in receipt measures a single supported predicate. A partial
+    // match on 草稿 does not establish any accompanying obligation.
+    if (method==='automatic' && (conditions.length!==1 ||
+        requirement!==item.text.replace(/^\s*#\d+\s+/,'').trim() ||
+        checks.some(check=>check.expected!==requirement) ||
+        !(precisionRule.test(requirement) || currencyRule.test(requirement) ||
+          simpleDraft.test(requirement) || dependencyRule.test(requirement.split('。')[0])))) return 'blocked'
+  }
+  return method
+}
+
+export function originalHost(check,criterion,host) {
+  return check.stage==='native' && check.host===host &&
+    (!check.sources?.length || check.originals?.some(ref=>ref.criterion===criterion && ref.method===host))
+}
+
+export function automaticObservation(item,check,trace) {
+  return check.expected===item.plan.conditions[0].requirement && trace?.field!=='planReview' &&
+    (trace?.field!=='draftDigest' || simpleDraft.test(check.expected))
+}
 
 function coversPlan(item, host, findings, drafts) {
   const conditions = item.plan?.conditions
-  if (!conditions?.length || !Array.isArray(findings)) return false
+  if (nativeMethod(item)!=='independent' || !Array.isArray(findings)) return false
   let index = 0
   for (const {id,requirement,checks} of conditions) {
     const start = index
-    if (!allowsReview(requirement,drafts) ||
-        item.needs.some(name=>hostNames[name] && !checks.some(check=>hostNames[name].test(check.environment)))) return false
+    if (!allowsReview(requirement,drafts)) return false
     for (const check of checks) {
-      if (check.method !== 'independent' || !allowsReview(check.expected,drafts) ||
-          ![check.expected,check.procedure,check.role,check.environment,check.evidence,check.version]
-            .every(detail=>hasObservation(detail,2000,2)) ||
-          !item.needs.some(name=>hostNames[name]?.test(check.environment))) return false
+      if (!allowsReview(check.expected,drafts)) return false
       if (!hostNames[host].test(check.environment)) continue
       const found = findings[index++]
       if (found?.condition !== id || found.check !== check.id || Object.keys(found).length !== 4 ||
@@ -276,11 +315,11 @@ export async function executeNative(request, { snapshot, command, sealed=false, 
     const localReport = sealed &&
       /^\.scratch\/mattskillsdeck-v6\/\d{10}\.rev\/[\w-]+\.md:[1-9]\d*$/.test(command.proof) &&
       locator(command.proof.split('/').at(-1).replace(':','#L'),kind)
-    if (native && check.runner==='native' && !check.sources.length && trace?.field==='draftDigest' &&
-        card.plan?.conditions?.some(c=>c.checks.some(entry=>entry.method!=='automatic')))
-      return blocked('单独的草稿摘要无法覆盖完整验证计划')
-    if (trace?.field === 'planReview') {
-      if (!native || !localReport || !reviewedPlan(item,command,row,command.revision+1))
+    const method = originalHost(check,criterion,kind) ? nativeMethod(item) : 'legacy'
+    if (method==='blocked' || (method==='automatic' && !automaticObservation(item,check,trace)))
+      return blocked('当前验证计划无法完整核实')
+    if (method==='independent') {
+      if (trace?.field!=='planReview' || !localReport || !reviewedPlan(item,command,row,command.revision+1))
         return blocked('缺少两份针对同一宿主实测的本轮独立签署')
       try {
         const bound = bindPlanObservation(visible,request,row,{actor,location:row.proof,findings:row.findings})
@@ -294,7 +333,7 @@ export async function executeNative(request, { snapshot, command, sealed=false, 
         trace.location !== row.proof || trace.actor !== actor || trace.kind !== kind ||
         trace.id !== id || trace.fingerprint !== fingerprint || trace.head !== head ||
         trace.input !== check.scenario || row.input !== trace.input || row.observed !== trace.value ||
-        (trace.field!=='planReview' && !agrees(check.expected,trace,visible,card))) return blocked('缺少可复核的行为或审查实测依据')
+        (method!=='independent' && !agrees(check.expected,trace,visible,card))) return blocked('缺少可复核的行为或审查实测依据')
     if (native && row.refresh !== refreshObservation(request,row.loaded).actual) return blocked('缺少刷新观察')
     if (row.actual !== bindObservation(request,row,trace).actual) return blocked('观察与逐项结论不一致')
   }
