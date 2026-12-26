@@ -47,10 +47,10 @@ test('compaction, duplicate events and model changes never unlock a pending hand
 const project = {head:'abc',projectId:'test',revision:2,cliPath:'/deck/cli.mjs'}
 const run = {mode:'autonomous',map:'42',scope:'workflow',strategy:'parallel'}
 const userText = (text) => ({type:'message',role:'user',content:[{type:'input_text',text}]})
-async function fixture(t,{subagent=false,interactive=false,fork=false,delegated=false,existingHome,parentTurn,composer=false,text}={}) {
+async function fixture(t,{subagent=false,interactive=false,fork=false,delegated=false,existingHome,parentTurn,composer=false,text,sessionId,serverTurn}={}) {
   const home=existingHome ?? await mkdtemp(join(await realpath(tmpdir()),'ctx-meter-'))
   if (!existingHome) t.after(()=>rm(home,{force:true,recursive:true}))
-  const id=randomUUID(), root=join(home,'project'), turn_id='019bcdef-abcd-7'+randomUUID().slice(15)
+  const id=sessionId??randomUUID(), root=join(home,'project'), turn_id=serverTurn??'019bcdef-abcd-7'+randomUUID().slice(15)
   if (!existingHome) {await mkdir(root);await mkdir(join(home,'sessions'))}
   const file=join(home,'sessions','rollout-'+id+'.jsonl')
   const db=new DatabaseSync(join(home,'state_5.sqlite'))
@@ -971,4 +971,122 @@ test('handoff remote check retries only a disconnected read, never a write or an
     else await assert.rejects(request)
     assert.equal(calls,retry?2:1)
   }
+})
+test('host hook blocks business at 80% independently of Deck calls', async t=>{
+  const {pressureHook}=await import('./v4/pressure-hook.mjs')
+  const x=await fixture(t)
+  const call=(tool_name='Bash')=>pressureHook({hook_event_name:'PreToolUse',session_id:x.id,cwd:x.root,tool_name},x.opt)
+  await x.tokens(7999)
+  assert.deepEqual(await call(),{})
+  await x.tokens(8000)
+  await x.tokens(1234)
+  assert.equal((await call()).hookSpecificOutput.permissionDecision,'deny')
+  assert.deepEqual(await call('mcp__deck-sidebar-probe__deck_handoff_save'),{})
+  const y=await fixture(t,{interactive:true})
+  await y.tokens(9500)
+  assert.deepEqual(await pressureHook({hook_event_name:'PreToolUse',session_id:y.id,cwd:y.root,tool_name:'Bash'},y.opt),{})
+})
+test('direct autonomous instruction survives task details, stops on withdrawal',async t=>{
+  const x=await fixture(t,{composer:true,text:'开始模型训练。继续自主推进，直到验收。策略由模型学习。'})
+  await x.tokens(8000)
+  assert.equal((await x.read()).locked,true)
+  await x.append('response_item',userText('暂停交接'))
+  assert.equal((await x.read()).autonomous,false)
+  for(const text of ['是否继续自主推进，直到验收？','不要继续自主推进，直到验收。','暂停交接。继续自主推进，直到验收。']){
+    const y=await fixture(t,{composer:true,text})
+    await y.tokens(8000)
+    assert.equal((await y.read()).autonomous,false)
+  }
+})
+test('official app-server transfer is unique, scoped, and requires exact receiver and claim',async t=>{
+  const {dispatchServer}=await import('./v4/pressure-server.mjs')
+  const x=await fixture(t,{composer:true,text:'继续自主推进，直到验收。'})
+  await x.tokens(8000)
+  const serverTurn=randomUUID()
+  let target, prompt
+  const calls=[]
+  const rpc=async (method,args)=>{
+    calls.push(method)
+    if(method==='thread/read') return {thread:{id:x.id,cwd:x.root,model:'sample',modelProvider:'provider'}}
+    if(method==='thread/start'){
+      target=randomUUID()
+      return {thread:{id:target,cwd:x.root},cwd:x.root,model:'sample',modelProvider:'provider'}
+    }
+    assert.equal(method,'turn/start')
+    assert.equal(args.threadId,target)
+    prompt=args.input[0].text
+    return {turn:{id:serverTurn}}
+  }
+  const send=()=>dispatchServer(x.root,x.id,x.turn_id,rpc,x.opt)
+  await Promise.all([send(),send()])
+  assert.equal(calls.filter(m=>m==='thread/start').length,1)
+  assert.equal(calls.filter(m=>m==='turn/start').length,1)
+  assert.equal((await x.read()).monitoring,true)
+  const y=await fixture(t,{existingHome:x.home,text:prompt,sessionId:target,serverTurn})
+  await y.tokens(100)
+  assert.equal((await y.read()).autonomous,false)
+  const file=prompt.match(/handoff\/([^\n]+\.md)/)[1]
+  const {serverClaim}=await import('./v4/codex-pressure.mjs')
+  const sha256=prompt.match(/SHA-256 ([a-f0-9]{64})/)[1]
+  const verify=await serverClaim(y.root,y.id,{sha256},y.opt)
+  assert.equal(verify.source,x.id)
+  assert.equal(verify.status,'verified')
+  assert.equal((await y.read()).autonomous,false)
+  const args={sha256,verified:'verified source',next:'continue task'}
+  await assert.rejects(serverClaim(y.root,y.id,{...args,sha256:'0'.repeat(64)},y.opt))
+  const results=await Promise.allSettled([1,2].map(()=>serverClaim(y.root,y.id,args,y.opt)))
+  assert.equal(results.filter(r=>r.value?.status==='accepted').length,1)
+  assert.equal((await y.read()).autonomous,true)
+  const z=await fixture(t,{existingHome:x.home,text:prompt})
+  assert.equal((await z.read()).autonomous,false)
+  await assert.rejects(serverClaim(z.root,z.id,args,z.opt))
+})
+test('server dispatch never retries unknown delivery or sends after cancellation',async t=>{
+  const {dispatchServer}=await import('./v4/pressure-server.mjs')
+  for(const cancel of [false,true]){
+    const x=await fixture(t,{composer:true,text:'继续自主推进，直到验收。'})
+    await x.tokens(8010)
+    let starts=0, sends=0
+    const meta={cwd:x.root,model:'sample',modelProvider:'provider'}
+    const rpc=async method=>{
+      if(method==='thread/read') return {thread:{...meta,id:x.id}}
+      if(method==='thread/start'){
+        starts++
+        if(cancel) await x.append('response_item',userText('暂停'))
+        return {...meta,thread:{...meta,id:randomUUID()}}
+      }
+      sends++
+      throw Error('timeout')
+    }
+    const send=()=>dispatchServer(x.root,x.id,x.turn_id,rpc,x.opt)
+    await assert.rejects(send)
+    await send()
+    assert.equal(starts,1)
+    assert.equal(sends,cancel?0:1)
+  }
+})
+test('native hook ignores excluded chats and runs the independent launcher at threshold',async t=>{
+  const {pressureHook}=await import('./v4/pressure-hook.mjs')
+  const x=await fixture(t)
+  let launches=0
+  const input={session_id:x.id,cwd:x.root,hook_event_name:'PreModelRequest',turn_id:x.turn_id}
+  const opt={...x.opt,launch:async()=>{launches++;return 'queued'}}
+  await x.tokens(8000)
+  assert.deepEqual(await pressureHook(input,{...opt,excluded:[x.id]}),{})
+  assert.deepEqual(await pressureHook({...input,turn_id:randomUUID()},opt),{})
+  assert.match((await pressureHook(input,opt)).systemMessage,/queued/)
+  assert.equal(launches,1)
+})
+test('exact local skill attachments do not revoke a managed task, edits still revoke',async t=>{
+  const x=await fixture(t)
+  const folder=join(x.home,'skills','diagnosing-bugs')
+  await mkdir(folder,{recursive:true})
+  const file=join(folder,'SKILL.md'), body='Stop and say so explicitly.\n'
+  await writeFile(file,body)
+  const attachment='<skill>\n<name>diagnosing-bugs</name>\n<path>'+file+'</path>\n'+body+'\n</skill>'
+  await x.append('response_item',userText(attachment))
+  await x.tokens(8000)
+  assert.equal((await x.read()).locked,true)
+  await x.append('response_item',userText(attachment+'\n暂停'))
+  assert.equal((await x.read()).autonomous,false)
 })

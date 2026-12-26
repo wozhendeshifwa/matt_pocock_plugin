@@ -1,9 +1,12 @@
-import {preflightHandoff,codexPressure,requireBusiness,saveCodexHandoff} from '../../shared/mattskillsdeck/v4/codex-pressure.mjs'
+import {serverClaim,preflightHandoff,codexPressure,requireBusiness,saveCodexHandoff} from '../../shared/mattskillsdeck/v4/codex-pressure.mjs'
 
 const read = 'deck_context_pressure'
 const save = 'deck_handoff_save'
 const schema = (properties,required=[]) => ({type:'object',additionalProperties:false,properties,required})
+const claim='deck_handoff_claim'
 export const pressureTools = [
+  {name:claim,description:'仅限官方 app-server 接手方。先仅传 sha256 只读核验来源、目标、用户指令和快照。确认后加 verified 与 next 独占认领，冲突即停。不得重派。',
+    inputSchema:schema({sha256:{type:'string',pattern:'^[0-9a-f]{64}$'},verified:{type:'string',maxLength:500},next:{type:'string',maxLength:500}},['sha256'])},
   {name:read,description:'查看本项目当前会话上下文占用与预警，predicted 是下一批预计新增 token 数。只读，不创建或发送任务。派发前传 handoffSha256 核实当前授权及版本。',
     inputSchema:schema({handoffSha256:{type:'string',pattern:'^[0-9a-f]{64}$'},predicted:{type:'integer',minimum:0},language:{enum:['zh','en'],type:'string'}})},
   {name:save,description:'完全自主主会话交接唯一入口。提前交接传 early:true。summary 只写当下目标、授权和暂停、在途操作、证据指针及下一步，建议 2000 字符，保留关键限制。仅首次返回可供宿主原样发送的 prompt，不派发。',
@@ -16,6 +19,7 @@ export async function pressureAction(name,root,id,args={}) {
   if(!tool || !args || Object.keys(args).some(k=>!Object.hasOwn(tool.inputSchema.properties,k)) ||
     (args.predicted!==undefined && (!Number.isSafeInteger(args.predicted)||args.predicted<0)) ||
     (args.language!==undefined && !['zh','en'].includes(args.language))) throw Error('Invalid context arguments')
+  if(name===claim) return serverClaim(root,id,args)
   if(name===save) {
     if(args.early!==undefined && typeof args.early!=='boolean') throw Error('Invalid early flag')
     return saveCodexHandoff(root,id,args.summary,{language:args.language,early:args.early})

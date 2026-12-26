@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { lstat, mkdir, open, realpath } from 'node:fs/promises'
 import path from 'node:path'
-import { executionSession, nestedSnapshot, hasWorkflowReceipt, isHandoffCandidate, resolvePressureTask, savePressureCheckpoint, validatePressureTask } from './handoff-tool.mjs'
+import { dispatchPressureCheckpoint, executionSession, nestedSnapshot, hasWorkflowReceipt, isHandoffCandidate, resolvePressureTask, savePressureCheckpoint, validatePressureTask } from './handoff-tool.mjs'
 
 const shared = new URL(import.meta.url.includes('/prototypes/dsh-port/host/')
   ? '../../../shared/mattskillsdeck/' : '../shared/mattskillsdeck/', import.meta.url)
@@ -192,6 +192,27 @@ export function registerContextPressure(ctx, owner = ctx) {
       (await validatePressureTask(owner, agent))?.undelivered === true
     if (signal.aborted || active(agent)?.key !== task.key) return decision
     const state = sample(agent.session, agent, task, { resume })
+    if (state.locked && !task.monitoring && !task.undelivered) {
+      if (s.pending?.key !== task.key) {
+        const seq = agent.session.seq
+        const summary = '上下文触线，已停止新业务。回查来源会话至事件序号 ' + seq +
+          ' 前的原始目标、最新授权与暂停、最后工具结果及未决写入。先核实进度和在途结果，勿重复执行。无法确认则停止。'
+        const attempt = async () => {
+          const snapshot = await save.execute({summary}, {agent, signal})
+          if (snapshot.status !== 'saved' || signal.aborted || agent.session.seq !== seq ||
+              active(agent)?.key !== task.key) return 'blocked'
+          const result = await dispatchPressureCheckpoint(owner, agent, signal, task.key, snapshot.file)
+          return result.status + ' ' + snapshot.file
+        }
+        s.pending = {key:task.key, result:attempt().catch(() => 'unverified')}
+      }
+      const result = await s.pending.result
+      if (signal.aborted || s.reported === s.pending || active(agent)?.key !== task.key) return decision
+      s.reported = s.pending
+      return { ...decision, messages: [...decision.messages, { id: randomUUID(), role:'user',
+        source:{kind:'mattskillsdeck-pressure'}, content:[{type:'text',text:
+          '强制交接已触发。' + result + '。停止业务，勿重复保存或投递。仅核验原交接，未确认时报告阻碍。'}] }] }
+    }
     const marker = JSON.stringify([task.key, state.phase, task.monitoring])
     if (s.notice === marker) return decision
     s.notice = marker

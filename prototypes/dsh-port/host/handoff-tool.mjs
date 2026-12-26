@@ -255,7 +255,7 @@ function goalOnly(extra) {
   // approval, dispatch, ownership or scope, even at the cost of a missed relay.
   const limits = /授权|权限|模式|自主|交互|暂停|停止|取消|接续|会话|交接|转交|发送|只读|禁止|不要|不得|不许|别|限制|另开|新开|覆盖|忽略|只要|仅|撤销|部署|发布|提交|合并|派发|审批|允许|推送|范围|前文|指令|窗口|对话|聊天|当前|切换|继续|中断|确认|终止|单阶段|全流程|无需|拒绝|推迟|先不|不准|不再/u
   const english = /\b(?:auth\w*|grant|permissions?|mode|interactive|autonomous|pause|cancel|stop|session\w*|handoff|send|only|never|without|not|no|revoke|ignore|instructions?|allow|deploy|push|merge|publish|approve|scope|switch|chat\w*|windows?|stay|current|continue|wait|hold|deny|transfer|dispatch|do[n’']\w*)\b/iu
-  return !limits.test(data.replaceAll(/\s/gu, '')) && !english.test(data)
+  return !limits.test(data.replaceAll('分别','逐项').replaceAll(/\s/gu, '')) && !english.test(data)
 }
 
 function submitted(events, draft) {
@@ -517,6 +517,7 @@ function continuation(record,legacy=false) {
     ...(record.stageOnly ? ['只交付原阶段成果，不进入后续阶段。'] : []),
     '先调用 deck_handoff_start(' + JSON.stringify({ file: record.file, check: true, verify: true }) +
       ')。仅 verified 后核对本会话、项目、来源、现场及 .scratch/handoff/ 下该文件 SHA-256 ' + record.digest + '。',
+    ...(record.automatic ? ['verified 字段必须写出核实的具体来源会话 ID、项目和文件摘要，不能只写 verified、通过等状态。next 写具体下一步。核验失败立即停止并报告，禁止改写认领文件或搜索安装目录。'] : []),
     '另步 wx 独占建同路径追加 .claim 的 UTF-8 JSON {id:文件名去.md,sessionId:DSH_SESSION_ID,verified:核验结果,next:下一步}。另调 deck_handoff_start({file,check:true})，仅 accepted 后继续。',
     '每批及派工、大输出前查 deck_context_pressure，按实配预警和交接。收拢写入后 deck_handoff_save({summary}) 仅存当前快照，deck_handoff_start({file}) 一次，随后仅 check:true 监看。',
   ].join('\n')
@@ -564,7 +565,10 @@ async function inspect(state, record, caller, signal, verify = false) {
     const sourceStable = fence(ctx, source, record.origin.session)
     const events = await history(ctx, source, record)
     if (!unchanged(events, record.sourceSeq, record.factory?.map) ||
-        events.some(e => e.seq > record.sourceSeq && e.type === 'turn/end')) {
+        // A completed pressure closeout can precede the receiver. The unchanged
+        // check still rejects interruption, errors and new user input.
+        events.some(e => e.seq > record.sourceSeq && (e.type === 'turn/start' ||
+          (e.type === 'turn/end' && (!record.automatic || record.factory))))) {
       if (!record.accepted) record.closed = 'stopped'
     }
     if (record.closed) return status(record.closed, target)
@@ -608,7 +612,7 @@ async function inspect(state, record, caller, signal, verify = false) {
   return status('accepted', target)
 }
 
-async function execute(ctx, state, args, exec) {
+async function execute(ctx, state, args, exec, automatic = false) {
   const caller = exec.agent
   requireMatch(caller && args && typeof args.file === 'string' && namePattern.test(args.file) &&
     (args.check === undefined || typeof args.check === 'boolean') &&
@@ -643,7 +647,7 @@ async function execute(ctx, state, args, exec) {
   requireMatch(!nestedSnapshot(doc.text.split('\n').slice(doc.text.startsWith('# DSH 自主交接\n') ? 1 : 0).join('\n')))
   const fingerprint = doc.digest
   const checkpoint=await verifyFactory(bound,source)
-  const record = { workspaceId: bound.workspaceId, root: bound.root, preset, source, sourceSeq: authorization.seq,
+  const record = { workspaceId: bound.workspaceId, root: bound.root, preset, source, sourceSeq: authorization.seq, automatic,
     dispatchRevision:checkpoint?.revision,dispatchHead:checkpoint?.head,
     dispatchOwner:checkpoint?.owner,continuity:checkpoint?.continuity,
     file, factory: bound.factory, review: bound.review, single: bound.single, stageOnly: bound.stageOnly,
@@ -736,4 +740,11 @@ export function executionSession(ctx,agent) {
     requireMatch('dsh-'+digest(agent.id)===actor && verifyRoot(ctx,agent,bound)===preset)
     return actor
   }}
+}
+export async function dispatchPressureCheckpoint(owner, agent, signal, key, file) {
+  const state = runtimes.get(owner)
+  const task = await validatePressureTask(owner, agent)
+  requireMatch(state && task?.key === key && !task.monitoring && !task.undelivered &&
+    state === runtimes.get(owner) && state.saves.get(key)?.result?.file === file)
+  return execute(state.ctx, state, {file}, {agent, signal}, true)
 }

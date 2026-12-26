@@ -7,7 +7,7 @@ import { repoRoot, serverScript } from "./install.mjs";
 import { createTestCodexHome } from "./test-codex-home.mjs";
 
 const expected = [
-  "deck_context_pressure", "deck_handoff_save",
+  "deck_handoff_claim", "deck_context_pressure", "deck_handoff_save",
   "deck_context", "deck_issue_get", "deck_map_snapshot", "deck_issue_list", "deck_prompt_get",
   "deck_issue_create", "deck_map_plan_create", "deck_map_link", "deck_issue_patch", "deck_issue_report",
 ];
@@ -87,3 +87,4 @@ try {
   await new Promise(resolve => setTimeout(resolve, 500));
   await rm(codexHome, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});
 }
+
