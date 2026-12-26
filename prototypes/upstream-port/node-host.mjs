@@ -102,7 +102,20 @@ export async function createOriginalHost({ dataRoot, workspaceRoot, skillHost, c
     lstat: name => fs.lstat(name),
     stat: target => fs.stat(targetPath(target)),
     listDir: async target => {
-      const entries = await fs.readdir(targetPath(target), { withFileTypes: true });
+      const directory = targetPath(target);
+      // The upstream scanner treats every listed .md entry as a document.
+      if (path.relative(workspaceRoot, directory) === path.join(".scratch", "handoff")) {
+        if (!(await fs.lstat(path.dirname(directory))).isDirectory() ||
+            !(await fs.lstat(directory)).isDirectory()) return [];
+        const files = [];
+        for (const name of await fs.readdir(directory)) {
+          if (!/\.md$/i.test(name)) continue;
+          const info = await fs.lstat(path.join(directory, name));
+          if (info.isFile() && info.size > 0) files.push({ name, type: "file", isFile: true, isDirectory: false });
+        }
+        return files;
+      }
+      const entries = await fs.readdir(directory, { withFileTypes: true });
       return entries.map(entry => ({
         name: entry.name, type: entry.isDirectory() ? "directory" : "file",
         isDirectory: entry.isDirectory(), isFile: entry.isFile(),

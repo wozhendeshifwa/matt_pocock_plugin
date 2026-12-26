@@ -102,7 +102,7 @@ async function handoffFile(cwd, name = '') {
       if (!/\.md$/i.test(file) || /[\\\x00-\x1f]/.test(file)) continue
       if (prefix ? !file.startsWith(prefix) : name && file !== name) continue
       const info = await lstat(path.join(directory, file))
-      if (!info.isFile()) continue
+      if (!info.isFile() || !info.size) continue
       if (!latest || info.mtimeMs > latest.mtimeMs ||
           (info.mtimeMs === latest.mtimeMs && file > latest.file)) {
         latest = { file, mtimeMs: info.mtimeMs }

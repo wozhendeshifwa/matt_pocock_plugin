@@ -12,10 +12,10 @@ export function createNativeDraftOutputs({ capabilities, getIdentity, readIdenti
   };
   return {
     captureTarget() { return Object.freeze({ ...getIdentity() }); },
-    capabilities: Object.freeze({ nativeDraftRequest: supported, reliableDraft: false, active: supported, get new() { return !newReason(); }, get newReason() { return newReason(); },
+    capabilities: Object.freeze({ supportsBeforeOpen: true, nativeDraftRequest: supported, reliableDraft: false, active: supported, get new() { return !newReason(); }, get newReason() { return newReason(); },
       reason: supported ? '' : '宿主未提供聊天草稿接口。',
       notice: supported ? '当前聊天追加并保留已有输入；新聊天按来源项目和目录打开并预填原文，均不会自动发送。' : '' }),
-    async prefill(target, text, { expectedIdentity } = {}) {
+    async prefill(target, text, { expectedIdentity, beforeOpen } = {}) {
       if (!supported) throw new Error('宿主未提供聊天草稿接口。');
       if (!['active', 'new'].includes(target)) throw new Error('未知草稿出口，不会自动改投。');
       if (typeof text !== 'string') throw new Error('缺少可见草稿文本。');
@@ -30,6 +30,7 @@ export function createNativeDraftOutputs({ capabilities, getIdentity, readIdenti
       if (target === 'new') {
         const url = new URL('codex://new');
         url.search = new URLSearchParams({ mode: 'codex', projectId: expected.projectId, path: expected.cwd, prompt: text }).toString();
+        beforeOpen?.();
         response = await request('ui/open-link', { url: url.href });
       } else {
         // No await between the final identity check and posting the draft request.
