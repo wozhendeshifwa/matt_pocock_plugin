@@ -43,6 +43,7 @@ const paths = {
   refresh: 'M20 9A8.2 8.2 0 1 0 20 15M20 4V9H15',
   restart: 'M4 10A8 8 0 1 1 4 15 M4 4V10H10',
 }
+export const iconFromPath = path => Object.keys(paths).find(name => paths[name] === path)
 export function symbols(h) {
   function icon(name, size = 17) {
     return h('svg', { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',

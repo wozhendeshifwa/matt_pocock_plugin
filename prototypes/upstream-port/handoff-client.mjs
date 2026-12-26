@@ -94,6 +94,7 @@ function HandoffButtons({ st, sid }) {
   return React.createElement(React.Fragment, null,
     React.createElement('button', { ...button, ref, disabled: operations.pending, onClick: () => doHandoff(st) }, tr('nav.handoff')),
     React.createElement('button', { ...button, disabled: operations.pending || !ready || !canFillIssueActionDraft(actions, 'new'),
+      'data-handoff-file': ready && !operations.pending ? st.handoffFile : undefined,
       onClick: () => doHandoffOpen(st) }, promptLang() === 'en' ? 'Accept handoff' : '接受交接'))
 }
 
