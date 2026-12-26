@@ -1,5 +1,5 @@
 import {hasObservation,normalizedText} from './observation.mjs'
-import {preflight,filterDispatch,startsWork} from './preflight.mjs'
+import {confirmationGap,preflight,filterDispatch,startsWork} from './preflight.mjs'
 import {automaticObservation,nativeMethod,originalHost,reviewedPlan} from './native-check.mjs'
 import {isOccupied,authorizeExecution,executionFacts,verifyExecutionTicket} from './execution.mjs'
 import {verificationSummary,compactPlan,checkRegressions} from './acceptance-plan.mjs'
@@ -452,7 +452,8 @@ async function scheduled(state, command) {
       const terminal=!run.criteria.some(c=>c.dependsOn.includes(item.id))
       const sources=reports(run,item).filter(e=>e?.result==='pass')
       const method=nativeMethod(item)
-      if (method==='blocked' && sources.length) (item.sourceGaps??=[]).push('verification-plan')
+      if (method==='blocked' && item.needs.some(k=>k==='codex'||k==='dsh') && sources.length)
+        (item.sourceGaps??=[]).push('verification-plan')
       for(const e of sources) {
         const b=e.certification?.binding
         const entry=state.log[e.revision-1]
@@ -581,6 +582,10 @@ export async function writeFactory(root, command, verify, identify) {
     throw Error('先暂停并由执行者确认停止，不能替在途任务签收。')
   if(checking){
     if(command.head!==state.head) throw Error('Missing or stale head')
+    const entry=command.entry
+    const condition=prior?.criteria.find(i=>i.id===entry?.criterion)?.plan?.conditions?.find(c=>c.id===entry.condition)
+    const gap=confirmationGap(entry,condition?.checks.find(check=>check.id===entry.check)?.method)
+    if(gap) throw Error('Missing preflight '+gap)
   } else if (identify) {
     if (command.head!==state.head) throw Error('Missing or stale head')
     // A stale integration can be re-measured without impersonating a new executor.

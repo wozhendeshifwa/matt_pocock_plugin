@@ -1,4 +1,4 @@
-import {hasObservation} from './observation.mjs'
+import {hasObservation,normalizedText} from './observation.mjs'
 import {nativeMethod} from './native-check.mjs'
 
 const recovery={
@@ -19,6 +19,22 @@ function specified(value,field){
 
 export function startsWork(event){
   return event.op==='progress' && (event.state==='running' || event.workerId || event.inputs || event.task)
+}
+
+// Use the same gate for new confirmations and older, still readable records.
+export function confirmationGap(entry,method){
+  if(!entry?.available) return
+  for(const field of ['proof','qualification']){
+    if(field==='qualification' && method!=='independent' && entry[field]===undefined) continue
+    const value=entry[field]
+    if(!hasObservation(value)) return field
+    const text=normalizedText(value)
+    const compact=text.replace(/\s/g,'')
+    if(!specified(text.replace(/[。.!]+$/u,''),'environment') ||
+       /(?:未|待)(?:指定|分配|安排|补充)|(?:资格|资质):?(?:无|不足|不符|未核实|待确认)/u.test(compact) ||
+       /(?:不具备|不具有|没有|无|缺乏|缺少|不符合)(?:独立)?(?:复核|审查|审核)?(?:人员?|者)?的?(?:资格|资质)/u.test(compact) ||
+       /\b(?:unassigned|unspecified|unqualified|not (?:assigned|specified|qualified)|no (?:review )?qualifications?)\b/u.test(text)) return field
+  }
 }
 
 // This is a live dispatch check. Never reinterpret historical progress events.
@@ -44,6 +60,8 @@ export function preflight(run,selected,head){
       }
       const receipt=run.records.findLast(r=>r.section==='preflight' && r.revision>boundary &&
         r.entry.criterion===item.id && r.entry.condition===condition.id && r.entry.check===check.id)
+      const gap=confirmationGap(receipt?.entry,check.method)
+      if(gap) add(gap,'请核实取证依据与独立复核资格，重新登记 preflight 记录')
       if(!receipt || receipt.head!==head || !receipt.entry.available){
         add('environment','请现场核对方法、执行者、环境和取证路径，登记 preflight 记录'+
           (receipt?.head===head ? ' · '+receipt.entry.proof : ''))

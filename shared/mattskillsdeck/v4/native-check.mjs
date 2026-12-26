@@ -68,8 +68,11 @@ const precisionRule = /^(金额|汇率|单价|税额|总价|数量|价格)?(?:�
 const currencyRule = /^(显示|保留)币种。?$/
 const dependencyRule = /^(?:在软件工厂)?依赖线路(?:节点)?保留状态图标，常显条件编号、短标题和文字状态$/
 const draftRule = /(?:保持一致|保留|与构建一致)/
+function reviewable(text) {
+  return !(precisionRule.test(text) || currencyRule.test(text) || dependencyRule.test(text.split('。')[0]))
+}
 function allowsReview(text, drafts) {
-  if (precisionRule.test(text) || currencyRule.test(text) || dependencyRule.test(text.split('。')[0])) return false
+  if (!reviewable(text)) return false
   if (drafts === undefined) return !(/草稿|原稿/.test(text) && draftRule.test(text))
   return typeof drafts?.before === 'string' && /^[a-f0-9]{64}$/.test(drafts.before) &&
     drafts.before === drafts.after && Object.keys(drafts).length === 2
@@ -87,8 +90,10 @@ export function nativeMethod(item) {
   if (!hosts.length) return 'blocked'
   for (const {requirement,checks} of conditions) {
     if (!Array.isArray(checks) || !checks.length || !hasObservation(requirement,2000,2)) return 'blocked'
+    if (method==='independent' && !reviewable(requirement)) return 'blocked'
     for (const check of checks) {
       if (check.method!==method ||
+          (method==='independent' && !reviewable(check.expected)) ||
           ![check.expected,check.procedure,check.role,check.environment,check.evidence,check.version]
             .every(detail=>hasObservation(detail,2000,2)) ||
           !hosts.some(name=>hostNames[name].test(check.environment)) ||

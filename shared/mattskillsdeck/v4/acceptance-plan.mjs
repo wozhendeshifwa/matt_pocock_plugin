@@ -52,9 +52,12 @@ function coversChecklist(conditions,required) {
 }
 
 export function requireChecklistPlan(items,body){
-  if(!goals(body).length) return
+  // Keep compact records readable. Only a new dispatch needs to resolve
+  // acceptance prose or numbered lists into explicit, traceable checks.
+  const section=/^[ \t]*(?:#{1,6}[ \t]*|\*\*)?(?:验收(?:条件|标准|要求|项|清单)?|acceptance(?: criteria| requirements)?)(?:\*\*)?[ \t]*(?:[:：]|$)/im
+  if(!goals(body).length && !section.test(body)) return
   const missing=items.find(item=>!item.plan?.conditions)
-  if(missing) throw Error(missing.id+' · conditions · 请按原票复选框补齐逐项验证计划后再开工')
+  if(missing) throw Error(missing.id+' · conditions · 请将原票验收要求列为复选框，并补齐逐项验证计划后再开工')
 }
 
 export function checkChildConditions(item,body) {

@@ -1,4 +1,6 @@
 import './github-read.fixture.mjs'
+import {execFileSync} from 'node:child_process'
+import {preflight} from './preflight.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {mkdir,mkdtemp,realpath,rm,writeFile} from 'node:fs/promises'
@@ -15,11 +17,20 @@ function ticket(number,goal,changes={}) {
   return item
 }
 
-async function factory(t,target,criteria,scope='workflow'){
+async function factory(t,target,criteria,scope='workflow',withGit=false){
   const base=await mkdtemp(join(await realpath(tmpdir()),'preflight-'))
   t.after(()=>rm(base,{recursive:true,force:true}))
   const root=join(base,'recheck-child-routing')
   await mkdir(join(root,'.scratch'),{recursive:true})
+  if(withGit){
+    const git=(...args)=>execFileSync('git',['-c','user.name=Fixture','-c','user.email=test@example.invalid',...args],
+      {cwd:root,windowsHide:true,encoding:'utf8',stdio:'pipe'}).trim()
+    git('init','-q')
+    git('remote','add','origin','https://github.com/fixture-team/fixture-project.git')
+    await writeFile(join(root,'.gitignore'),'.scratch/\n')
+    git('add','.gitignore')
+    git('commit','-qm','baseline')
+  }
   const issue={body:target.kind==='map' ? '- [ ] Restore focus' : criteria.map(i=>'- [ ] '+i.text).join('\n')}
   await writeFile(join(root,'.scratch/remote.json'),JSON.stringify({43:issue,45:issue,50:issue}))
   const read=async()=>(await readFactory(root)).runs[0]
@@ -139,4 +150,68 @@ test('stage plans do not start work or confirm capacity',async t=>{
   await assert.rejects(apply(confirm(),owner),/preflight/)
   await assert.rejects(apply(queue,owner),/范围|Planning/)
   assert.equal((await read()).execution,undefined)
+})
+
+test('a positive preflight requires concrete proof and reviewer eligibility, also on readback',async t=>{
+  const {apply,read}=await factory(t,standalone,[ticket(50,'Restore focus')])
+  await apply(confirm(),owner)
+  const original=await read()
+  for(const field of ['proof','qualification']){
+    for(const value of ['未指定','待分配','不具备资格','没有复核资格','尚未指定复核人','unqualified','资格：无','Windows VM-17 offline','DSH 窗口不可用']){
+      const run=structuredClone(original)
+      run.records.at(-1).entry[field]=value
+      assert.ok(preflight(run,run.criteria[0],run.records.at(-1).head).some(line=>line.includes(field)),field+' '+value)
+      await assert.rejects(apply(confirm('c1',{[field]:value}),owner),new RegExp(field))
+    }
+  }
+})
+
+test('independent review cannot reserve an automatic predicate but may verify draft digests',async t=>{
+  const a=ticket(42,'#43 Focus',{environment:'Codex',expected:'保留原稿并打开新会话'})
+  a.needs.push('codex')
+  const {apply,read}=await factory(t,map,[a])
+  await apply(confirm(),owner)
+  const run=await read()
+  const item=run.criteria[0],condition=item.plan.conditions[0],head=run.records.at(-1).head
+  assert.deepEqual(preflight(run,item,head),[])
+  for(const text of ['显示币种','金额保留两位小数','在软件工厂依赖线路节点保留状态图标，常显条件编号、短标题和文字状态']){
+    for(const [object,key] of [[condition,'requirement'],[condition.checks[0],'expected']]){
+      const saved=object[key]
+      object[key]=text
+      assert.ok(preflight(run,item,head).some(line=>line.includes('method')),key+' '+text)
+      object[key]=saved
+    }
+  }
+})
+
+test('compact tickets need a plan for acceptance sections even without checkboxes',async t=>{
+  for(const [target,number,goal,dispatch] of [[standalone,50,'Restore focus',start],[map,43,'#43 Focus',queue]]){
+    const {apply,root}=await factory(t,target,[seed(target.number,goal,0)])
+    const update=body=>writeFile(join(root,'.scratch/remote.json'),JSON.stringify({[number]:{body}}))
+    for(const body of ['## 验收条件\n1. Restore focus\n2. Keep draft','### Acceptance criteria\n1) Restore focus','## 验收标准\n回读工厂记录并对照两处界面。']){
+      await update(body)
+      await assert.rejects(apply(dispatch,owner),/conditions/)
+    }
+    await update('## 背景\n1. 旧版缺少实测记录')
+    await apply(dispatch,owner)
+  }
+})
+
+test('a structured test-only ticket reaches acceptance with proofs and two independent reviews',async t=>{
+  const item=ticket(50,'Restore focus')
+  assert.deepEqual(item.needs,['test'])
+  const {apply,read,root}=await factory(t,standalone,[item],'workflow',true)
+  await apply(confirm(),owner)
+  await apply(start,owner)
+  await apply({...start,state:'ready'},owner)
+  const proof='.scratch/mattskillsdeck-v6/0000000001.rev/focus.md'
+  const actual='焦点失效后连按两次 Tab，返回列表第 3 行'
+  await writeFile(join(root,proof),[actual,'焦点恢复回归测试通过 12 项','对照键盘导航要求复核第 3 行的焦点','核查焦点丢失分支与异常路径'].join('\n'))
+  await apply({op:'counter',criterion:'c1',caseId:'case',action:'verify',result:'pass',proof:proof+':1',actual},owner)
+  for(const [kind,actor,n] of [['test',owner,2],['spec','codex-'+'2'.repeat(64),3],['quality','codex-'+'3'.repeat(64),4]]){
+    await apply({op:'evidence',criterion:'c1',kind,result:'pass',proof:proof+':'+n},actor)
+  }
+  const run=await read()
+  assert.deepEqual(run.criteria[0].sourceGaps??[],[])
+  assert.equal(run.status,'accepted')
 })
