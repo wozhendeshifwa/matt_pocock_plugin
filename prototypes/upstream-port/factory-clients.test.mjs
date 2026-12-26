@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { WRITE_ENDPOINTS } from './rpc-endpoints.mjs'
+import { createReadRpc } from '../dsh-port/host/read-rpc.mjs'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -45,9 +47,10 @@ test('both packaged clients have the same bytes from the repository root and ada
   assert.equal((await inspectBuild(dir)).built, false)
 })
 
-async function client(t, host, draftsAvailable = true, delayedSnapshots, extra = [], offline = false, setup) {
+async function client(t, host, draftsAvailable = true, delayedSnapshots, extra = [], offline = false, setup, reload) {
   const dom = new JSDOM('<main id="root"></main>', { url: 'https://local.invalid', runScripts: 'outside-only', pretendToBeVisual: true })
   const w = dom.window
+  if (reload) Object.assign(w.localStorage, reload.storage)
   w.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} }
   const doc = w.document
   const route = { repo: 'fixture-binding', threadId: 'thread-A', projectId: 'desktop-A', projectRoot: 'C:/Project/Repo', cwd: 'C:/Project/Repo' }
@@ -98,7 +101,7 @@ async function client(t, host, draftsAvailable = true, delayedSnapshots, extra =
     } else reads.push(payload)
     return { ...structuredClone(state), binding: 'test-project' }
   }
-  const handoff = { file: null, opens: [], queries: [] }
+  const handoff = { file: reload?.file ?? null, opens: [], queries: [], routes: [] }
   function readHandoff(method, payload) {
     handoff.onRead?.()
     handoff.queries.push({ method, payload })
@@ -120,19 +123,26 @@ async function client(t, host, draftsAvailable = true, delayedSnapshots, extra =
     w.postMessage = request => {
       if (!request.id) return
       const { name, arguments: input } = request.params
-      if (request.method === 'ui/open-link') handoff.opens.push(new URL(request.params.url))
+      if (['handoffLatest','handoffResolve'].includes(input?.method)) handoff.routes.push([input.method, name])
+      if (request.method === 'ui/open-link') {
+        handoff.opens.push(new URL(request.params.url))
+        if (handoff.loseReceipt) throw new Error('receipt lost')
+      }
       if (request.method === 'ui/message') messages.push(request.params)
       if (name === 'deck_upstream_read') boardRequests.push(input.method)
       else if (name && !['deck_current_project','deck_factory_read','deck_factory_write'].includes(name)) boardRequests.push(name)
-      const result = request.method === 'ui/initialize' ? { hostCapabilities: draftsAvailable ? { openLinks: {}, experimental: { 'openai/message': { draft: {} } } } : {} }
+      // The bridge first rechecks the lookup reply, then the draft transport reads identity.
+      const failIdentity = name === 'deck_current_project' && handoff.identityCountdown &&
+        --handoff.identityCountdown === 0
+      const result = failIdentity ? { isError: true } : request.method === 'ui/initialize' ? { hostCapabilities: draftsAvailable ? { openLinks: {}, experimental: { 'openai/message': { draft: {} } } } : {} }
         : name === 'deck_current_project' ? { structuredContent: { ...route } }
         : name === 'deck_factory_read' || name === 'deck_factory_write' ? { structuredContent: snapshot(input, name === 'deck_factory_write') }
-        : name === 'deck_upstream_read' || setup && name==='deck_upstream_write' ? { structuredContent: upstream(input) } : {}
+        : name === 'deck_upstream_read' || name === 'deck_upstream_write' ? { structuredContent: upstream(input) } : {}
       const reply = () => w.dispatchEvent(new w.MessageEvent('message', { source: w, data: { jsonrpc: '2.0', id: request.id, result } }))
       if (delayedSnapshots && name === 'deck_upstream_read' && input.method === 'snapshot') delayedSnapshots.push(reply)
       else queueMicrotask(reply)
     }
-    if (setup) w.__DECK_WRITE_METHODS__=['initPublish']
+    w.__DECK_WRITE_METHODS__ = [...WRITE_ENDPOINTS]
     w.eval(await readFile(new URL('sidebar-bridge.js', import.meta.url), 'utf8'))
     switchProject = () => { route.threadId = 'thread-B'; route.projectRoot = 'C:/other' }
     t.after(() => w.dispatchEvent(new w.Event('pagehide')))
@@ -152,7 +162,13 @@ async function client(t, host, draftsAvailable = true, delayedSnapshots, extra =
       store.getSnapshot = () => stable
     }
     f.services.sessions.get = () => f.session
-    f.services.uiWorkspace.connectWorkspace = async (...args) => { handoff.opens.push(args); return 'new-session' }
+    const connect = async (...args) => {
+      handoff.opens.push(args)
+      if (handoff.loseReceipt) throw new Error('receipt lost')
+      return 'new-session'
+    }
+    handoff.setAvailable = available => { f.services.uiWorkspace.connectWorkspace = available ? connect : undefined }
+    handoff.setAvailable(true)
     const retain = f.services.sessions.retain
     f.services.sessions.retain = sessionId => {
       const reference = retain(sessionId)
@@ -193,6 +209,90 @@ async function client(t, host, draftsAvailable = true, delayedSnapshots, extra =
   }
   return { handoff, doc, w, messages, reads, changes, switchProject, roundTrip, until, state, boardRequests }
 }
+
+test('handoff scans exclude empty Markdown files and directories on both hosts', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'handoff-files-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const project = join(root, 'project')
+  const folder = join(project, '.scratch', 'handoff')
+  await mkdir(join(folder, 'directory.md'), { recursive: true })
+  await writeFile(join(folder, 'empty.md'), '')
+  const services = {
+    subprocess: { spawn: assert.fail, resolveExecutable: assert.fail }, timer: { timeout: assert.fail },
+    connection: { fetch: { register() {} } }, workspaceRegistry: { list: () => [{ path: project }] },
+  }
+  const rpc = createReadRpc({ ctx: { get: name => services[name] }, run: assert.fail, service: {} })
+  const { createOriginalHost } = await import('./node-host.mjs')
+  const previous = process.cwd()
+  let codex
+  process.chdir(root)
+  try {
+    codex = await createOriginalHost({ workspaceRoot: project, dataRoot: root })
+    t.after(() => codex.dispose())
+  } finally { process.chdir(previous) }
+  for (const name of ['', 'empty*', 'directory.md', 'valid*']) {
+    if (name === 'valid*') await writeFile(join(folder, 'valid.md'), 'ready')
+    const method = name ? 'handoffResolve' : 'handoffLatest'
+    const payload = { cwd: project, name }
+    const response = await rpc.routeFetch(new Request('https://example.test/api/dsws', {
+      method: 'POST', body: JSON.stringify({ type: 'client-request', rpcId: 'scan', payload: { method, payload } }),
+    }))
+    for (const result of [(await response.json()).result, await codex.call(method, payload)]) {
+      assert.equal(result.value.ok, true)
+      assert.equal(result.value.file, name === 'valid*' ? 'valid.md' : null)
+    }
+  }
+})
+
+for (const host of ['codex', 'dsh']) test(host + ' handoff retries only before dispatch and locks on lost receipt', async t => {
+  const { doc, handoff, until, messages } = await client(t, host)
+  handoff.file = 'retry.md'
+  const accept = () => doc.querySelector('[data-draft-toolbar] button:last-child')
+  await until(() => accept()?.disabled === false)
+  if (host === 'codex') handoff.onRead = () => { handoff.identityCountdown = 2 }
+  else handoff.setAvailable(false)
+  const count = handoff.queries.length
+  accept().click()
+  await until(() => handoff.queries.length > count && !accept().previousElementSibling.disabled &&
+    (host !== 'codex' || handoff.identityCountdown === 0))
+  assert.equal(accept().disabled, false)
+  assert.deepEqual(handoff.opens, [])
+  handoff.onRead = null
+  handoff.setAvailable?.(true)
+  handoff.loseReceipt = true
+  accept().click()
+  await until(() => handoff.opens.length === 1 && !accept().previousElementSibling.disabled)
+  assert.ok(accept().disabled)
+  accept().click()
+  assert.equal(handoff.opens.length, 1)
+  assert.deepEqual(messages, [])
+})
+
+for (const host of ['codex', 'dsh']) test(host + ' handoff reload keeps the timestamp and prevents another open', async t => {
+  const reload = (previous, file) => client(t, host, true, null, [], false, null,
+    { storage: { ...previous.w.localStorage }, file })
+  const accept = f => f.doc.querySelector('[data-draft-toolbar] button:last-child')
+  const first = await client(t, host)
+  await first.until(() => accept(first))
+  accept(first).previousElementSibling.click()
+  await first.until(() => first.handoff.queries.at(-1)?.method === 'handoffResolve')
+  const prefix = first.handoff.queries.at(-1).payload.name
+  const pending = await reload(first, 'old.md')
+  await pending.until(() => pending.handoff.queries.length && accept(pending))
+  assert.ok(pending.handoff.queries.every(q => q.payload.name === prefix))
+  assert.ok(accept(pending).disabled)
+  const file = prefix.slice(0, -1) + '-ready.md'
+  const ready = await reload(pending, file)
+  await ready.until(() => accept(ready)?.disabled === false)
+  accept(ready).click()
+  await ready.until(() => ready.handoff.opens.length === 1)
+  const again = await reload(ready, file)
+  await again.until(() => again.handoff.queries.length && accept(again))
+  await new Promise(resolve => again.w.requestAnimationFrame(resolve))
+  assert.ok(accept(again).disabled)
+  accept(again).click()
+  assert.deepEqual(again.handoff.opens, [])
+})
 
 for (const host of ['codex', 'dsh']) test(host + ' board handoff fills only the active chat draft', async t => {
   const { doc, messages, until, changes } = await client(t, host)
@@ -243,6 +343,10 @@ for (const host of ['codex', 'dsh']) test(host + ' accepts handoff only after re
   const draft = host === 'codex' ? messages[0].content[0].text : messages[0].prompt
   const ts = draft.match(/\d{8}-\d{6}-\d{3}/)[0]
   assert.equal(handoff.queries.at(-1).payload.name, ts + '*')
+  if (host === 'codex') {
+    assert.deepEqual(handoff.routes[0], ['handoffLatest', 'deck_upstream_read'])
+    assert.deepEqual(handoff.routes.at(-1), ['handoffResolve', 'deck_upstream_write'])
+  }
   assert.ok(accept().disabled)
   handoff.file = ts + '-actual.md'
   await reopen()

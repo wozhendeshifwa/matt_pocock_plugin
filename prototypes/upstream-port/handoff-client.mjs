@@ -8,14 +8,37 @@ function handoffTarget(cwd) {
   } catch { return null }
 }
 
+// Project epochs are transport-local. Keep the durable keys stable across reloads.
+function handoffStorage(target) {
+  const [session, workspace, project] = JSON.parse(target)
+  const key = 'msd.manual-handoff.' + JSON.stringify([workspace, project])
+  const pending = key + '.pending.' + session
+  const opened = file => key + '.opened.' + file
+  return {
+    stamp: () => localStorage.getItem(pending),
+    remember: ts => localStorage.setItem(pending, ts),
+    opened: file => localStorage.getItem(opened(file)) !== null,
+    reserve: file => localStorage.setItem(opened(file), '1'),
+  }
+}
+
 // The board can stay mounted across chats. Discard stale replies, including
 // an initial "latest" lookup that finishes after a new draft is accepted.
 async function probeHandoffReady(st) {
-  const ts = st.handoffTs
   const cwd = st.cwd || st.snapshot?.workspaceRoot
-  if (!cwd || (ts && !handoffCwdMatches(st.handoffCwd, cwd))) return null
+  if (!cwd) return null
   const target = handoffTarget(cwd)
-  if (!target || (ts && target !== st.handoffOrigin)) return null
+  if (!target || (st.handoffTs && target !== st.handoffOrigin)) return null
+  const storage = handoffStorage(target)
+  let ts
+  try {
+    ts = storage.stamp()
+    if (ts && !/^\d{8}-\d{6}-\d{3}$/.test(ts)) return null
+    if (ts && ts !== st.handoffTs) {
+      Object.assign(st, { handoffTs: ts, handoffOrigin: target, handoffFile: null, handoffReady: false })
+      watchHandoff(st, ts)
+    }
+  } catch { return null }
   const probe = st.handoffProbe = {}
   let file = null
   try {
@@ -25,12 +48,26 @@ async function probeHandoffReady(st) {
     if (reply?.ok && typeof reply.file === 'string' && !/[\\/\x00-\x1f]/.test(reply.file) &&
         /\.md$/i.test(reply.file) && (!ts || reply.file.startsWith(ts + '-'))) file = reply.file
   } catch { /* A failed lookup must never open another document. */ }
-  if (target !== handoffTarget(cwd) || probe !== st.handoffProbe || ts !== st.handoffTs || !handoffCwdMatches(cwd, st.cwd || st.snapshot?.workspaceRoot)) return null
+  if (target !== handoffTarget(cwd) || probe !== st.handoffProbe || ts !== (st.handoffTs ?? null) || !handoffCwdMatches(cwd, st.cwd || st.snapshot?.workspaceRoot)) return null
+  if (file) {
+    try { if (storage.opened(file)) st.handoffOpened = file } catch { file = null }
+  }
   if (target !== st.handoffTarget || file !== st.handoffFile || cwd !== st.handoffFileCwd) {
     Object.assign(st, { handoffTarget: target, handoffFile: file, handoffFileCwd: cwd, handoffReady: !!file })
     emit(st)
   }
-  return file
+  return file === st.handoffOpened ? null : file
+}
+
+// Resume the same bounded lookup after a sidebar reload. Never open from a timer.
+function watchHandoff(st, ts) {
+  let remaining = 120
+  const poll = async () => {
+    if (st.handoffTs !== ts || st.handoffFile || remaining-- <= 0) return
+    if (!st.handoffSearching && await probeHandoffReady(st)) return
+    timer.timeout(poll, 5000)
+  }
+  timer.timeout(poll, 5000)
 }
 
 function HandoffButtons({ st, sid }) {
@@ -75,13 +112,15 @@ async function fillHandoff(st, target) {
     }
     const session = expectedIdentity?.threadId || expectedIdentity?.sessionId
     const origin = handoffTarget(project)
+    if (!origin) throw new Error(en ? 'Check the current chat.' : '请先核对当前聊天。')
     const creating = target === 'active'
     const ts = creating ? timeStampStr() : st.handoffTs
-    let text
+    const storage = handoffStorage(origin)
+    let text, beforeOpen
     if (creating) {
       text = promptText('tpl.handoff1', { project, ts, targetSession: session })
     } else {
-      if (!origin || origin !== st.handoffTarget || (ts && st.handoffOrigin !== origin)) {
+      if (origin !== st.handoffTarget || (ts && st.handoffOrigin !== origin)) {
         throw new Error(en ? 'Return to the original chat to continue.' : '请回到发起交接的聊天中接续。')
       }
       const expected = st.handoffFile
@@ -90,22 +129,32 @@ async function fillHandoff(st, target) {
       const file = await probeHandoffReady(st)
       if (file !== expected) return flash(st, tr('toast.handoffGrey'), 'warn')
       // A host can open the session even if the draft receipt is lost.
-      st.handoffOpened = file
+      beforeOpen = () => {
+        if (storage.opened(file) || storage.stamp() !== (ts ?? null) || origin !== handoffTarget(project)) {
+          throw new Error(tr('toast.handoffGrey'))
+        }
+        storage.reserve(file)
+        st.handoffOpened = file
+      }
       text = promptText('tpl.handoff2', { project, file, path: absHandoffPath(project, file) })
     }
-    const result = await sendIssueActionDraft(st, target, text, { expectedIdentity, operationToken: token })
+    // Codex performs asynchronous identity checks before dispatch. DSH opens
+    // synchronously on entry into the verified workspace draft adapter.
+    const actions = ctx.get('codexActions')
+    if (beforeOpen && !actions.capabilities.supportsBeforeOpen) {
+      if (!canFillIssueActionDraft(actions, 'new') || (actions.host === 'dsh' &&
+          typeof ctx.get('uiWorkspace')?.connectWorkspace !== 'function')) {
+        throw new Error(en ? 'New chat unavailable.' : '当前无法打开新会话。')
+      }
+      beforeOpen()
+    }
+    const result = await sendIssueActionDraft(st, target, text, { expectedIdentity, operationToken: token, beforeOpen })
     if (creating) {
       // A failed or ambiguous prefill must not displace an earlier handoff.
-      Object.assign(st, { handoffTs: ts, handoffOrigin: origin, handoffCwd: project, handoffFile: null, handoffReady: false })
-      // Keep the readiness hint up to date without overlapping scans. Opening
-      // the next chat always rechecks the file, even after this window ends.
-      let remaining = 120
-      const poll = async () => {
-        if (st.handoffTs !== ts || st.handoffFile || remaining-- <= 0) return
-        if (!st.handoffSearching && await probeHandoffReady(st)) return
-        timer.timeout(poll, 5000)
-      }
-      poll()
+      Object.assign(st, { handoffTs: ts, handoffOrigin: origin, handoffFile: null, handoffReady: false })
+      storage.remember(ts)
+      watchHandoff(st, ts)
+      probeHandoffReady(st)
     }
     const message = result.status === 'filled'
       ? (en ? 'Draft filled. Review before sending.' : '已填入草稿，请核对后发送。')
@@ -123,7 +172,7 @@ export function adaptHandoff(source) {
   const start = source.indexOf('    const probeHandoffReady = function (st) {')
   const end = source.indexOf('    // #361：在新会话中打开', start)
   if (start < 0 || end < 0) throw new Error('Handoff draft boundary changed')
-  const helpers = [handoffTarget, probeHandoffReady, HandoffButtons, fillHandoff].join('\n')
+  const helpers = [handoffTarget, handoffStorage, probeHandoffReady, watchHandoff, HandoffButtons, fillHandoff].join('\n')
   source = source.slice(0, start) + helpers + `
     const doHandoff = st => fillHandoff(st, 'active')
     const doHandoffOpen = st => fillHandoff(st, 'new')
