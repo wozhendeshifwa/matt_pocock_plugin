@@ -8,7 +8,7 @@ export function factoryPrompt(snapshot, run, { host, language = 'zh' }) {
   // Main panel, counterexample checkpoints and the read-only tool all use
   // this decision. History stays available without a continuation request.
   if (snapshot.draftBlocked || snapshot.workerId || run.paused || run.status === 'paused' || run.status === 'accepted') return null
-  if ((run.head && run.head !== snapshot.head) || planProblem(run)) return null
+  if (run.preflightBlocked || (run.head && run.head !== snapshot.head) || planProblem(run)) return null
   const en = language === 'en'
   const { map, strategy, mode, scope } = run
   if (!/^[1-9]\d*$/.test(map) || !snapshot.projectId || !isReporterPath(snapshot.cliPath) ||

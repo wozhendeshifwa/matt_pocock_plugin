@@ -437,6 +437,25 @@ test('soft budget preserves constraints and refuses nested transfers', async t =
   assert.ok((await readFile(path.join(x.dir,'.scratch','handoff',result.file),'utf8')).includes(summary))
 })
 
+test('DSH report can confirm a check through the shared gate without granting other record operations',async t=>{
+  const x=await fixture(t,'interactive')
+  const {head}=await readFactory(x.dir)
+  const plan={source:'#219',negative:'失去焦点',test:'点击窗口',regression:'auto',conditions:[
+    {id:'focus',requirement:'窗口保持焦点',checks:[{id:'inspect',method:'independent',role:'独立审查员',
+      procedure:'点击窗口',expected:'保留焦点',environment:'Windows',evidence:'窗口截图',version:'当前构建'}]}]}
+  const snapshot=await factory(x,{head,criteria:[{id:'a',text:'#220 计划',needs:['test'],dependsOn:[],plan}]})
+  assert.deepEqual(snapshot.runs[0].available,[])
+  const report=section=>x.run('deck_factory_report',{command:JSON.stringify({op:'record',section,head,
+    projectId:snapshot.projectId,map:'219',revision:snapshot.revision,requestId:randomUUID(),
+    entry:{criterion:'a',condition:'focus',check:'inspect',available:true,proof:'窗口录屏 #22',qualification:'独立桌面无障碍审查员'}})})
+  assert.equal((await report('retro')).status,'denied')
+  assert.equal((await report('preflight')).status,'recorded')
+  const [run]=(await readFactory(x.dir)).runs
+  assert.deepEqual(run.available,['a'])
+  assert.match(run.records.at(-1).actor,/^dsh-/)
+  assert.equal(run.execution,undefined)
+})
+
 test('factory reports require a live desktop session and cannot issue control actions',async t=>{
   const x=await fixture(t)
   const name='deck_factory_report'

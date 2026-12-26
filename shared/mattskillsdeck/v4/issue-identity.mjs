@@ -1,4 +1,4 @@
-import {checkPlan} from './acceptance-plan.mjs'
+import {checkPlan,requireChecklistPlan} from './acceptance-plan.mjs'
 
 function readFailure(message,error) {
   const failure=new Error(message)
@@ -98,7 +98,9 @@ export async function checkRemoteTarget(root,target,createdAt,expectedNodes,run,
 // Recheck before issuing an execution draft. Progress reports remain possible
 // after the ticket has been claimed.
 export async function checkDispatchTarget(root, run) {
+  if(run.preflightBlocked) throw Error('请先解决逐项开工检查缺口 · preflight')
   const details = run.scope==='workflow' && run.target.kind!=='map' ? {} : null
   await checkRemoteTarget(root,run.target,run.createdAt,run.nodes,run,details)
   if (details && !details.availableTask) throw Error('目标未就绪或已有负责人，停止取词。')
+  if (details) requireChecklistPlan(run.criteria,details.specification)
 }

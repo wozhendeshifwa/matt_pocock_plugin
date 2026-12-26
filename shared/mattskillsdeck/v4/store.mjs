@@ -1,4 +1,5 @@
 import {hasObservation,normalizedText} from './observation.mjs'
+import {preflight,filterDispatch,startsWork} from './preflight.mjs'
 import {automaticObservation,nativeMethod,originalHost,reviewedPlan} from './native-check.mjs'
 import {isOccupied,authorizeExecution,executionFacts,verifyExecutionTicket} from './execution.mjs'
 import {verificationSummary,compactPlan,checkRegressions} from './acceptance-plan.mjs'
@@ -340,7 +341,7 @@ async function load(root, archive = false) {
     checkCapacity(log.length + 1, size)
     const { checksum, ...entry } = JSON.parse(raw)
     if (entry.command?.projectId !== projectId) throw new Error('Factory history projectId mismatch')
-    if (Object.keys(entry).length !== (5+Number(!!entry.nodes)+Number(!!entry.basis&&entry.format>=8)+Number(!!entry.measurement&&entry.format>=8)) || ![1, 2, 3, 4, 5, 6, 7, currentFormat].includes(entry.format) ||
+    if (Object.keys(entry).length !== (5+Number(!!entry.nodes)+Number(!!entry.basis&&entry.format>=8)+Number(!!entry.measurement&&entry.format>=8)) || ![1, 2, 3, 4, 5, 6, 7, 8, currentFormat].includes(entry.format) ||
         entry.command.revision !== log.length || requests.has(entry.command.requestId) ||
         entry.previous !== previous || typeof entry.version !== 'string' || !/^[a-f0-9]{64}$/.test(entry.version) ||
         typeof entry.at !== 'string' || new Date(entry.at).toISOString() !== entry.at ||
@@ -474,6 +475,7 @@ async function scheduled(state, command) {
       const seal=hash('accepted:'+hash(JSON.stringify(state.log.at(-1))))
       await writeFile(path,seal,{flag:'wx',mode:0o600}).catch(e=>{if(e.code!=='EEXIST')throw e})
     }
+    filterDispatch(run,state.head)
     summarize(run,state.head)
     for (const item of run.criteria) {
       item.acceptance = {
@@ -532,9 +534,11 @@ export async function writeFactory(root, command, verify, identify) {
   if (command.projectId !== state.projectId) throw new Error('projectId mismatch')
   if (command.sourceWorker !== undefined || command.workerHead !== undefined) throw new Error('Reserved worktree fields')
   if (command.certification!==undefined || command.execution!==undefined || command.ticketNode!==undefined || command.commit!==undefined || command.integration!==undefined) throw Error('Reserved execution identity')
+  const checking=command.op==='record' && command.section==='preflight'
+  if(checking && !identify) throw Error('Missing verified session')
   if (identify) {
     command.actor=await identify()
-    command.execution=true
+    if(!checking) command.execution=true
   }
   if (state.workerId) {
     if (command.op !== 'progress' || command.workerId || command.inputs || command.task ||
@@ -569,9 +573,15 @@ export async function writeFactory(root, command, verify, identify) {
   }
   const runs=snapshot(state).runs
   const prior=runs.find(r=>r.map===command.map)
+  if(prior && startsWork(command)){
+    const gaps=preflight(prior,prior.criteria.find(item=>item.id===command.criterion),state.head)
+    if(gaps.length) throw Error(gaps.join('\n'))
+  }
   if (['revise','retire'].includes(command.op) && Object.values(prior?.execution ?? {}).some(isOccupied))
     throw Error('先暂停并由执行者确认停止，不能替在途任务签收。')
-  if (identify) {
+  if(checking){
+    if(command.head!==state.head) throw Error('Missing or stale head')
+  } else if (identify) {
     if (command.head!==state.head) throw Error('Missing or stale head')
     // A stale integration can be re-measured without impersonating a new executor.
     if (command.op!=='progress' && prior?.execution?.[command.criterion]?.phase==='accepted') {
@@ -648,7 +658,7 @@ export async function writeFactory(root, command, verify, identify) {
     throw new Error('Map is paused. Expected a valid project decision on an existing adoption')
   }
   const needsProofGate = result.runs.some(run => run.events.some(event => event.rejectedAtFormat === 5))
-  entry.format = Math.max(state.log.at(-2)?.format ?? 1, entry.basis||entry.measurement||command.task ? 8 : pausedControl ? 6 : needsProofGate ? 5 : 4)
+  entry.format = Math.max(state.log.at(-2)?.format ?? 1, checking ? 9 : entry.basis||entry.measurement||command.task ? 8 : pausedControl ? 6 : needsProofGate ? 5 : 4)
   try {
     if (!['pause','retire'].includes(command.op) && command.result !== 'fail' && (explicitPlan || bindingWork || !['waiting','blocked'].includes(command.state))) {
       const run = result.runs.find(item => item.map === command.map)

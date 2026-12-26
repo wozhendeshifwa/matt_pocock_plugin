@@ -234,7 +234,15 @@ test('factory seals both independent originals before the owner reports either h
   const counter={op:'counter',caseId:'duplicate',criterion:'c'}
   await apply(null,{...counter,action:'define',input:'双击',expected:'单窗口'})
   const step={op:'progress',criterion:'c',note:'窗口管理'}
+  const confirm=async (condition,check,available)=>apply(actor,{op:'record',section:'preflight',entry:{
+    criterion:'c',condition:condition.id,check:check.id,available,
+    qualification:'独立窗口行为规格和质量审查人员',proof:available?'Codex 与 DSH 窗口录屏路径已核对':'DSH 窗口不可用'}})
+  for(const condition of plan.conditions) for(const check of condition.checks) await confirm(condition,check,true)
   await apply(actor,{...step,state:'waiting',workerId:(await readFactory(work)).workerId})
+  const last=plan.conditions.at(-1)
+  await confirm(last,last.checks[0],false)
+  await assert.rejects(apply('codex-'+'4'.repeat(64),{...step,state:'running'},work),/environment/)
+  await confirm(last,last.checks[0],true)
   for (const state of ['running','ready']) await apply('codex-'+'4'.repeat(64),{...step,state},work)
   const folder='.scratch/mattskillsdeck-v6/0000000001.rev/'
   const save=async (key,line)=>{

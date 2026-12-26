@@ -51,6 +51,12 @@ function coversChecklist(conditions,required) {
     required.every(goal=>conditions.some(c=>c.requirement===goal))
 }
 
+export function requireChecklistPlan(items,body){
+  if(!goals(body).length) return
+  const missing=items.find(item=>!item.plan?.conditions)
+  if(missing) throw Error(missing.id+' · conditions · 请按原票复选框补齐逐项验证计划后再开工')
+}
+
 export function checkChildConditions(item,body) {
   const authored=authoredConditions(body)
   const conditions=item.plan?.conditions

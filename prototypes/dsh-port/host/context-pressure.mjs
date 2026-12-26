@@ -283,6 +283,7 @@ export function registerContextPressure(ctx, owner = ctx, notify = desktopNotice
         }
         const request=JSON.parse(command)
         if (!['progress','evidence'].includes(request?.op) &&
+            !(request?.op==='record' && request.section==='preflight') &&
             !(request?.op==='counter' && ['repair','verify'].includes(request.action))) return {status:'denied'}
         const session=executionSession(ctx,agent)
         const identify=()=>{

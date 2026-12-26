@@ -3,7 +3,7 @@ import { hasObservation, normalizedText } from './observation.mjs'
 import { measuredCriterion, recognizedInFormat3 } from './experiment.mjs'
 
 const kinds = ['test', 'codex', 'dsh', 'spec', 'quality']
-export const currentFormat = 8
+export const currentFormat = 9
 export const automaticRepairLimit = 2
 const exhausted = counter => counter.status === 'failed' && counter.round >= automaticRepairLimit
 
@@ -43,8 +43,9 @@ function validateConditions(conditions) {
       slug(entry.id, 'check id')
       check(!seen.has(entry.id), 'Duplicate check')
       seen.add(entry.id)
-      check(['automatic','independent','unsupported'].includes(entry.method), 'Invalid method')
-      for (const key of details) text(entry[key], key, 2000)
+      const location=condition.id+'.'+entry.id
+      check(['automatic','independent','unsupported'].includes(entry.method), 'Invalid method · '+location+' · 请指定验证方法')
+      for (const key of details) text(entry[key], key+' · '+location+' · 请补齐逐项验证计划', 2000)
     }
   }
 }
@@ -487,10 +488,21 @@ const counterActions = {
 }
 
 function record(run, event, format) {
-  check(['counter', 'media', 'experiment', 'retro', 'correction'].includes(event.section), 'Invalid record section')
+  const preflight=event.section==='preflight' && format>=9
+  check(preflight || ['counter', 'media', 'experiment', 'retro', 'correction'].includes(event.section), 'Invalid record section')
   const entry = event.entry
   check(entry && typeof entry === 'object' && !Array.isArray(entry), 'Expected a record object')
   check(new TextEncoder().encode(JSON.stringify(entry)).length <= 65536, 'Record exceeds 64 KiB')
+  if(preflight){
+    fields(entry,['criterion','condition','check','available','proof','qualification'])
+    const item=run.criteria.find(i=>i.id===entry.criterion)
+    const condition=item?.plan?.conditions?.find(c=>c.id===entry.condition)
+    const probe=condition?.checks.find(c=>c.id===entry.check)
+    check(run.scope==='workflow' && probe && /^(codex|dsh)-[a-f0-9]{64}$/.test(event.actor),'Invalid preflight target or session')
+    check(typeof entry.available==='boolean' && hasObservation(entry.proof),'Missing preflight proof')
+    if((entry.available && probe.method==='independent') || entry.qualification!==undefined)
+      check(hasObservation(entry.qualification),'Missing reviewer qualification')
+  }
   // Keep prior participation when replaying older reports. Comparisons
   // always use today's proof gate, independently of the identity check.
   const item = measuredCriterion(run, event, Math.max(3, format))

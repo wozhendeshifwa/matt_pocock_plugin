@@ -80,7 +80,9 @@ const help = [
   'revise 带 head 和完整 criteria。先把含公共字段的命令传给 preview，只读查看影响和重验清单。',
   '  可带 counterChanges 数组，每项用 criterion、caseId 指向原反例，另填新 input、expected。保留原失败与预算。',
   '  明确确认后仅在原命令中补 confirmed:true 和返回的 previewId，再传给 apply。改动后重新预览。保留暂停。',
-  'record 带 section (counter|media|experiment|retro|correction)、entry（最多 64 KiB 的 JSON 对象）。',
+  'record 带 section (counter|media|experiment|retro|correction|preflight)、entry（最多 64 KiB 的 JSON 对象）。',
+  '逐项计划开工前，在主工作区现场核实方法、角色、环境与取证路径。当前 head 下每项写 op=record、section=preflight，entry={criterion,condition,check,available,proof,qualification}，前三项为对应 ID。proof 写可复查依据，available 为布尔值，不可用时写 false 和恢复条件。',
+  'unsupported 须修订计划，改为 independent 时列明角色、操作和证据，并在确认记录的 qualification 写独立复核人资格依据。修订、暂停恢复或版本变化后重新核实。记录不算验收。',
   '  只作本地资料，不计作验收。勿在记录中存入凭据或原始媒体。',
 ].join('\n')
 
@@ -234,7 +236,8 @@ async function execute(root, action, args) {
   const { repositoryBinding } = await import('./workspace.mjs')
   const binding = await repositoryBinding(root, true)
   const planning=request.op==='progress' && (await readFactory(root)).runs.find(r=>r.map===request.map)?.scope==='stage'
-  const execution = !planning && request.op==='progress' || request.op==='evidence' || request.op==='counter' && request.action!=='define'
+  const execution = !planning && request.op==='progress' || request.op==='evidence' || request.op==='counter' && request.action!=='define' ||
+    request.op==='record' && request.section==='preflight'
   const identify = async () => {
     const id = process.env.CODEX_THREAD_ID
     if (!id || process.env.DSH_SESSION_ID || process.env.DSH_PROFILE) throw Error('当前宿主没有可核实的活动会话，不能登记执行或签收。')
