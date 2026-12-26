@@ -194,6 +194,35 @@ test('sealed local host report still requires a separate frame location',async()
 })
 
 const lineGoal = '依赖线路保留状态图标，常显条件编号、短标题和文字状态。长文可截断，选中可读全文和阻塞来源。'
+test('native executor reads the displayed graph and pinpoints each damaged field',async()=>{
+  const {createRequire}=await import('node:module')
+  const {JSDOM}=createRequire(new URL('../../../prototypes/upstream-port/package.json',import.meta.url))('jsdom')
+  const {captureLines}=await import('./native-observation.mjs')
+  const f=fixture()
+  f.req.status='pending'
+  f.req.check.expected=f.item.text=lineGoal
+  Object.assign(f.item,{status:'blocked',blockedBy:['a']})
+  const doc=new JSDOM(`<div class="au-map"><button class="au-stop" aria-pressed="true">
+    <span class="au-stop-meta"><svg><path d="M8 3H16L21 8V16L16 21H8L3 16V8ZM8 12H16"/></svg><b>c</b><span>受阻</span></span>
+    <span class="au-stop-title">${lineGoal}</span></button></div>
+    <div class="au-inspect"><b>c · 受阻</b><p>${lineGoal}</p><p>等待前置条件 a</p></div>`).window.document
+  async function observe(){
+    Object.assign(f.row,bindObservation(f.req,f.row,{actor:'operator',location:'panel.md#L2',
+      field:'dependencyLines',value:JSON.stringify(captureLines(doc,'zh'))}))
+    return f.run()
+  }
+  assert.equal((await observe()).status,'passed')
+  for(const [selector,text,field] of [['.au-stop-meta b','z','id'],['.au-stop-meta span','通过','status'],
+    ['.au-stop-title','','summary'],['.au-inspect b','z · 受阻','selected'],['.au-inspect p','短','detail'],
+    ['p:last-child','等待前置条件 z','blockers']]){
+    const el=doc.querySelector(selector), old=el.textContent
+    el.textContent=text
+    const result=await observe()
+    assert.equal(result.status,'blocked')
+    assert.match(result.actual,new RegExp((text?'mismatch':'missing')+'.*'+field))
+    el.textContent=old
+  }
+})
 const lineSample = {
   lang:'zh', nodes:[['c','blocked','受阻','依赖线路保留状态图标']], selected:'c',
   detail:lineGoal, blockers:['a']
@@ -224,6 +253,9 @@ test('layout assertions need bilingual narrow keyboard and edge measurements',as
   const sample={running:'上报执行中',blocked:'受阻',waiting:'等待前置条件 a',title:'核实所有前置',full:'核实所有前置 b',idWidth:40,idContent:30,width:300,edges:[['a','b'],['a','c'],['c','d'],['b','d']],selection:['a','b','c','d'],zoom:[72,100,138,180],collisions:0}
   const en={...sample,running:'Reported running',blocked:'Blocked',waiting:'Waiting on a',title:'Verify',full:'Verify b'}
   assert.equal(await lines({detail:lineGoal+goal,layout:{zh:sample,en}},goal),'passed')
+  for(const bad of [{draft:'fixture'},{selection:[...en.selection,'extra']},
+      {edges:[...en.edges,['a','b',{draft:'fixture'}]]},{zoom:[...en.zoom,{draft:'fixture'}]}])
+    assert.equal(await lines({detail:lineGoal+goal,layout:{zh:sample,en:{...en,...bad}}},goal),'blocked')
   for (const bad of [{waiting:''},{running:'上报执行中'},{idWidth:8},{full:''},{width:600},{edges:[]},{selection:['a']},{zoom:[100]},{collisions:1}]) {
     assert.equal(await lines({detail:lineGoal+goal,layout:{zh:sample,en:{...en,...bad}}},goal),'blocked')
   }
@@ -255,4 +287,20 @@ test('last native report compares cards before the evidence changes readiness', 
   assert.equal(await check('run','可接续',{...observationSnapshot,head:'old'}),'blocked')
   assert.equal(await check('run','可接续',{...observationSnapshot,projectId:'wrong'}),'blocked')
   assert.equal(await check('run','可接续',{...observationSnapshot,runs:[]}),'blocked')
+})
+test('draft equality cannot prove compound handoff obligations with arbitrary ticket numbers',async()=>{
+  for(const host of ['codex','dsh']){
+    const f=fixture(host)
+    f.req.check.expected='#998 交接到同项目的新会话并保留草稿'
+    assert.match((await f.run()).actual,/unsupported/)
+    f.req.check.expected='新建一张发票，保留草稿'
+    assert.match((await f.run()).actual,/unsupported/)
+    f.req.check.expected='同项目中打开一次新会话，读取正确文件，预填未发送并保留原有草稿'
+    assert.match((await f.run()).actual,/unsupported/)
+    f.req.check.expected='保留原有草稿'
+    assert.equal((await f.run()).status,'passed')
+    f.req.check.expected='显示币种'
+    Object.assign(f.row,bindObservation(f.req,f.row,{actor:'operator',field:'currency',value:'123',location:'native.md#L2'}))
+    assert.match((await f.run()).actual,/mismatch currency/)
+  }
 })

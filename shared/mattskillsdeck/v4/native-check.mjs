@@ -1,4 +1,6 @@
 import { vocabulary } from './aurora-symbols.mjs'
+import { handoffGaps } from './handoff-observation.mjs'
+export { observeHandoff } from './handoff-observation.mjs'
 import { refreshObservation } from './native-observation.mjs'
 import { createHash } from 'node:crypto'
 import { hasObservation, normalizedText } from './observation.mjs'
@@ -124,9 +126,36 @@ export function automaticObservation(item,check,trace) {
     (trace?.field!=='draftDigest' || simpleDraft.test(check.expected))
 }
 
-function coversPlan(item, host, findings, drafts) {
+// Classify by the operation and its observable outcome together. A path
+// validation rule alone does not describe an interaction with the composer.
+const transfer = /交接|接续|同一?项目|handoff|same project/i
+const sessionAction = /新会话|新对话|预填|new (?:chat|session|conversation)|prefill/i
+const effect = text=>sessionAction.test(text) || /打开|发送|草稿|原稿|open|draft|send/i.test(text)
+const graph = /节点|依赖线路|依赖图|dependency (?:lines?|graph|nodes?)|\bnodes?\b/i
+const detail = /编号|状态|摘要|短标题|阻塞来源|选中详情|\b(?:ids?|status(?:es)?|summar(?:y|ies)|blockers?|selection)\b/i
+
+const handoffRule = text => transfer.test(text) && effect(text)
+const graphRule = text => graph.test(text) && detail.test(text)
+
+function measurements(conditions,host){
+  const rows=conditions.flatMap(c=>c.checks.filter(check=>hostNames[host].test(check.environment))
+    .map(check=>[check,c.requirement+' '+check.expected]))
+  const text=rows.map(([,line])=>line).join('\n')
+  const transferPlan=handoffRule(text)
+  const graphPlan=graphRule(text)
+  return new Map(rows.map(([check,line])=>[check,{
+    handoff:transferPlan && (sessionAction.test(line) || (transfer.test(line) && effect(line))),
+    graph:graphPlan && (graph.test(line) || /阻塞来源|选中详情|blockers?|selected detail/i.test(line)),
+  }]))
+}
+
+class ObservationGap extends Error {}
+
+function coversPlan(run,item, host, findings, drafts,request) {
   const conditions = item.plan?.conditions
   if (nativeMethod(item)!=='independent' || !Array.isArray(findings)) return false
+  const required=measurements(conditions,host)
+  const measured=new Set()
   let index = 0
   for (const {id,requirement,checks} of conditions) {
     const start = index
@@ -135,13 +164,25 @@ function coversPlan(item, host, findings, drafts) {
       if (!allowsReview(check.expected,drafts)) return false
       if (!hostNames[host].test(check.environment)) continue
       const found = findings[index++]
-      if (found?.condition !== id || found.check !== check.id || Object.keys(found).length !== 4 ||
+      const key=id+'.'+check.id
+      if (found?.condition!==id || found.check!==check.id) throw new ObservationGap('missing '+key)
+      const {handoff,graph}=required.get(check)
+      if (handoff && graph) throw new ObservationGap('unsupported '+key)
+      const gaps=handoff ? handoffGaps(found.measurement,request.projectId,drafts) :
+        graph ? (found.measurement ? graphGaps(found.measurement,run,item) : ['missing dependencyLines']) : []
+      if (gaps.length) throw new ObservationGap(gaps.map(g=>g.replace(' ',' '+key+'.')).join(', '))
+      if (handoff) measured.add('handoff')
+      if (graph) measured.add('dependencyLines')
+      if (Object.keys(found).length !== (handoff||graph?5:4) ||
           !hasObservation(found.actual) || !locator(found.location,host) ||
           [requirement,check.expected,check.procedure,found.location].some(value=>
             normalizedText(value)===normalizedText(found.actual))) return false
     }
     if (start === index) return false
   }
+  const goals=[item.text,request.check.expected]
+  if (goals.some(handoffRule) && !measured.has('handoff')) throw new ObservationGap('missing handoff')
+  if (goals.some(graphRule) && !measured.has('dependencyLines')) throw new ObservationGap('missing dependencyLines')
   return index === findings.length
 }
 
@@ -155,7 +196,7 @@ export function bindPlanObservation(run, request, row, {actor,location,findings}
   if (check.runner !== 'native' || check.stage !== 'native' || check.sources.length ||
       !check.originals.some(ref=>ref.criterion===item.id && ref.method===host) ||
       !Object.hasOwn(hostNames,host) || !item.needs.includes(host) || !allowsReview(check.expected,draftDigests) ||
-      !coversPlan(item,host,findings,draftDigests)) throw Error('需要完整的逐条件独立宿主复核计划与实测。')
+      !coversPlan(run,item,host,findings,draftDigests,request)) throw Error('需要完整的逐条件独立宿主复核计划与实测。')
   if (host !== check.host || id !== request.id || fingerprint !== request.fingerprint ||
       head !== request.head || run.map !== request.map || run.execution?.[item.id]?.owner !== actor ||
       !test?.execution || test.result !== 'pass' || test.head !== head || !test.certification ||
@@ -195,6 +236,43 @@ export function reviewedPlan(item, event, row, revision) {
 // remain unverified; a free-text assertion is never an evaluator.
 // Only interpret complete, supported display requirements. Additional behaviour
 // needs a separate evaluator. Match all cards against the current snapshot.
+const onlyFields=(obj,keys)=>obj && typeof obj==='object' && !Array.isArray(obj) &&
+  Object.keys(obj).every(key=>keys.includes(key))
+const graphFields=['lang','nodes','selected','heading','detail','blockers']
+const layoutFields=['running','blocked','waiting','title','full','idWidth','idContent','width','edges','selection','zoom','collisions']
+
+function graphGaps(data,run,item,extras=[]) {
+  const gaps=[]
+  if(!onlyFields(data,[...graphFields,...extras])) gaps.push('unsupported dependencyLines')
+  const compare=(field,value,ok)=> {
+    if (!ok) gaps.push((value==null || value==='' ? 'missing ' : 'mismatch ')+field)
+  }
+  compare('lang',data?.lang,['zh','en'].includes(data?.lang))
+  const nodes=Array.isArray(data?.nodes) ? data.nodes : []
+  compare('nodes',data?.nodes,nodes.length===run.criteria.length)
+  const t=vocabulary(data?.lang)
+  for (const [i,c] of run.criteria.entries()) {
+    const node=nodes[i]
+    if (!Array.isArray(node) || node.length!==4) {
+      compare(c.id+'.node',node,false)
+      continue
+    }
+    const [id,icon,label,title]=node
+    compare(c.id+'.id',id,id===c.id)
+    compare(c.id+'.icon',icon,icon===t.icon(c.status) && icon!=='missing')
+    compare(c.id+'.status',label,label===t.label(c.status))
+    compare(c.id+'.summary',title,typeof title==='string' && title.trim() && c.text.startsWith(title) &&
+      [...title].length>=Math.min(6,[...c.text].length))
+  }
+  compare('selected',data?.selected,data?.selected===item.id)
+  // Older dependency receipts predate the separate inspection heading.
+  if (data && Object.hasOwn(data,'heading'))
+    compare('selected.heading',data.heading,data.heading===item.id+' · '+t.label(item.status))
+  compare('detail',data?.detail,data?.detail===item.text)
+  compare('blockers',data?.blockers,JSON.stringify(data?.blockers)===JSON.stringify(item.blockedBy ?? []))
+  return gaps
+}
+
 function dependencyLines(expected, value, run, item, before) {
   const clauses = expected.replace(/。$/, '').split('。')
   if (!dependencyRule.test(clauses.shift())) return false
@@ -204,18 +282,10 @@ function dependencyLines(expected, value, run, item, before) {
   if (clauses.some(clause => !supported.has(clause))) return false
   let data
   try { data = JSON.parse(value) } catch { return false }
-  if (!['zh','en'].includes(data?.lang) || !Array.isArray(data.nodes) ||
-      data.nodes.length !== run.criteria.length || data.selected !== item.id ||
-      data.detail !== item.text || JSON.stringify(data.blockers) !== JSON.stringify(item.blockedBy ?? [])) return false
-  const t = vocabulary(data.lang)
-  for (const [i, c] of run.criteria.entries()) {
-    const node = data.nodes[i]
-    if (!Array.isArray(node) || node.length !== 4) return false
-    const [id, icon, label, title] = node
-    if (id !== c.id || icon !== t.icon(c.status) || icon === 'missing' || label !== t.label(c.status) ||
-        typeof title !== 'string' || !title.trim() || !c.text.startsWith(title) ||
-        [...title].length < Math.min(6, [...c.text].length)) return false
-  }
+  const extras=[]
+  if (clauses.includes('保持依赖和验收逻辑不变')) extras.push('rules')
+  if (clauses.includes(layout)) extras.push('layout')
+  if (graphGaps(data,run,item,extras).length) return false
   if (clauses.includes('保持依赖和验收逻辑不变')) {
     const rules = run.criteria.map(c => [c.id, c.dependsOn, c.needs])
     if (before !== JSON.stringify(rules) || JSON.stringify(data.rules) !== before) return false
@@ -225,11 +295,16 @@ function dependencyLines(expected, value, run, item, before) {
   // Supplemental geometry measurements are required for layout claims.
   // Each row records viewport, graph edges, key selections, zoom levels and collisions.
   if (clauses.includes(layout)) {
+    if(!onlyFields(data.layout,['zh','en'])) return false
     for (const lang of ['zh','en']) {
       const sample = data.layout?.[lang]
+      if(!onlyFields(sample,layoutFields)) return false
       if (!Number.isInteger(sample?.width) || sample.width <= 0 || sample.width > 360 ||
           sample.collisions !== 0 || !Array.isArray(sample.edges) ||
-          !Array.isArray(sample.selection) || !Array.isArray(sample.zoom)) return false
+          !Array.isArray(sample.selection) || sample.selection.length!==4 ||
+          !Array.isArray(sample.zoom) || !sample.zoom.every(Number.isFinite) ||
+          !sample.edges.every(edge=>Array.isArray(edge) && edge.length===2 &&
+            edge.every(id=>sample.selection.includes(id)))) return false
       const [a,b,c,d] = sample.selection
       const local = vocabulary(lang)
       if (sample.running !== local.label('running') || sample.blocked !== local.label('blocked') ||
@@ -248,6 +323,13 @@ function dependencyLines(expected, value, run, item, before) {
   return true
 }
 
+function draftDisplay(expected) {
+  const goal=expected.replace(/^\s*#\d+\s+/,'').trim()
+  // Project and build are already checked independently by nativeGap.
+  return simpleDraft.test(goal) ||
+    /^(?:项目与草稿保持一致|(?:两端|双端|Codex |DSH )?草稿与构建(?:保持)?一致)。?$/.test(goal)
+}
+
 function agrees(expected, {field, value, before}, run, item) {
   if (typeof value !== 'string') return false
   if (field === 'dependencyLines') return dependencyLines(expected, value, run, item, before)
@@ -263,7 +345,7 @@ function agrees(expected, {field, value, before}, run, item) {
     return field === 'currency' && /^[A-Z]{3}$/.test(value) &&
       Intl.supportedValuesOf('currency').includes(value) && (!expected.startsWith('保留') || before === value)
   }
-  if (expected.includes('草稿')) {
+  if (draftDisplay(expected)) {
     return field === 'draftDigest' && /^[a-f0-9]{64}$/.test(value) && before === value &&
       draftRule.test(expected)
   }
@@ -315,30 +397,49 @@ export async function executeNative(request, { snapshot, command, sealed=false, 
     const gap = native && nativeGap(check, row, task)
     if (gap) return blocked(gap)
     const trace = row.trace
+    if (trace?.field==='dependencyLines') {
+      let data
+      try { data=JSON.parse(trace.value) } catch { return blocked('missing dependencyLines') }
+      const gaps=graphGaps(data,visible,card,['layout','rules'])
+      if (gaps.length) return blocked(gaps.join(', '))
+    }
     // The store already checked the map-specific revision, file and line.
     // Keep an adopted review tied to that same sealed document.
     const localReport = sealed &&
       /^\.scratch\/mattskillsdeck-v6\/\d{10}\.rev\/[\w-]+\.md:[1-9]\d*$/.test(command.proof) &&
       locator(command.proof.split('/').at(-1).replace(':','#L'),kind)
     const method = originalHost(check,criterion,kind) ? nativeMethod(item) : 'legacy'
-    if (method==='blocked' || (method==='automatic' && !automaticObservation(item,check,trace)))
-      return blocked('当前验证计划无法完整核实')
+    if (method==='blocked') {
+      for (const condition of item.plan?.conditions ?? []) {
+        const unknown=condition.checks?.find(c=>!['automatic','independent'].includes(c.method))
+        if (unknown) return blocked('unsupported '+condition.id+'.'+unknown.id)
+      }
+      return blocked('unsupported 当前验证计划无法完整核实')
+    }
+    if (method==='automatic' && !automaticObservation(item,check,trace))
+      return blocked('unsupported 当前验证计划无法完整核实')
     if (method==='independent') {
       if (trace?.field!=='planReview' || !localReport || !reviewedPlan(item,command,row,command.revision+1))
         return blocked('缺少两份针对同一宿主实测的本轮独立签署')
       try {
         const bound = bindPlanObservation(visible,request,row,{actor,location:row.proof,findings:row.findings})
         if (trace.value !== bound.trace.value) return blocked('逐项实测与已签署的材料不一致')
-      } catch {
+      } catch (error) {
+        if (error instanceof ObservationGap) return blocked(error.message)
         return blocked('缺少完整的独立复核计划或宿主实测')
+      }
+    } else if (trace) {
+      if (!agrees(check.expected,trace,visible,card)) {
+        const supported=precisionRule.test(check.expected) || currencyRule.test(check.expected) ||
+          draftDisplay(check.expected) || dependencyRule.test(check.expected.split('。')[0])
+        return blocked((!supported?'unsupported ':trace.value==null?'missing ':'mismatch ')+trace.field)
       }
     }
     if ((!localReport && !locator(command.proof,kind)) ||
         (!(localReport && !native && command.proof===row.proof) && !locator(row.proof,kind)) || !trace ||
         trace.location !== row.proof || trace.actor !== actor || trace.kind !== kind ||
         trace.id !== id || trace.fingerprint !== fingerprint || trace.head !== head ||
-        trace.input !== check.scenario || row.input !== trace.input || row.observed !== trace.value ||
-        (method!=='independent' && !agrees(check.expected,trace,visible,card))) return blocked('缺少可复核的行为或审查实测依据')
+        trace.input !== check.scenario || row.input !== trace.input || row.observed !== trace.value) return blocked('缺少可复核的行为或审查实测依据')
     if (native && row.refresh !== refreshObservation(request,row.loaded).actual) return blocked('缺少刷新观察')
     if (row.actual !== bindObservation(request,row,trace).actual) return blocked('观察与逐项结论不一致')
   }

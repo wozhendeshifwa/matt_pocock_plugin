@@ -1,4 +1,5 @@
 import { symbols } from './aurora-symbols.mjs'
+import { captureLines } from './native-observation.mjs'
 
 // Only the V6 progress tracker can confirm a previous acceptance.
 export function previousAcceptance(run, item) {
@@ -114,7 +115,9 @@ export function createEvidence(React) {
       else return
       e.preventDefault()
     }
-    return h('section', { className: 'au-lines', onKeyDown: key },
+    return h('section', { className: 'au-lines', onKeyDown: key, ref: element => {
+      if (element) element.dataset.dependencyLines = JSON.stringify(captureLines(element,t('zh','en')))
+    } },
       h('div', { className: 'au-row' }, h('h2', null, t('依赖线路', 'Dependencies')),
         h('button', { type: 'button', className: 'au-end au-tool', onClick: () => zoomBy(-1), disabled: !zoom,
           'aria-label': t('缩小', 'Zoom out') }, '−'),

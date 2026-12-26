@@ -14,6 +14,7 @@ import { renderDshClient } from '../dsh-port/build.mjs'
 import { fixtureContext } from '../dsh-port/verify-ui.mjs'
 import { runsFrom } from '../../shared/mattskillsdeck/v4/run.mjs'
 import { inspectBuild } from './install.mjs'
+import { observeHandoff } from '../../shared/mattskillsdeck/v4/native-check.mjs'
 
 test('both packaged clients have the same bytes from the repository root and adapter working directories', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'msd-factory-build-'))
@@ -362,6 +363,16 @@ for (const host of ['codex', 'dsh']) test(host + ' accepts handoff only after re
   handoff.file = ts + '-actual.md'
   await reopen()
   await until(() => !accept().disabled)
+  assert.equal(accept().dataset.handoffFile,handoff.file)
+  const source={id:'original',projectId:host==='codex'?'desktop-A':'workspace-a',projectRoot:'C:/Project/Repo',draft,sentCount:0}
+  const finish=await observeHandoff(async()=>({
+    active:handoff.opens.length?'new-session':'original',
+    handoffPath:(host==='codex'?'C:/Project/Repo':'c:/project/repo')+'/.scratch/handoff/'+accept().dataset.handoffFile,
+    sessions:[source,...handoff.opens.map(link=>({
+      id:'new-session',projectId:host==='codex'?link.searchParams.get('projectId'):link[0],
+      draft:host==='codex'?link.searchParams.get('prompt'):messages[1]?.prompt,sentCount:0
+    }))]
+  }))
   accept().focus()
   assert.ok(doc.activeElement === accept())
   accept().click()
@@ -381,6 +392,13 @@ for (const host of ['codex', 'dsh']) test(host + ' accepts handoff only after re
   const prompt = host === 'codex' ? link.searchParams.get('prompt') : messages[1].prompt
   assert.ok(prompt.replaceAll('\\','/').includes('/.scratch/handoff/' + handoff.file))
   assert.ok(!prompt.includes(old))
+  const measured=await finish()
+  assert.equal(measured.project,source.projectId)
+  assert.equal(measured.count,1)
+  assert.ok(measured.file,'missing document digest')
+  assert.equal(measured.expected,measured.file)
+  assert.equal(measured.before,measured.after)
+  assert.ok(!JSON.stringify(measured).includes(prompt))
   await until(() => !accept().previousElementSibling.disabled)
   assert.ok(accept().disabled)
   assert.equal(handoff.opens.length, 1)
