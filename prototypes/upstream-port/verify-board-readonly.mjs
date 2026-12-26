@@ -54,7 +54,7 @@ for (const detail of [false,true]) {
       f.controls.native=!f.controls.native
       const view=await f.open({detail,labels})
       const toolbar=view.group.querySelector('[data-draft-toolbar]')
-      assert.deepEqual([...toolbar.querySelectorAll('button')].map(b=>b.textContent),['+ 需求','+ 架构优化','+ Bug','交接'])
+      assert.deepEqual([...toolbar.querySelectorAll('button')].map(b=>b.textContent),['+ 需求','+ 架构优化','+ Bug','交接','接受交接'])
       const root=detail ? view.group.querySelector('[data-bottom-action-bar]') : view.rowButton
       for (const name of ['填入当前聊天','填入新聊天','更多动作','修复','自主','执行','调度'])
         assert.equal(view.button(name),undefined,name)
