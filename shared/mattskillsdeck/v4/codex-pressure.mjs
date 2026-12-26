@@ -318,7 +318,7 @@ function transientRead(error) {
 
 function otherMapPause(line,map) {
   const other=/^(?:请)?(?:仅|只)(?:暂停|停止)(?:其他|另一张)?地图\s*#(\d+)[。.!！]?$/.exec(line)
-  return !!(other && map && map!==other[1])
+  return !!(other && map && map!==other[1].replace(/^0+(?=\d)/,''))
 }
 
 function changedIntent(text,map) {

@@ -1042,6 +1042,9 @@ test('global pressure: direct map scope verifies the owner, child, and live run 
   await assert.rejects(saveCodexHandoff(x.root,x.id,'Validate scope after stop',opt))
 })
 test('global pressure: a new instruction cannot carry a direct grant to a different task',async t=>{
+  const map=await fixture(t,{composer:true,text:factoryOrder})
+  await map.append('response_item',userText('仅暂停地图 #0219'))
+  assert.equal((await map.read()).intent,'stop')
   for(const change of ['撤销','先别','改做 #218','换到 #300 地图','改为只做 #220','撤回']){
     const x=await fixture(t,{composer:true,text:'完全自主，静默输入，持续推进本次任务，直到完成。'})
     await x.tokens(8000)
