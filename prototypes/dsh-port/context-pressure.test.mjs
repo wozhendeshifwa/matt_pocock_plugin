@@ -125,6 +125,27 @@ for(const order of [start,resume]) test('direct factory owner reaches 70 warning
   assert.equal((await readFactory(x.dir)).revision,1)
 })
 
+for (const before of [true,false]) test('revision change cannot drop the pressure lock before pre-step · locked before change '+before,async t=>{
+  const x=await fixture(t,'interactive')
+  const {projectId,revision,head}=await factory(x)
+  x.submit(start)
+  x.usage(7000)
+  assert.equal((await x.read()).autonomous,true)
+  if (before) x.usage(8200)
+  await writeFactory(x.dir,{projectId,revision,head,map:'219',requestId:randomUUID(),op:'counter',
+    action:'define',caseId:'bad',criterion:'a',input:'negative',expected:'blocked'})
+  if (!before) x.usage(8200)
+  x.usage(2500)
+  assert.match(x.guard('write'),/强制交接/)
+  assert.match(x.guard('run_code',{}, {parent:Symbol()}),/强制交接/)
+  assert.equal((await x.run('deck_handoff_save',{summary:'旧版本'})).status,'denied')
+  assert.equal(x.created(),0)
+  assert.match((await x.step()).messages[0]?.content[0].text ?? '',/强制交接已触发/)
+  assert.equal(x.created(),1)
+  x.submit('暂停')
+  assert.equal(x.guard('write'),undefined)
+})
+
 test('ordinary DSH chats see warnings without a transfer or a business lock',async t=>{
   const x=await fixture(t,'interactive')
   x.submit('这张地图进度怎么样？')

@@ -451,6 +451,13 @@ export async function currentPressureTask(owner, agent) {
 }
 
 export function resolvePressureTask(owner, agent) {
+  const task=pressureGuardTask(owner,agent)
+  return task?.needsRecheck ? null : task
+}
+
+// The guard must keep sampling the same live turn while a newer revision
+// awaits validation. Its key alone cannot authorize a save or dispatch.
+export function pressureGuardTask(owner, agent) {
   try {
     const state = runtimes.get(owner)
     restoreReceiver(state,agent)
@@ -458,7 +465,6 @@ export function resolvePressureTask(owner, agent) {
     const active = state.outgoing.get(agent.id)
     const bound = prior || liveDraft(state, agent)
     if (!bound || pending(agent)) return null
-    if (bound.nextRevision && !active && lstatSync(bound.nextRevision,{throwIfNoEntry:false})) return null
     verifyRoot(state.ctx, agent, bound)
     const events = agent.session.ownEvents()
     const authorization = activeAuthorization(events, prior, bound, agent.id)
@@ -469,7 +475,13 @@ export function resolvePressureTask(owner, agent) {
         matchesContinuation(entry.data.content[0]?.text,prior))
     }
     const undelivered = active?.closed === 'ended' || active?.stage === 'not_sent'
-    return { ...(prior?.continuity && {followFactory:true}), key: taskKey(bound, agent.id, origin), monitoring: !!active && !undelivered,
+    const key=taskKey(bound, agent.id, origin)
+    if (bound.nextRevision && !active) {
+      try {
+        if (lstatSync(bound.nextRevision,{throwIfNoEntry:false})) return {key,needsRecheck:true}
+      } catch { return {key,needsRecheck:true} }
+    }
+    return { ...(prior?.continuity && {followFactory:true}), key, monitoring: !!active && !undelivered,
       workspaceRoot: bound.root, ...(undelivered && { undelivered: true }) }
   } catch { return null }
 }
@@ -626,10 +638,10 @@ async function inspect(state, record, caller, signal, verify = false) {
     const sourceStable = fence(ctx, source, record.origin.session)
     const events = await history(ctx, source, record)
     if (!unchanged(events, record.sourceSeq, record.factory?.map) ||
-        // A completed pressure closeout can precede the receiver. The unchanged
-        // check still rejects interruption, errors and new user input.
+        // Only automatic closeout after dispatch can precede the receiver.
+        // unchanged() rejects interrupted turns and superseding user input.
         events.some(e => e.seq > record.sourceSeq && (e.type === 'turn/start' ||
-          (e.type === 'turn/end' && (!record.automatic || record.factory))))) {
+          (e.type === 'turn/end' && !(record.automatic && e.seq>=record.dispatchSeq))))) {
       if (!record.accepted) record.closed = 'stopped'
     }
     if (record.closed) return status(record.closed, target)
@@ -751,6 +763,7 @@ async function execute(ctx, state, args, exec, automatic = false) {
     verifyRoot(ctx, recipient, record)
     requireMatch(dispatchStable() && !recipient.inbox.nextTurn.length && !recipient.inbox.nextStep.length)
     state.incoming.set(target, record)
+    record.dispatchSeq=caller.session.seq
     record.attempted = true
     record.stage = 'unknown'
     // Identified user-role input with a plugin source, never a user RPC.
