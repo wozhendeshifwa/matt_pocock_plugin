@@ -297,6 +297,9 @@ test('only the measured graph schema can be signed',()=>{
 test('split and English behavioral requirements cannot be signed as text alone',()=>{
   for(const [method,first,second] of [
     ['dependencyLines','核对节点状态','选中详情和阻塞来源'],
+    ['dependencyLines','核实依赖图','显示状态和摘要'],
+    ['handoff','核实同一项目的交接文件','只打开一次，禁止发送'],
+    ['handoff','Open once without sending','Check the handoff file in the same project'],
     ['handoff','仅在同项目打开一个新会话','预填未发送，保留原稿'],
     ['dependencyLines','Check dependency node IDs, statuses, summary and blockers','Keep focus'],
     ['handoff','同项目交接，只打开一次，不自动发送','保持焦点'],

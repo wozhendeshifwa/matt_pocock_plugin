@@ -138,10 +138,13 @@ function measurements(conditions,host){
   const text=rows.map(([,line])=>line).join('\n')
   const transferPlan=handoffRule(text)
   const graphPlan=graphRule(text)
-  return new Map(rows.map(([check,line])=>[check,{
-    handoff:transferPlan && (sessionAction.test(line) || (transfer.test(line) && effect(line))),
+  // When the action and subject occupy separate rows, bind the observation
+  // to the row naming the subject. Free text cannot cover the combined goal.
+  const required=new Map(rows.map(([check,line])=>[check,{
+    handoff:transferPlan && (sessionAction.test(line) || transfer.test(line)),
     graph:graphPlan && (graph.test(line) || /阻塞来源|选中详情|blockers?|selected detail/i.test(line)),
   }]))
+  return {required,text}
 }
 
 class ObservationGap extends Error {}
@@ -149,7 +152,7 @@ class ObservationGap extends Error {}
 function coversPlan(run,item, host, findings, drafts,request) {
   const conditions = item.plan?.conditions
   if (nativeMethod(item)!=='independent' || !Array.isArray(findings)) return false
-  const required=measurements(conditions,host)
+  const {required,text}=measurements(conditions,host)
   const measured=new Set()
   let index = 0
   for (const {id,requirement,checks} of conditions) {
@@ -175,7 +178,7 @@ function coversPlan(run,item, host, findings, drafts,request) {
     }
     if (start === index) return false
   }
-  const goals=[item.text,request.check.expected]
+  const goals=[item.text,request.check.expected,text]
   if (goals.some(handoffRule) && !measured.has('handoff')) throw new ObservationGap('missing handoff')
   if (goals.some(graphRule) && !measured.has('dependencyLines')) throw new ObservationGap('missing dependencyLines')
   return index === findings.length
