@@ -47,6 +47,17 @@ test('both packaged clients have the same bytes from the repository root and ada
   assert.equal((await inspectBuild(dir)).built, false)
 })
 
+async function boardClient(...args) {
+  const result = await client(...args)
+  const {doc, until} = result
+  await until(() => doc.querySelector('[data-aurora-view=home]'))
+  await until(() => result.reads.length === 1)
+  doc.querySelector('[data-mattskills-tab=board]').click()
+  await until(() => !doc.querySelector('[data-mattskills-panel=board]').hidden)
+  return result
+}
+
+
 async function client(t, host, draftsAvailable = true, delayedSnapshots, extra = [], offline = false, setup, reload) {
   const dom = new JSDOM('<main id="root"></main>', { url: 'https://local.invalid', runScripts: 'outside-only', pretendToBeVisual: true })
   const w = dom.window
@@ -269,10 +280,10 @@ for (const host of ['codex', 'dsh']) test(host + ' handoff retries only before d
 })
 
 for (const host of ['codex', 'dsh']) test(host + ' handoff reload keeps the timestamp and prevents another open', async t => {
-  const reload = (previous, file) => client(t, host, true, null, [], false, null,
+  const reload = (previous, file) => boardClient(t, host, true, null, [], false, null,
     { storage: { ...previous.w.localStorage }, file })
   const accept = f => f.doc.querySelector('[data-draft-toolbar] button:last-child')
-  const first = await client(t, host)
+  const first = await boardClient(t, host)
   await first.until(() => accept(first))
   accept(first).previousElementSibling.click()
   await first.until(() => first.handoff.queries.at(-1)?.method === 'handoffResolve')
@@ -295,7 +306,7 @@ for (const host of ['codex', 'dsh']) test(host + ' handoff reload keeps the time
 })
 
 for (const host of ['codex', 'dsh']) test(host + ' board handoff fills only the active chat draft', async t => {
-  const { doc, messages, until, changes } = await client(t, host)
+  const { doc, messages, until, changes } = await boardClient(t, host)
   await until(() => doc.querySelector('[data-draft-toolbar]'))
   const buttons = doc.querySelectorAll('[data-draft-toolbar] button')
   assert.equal(buttons.length, 5)
@@ -303,7 +314,7 @@ for (const host of ['codex', 'dsh']) test(host + ' board handoff fills only the 
   assert.equal(handoff.textContent, '交接')
   assert.equal(handoff.type, 'button')
   handoff.focus()
-  assert.equal(doc.activeElement, handoff)
+  assert.ok(doc.activeElement === handoff)
   handoff.click()
   await until(() => messages.length === 1)
   const [draft] = messages
@@ -320,7 +331,7 @@ for (const host of ['codex', 'dsh']) test(host + ' board handoff fills only the 
 })
 
 for (const host of ['codex', 'dsh']) test(host + ' accepts handoff only after rechecking the current project file', async t => {
-  const { doc, handoff, messages, until } = await client(t, host)
+  const { doc, handoff, messages, until } = await boardClient(t, host)
   const old = handoff.file = '20261220-120000-000-old.md'
   const accept = () => doc.querySelector('[data-draft-toolbar] button:last-child')
   const reopen = async () => {
@@ -352,7 +363,7 @@ for (const host of ['codex', 'dsh']) test(host + ' accepts handoff only after re
   await reopen()
   await until(() => !accept().disabled)
   accept().focus()
-  assert.equal(doc.activeElement, accept())
+  assert.ok(doc.activeElement === accept())
   accept().click()
   accept().click()
   await until(() => handoff.opens.length && (host === 'codex' || messages.length === 2))
@@ -376,7 +387,7 @@ for (const host of ['codex', 'dsh']) test(host + ' accepts handoff only after re
 })
 
 for (const host of ['codex', 'dsh']) test(host + ' accepts handoff only while the original project stays bound', async t => {
-  const { doc, handoff, messages, until, switchProject } = await client(t, host)
+  const { doc, handoff, messages, until, switchProject } = await boardClient(t, host)
   handoff.file = '20261220-120000-000-existing.md'
   const accept = () => doc.querySelector('[data-draft-toolbar] button:last-child')
   await until(() => accept()?.disabled === false)
@@ -441,7 +452,7 @@ for (const host of ['codex','dsh']) test(host + ' board searches, checks parent 
   const extra = [51,52,53,54].map(number=>({number,key:String(number),title:'Target '+number,state:'OPEN',type:'issue',
     labels:['ready-for-agent'],assignees:[],blockedBy:[],parentKey:number===52?'42':null,
     actualParent:[52,53].includes(number)?42:null,denied:number===54}))
-  const {doc,w,messages,changes,boardRequests,until} = await client(t,host,true,undefined,extra)
+  const {doc,w,messages,changes,boardRequests,until} = await boardClient(t,host,true,undefined,extra)
   await until(()=>doc.querySelector('[data-spec-search]'))
   const search = doc.querySelector('[data-spec-search]')
   const board = doc.querySelector('[data-mattskills-panel="board"]')
@@ -474,7 +485,7 @@ for (const host of ['codex','dsh']) test(host + ' board searches, checks parent 
 })
 
 for (const host of ['codex','dsh']) test(host + ' board opens read-only acceptance and restores detail focus', async t => {
-  const { doc, w, messages, changes, until, boardRequests } = await client(t,host)
+  const { doc, w, messages, changes, until, boardRequests } = await boardClient(t,host)
   const row = '[aria-label="#42 First linked map"]'
   await until(()=>doc.querySelector(row))
   doc.querySelector(row).click()
@@ -503,11 +514,11 @@ for (const host of ['codex','dsh']) test(host + ' board opens read-only acceptan
 })
 
 for (const host of ['codex', 'dsh']) test(host + ' assembled client opens a map, saves locally, appends a draft and refuses a stale target', async t => {
-  const { doc, w, messages, reads, changes, switchProject, roundTrip, until } = await client(t, host)
+  const { doc, w, messages, reads, changes, switchProject, roundTrip, until } = await boardClient(t, host)
   const button = text => [...doc.querySelectorAll('.msd-v4 button')].find(b => b.textContent === text)
   const field = name => doc.querySelector('.msd-v4 [aria-label="' + name + '"]')
   await until(() => doc.querySelector('[aria-label="#42 First linked map"]'))
-  assert.equal(reads.length, 0, 'factory does not inspect the workspace in a hidden tab')
+  assert.equal(reads.length, 1, 'only Aurora home reads the summary')
   doc.querySelector('[aria-label="#42 First linked map"]').click()
   await until(() => doc.querySelector('[data-bottom-action-bar] [data-open-factory]'))
   assert.match(doc.querySelector('[data-open-factory]').title, /运行进度.*验收中心.*试验/)
@@ -637,7 +648,7 @@ test('DSH discards a late factory response after leaving and returning to a sess
 for(const host of ['codex','dsh'])test(host+' compact board preserves search paths and separates local quality',async t=>{
   const rows=[51,52,53].map(number=>({number,key:String(number),title:'Target '+number,state:'OPEN',type:'issue',
     labels:['ready-for-agent'],assignees:[],blockedBy:[],parentKey:number===51?'42':number===53?'999':null}))
-  const {doc,w,until,boardRequests,messages,changes}=await client(t,host,true,undefined,rows)
+  const {doc,w,until,boardRequests,messages,changes}=await boardClient(t,host,true,undefined,rows)
   const item=n=>doc.querySelector('[data-board-item="'+n+'"]')
   await until(()=>item(42)?.textContent.includes('当前验收 1/2'))
   assert.deepEqual([...doc.querySelectorAll('[data-board-section] h3')].map(el=>el.textContent),['规格地图','独立工单'])
@@ -664,7 +675,7 @@ for(const host of ['codex','dsh'])test(host+' deep path, conflicting ownership, 
   const rows=[51,52,53,54,55].map(number=>({number,key:String(number),title:'Node '+number,state:number===52?'CLOSED':'OPEN',
     type:'issue',labels:[],assignees:[],blockedBy:[],parentKey:number===53?'51':'42',focus:number===51}))
   rows[3].children=[{...rows[4]}]
-  const {doc,w,until,state,messages,changes,boardRequests}=await client(t,host,true,undefined,rows)
+  const {doc,w,until,state,messages,changes,boardRequests}=await boardClient(t,host,true,undefined,rows)
   const item=n=>doc.querySelector('[data-board-item="'+n+'"]')
   const search=()=>doc.querySelector('[data-spec-search]')
   const find=value=>{search().value=value;search().dispatchEvent(new w.Event('input',{bubbles:true}))}
@@ -702,7 +713,7 @@ for(const host of ['codex','dsh'])test(host+' deep path, conflicting ownership, 
 })
 
 for(const host of ['codex','dsh'])test(host+' quality filters survive refresh and locate a recheck without dispatch',async t=>{
-  const {doc,w,until,state,messages,changes}=await client(t,host)
+  const {doc,w,until,state,messages,changes}=await boardClient(t,host)
   const item={id:'i51',text:'#51 Missing quality',missing:['quality'],status:'ready',evidence:[],counters:[],dependsOn:[],needs:['quality']}
   const summary={rows:[{id:'i51',status:'ready',blocked:[],issues:[],triggers:[]}],tasks:[],removed:[],
     plan:[{level:1,criteria:['i51'],method:'quality',blocked:[],host:'shared'}],
@@ -749,7 +760,7 @@ for(const host of ['codex','dsh'])test(host+' quality filters survive refresh an
 
 for(const host of ['codex','dsh'])test(host+' unavailable overview and incomplete parent remain visible without dispatch',async t=>{
   const orphan={number:67,key:'67',title:'Unresolved',type:'issue',labels:[],state:'OPEN',parentKey:'999'}
-  const {doc,until,boardRequests,messages,changes}=await client(t,host,true,undefined,[orphan],true)
+  const {doc,until,boardRequests,messages,changes}=await boardClient(t,host,true,undefined,[orphan],true)
   await until(()=>boardRequests.includes('overview')&&doc.querySelector('[data-compact-board]'))
   const board=doc.querySelector('[data-compact-board]')
   assert.match(board.textContent,/本地进度未知/)
@@ -772,7 +783,7 @@ for (const host of ['codex', 'dsh']) test(host + ' project knowledge follows a m
   const q = selector => doc.querySelector(selector)
   const button = text => [...doc.querySelectorAll('.dk button')].find(b => b.textContent === text)
   await until(() => q('[aria-label="#42 First linked map"]'))
-  q('[data-aurora-action="aurora"]').click()
+  assert.equal(q('.mattskills-tabs,[data-aurora-action="aurora"]'), null)
   await until(() => q('[data-aurora-view="home"]'))
   q('[data-mattskills-tab="board"]').click()
   await until(() => !q('[data-mattskills-panel="board"]').hidden)
@@ -813,7 +824,7 @@ for (const host of ['codex', 'dsh']) test(host + ' Aurora uses live navigation, 
   const action = id => q('[data-aurora-action="' + id + '"]')
   const home = () => q('[data-aurora-view="home"]')
   await until(() => q('[aria-label="#42 First linked map"]'))
-  q('[data-aurora-action="aurora"]').click()
+  assert.equal(q('.mattskills-tabs,[data-aurora-action="aurora"]'), null)
   await until(() => q('[data-aurora-view="home"]'))
   assert.ok(home())
   await until(() => home().textContent.includes('First linked map'))
@@ -827,11 +838,12 @@ for (const host of ['codex', 'dsh']) test(host + ' Aurora uses live navigation, 
   assert.equal(original, q('[aria-label="#42 First linked map"]'))
   assert.equal(reads.length, 1, 'board does not read the hidden factory')
   action('menu').click()
-  await until(() => action('classic'))
+  await until(() => q('[data-aurora-view=menu]'))
+  assert.equal(action('classic'), null)
   assert.equal(doc.querySelectorAll('[data-aurora-route]').length, 20)
   assert.match(q('[data-aurora-route="knowledge"]').textContent, /项目知识/)
-  action('classic').click()
-  await until(() => action('aurora'))
+  tab('board').click()
+  await until(() => !q('[data-aurora-view=menu]'))
   assert.equal(original, q('[aria-label="#42 First linked map"]'))
   assert.equal(tab('board').getAttribute('aria-selected'), 'true')
   assert.deepEqual([changes, messages], [[], []])

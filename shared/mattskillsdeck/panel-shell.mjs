@@ -17,43 +17,6 @@ export const PANEL_SHELL_CSS = `
   color: var(--dsw-alias-label-primary);
 }
 
-.mattskills-tabs {
-  flex-wrap:wrap;
-  display: flex;
-  flex: 0 0 auto;
-  gap: 4px;
-  padding: 6px 8px;
-  border-bottom: 1px solid var(--dsw-alias-border-l1);
-  background: var(--dsw-alias-bg-layer-1);
-}
-
-.mattskills-tabs button {
-  appearance: none;
-  border: 1px solid transparent;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--dsw-alias-label-secondary);
-  padding: 4px 10px;
-  font: inherit;
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.mattskills-tabs button:hover {
-  background: var(--dsw-alias-interactive-bg-hover);
-}
-
-.mattskills-tabs button.is-active {
-  border-color: var(--dsw-alias-border-l2);
-  background: var(--dsw-alias-interactive-bg-active);
-  color: var(--dsw-alias-label-primary);
-}
-
-.mattskills-tabs button:focus-visible {
-  outline: 2px solid var(--dsw-alias-focus-ring);
-  outline-offset: 2px;
-}
-
 .mattskills-tabpanel {
   flex: 1 1 auto;
   min-height: 0;
@@ -118,8 +81,7 @@ export function createPanelShell(React) {
     if (Settings) tabs.push({ id: 'settings', label: labels.settings ?? DEFAULT_PANEL_LABELS.settings, component: Settings })
     if (Status) tabs.push({ id: 'status', label: labels.status, component: Status })
     if (Run) tabs.push({ id: 'run', label: labels.run, component: Run })
-    const [classic, setClassic] = React.useState(true)
-    const [active, activate] = React.useState('board')
+    const [active, activate] = React.useState(factory?.Aurora ? 'home' : 'board')
     const session = panelProps.sessionId || panelProps.session?.id
     const bridge = React.useMemo(() => factory?.boardBridge?.(factory.project, session),
       [factory?.boardBridge, factory?.project, session])
@@ -155,10 +117,6 @@ export function createPanelShell(React) {
       } catch {
         if (id === serial.current) show({ ...view, failed: true })
       }
-    }
-    const switchMode = () => {
-      setActive(classic ? 'home' : tabs.some(tab => tab.id === active) ? active : 'board')
-      setClassic(!classic)
     }
     const [selection, setSelection] = React.useState(null)
     React.useEffect(() => {
@@ -226,26 +184,11 @@ export function createPanelShell(React) {
       }
       setActive(next)
     }
-    return React.createElement('div', { className: 'mattskills-shell', 'data-aurora': !classic ? '2.0' : undefined },
+    return React.createElement('div', { className: 'mattskills-shell', 'data-aurora': factory?.Aurora ? '2.0' : undefined },
       navigationError && React.createElement('div', {role:'alert'}, navigationError),
-      !classic && factory?.Aurora ? React.createElement(factory.Aurora, {
-        key: JSON.stringify([factory.project, session]), active, visit, tabs, language, factory, bridge, switchMode,
+      factory?.Aurora ? React.createElement(factory.Aurora, {
+        key: JSON.stringify([factory.project, session]), active, visit, tabs, language, factory, bridge,
       }) : null,
-      classic && tabs.length > 1
-        ? React.createElement('div', { className: 'mattskills-tabs', role: 'tablist' },
-            tabs.map(tab => React.createElement('button', {
-              key: tab.id,
-              type: 'button',
-              role: 'tab',
-              'data-mattskills-tab': tab.id,
-              'aria-selected': active === tab.id,
-              className: active === tab.id ? 'is-active' : '',
-              onClick: () => setActive(tab.id),
-            }, tab.label)),
-            factory?.Aurora ? React.createElement('button', {
-              type: 'button', 'data-aurora-action': 'aurora', onClick: switchMode,
-            }, 'Aurora 2.0') : null)
-        : null,
       transition && React.createElement('section', {
         'data-factory-loading': '', style: { padding: 16, overflowWrap: 'anywhere' },
       },

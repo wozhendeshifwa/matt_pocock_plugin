@@ -81,7 +81,7 @@ export function createAurora(React) {
           icon(row.blocked ? 'blocked' : 'chevron', 15))))
   }
 
-  function Aurora({ active, visit, tabs, language, factory, bridge, switchMode }) {
+  function Aurora({ active, visit, tabs, language, factory, bridge }) {
     const t = vocabulary(language)
     const board = React.useSyncExternalStore(bridge.subscribe, bridge.snapshot)
     const [map, pick] = React.useState('')
@@ -172,9 +172,7 @@ export function createAurora(React) {
         }),
         h('div', { className: 'au-actions' },
           has('sandbox') && h('button', { type: 'button', className: 'au-ghost', 'data-mattskills-tab': 'sandbox',
-            onClick: () => open('sandbox') }, icon('panel'), t('沙箱任务', 'Sandbox tasks')),
-          h('button', { type: 'button', className: 'au-ghost', 'data-aurora-action': 'classic', onClick: switchMode },
-            icon('restart'), t('切回经典版', 'Classic view'))),
+            onClick: () => open('sandbox') }, icon('panel'), t('沙箱任务', 'Sandbox tasks'))),
         h('small', { className: 'au-foot' }, 'Aurora 2.0 · ', factory.host === 'dsh' ? 'DSH' : 'Codex', ' · ', factory.buildId))
     }
 
@@ -256,8 +254,8 @@ export function createAurora(React) {
     state = { failed: false }
     static getDerivedStateFromError() { return { failed: true } }
     render() {
-      return this.state.failed ? h('button', { type: 'button', onClick: this.props.switchMode },
-        this.props.language === 'en' ? 'Aurora unavailable · Open classic view' : 'Aurora 显示异常，打开经典版') :
+      return this.state.failed ? h('button', { type: 'button', onClick: () => this.setState({ failed: false }) },
+        this.props.language === 'en' ? 'Aurora unavailable · Retry' : 'Aurora 显示异常，重试') :
         h(Aurora, this.props)
     }
   }

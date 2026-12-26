@@ -17,7 +17,7 @@ test('navigation paints before verification, ignores stale responses and gates r
     project:'test', navigation:{subscribe(fn){open=fn;return ()=>{open=null}}},
     port:{read(key){const job=Promise.withResolvers();jobs.push({...job,key});return job.promise}},
     component:({active,selection})=>active ? 'active:'+selection?.map : null,
-    Aurora:props=>{visit=props.visit;return null},
+    Aurora:props=>{visit=props.visit;return React.createElement('button',{'data-mattskills-tab':'board',onClick:()=>visit('board')})},
   }
   const request = number => ({number,title:'Test '+number,project:'test',repository:'a/b',current:()=>true,isMap:false})
   const reply = number => ({lookup:{target:{kind:'standalone',number}}})
@@ -37,7 +37,7 @@ test('navigation paints before verification, ignores stale responses and gates r
     await click('[role=alert] button')
     await act(async()=>jobs[2].resolve(reply(2)))
     assert.equal(view().textContent,'active:2')
-    await click('[data-aurora-action=aurora]')
+    assert.equal(document.querySelector('[data-aurora-action=aurora]'), null)
     const run={runId:'id',map:'3',target:reply(3).lookup.target}
     await act(async()=>{visit('factory',run,'acceptance')})
     assert.ok(loading())
