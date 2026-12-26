@@ -13,7 +13,7 @@ const maxAge = 30 * 60_000
 const clockTick = 20 // Windows file timestamps can straddle a system clock tick.
 const shared = new URL(import.meta.url.includes('/prototypes/dsh-port/host/')
   ? '../../../shared/mattskillsdeck/' : '../shared/mattskillsdeck/', import.meta.url)
-const {resumeRequest,relayBoundary}=await import(new URL('context-pressure.mjs',shared))
+const {resumeRequest,relayBoundary,directFactoryScope,directAutonomy}=await import(new URL('context-pressure.mjs',shared))
 const namePattern = /^\d{8}-\d{6}-\d{3}-[\p{L}\p{N}_-]{1,64}\.md$/u
 const digest = value => createHash('sha256').update(value).digest('hex')
 const same = (a, b) => path.isAbsolute(a) && path.isAbsolute(b) && path.relative(a, b) === ''
@@ -142,26 +142,32 @@ export async function recordHandoffDraft(ctx, sessionId, text) {
 
 class InactiveRun extends Error {}
 
-async function verifyFactory(bound,sessionId=bound.source,receiving=false) {
+async function verifyFactory(bound,sessionId=bound.source,receiving=false,snapshot) {
   if (!bound.factory) return
   const { projectId, map, scope, strategy } = bound.factory
   const { readFactory } = await import(new URL('v4/store.mjs', shared))
-  const current = await readFactory(bound.root)
+  const current = snapshot ?? await readFactory(bound.root)
   const run = current.runs.find(item => item.map === map)
   if (!bound.factory.runId || run?.runId!==bound.factory.runId || current.draftBlocked || current.workerId ||
       current.projectId !== projectId || run?.mode !== 'autonomous' ||
       run.scope !== scope || run.strategy !== strategy || run.paused ||
       !['prepared','running','ready','rework','waiting','blocked','stale'].includes(run.status)) throw new InactiveRun()
+  if (bound.factory.direct) {
+    const {child,authorizedAt}=bound.factory
+    requireMatch(scope==='workflow' && run.target?.kind==='map' && String(run.target.number)===map &&
+      Number.isFinite(authorizedAt) && !run.events.some(e=>e.op==='pause' && Date.parse(e.at)>=authorizedAt) &&
+      (!child || run.criteria.filter(c=>/^#([1-9]\d*)(?:\s|$)/.exec(c.text.trim())?.[1]===child).length===1))
+  }
   const {coordination,coordinationNotice,pinnedIntegration,workerAdvance}=await import(new URL('v4/handoff-binding.mjs',shared))
   const advanced=receiving && workerAdvance(run,bound.continuity,bound.dispatchRevision,current.revision)
   if (!run.nodes?.length || (!bound.accepted && bound.dispatchRevision!==undefined &&
       (bound.dispatchHead!==current.head || !advanced && bound.dispatchRevision!==current.revision))) throw new InactiveRun()
   let continuity,recheck,owner
   const narrow=bound.factory.caseId || bound.factory.planId || scope!=='workflow'
-  if (!narrow && run.execution) {
+  if (!narrow && (run.execution || bound.factory.direct)) {
     const caller='dsh-'+digest(sessionId)
     const owners=[caller,bound.dispatchOwner].filter(Boolean)
-    const rows=Object.values(run.execution).filter(r=>!['accepted','revoked','stopped'].includes(r.phase))
+    const rows=Object.values(run.execution ?? {}).filter(r=>!['accepted','revoked','stopped'].includes(r.phase))
     owner=rows.length && rows.every(r=>r.owner===caller) ? caller : bound.dispatchOwner ?? caller
     if (rows.some(r=>r.owner!==owner)) throw new InactiveRun()
     if (run.head!==current.head) {
@@ -261,6 +267,8 @@ function goalOnly(extra) {
 function submitted(events, draft) {
   const entry = events.findLast(e => e.type === 'user/message' && e.data.source.kind === 'user' && !unrelatedPause(e.data,draft.factory?.map))
   const message = entry?.data
+  if (draft.direct) requireMatch(entry?.seq===draft.direct.seq && message?.id===draft.direct.id &&
+    entry.time===draft.direct.time && digest(message.source.rpcId)===draft.direct.rpc)
   requireMatch(entry && entry.surfaceOp === 'append' && message.role === 'user' &&
     message.source.principal === undefined && typeof message.source.rpcId === 'string' && message.source.rpcId &&
     typeof message.id === 'string' && /^[a-zA-Z0-9_-]{1,128}$/u.test(message.id) &&
@@ -277,6 +285,9 @@ function submitted(events, draft) {
       JSON.stringify(item.content) === JSON.stringify(message.content)))
   requireMatch(admission && admission.seq >= (draft.firstSeq ?? 0) && admission.seq < entry.seq &&
     admission.time >= draft.now && admission.time <= draft.now + maxAge)
+  if (draft.direct) requireMatch(admission.data.inserted.length===1 &&
+    admission.data.inserted[0].role==='user' && admission.time<=entry.time &&
+    !events.some(e=>e.seq>admission.seq && e.seq<entry.seq && (newInput(e) || e.type==='turn/end')))
   return { seq: entry.seq, time: entry.time, origin: { session: draft.source, id: message.id, seq: entry.seq, hash: digest(body) } }
 }
 
@@ -285,6 +296,8 @@ async function verifyOrigin(ctx, record) {
   requireMatch(workspace(ctx, session).workspaceId === record.workspaceId)
   const events = await history(ctx, session, record)
   const original = events.find(e => e.seq === seq && e.type === 'user/message' && e.data.id === id)
+  if (record.direct) submitted(events,{direct:record.direct,hash,now:record.direct.now,
+    length:record.direct.length,source:session,factory:record.factory})
   requireMatch(original && digest(original.data.content[0].text.replaceAll('\r\n', '\n').trim()) === hash &&
     unchanged(events, seq, record.factory?.map))
 }
@@ -390,6 +403,53 @@ function liveDraft(state, agent) {
     ? drafts.pending : drafts.active
 }
 
+// Direct owner input has no composer record. Pin the actual admitted message
+// and its live factory identity before making it eligible for the sync guard.
+export async function currentPressureTask(owner, agent) {
+  const active=resolvePressureTask(owner,agent)
+  if (active || !agent) return active
+  try {
+    const state=runtimes.get(owner)
+    const {id,session}=agent
+    if (!state || state.incoming.has(id) || state.outgoing.has(id) || pending(agent) ||
+        session.header.isSeeded || session.header.parentSession) return null
+    const events=session.ownEvents()
+    const entry=events.findLast(e=>e.type==='user/message' && e.data.source.kind==='user')
+    const text=entry?.data.content?.[0]?.text
+    const scope=directFactoryScope(text)
+    if (!scope && !directAutonomy(text)) return null
+    const now=Date.now()
+    const previous=liveDraft(state,agent)
+    const pinned=previous?.direct?.seq===entry.seq && previous.direct.id===entry.data.id
+    const direct={id:entry.data.id,seq:entry.seq,time:entry.time,rpc:digest(entry.data.source.rpcId),
+      now:now-maxAge,length:text.trim().length}
+    const bound=pinned ? {...previous} : {...workspace(state.ctx,id),now:direct.now,
+      hash:digest(text.trim()),length:direct.length,direct}
+    verifyRoot(state.ctx,agent,bound)
+    requireMatch(entry.time>=bound.now && entry.time<=now+clockTick)
+    const stable=fence(state.ctx,id)
+    activeAuthorization(events,null,bound,id)
+    const persisted=await history(state.ctx,id,bound)
+    activeAuthorization(persisted,null,bound,id)
+    if (scope) {
+      const {readFactory}=await import(new URL('v4/store.mjs',shared))
+      const snapshot=await readFactory(bound.root)
+      const run=snapshot.runs.find(r=>r.map===scope.map)
+      if (!run) return null
+      bound.factory ??= {...scope,direct:true,authorizedAt:entry.time,runId:run.runId,projectId:snapshot.projectId,
+        strategy:run.strategy,scope:run.scope}
+      const {storage}=await import(new URL('v4/workspace.mjs',shared))
+      await verifyFactory(bound,id,false,snapshot)
+      bound.nextRevision=path.join(storage(bound.root),String(snapshot.revision+1).padStart(10,'0')+'.rev')
+    }
+    requireMatch(stable() && runtimes.get(owner)===state && liveDraft(state,agent)===previous &&
+      !state.incoming.has(id) && !state.outgoing.has(id))
+    verifyRoot(state.ctx,agent,bound)
+    state.drafts.set(id,{pending:bound})
+    return resolvePressureTask(owner,agent)
+  } catch { return null }
+}
+
 export function resolvePressureTask(owner, agent) {
   try {
     const state = runtimes.get(owner)
@@ -398,6 +458,7 @@ export function resolvePressureTask(owner, agent) {
     const active = state.outgoing.get(agent.id)
     const bound = prior || liveDraft(state, agent)
     if (!bound || pending(agent)) return null
+    if (bound.nextRevision && !active && lstatSync(bound.nextRevision,{throwIfNoEntry:false})) return null
     verifyRoot(state.ctx, agent, bound)
     const events = agent.session.ownEvents()
     const authorization = activeAuthorization(events, prior, bound, agent.id)
@@ -648,6 +709,7 @@ async function execute(ctx, state, args, exec, automatic = false) {
   const fingerprint = doc.digest
   const checkpoint=await verifyFactory(bound,source)
   const record = { workspaceId: bound.workspaceId, root: bound.root, preset, source, sourceSeq: authorization.seq, automatic,
+    ...(bound.direct && {direct:bound.direct}),
     dispatchRevision:checkpoint?.revision,dispatchHead:checkpoint?.head,
     dispatchOwner:checkpoint?.owner,continuity:checkpoint?.continuity,
     file, factory: bound.factory, review: bound.review, single: bound.single, stageOnly: bound.stageOnly,

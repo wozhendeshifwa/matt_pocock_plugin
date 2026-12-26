@@ -1,3 +1,4 @@
+import '../../shared/mattskillsdeck/v4/github-read.fixture.mjs'
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
@@ -10,7 +11,7 @@ import { mapExecutionRequest } from '../../shared/mattskillsdeck/map-execution-p
 import { dshSkillText } from './host/skill-invocation.mjs'
 import { VENDOR_SKILL_NAMES, SUPPLEMENTAL_SKILL_NAMES } from './host/skill-catalog.mjs'
 import { createReadRpc } from './host/read-rpc.mjs'
-import { readFactory } from '../../shared/mattskillsdeck/v4/store.mjs'
+import { readFactory, writeFactory } from '../../shared/mattskillsdeck/v4/store.mjs'
 
 // Desktop 0.2.2 event, projection and guard contracts. No external sessions.
 async function fixture(t, mode = 'autonomous') {
@@ -97,6 +98,122 @@ async function fixture(t, mode = 'autonomous') {
     run, owner, stop, injected, created: () => created, hooks }
 }
 
+const start='启动软件工厂，按照 #219 规格地图，完全自主、静默输入，持续推进所有子票，直到完成双端验收交付。'
+const resume='继续启动软件工厂，按照 #219 规格地图，从 #220 开始，完全自主、静默输入，持续推进所有子票，直到完成双端验收交付。'
+
+async function factory(x,overrides={}) {
+  const {projectId,revision}=await readFactory(x.dir)
+  return writeFactory(x.dir,{projectId,revision,map:'219',requestId:randomUUID(),op:'create',
+    title:'验收',mode:'autonomous',scope:'workflow',strategy:'standard',
+    criteria:[{id:'a',text:'#220 计划',needs:['test'],dependsOn:[]}],...overrides})
+}
+
+for(const order of [start,resume]) test('direct factory owner reaches 70 warning and one 80 transfer · '+order, async t=>{
+  const x=await fixture(t,'interactive')
+  await factory(x)
+  x.submit(order)
+  x.usage(7000)
+  assert.match((await x.step()).messages[0]?.content[0].text ?? '',/70%.*预警/)
+  assert.equal((await x.read()).autonomous,true)
+  assert.equal(x.created(),0)
+  x.usage(8300)
+  assert.match(x.guard('write'),/强制交接/)
+  assert.match((await x.step()).messages[0].content[0].text,/强制交接已触发.*not_sent/)
+  assert.equal(x.created(),1)
+  await x.step()
+  assert.equal(x.created(),1)
+  assert.equal((await readFactory(x.dir)).revision,1)
+})
+
+test('ordinary DSH chats see warnings without a transfer or a business lock',async t=>{
+  const x=await fixture(t,'interactive')
+  x.submit('这张地图进度怎么样？')
+  x.usage(6999)
+  assert.equal((await x.step()).messages.length,0)
+  x.usage(7000)
+  assert.match((await x.step()).messages[0]?.content[0].text ?? '',/70%.*预警/)
+  assert.equal((await x.step()).messages.length,0)
+  x.usage(8300)
+  assert.match((await x.step()).messages[0]?.content[0].text ?? '',/83%.*预警/)
+  assert.equal((await x.step()).messages.length,0)
+  assert.equal(x.created(),0)
+  assert.equal(x.guard('write'),undefined)
+  assert.equal((await x.read()).autonomous,false)
+  assert.deepEqual(await readdir(x.dir),[])
+})
+
+const generic='请完全自主、静默输入，持续推进当前任务直到完成验收。'
+test('quoted, stale, unadmitted, interrupted and delegated input cannot spend a direct grant',async t=>{
+  for (const text of ['请不要'+start,'「'+resume+'」',start+'可以吗？','暂停。'+generic,'请解释'+generic]) {
+    const x=await fixture(t,'interactive')
+    x.submit(text)
+    x.usage(8300)
+    await x.step()
+    assert.equal(x.created(),0)
+    assert.equal((await x.read()).autonomous,false)
+  }
+  for (const change of [
+    x=>x.events.splice(-2,1),
+    x=>x.events.at(-1).data.source.principal='another',
+    x=>x.events.at(-1).data.content.push({type:'text',text:'不要执行'}),
+    x=>x.events.at(-1).time-=31*60_000,
+    x=>x.events.at(-2).time-=31*60_000,
+    x=>x.events.at(-2).data.inserted.push({id:'more',source:{kind:'user'},content:[{type:'text',text:'暂停'}]}),
+    x=>x.events.at(-1).surfaceOp='replace',
+    x=>x.agent.options.subagentDepth=1,
+    x=>x.session.header.cwd+='-other',
+    x=>x.agent.inbox.nextStep.push({source:{kind:'user'}}),
+    x=>x.submit('暂停'),
+    x=>x.add('turn/end',{reason:{kind:'aborted'}}),
+  ]) {
+    const x=await fixture(t,'interactive')
+    x.submit(generic)
+    change(x)
+    x.usage(8300)
+    await x.step()
+    assert.equal(x.created(),0,String(change))
+    assert.equal((await x.read()).autonomous,false,String(change))
+  }
+})
+
+test('factory scope, child and pause are verified against the same live run',async t=>{
+  for (const overrides of [null,{map:'218'},{scope:'stage'},{mode:'interactive'},
+    {criteria:[{id:'a',text:'#2200 wrong',needs:['test'],dependsOn:[]}]},
+    {criteria:['a','b'].map(id=>({id,text:'#220 duplicate',needs:['test'],dependsOn:[]}))}]) {
+    const x=await fixture(t,'interactive')
+    if (overrides) await factory(x,overrides)
+    x.submit(resume)
+    x.usage(8300)
+    await x.step()
+    assert.equal(x.created(),0)
+    assert.equal((await x.read()).autonomous,false)
+  }
+  const x=await fixture(t,'interactive')
+  const {projectId,revision}=await factory(x)
+  x.submit(resume)
+  x.usage(7200)
+  assert.equal((await x.read()).autonomous,true)
+  await writeFactory(x.dir,{projectId,revision,map:'219',requestId:randomUUID(),op:'pause'})
+  x.usage(8100)
+  await x.step()
+  assert.equal((await x.read()).autonomous,false)
+  assert.equal(x.created(),0)
+  await writeFactory(x.dir,{projectId,revision:revision+1,map:'219',requestId:randomUUID(),op:'resume'})
+  await x.step()
+  assert.equal(x.created(),0,'resuming the run must not revive the withdrawn direct grant')
+})
+
+test('a direct non-factory task can transfer once and subsequent pause revokes it',async t=>{
+  const x=await fixture(t,'interactive')
+  x.submit(generic)
+  x.usage(8000)
+  await Promise.all([x.step(),x.step()])
+  assert.equal(x.created(),1)
+  x.submit('暂停')
+  assert.equal((await x.read()).autonomous,false)
+  assert.equal(x.guard('write'),undefined)
+})
+
 test('live stream usage, projection deltas, warning deduplication, split estimate and pre-compaction lock', async t => {
   const x = await fixture(t)
   assert.equal((await x.read()).phase, 'unknown')
@@ -120,7 +237,7 @@ test('live stream usage, projection deltas, warning deduplication, split estimat
     { contextWindow: 10_000, pressureTokens: 7999, projectedTokens: 1400 })
   x.add('compaction/end')
   assert.equal((await x.read()).percent, 14)
-  assert.match((await x.step()).messages[0].content[0].text, /deck_handoff_save/)
+  assert.match((await x.step()).messages[0].content[0].text, /强制交接已触发.*not_sent/)
   assert.match(x.guard('pwsh'), /强制交接/)
   assert.equal(x.guard('run_code'), undefined)
   assert.match(x.guard('run_code', {}, { parent: Symbol() }), /强制交接/)
@@ -129,7 +246,7 @@ test('live stream usage, projection deltas, warning deduplication, split estimat
     assert.equal(x.guard(name), undefined)
   }
   assert.deepEqual(await x.step({ kind: 'reject' }), { kind: 'reject' })
-  assert.equal(x.created(), 0)
+  assert.equal(x.created(), 1)
 })
 
 test('foreign model and stale readings stay unknown without losing a prior handoff lock', async t => {
