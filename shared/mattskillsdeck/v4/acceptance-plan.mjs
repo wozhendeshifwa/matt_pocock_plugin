@@ -54,8 +54,25 @@ function coversChecklist(conditions,required) {
 export function requireChecklistPlan(items,body){
   // Keep compact records readable. Only a new dispatch needs to resolve
   // acceptance prose or numbered lists into explicit, traceable checks.
-  const section=/^[ \t]*(?:#{1,6}[ \t]*|\*\*)?(?:验收(?:条件|标准|要求|项|清单)?|acceptance(?: criteria| requirements)?)(?:\*\*)?[ \t]*(?:[:：]|$)/im
-  if(!goals(body).length && !section.test(body)) return
+  const section=/^(?:#{1,6}\s*)?(?:\*\*)?(?:(?:交付[与和及、])?验收(?:条件|标准|要求|项|清单)?|acceptance(?: criteria| requirements)?)(?:\*\*)?\s*(?:[:：]|$)/i
+  const planned=new Set(items.flatMap(item=>item.plan?.conditions?.map(c=>c.requirement)??[]))
+  let found=false,inside=false,fence
+  for(const line of String(body??'').split(/\r?\n/).map(line=>line.trim())){
+    if(fence){
+      if(line.startsWith(fence)) fence=undefined
+      continue
+    }
+    fence=line.match(/^(?:\x60{3,}|~{3,})/)?.[0]
+    if(section.test(line)){
+      found=inside=true
+      continue
+    }
+    if(/^#{1,6}\s/.test(line)) inside=false
+    if(!inside) continue
+    const row=line.match(/^(?:[-*+]\s+|\d+[.、)）]\s*)(?:\[[ xX]\]\s+)?(.+)$/)
+    if(row && !planned.has(row[1])) throw Error('conditions · 请将验收要求列为复选框并补齐验证计划：'+row[1].slice(0,160))
+  }
+  if(!found && !goals(body).length) return
   const missing=items.find(item=>!item.plan?.conditions)
   if(missing) throw Error(missing.id+' · conditions · 请将原票验收要求列为复选框，并补齐逐项验证计划后再开工')
 }

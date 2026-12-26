@@ -1,13 +1,13 @@
 import './github-read.fixture.mjs'
 import {execFileSync} from 'node:child_process'
-import {preflight} from './preflight.mjs'
+import {confirmationGap,preflight} from './preflight.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {mkdir,mkdtemp,realpath,rm,writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {readFactory,writeFactory} from './store.mjs'
-import {seed} from './acceptance-plan.mjs'
+import {requireChecklistPlan,seed} from './acceptance-plan.mjs'
 
 const check={id:'inspect',method:'independent',role:'accessibility reviewer',environment:'Windows',
   evidence:'focus recording',procedure:'tab twice',expected:'focus returns',version:'build-17'}
@@ -152,6 +152,13 @@ test('stage plans do not start work or confirm capacity',async t=>{
   assert.equal((await read()).execution,undefined)
 })
 
+test('explicitly absent reviewers are not available for independent review',()=>{
+  const entry={available:true,proof:'Windows 环境实测 VM17'}
+  for(const qualification of ['无独立复核人','没有独立复核人员','暂无独立审查者','no independent reviewer'])
+    assert.equal(confirmationGap({...entry,qualification},'independent'),'qualification',qualification)
+  assert.equal(confirmationGap({...entry,qualification:'独立复核人员未参与实施，已核对资质'},'independent'),undefined)
+})
+
 test('a positive preflight requires concrete proof and reviewer eligibility, also on readback',async t=>{
   const {apply,read}=await factory(t,standalone,[ticket(50,'Restore focus')])
   await apply(confirm(),owner)
@@ -195,6 +202,23 @@ test('compact tickets need a plan for acceptance sections even without checkboxe
     await update('## 背景\n1. 旧版缺少实测记录')
     await apply(dispatch,owner)
   }
+})
+
+test('delivery and acceptance headings cannot hide numbered requirements in compact plans',()=>{
+  const compact=seed(50,'保留草稿',0)
+  assert.throws(()=>requireChecklistPlan([compact],'## 交付与验收标准\n1. 保留草稿\n2. 仅打开一次'),/conditions/)
+})
+
+test('a partial checklist does not cover the remaining acceptance rows',()=>{
+  const item=ticket(50,'保留草稿')
+  item.plan.conditions[0].requirement='保留草稿'
+  for(const row of ['2. 仅打开一次','2、仅打开一次','- 仅打开一次']){
+    assert.throws(()=>requireChecklistPlan([item],'## 验收条件\n- [ ] 保留草稿\n'+row),/仅打开一次/)
+  }
+  requireChecklistPlan([item],'## 验收条件\n- [ ] 保留草稿\n## 背景\n2. 仅打开一次')
+  requireChecklistPlan([item],'## 验收条件\n- [ ] 保留草稿\n```text\n2. 仅打开一次\n```')
+  item.plan.conditions.push({id:'once',requirement:'仅打开一次',checks:[check]})
+  requireChecklistPlan([item],'## 验收条件\n- [ ] 保留草稿\n2. 仅打开一次')
 })
 
 test('a structured test-only ticket reaches acceptance with proofs and two independent reviews',async t=>{

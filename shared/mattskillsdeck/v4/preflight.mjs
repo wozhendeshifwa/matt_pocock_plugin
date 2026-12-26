@@ -33,7 +33,8 @@ export function confirmationGap(entry,method){
     if(!specified(text.replace(/[。.!]+$/u,''),'environment') ||
        /(?:未|待)(?:指定|分配|安排|补充)|(?:资格|资质):?(?:无|不足|不符|未核实|待确认)/u.test(compact) ||
        /(?:不具备|不具有|没有|无|缺乏|缺少|不符合)(?:独立)?(?:复核|审查|审核)?(?:人员?|者)?的?(?:资格|资质)/u.test(compact) ||
-       /\b(?:unassigned|unspecified|unqualified|not (?:assigned|specified|qualified)|no (?:review )?qualifications?)\b/u.test(text)) return field
+       /(?:无|没有|缺少|缺乏|未找到|未配备)(?:可用的?)?(?:独立)?(?:复核|审查|审核)(?:人员?|者|员)/u.test(compact) ||
+       /\b(?:unassigned|unspecified|unqualified|not (?:assigned|specified|qualified)|no (?:review )?qualifications?|no (?:independent )?reviewers?)\b/u.test(text)) return field
   }
 }
 
