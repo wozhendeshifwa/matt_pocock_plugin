@@ -64,13 +64,96 @@ export function bindObservation(request, row, {actor, location, field, value, be
     ...(check.stage === 'native' && {refresh:row.refresh ?? row.actual})}
 }
 
+const precisionRule = /^(金额|汇率|单价|税额|总价|数量|价格)?(?:保留|精确到|精度为)(?:([零一二两三四五六七八九]|\d{1,3})位小数|小数点后([零一二两三四五六七八九]|\d{1,3})位)。?$/
+const currencyRule = /^(显示|保留)币种。?$/
+const dependencyRule = /^(?:在软件工厂)?依赖线路(?:节点)?保留状态图标，常显条件编号、短标题和文字状态$/
+const draftRule = /(?:保持一致|保留|与构建一致)/
+function allowsReview(text, drafts) {
+  if (precisionRule.test(text) || currencyRule.test(text) || dependencyRule.test(text.split('。')[0])) return false
+  if (drafts === undefined) return !(/草稿|原稿/.test(text) && draftRule.test(text))
+  return typeof drafts?.before === 'string' && /^[a-f0-9]{64}$/.test(drafts.before) &&
+    drafts.before === drafts.after && Object.keys(drafts).length === 2
+}
+const hostNames = {codex:/\bCodex\b/i,dsh:/\bDSH\b|\bDeepSeek Harness\b/i}
+
+function coversPlan(item, host, findings, drafts) {
+  const conditions = item.plan?.conditions
+  if (!conditions?.length || !Array.isArray(findings)) return false
+  let index = 0
+  for (const {id,requirement,checks} of conditions) {
+    const start = index
+    if (!allowsReview(requirement,drafts) ||
+        item.needs.some(name=>hostNames[name] && !checks.some(check=>hostNames[name].test(check.environment)))) return false
+    for (const check of checks) {
+      if (check.method !== 'independent' || !allowsReview(check.expected,drafts) ||
+          ![check.expected,check.procedure,check.role,check.environment,check.evidence,check.version]
+            .every(detail=>hasObservation(detail,2000,2)) ||
+          !item.needs.some(name=>hostNames[name]?.test(check.environment))) return false
+      if (!hostNames[host].test(check.environment)) continue
+      const found = findings[index++]
+      if (found?.condition !== id || found.check !== check.id || Object.keys(found).length !== 4 ||
+          !hasObservation(found.actual) || !locator(found.location,host) ||
+          [requirement,check.expected,check.procedure,found.location].some(value=>
+            normalizedText(value)===normalizedText(found.actual))) return false
+    }
+    if (start === index) return false
+  }
+  return index === findings.length
+}
+
+// Prepare material for independent review. This produces no approval.
+export function bindPlanObservation(run, request, row, {actor,location,findings}) {
+  const item = run.criteria.find(c => c.id === request.criterion)
+  const test = item.evidence.find(e => e.kind === 'test')
+  const {id,fingerprint,head,host,loaded,sent,draftPreserved,draftDigests,result} = row
+  const refresh = row.refresh ?? row.actual
+  const {check} = request
+  if (check.runner !== 'native' || check.stage !== 'native' || check.sources.length ||
+      !check.originals.some(ref=>ref.criterion===item.id && ref.method===host) ||
+      !Object.hasOwn(hostNames,host) || !item.needs.includes(host) || !allowsReview(check.expected,draftDigests) ||
+      !coversPlan(item,host,findings,draftDigests)) throw Error('需要完整的逐条件独立宿主复核计划与实测。')
+  if (host !== check.host || id !== request.id || fingerprint !== request.fingerprint ||
+      head !== request.head || run.map !== request.map || run.execution?.[item.id]?.owner !== actor ||
+      !test?.execution || test.result !== 'pass' || test.head !== head || !test.certification ||
+      result !== 'pass' || nativeGap(check,row,request) || !locator(location,host) ||
+      refresh !== refreshObservation(request,loaded).actual) throw Error('缺少本轮测试或宿主刷新依据。')
+  const value = digest(['planReview:1',run.runId,item.id,item.text,item.plan.conditions,
+    test.revision,test.certification,id,fingerprint,head,host,loaded,refresh,sent,draftPreserved,
+    request.check.scenario,request.check.expected,actor,location,findings,draftDigests,result])
+  return bindObservation(request,{...row,findings},{actor,location,field:'planReview',value})
+}
+
+// Check the active evidence, not a signature from an earlier test or repair.
+// A replacement review also invalidates any earlier native receipt on replay.
+export function reviewedPlan(item, event, row, revision) {
+  const current = event.certification?.binding
+  const hosts = item.needs.filter(kind=>Object.hasOwn(hostNames,kind))
+  const test = item.evidence.find(e=>e.kind==='test')
+  const signs = ['spec','quality'].map(kind=>item.evidence.find(e=>e.kind===kind))
+  const agreed = signs[0]?.certification?.planHosts
+  if (!current || !test || !agreed || agreed[event.kind] !== row.trace.value || !hosts.includes(event.kind)) return false
+  return [test,...signs,event].every(e=>{
+    const bound = e?.certification?.binding
+    if (!bound || !e.execution || e.result!=='pass' || e.unverified ||
+        e.head!==bound.head || e.integration!==bound.integration || e.ticketNode!==bound.ticket ||
+        e.actor!==bound.actor || e.kind!==bound.kind ||
+        !['projectId','runId','ticket','criterion','revision','repairRevision','head','integration']
+          .every(key=>bound[key]===current[key])) return false
+    if (!review(e.kind)) return true
+    const signed = e.certification.planHosts
+    return e.revision > test.revision && e.revision < revision &&
+      independent(item,e.kind,e.actor) && identity(e.actor)!==identity(event.actor) &&
+      hosts.every(host=>/^[a-f0-9]{64}$/.test(agreed[host]) && signed?.[host]===agreed[host])
+  })
+}
+
 // Only directly comparable measurements can pass. Unsupported predicates
 // remain unverified; a free-text assertion is never an evaluator.
 // Only interpret complete, supported display requirements. Additional behaviour
 // needs a separate evaluator. Match all cards against the current snapshot.
 function dependencyLines(expected, value, run, item, before) {
   const clauses = expected.replace(/。$/, '').split('。')
-  if (!/^(?:在软件工厂)?依赖线路(?:节点)?保留状态图标，常显条件编号、短标题和文字状态$/.test(clauses.shift())) return false
+  if (!dependencyRule.test(clauses.shift())) return false
   const layout = '验证并列、串联、缩放、键盘切换、窄栏及中英文，连线不遮挡文字'
   const supported = new Set(['长文可截断，选中可读全文和阻塞来源', layout,
     '保持依赖和验收逻辑不变','同步 Codex 和 DSH 并原生验收，不发送测试任务'])
@@ -124,7 +207,7 @@ function dependencyLines(expected, value, run, item, before) {
 function agrees(expected, {field, value, before}, run, item) {
   if (typeof value !== 'string') return false
   if (field === 'dependencyLines') return dependencyLines(expected, value, run, item, before)
-  const precision = /^(金额|汇率|单价|税额|总价|数量|价格)?(?:保留|精确到|精度为)(?:([零一二两三四五六七八九]|\d{1,3})位小数|小数点后([零一二两三四五六七八九]|\d{1,3})位)。?$/.exec(expected)
+  const precision = precisionRule.exec(expected)
   if (precision) {
     const key = {金额:'amount',汇率:'rate',单价:'unitPrice',税额:'tax',总价:'total',数量:'quantity',价格:'price'}
     const places = (precision[2] ?? precision[3]).replace('两','二')
@@ -132,13 +215,13 @@ function agrees(expected, {field, value, before}, run, item) {
     return field === key[precision[1] ?? '金额'] && /^-?\d+(?:\.\d+)?$/.test(value) &&
       (value.split('.')[1]?.length ?? 0) === n
   }
-  if (/^(显示|保留)币种。?$/.test(expected)) {
+  if (currencyRule.test(expected)) {
     return field === 'currency' && /^[A-Z]{3}$/.test(value) &&
       Intl.supportedValuesOf('currency').includes(value) && (!expected.startsWith('保留') || before === value)
   }
   if (expected.includes('草稿')) {
     return field === 'draftDigest' && /^[a-f0-9]{64}$/.test(value) && before === value &&
-      /(?:保持一致|保留|与构建一致)/.test(expected)
+      draftRule.test(expected)
   }
   return false
 }
@@ -193,12 +276,25 @@ export async function executeNative(request, { snapshot, command, sealed=false, 
     const localReport = sealed &&
       /^\.scratch\/mattskillsdeck-v6\/\d{10}\.rev\/[\w-]+\.md:[1-9]\d*$/.test(command.proof) &&
       locator(command.proof.split('/').at(-1).replace(':','#L'),kind)
+    if (native && check.runner==='native' && !check.sources.length && trace?.field==='draftDigest' &&
+        card.plan?.conditions?.some(c=>c.checks.some(entry=>entry.method!=='automatic')))
+      return blocked('单独的草稿摘要无法覆盖完整验证计划')
+    if (trace?.field === 'planReview') {
+      if (!native || !localReport || !reviewedPlan(item,command,row,command.revision+1))
+        return blocked('缺少两份针对同一宿主实测的本轮独立签署')
+      try {
+        const bound = bindPlanObservation(visible,request,row,{actor,location:row.proof,findings:row.findings})
+        if (trace.value !== bound.trace.value) return blocked('逐项实测与已签署的材料不一致')
+      } catch {
+        return blocked('缺少完整的独立复核计划或宿主实测')
+      }
+    }
     if ((!localReport && !locator(command.proof,kind)) ||
         (!(localReport && !native && command.proof===row.proof) && !locator(row.proof,kind)) || !trace ||
         trace.location !== row.proof || trace.actor !== actor || trace.kind !== kind ||
         trace.id !== id || trace.fingerprint !== fingerprint || trace.head !== head ||
         trace.input !== check.scenario || row.input !== trace.input || row.observed !== trace.value ||
-        !agrees(check.expected,trace,visible,card)) return blocked('缺少可复核的行为或审查实测依据')
+        (trace.field!=='planReview' && !agrees(check.expected,trace,visible,card))) return blocked('缺少可复核的行为或审查实测依据')
     if (native && row.refresh !== refreshObservation(request,row.loaded).actual) return blocked('缺少刷新观察')
     if (row.actual !== bindObservation(request,row,trace).actual) return blocked('观察与逐项结论不一致')
   }

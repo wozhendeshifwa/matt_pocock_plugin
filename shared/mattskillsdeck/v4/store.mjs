@@ -1,4 +1,5 @@
 import {hasObservation,normalizedText} from './observation.mjs'
+import {reviewedPlan} from './native-check.mjs'
 import {isOccupied,authorizeExecution,executionFacts,verifyExecutionTicket} from './execution.mjs'
 import {verificationSummary,compactPlan,checkRegressions} from './acceptance-plan.mjs'
 import {checkRemoteTarget,checkDispatchTarget} from './issue-identity.mjs'
@@ -189,6 +190,22 @@ function priorAcceptance(log,run,command) {
   })
 }
 
+// Read optional endorsements only from the reviewer's own sealed source.
+// A generic review remains valid as a review, never as a host endorsement.
+function planEndorsement(item,kind,line) {
+  let report
+  try { report=JSON.parse(line) } catch { return }
+  if (report?.planReview === undefined) return
+  const hosts=item.needs.filter(k=>['codex','dsh'].includes(k))
+  const values=report.hosts
+  if (report.planReview!==1 || report.kind!==kind || Object.keys(report).length!==4 ||
+      !hasObservation(report.actual) || !hosts.length || !values || Object.keys(values).length!==hosts.length ||
+      !hosts.every(host=>typeof values[host]==='string' && /^[0-9a-f]{64}$/.test(values[host])) ||
+      new Set(Object.values(values)).size!==hosts.length)
+    throw Error('独立签署必须包含本次审查发现和各宿主的实测摘要。')
+  return values
+}
+
 // Bind evidence at admission. Never infer a host session from the author's label.
 function bindSource(state,run,command,line,measurement) {
   if (!hasObservation(line,4096) ||
@@ -224,6 +241,20 @@ function bindSource(state,run,command,line,measurement) {
     if(prior.some(e=>!e.certification || e.integration!==command.integration || e.head!==state.head ||
         e.certification.binding.revision!==revision || !state.log[e.revision-1].measurement || state.log[e.revision-1].measurement!==state.log[e.revision-1].currentDigest))
       throw Error('集成版本或原始凭据变化，请重新实测。')
+    const planHosts=planEndorsement(item,kind,line)
+    if (planHosts) return {binding,observation,planHosts}
+  }
+  if (['codex','dsh'].includes(kind) && rows.some(row=>row.trace?.field==='planReview')) {
+    const [row]=rows
+    const event={...command,certification:{binding}}
+    const intact=item.evidence.every(e=>{
+      const entry=state.log[e.revision-1]
+      return entry?.measurement && entry.measurement===entry.currentDigest
+    })
+    if (!intact || rows.length!==1 || !reviewedPlan(item,event,row,command.revision+1))
+      throw Error('缺少本轮独立签署或原始凭据已变化。')
+    if (line!==JSON.stringify({actual:row.actual,findings:row.findings}))
+      throw Error('请逐项封存原生实测与位置。')
   }
   return {binding,observation}
 }
@@ -405,11 +436,13 @@ async function scheduled(state, command) {
         const b=e.certification?.binding
         const entry=state.log[e.revision-1]
         const native=['codex','dsh'].includes(e.kind)
+        const planned=native && e.observation?.checks?.find(row=>row.trace?.field==='planReview')
         const gap=!fact || !e.execution || !b || !entry.measurement || entry.measurement!==entry.currentDigest ||
           b.projectId!==state.projectId || b.runId!==run.runId || b.ticket!==e.ticketNode ||
           b.revision!==criterionRevision(run,item) || b.criterion!==item.id || b.kind!==(e.kind ?? 'counter:'+e.caseId) || b.actor!==e.actor ||
           b.head!==e.head || b.integration!==e.integration || (terminal && (!integration || integration!==e.integration)) ||
-          (native && !run.schedule.requests.some(r=>r.check.stage==='native' && r.check.host===e.kind &&
+          (planned && !reviewedPlan(item,e,planned,e.revision)) ||
+          (native && !run.schedule.requests.some(r=>(!planned || r.id===planned.id) && r.check.stage==='native' && r.check.host===e.kind &&
             r.check.criteria.includes(item.id) && r.status==='passed' && r.actor===e.actor && r.revision===e.revision))
         if(gap) (item.sourceGaps??=[]).push(b?.kind ?? e.kind ?? e.caseId)
       }

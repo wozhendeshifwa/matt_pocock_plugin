@@ -1,0 +1,213 @@
+import './github-read.fixture.mjs'
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { refreshObservation } from './native-observation.mjs'
+import * as native from './native-check.mjs'
+import {readFactory,writeFactory} from './store.mjs'
+import {execFileSync} from 'node:child_process'
+import {mkdir,mkdtemp,realpath,rm,writeFile} from 'node:fs/promises'
+import {join} from 'node:path'
+import {tmpdir} from 'node:os'
+
+const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex')
+const actor='codex-'+'1'.repeat(64)
+const findings=[
+  {condition:'window',check:'view',actual:'桌面窗口数量为 1',location:'windows.md#L12'},
+  {condition:'focus',check:'view',actual:'焦点停留在搜索框',location:'windows.md#L13'},
+]
+function fixture() {
+  const loaded={source:'codex:factory-panel',build:'ba98cfe71324',projectId:'project',map:'42',head:'v1'}
+  const request={id:'request',fingerprint:'fingerprint',head:'v1',projectId:'project',map:'42',criterion:'c',
+    check:{stage:'native',runner:'native',host:'codex',sources:[],originals:[{criterion:'c',method:'codex'}],
+      scenario:'窗口管理',expected:'窗口管理',inputs:{'c/host:codex:source':hash(loaded.source),'c/host:codex:build':hash(loaded.build)}}}
+  const conditions=['window','focus'].map((id,i)=>({id,requirement:['仅打开一次','保持焦点'][i],
+    checks:[{id:'view',method:'independent',role:'独立复核人',environment:'Codex / DSH 实装',
+      evidence:'录屏帧号',procedure:'点击后逐帧回放',expected:['一个窗口','搜索栏聚焦'][i],version:'当前构建'}]}))
+  const binding={projectId:'project',runId:'project/run',ticket:'ticket',criterion:'c',revision:1,repairRevision:4,
+    kind:'test',head:'v1',integration:'commit',actor}
+  const item={id:'c',text:'#43 窗口管理',needs:['test','codex','dsh','spec','quality'],plan:{conditions},
+    contributors:[actor],evidence:[{op:'evidence',kind:'test',result:'pass',execution:true,actor,head:'v1',revision:6,
+      ticketNode:'ticket',integration:'commit',certification:{binding,observation:hash('测试了两个窗口')}}]}
+  const run={map:'42',runId:binding.runId,criteria:[item],execution:{c:{owner:actor}}}
+  const refresh={...refreshObservation(request,loaded),draftPreserved:true,sent:false,result:'pass'}
+  const options={actor,location:'window.png#frame4',findings:structuredClone(findings)}
+  return {item,run,request,refresh,options,bind:()=>native.bindPlanObservation(run,request,refresh,options)}
+}
+
+test('a current host can prepare one reproducible digest covering each planned finding',()=>{
+  const f=fixture()
+  const row=f.bind()
+  assert.deepEqual(row.findings,findings)
+  assert.match(row.trace.value,/^[0-9a-f]{64}$/)
+  assert.equal(row.trace.value,fixture().bind().trace.value)
+  f.options.findings[0].actual='桌面窗口数量为 2'
+  assert.notEqual(row.trace.value,f.bind().trace.value)
+})
+
+test('missing coverage, unsupported plans, placeholders and automatic requirements cannot use independent review',()=>{
+  for (const change of [
+    f=>delete f.item.plan.conditions,
+    f=>f.item.plan.conditions[1].checks=[],
+    f=>f.item.plan.conditions[0].checks[0].environment='DSH',
+    f=>f.item.plan.conditions[0].checks[0].method='automatic',
+    f=>f.item.plan.conditions[0].checks[0].method='unsupported',
+    f=>f.item.plan.conditions[0].checks[0].role='未提供',
+    f=>f.options.findings.pop(),
+    f=>f.options.findings.reverse(),
+    f=>f.options.findings[1]=f.options.findings[0],
+    f=>f.options.findings[0].actual='一个窗口',
+    f=>f.options.findings[0].actual='验证通过',
+    f=>f.options.findings[0].location='../sample.md#L1',
+    f=>f.options.findings[0].result='pass',
+    f=>f.request.check.expected='汇率精确到三位小数',
+    f=>f.item.plan.conditions[0].checks[0].expected='显示币种',
+    f=>f.request.check.expected='保留草稿',
+    f=>f.request.check.expected='依赖线路节点保留状态图标，常显条件编号、短标题和文字状态',
+    f=>f.request.check.sources.push({id:'adopted'}),
+    f=>f.request.check.runner='loaded-build',
+    f=>f.refresh.sent=true,
+    f=>f.refresh.actual='未刷新',
+    f=>f.refresh.loaded.build='aaaaaaaaaaaa',
+    f=>f.options.actor='other',
+    f=>f.item.evidence[0].head='old',
+  ]) {
+    const f=fixture()
+    change(f)
+    assert.throws(f.bind,undefined,String(change))
+  }
+})
+
+function reviewed() {
+  const f=fixture()
+  const row=f.bind()
+  const base=f.item.evidence[0]
+  const proof=n=>'.scratch/mattskillsdeck-v6/0000000001.rev/reports.md:'+n
+  function report(kind,actor,revision) {
+    const binding={...base.certification.binding,kind,actor}
+    return {...base,kind,actor,revision,proof:proof(revision),certification:{binding,observation:hash(kind)}}
+  }
+  const spec=report('spec','codex-'+'2'.repeat(64),7)
+  const quality=report('quality','codex-'+'3'.repeat(64),8)
+  for (const approval of [spec,quality])
+    approval.certification.planHosts={codex:row.trace.value,dsh:hash('DSH 现场')}
+  f.item.evidence.push(spec,quality)
+  const command={...report('codex',actor,9),map:'42',criterion:'c',revision:8,observation:{checks:[row]}}
+  const snapshot={projectId:'project',head:'v1',runs:[f.run]}
+  return {...f,row,spec,quality,command,execute:(sealed=true)=>native.executeNative(f.request,{snapshot,command,sealed})}
+}
+
+test('only two distinct current signatories can approve exactly this sealed host measurement',async()=>{
+  assert.equal((await reviewed().execute()).status,'passed')
+  assert.equal((await reviewed().execute(false)).status,'blocked')
+  for (const change of [
+    f=>f.item.evidence.pop(),
+    f=>f.spec.certification.planHosts.codex=hash('另一份材料'),
+    f=>f.spec.certification.planHosts.dsh=hash('不同 DSH 材料'),
+    f=>f.quality.actor=f.quality.certification.binding.actor=f.spec.actor,
+    f=>f.spec.actor=f.spec.certification.binding.actor=actor,
+    f=>f.spec.revision=5,
+    f=>f.quality.revision=10,
+    f=>f.spec.certification.binding.repairRevision++,
+    f=>f.spec.certification.binding.ticket='another',
+    f=>f.quality.integration='old',
+    f=>f.command.execution=false,
+    f=>f.row.findings[0].actual='窗口数量变为 3',
+    f=>f.row.findings[1].location='other.png#frame2',
+    f=>f.row.draftDigests={before:'short',after:'short'},
+    f=>f.item.plan.conditions[0].checks[0].procedure='再次点击',
+  ]) {
+    const f=reviewed()
+    change(f)
+    assert.equal((await f.execute()).status,'blocked',String(change))
+  }
+})
+
+test('an existing simple draft receipt cannot replace the rest of an independent plan',async()=>{
+  const f=reviewed()
+  f.request.check.expected='保留草稿和窗口焦点'
+  const value=hash('fixture')
+  const row=native.bindObservation(f.request,f.refresh,{actor,location:f.row.proof,
+    field:'draftDigest',before:value,value})
+  f.command.observation.checks=[row]
+  assert.equal((await f.execute()).status,'blocked')
+})
+
+test('a compound draft requirement needs comparable digests as well as the other observations',()=>{
+  const f=fixture()
+  f.item.plan.conditions[1].requirement='保留草稿并恢复搜索框焦点'
+  const before=hash('fixture')
+  assert.throws(f.bind)
+  f.refresh.draftDigests={before,after:hash('changed')}
+  assert.throws(f.bind)
+  f.refresh.draftDigests.after=before
+  const row=f.bind()
+  f.refresh.draftDigests={before:hash('other'),after:hash('other')}
+  assert.notEqual(f.bind().trace.value,row.trace.value)
+  f.options.findings.pop()
+  assert.throws(f.bind)
+})
+
+test('factory seals both independent originals before the owner reports either host and audits them on reload', async t=>{
+  const base=await mkdtemp(join(await realpath(tmpdir()),'plan-observation-'))
+  t.after(()=>rm(base,{recursive:true,force:true}))
+  const root=join(base,'child-routing')
+  await mkdir(root)
+  const git=(...args)=>execFileSync('git',['-c','user.name=Fixture','-c','user.email=test@example.invalid',...args],
+    {cwd:root,windowsHide:true,stdio:'pipe'})
+  git('init','-q')
+  git('remote','add','origin','https://github.com/fixture-team/fixture-project.git')
+  await writeFile(join(root,'.gitignore'),'.scratch/\n')
+  git('add','.gitignore')
+  git('commit','-qm','baseline')
+  let snapshot=await readFactory(root)
+  const apply=async (who,action)=>{
+    const {projectId,revision,head}=snapshot
+    snapshot=await writeFactory(root,{projectId,revision,head,map:'50',requestId:'step-'+revision,...action},
+      undefined,who && (()=>who))
+  }
+  const plan={...fixture().item.plan,source:'#50',test:'窗口回放',negative:'窗口重复',regression:'auto'}
+  await apply(null,{op:'create',target:{kind:'standalone',number:50,parent:null},title:'窗口管理',
+    mode:'interactive',strategy:'standard',scope:'workflow',
+    criteria:[{id:'c',text:'窗口管理',needs:['test','codex','dsh'],dependsOn:[],plan}]})
+  const counter={op:'counter',caseId:'duplicate',criterion:'c'}
+  await apply(null,{...counter,action:'define',input:'双击',expected:'单窗口'})
+  for (const state of ['running','ready']) await apply(actor,{op:'progress',criterion:'c',state,note:'窗口管理'})
+  const folder='.scratch/mattskillsdeck-v6/0000000001.rev/'
+  const save=async (key,line)=>{
+    await writeFile(join(root,folder+key+'.md'),line)
+    return folder+key+'.md:1'
+  }
+  const actual='双击仅打开一个窗口'
+  await apply(actor,{...counter,action:'verify',actual,proof:await save('counter',actual),result:'pass'})
+  const evidence={op:'evidence',criterion:'c',result:'pass'}
+  await apply(actor,{...evidence,kind:'test',proof:await save('tests','窗口切换 12 轮无焦点偏移')})
+  const [run]=snapshot.runs
+  const builds=await native.expectedHosts()
+  const reports={},hosts={}
+  for (const kind of ['codex','dsh']) {
+    const request=run.schedule.requests.find(r=>r.check.host===kind && r.check.stage==='native')
+    const loaded={...builds[kind],projectId:snapshot.projectId,map:'50',head:snapshot.head}
+    const row=native.bindPlanObservation(run,request,{
+      ...refreshObservation(request,loaded),sent:false,draftPreserved:true,result:'pass'
+    },{actor,location:kind+'.png#frame2',findings})
+    hosts[kind]=row.trace.value
+    const proof=await save(kind,JSON.stringify({actual:row.actual,findings:row.findings}))
+    reports[kind]={...evidence,kind,proof,observation:{checks:[row]}}
+  }
+  await assert.rejects(apply(actor,reports.codex),/签署/)
+  const sign=async (kind,n,actual)=>{
+    const proof=await save(kind,JSON.stringify({planReview:1,kind,actual,hosts}))
+    await apply('codex-'+String(n).repeat(64),{...evidence,kind,proof})
+  }
+  await sign('spec',2,'核实多次点击、焦点落点和设计预期相符')
+  await assert.rejects(apply(actor,reports.codex),/签署/)
+  await sign('quality',3,'审阅窗口打开的重入保护和焦点回归')
+  await apply(actor,reports.codex)
+  assert.notEqual(snapshot.runs[0].status,'accepted')
+  await apply(actor,reports.dsh)
+  const read=async ()=>(await readFactory(root)).runs[0]
+  assert.equal((await read()).status,'accepted',JSON.stringify(snapshot.runs[0].schedule.gate))
+  await save('spec','签署后修改')
+  assert.notEqual((await read()).status,'accepted')
+})
