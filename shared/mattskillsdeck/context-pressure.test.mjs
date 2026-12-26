@@ -1017,21 +1017,36 @@ test('global pressure: direct map scope verifies the owner, child, and live run 
   const active={...run,map:'219',target:{kind:'map',number:219,parent:null},mode:'autonomous',scope:'workflow',
     strategy:'persistent',status:'running',runId:'map-219',head:project.head,nodes:['verified'],
     criteria:[{id:'t',text:'#220 原始需求',status:'running',blockedBy:[]}],execution:{t:{owner,phase:'running'}}}
-  const snap={...project,projectId:intakeProject,runs:[active]}
+  active.events=[]
+  const snap={...project,projectId:intakeProject,runs:[]}
   const adapter={readFactory:async()=>snap,checkDispatchTarget:async()=>{}}
   const opt={...x.opt,adapter}
   await x.tokens(7010)
+  assert.equal((await x.read(opt)).autonomous,false)
+  snap.runs=[active]
   assert.equal((await x.read(opt)).autonomous,true)
   await x.tokens(8000)
   assert.equal((await x.read(opt)).locked,true)
-  for(const change of [{paused:true},{scope:'stage'},{mode:'interactive'},{execution:{}},{criteria:[]},{map:'220'},{status:'accepted'}]){
+  for(const change of [{events:[{op:'pause',at:new Date(x.opt.now).toISOString()},{op:'resume'}]},
+      {paused:true},{scope:'stage'},{mode:'interactive'},{execution:{}},{criteria:[]},{map:'220'},{status:'accepted'}]){
     snap.runs=[{...active,...change}]
+    assert.equal((await x.read(opt)).autonomous,false)
     await assert.rejects(saveCodexHandoff(x.root,x.id,'Validate scope and owner',opt))
   }
   snap.runs=[active]
+  assert.equal((await x.read(opt)).autonomous,true)
   await x.append('response_item',userText('等一下，为什么没有上下文预警和自动交接'))
   assert.equal((await x.read(opt)).autonomous,false)
   await assert.rejects(saveCodexHandoff(x.root,x.id,'Validate scope after stop',opt))
+})
+test('global pressure: a new instruction cannot carry a direct grant to a different task',async t=>{
+  for(const change of ['撤销','先别','改做 #218','换到 #300 地图','改为只做 #220','撤回']){
+    const x=await fixture(t,{composer:true,text:'完全自主，静默输入，持续推进本次任务，直到完成。'})
+    await x.tokens(8000)
+    assert.equal((await x.read()).autonomous,true)
+    await x.append('response_item',userText(change))
+    assert.equal((await x.read()).autonomous,false,change)
+  }
 })
 test('direct autonomous instruction survives task details, stops on withdrawal',async t=>{
   const x=await fixture(t,{composer:true,text:'开始模型训练。继续自主推进，直到验收。策略由模型学习。'})
@@ -1054,7 +1069,8 @@ test('official app-server transfer is unique, scoped, and requires exact receive
     runId:'map-219',head:project.head,nodes:['verified'],
     criteria:[{id:'t',text:'#220 原始需求',status:'running',blockedBy:[],counters:[{status:'passed'}]}],
     execution:{t:{owner,phase:'running',head:project.head,revision:2,workspace:'b'.repeat(64),executor:'codex-'+'c'.repeat(64)}}}
-  const snap={...project,projectId:intakeProject,runs:[active]}
+  active.events=[]
+  const snap={...project,projectId:intakeProject,runs:[active,{...active,map:'300',runId:'map-300',target:{kind:'map',number:300,parent:null}}]}
   if(order===factoryOrder) x.opt.adapter={readFactory:async()=>snap,checkDispatchTarget:async()=>{}}
   await x.tokens(8000)
   const serverTurn=randomUUID()

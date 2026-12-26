@@ -408,7 +408,7 @@ function consume(frame, row) {
       if (frame.dispatch) frame.retired=true
       if (frame.monitoring || frame.dispatch || frame.saved) frame.intake=undefined
       frame.retry = p.turn_attribution?.turn_trigger === 'composer' && frame.quotaFailure
-        ? {auto:frame.auto,transfer:frame.transfer,key:frame.key,state:frame.state,
+        ? {auto:frame.auto,directGrant:frame.directGrant,transfer:frame.transfer,key:frame.key,state:frame.state,
           task:frame.task,monitoring:frame.monitoring,binding:frame.binding,dispatch:frame.dispatch} : undefined
       frame.quotaFailure = false
       frame.monitoring = false
@@ -430,6 +430,7 @@ function consume(frame, row) {
         !p.turn_attribution.initiating_agent_path && uuid.test(p.turn_attribution.parent_turn_id)
       frame.transfer = undefined
       frame.auto = false
+      frame.directGrant=false
       frame.expectSkill = false
       frame.first = true
     }
@@ -567,6 +568,7 @@ function consume(frame, row) {
             /(?:^|[。！])(?:请)?(?:继续|全程|完全)自主(?:推进|执行)[，,]?直到验收(?:通过)?(?:[。！]|$)/.test(line)
           const plain=direct && !frame.retired && !frame.monitoring && !changedIntent(line)
           const requested=plain && directFactoryScope(line)
+          frame.directGrant=!!(requested || explicitLead || plain && directAutonomy(line))
           const intake=direct && workflowIntake(text,frame)
           if (/^(?:\$[a-z]|完全自主，仅主代理交接本试验。|Autonomous lead only\.)/.test(text) || managed(text)) frame.intake=undefined
           if (intake) {
@@ -578,14 +580,14 @@ function consume(frame, row) {
           if (requested) {
             frame.intake=undefined
             frame.auto=true
-            frame.binding={...requested,directMap:true,owner:'codex-'+digest(frame.id)}
+            frame.binding={...requested,directMap:true,authorizedAt:Date.parse(row.timestamp),owner:'codex-'+digest(frame.id)}
           } else if (follow) {
             Object.assign(frame,frame.priorRelay)
             frame.renewTicket=follow
           } else if (intake || renewed) {
             frame.auto=true
             frame.binding=renewed ? {...frame.intake,...renewed} : frame.intake
-          } else frame.auto = explicitLead || (plain && directAutonomy(line)) || (frame.lead && !frame.delegated && managed(text))
+          } else frame.auto = frame.directGrant || (frame.lead && !frame.delegated && managed(text))
         }
         if (frame.auto && !frame.expectSkill) frame.expectSkill=/^\$([a-z][a-z0-9-]*)\r?\n/.exec(text)?.[1]
         if (frame.auto && !frame.binding) {
@@ -594,7 +596,8 @@ function consume(frame, row) {
         frame.retry=undefined
       }
       else if (frame.auto || frame.transfer || frame.intent) {
-        const intent=changedIntent(text,frame.binding?.map)
+        const intent=changedIntent(text,frame.binding?.map) ||
+          (frame.directGrant && (!directMessage || !/^(?:继续(?:吧|做|执行)?[。！!]?|(?:当前)?进度[?？]?)$/.test(line)) && 'stop')
         if (!intent) return
         if (intent==='stop' && !frame.intent && directMessage && frame.renewTicket &&
             frame.confirmed && frame.transfer?.id && !frame.saved && !frame.monitoring &&
@@ -697,11 +700,14 @@ async function samplePressure(root,id,identity,options) {
         frame.transfer={source,id:proof.file.slice(0,-3),hashes:[proof.sha],server:true}
       }
     }
-    if (frame.active && frame.auto && frame.binding?.directMap) {
+    // Live ownership is a sample, not a transcript event. An early probe
+    // before the queue exists must not erase the composer's grant.
+    let authorized=frame.auto
+    if (frame.active && authorized && frame.binding?.directMap) {
       const {readFactory}=options.adapter ?? await import('./store.mjs')
-      frame.auto=ownsRequestedMap(await readFactory(root),frame.binding)
+      authorized=ownsRequestedMap(await readFactory(root),frame.binding)
     }
-    const verified=!!(frame.active && (frame.auto || (frame.transfer && await claimed(frame,dir,options.adapter))))
+    const verified=!!(frame.active && (authorized || (frame.transfer && await claimed(frame,dir,options.adapter))))
     if (attempt && verified && frame.transfer) {
       const identity=JSON.stringify([frame.turn,frame.task,frame.transfer,frame.binding,frame.acceptance])
       if (!recovered) {

@@ -64,6 +64,8 @@ export function ownsRequestedMap(snap,binding) {
   const matches=snap.runs.filter(r=>r.map===binding.map)
   if (matches.length!==1 || snap.workerId || snap.draftBlocked) return false
   const [run]=matches
+  if (!Number.isFinite(binding.authorizedAt) || !Array.isArray(run.events) ||
+      run.events.some(e=>e.op==='pause' && !(Date.parse(e.at)<binding.authorizedAt))) return false
   if (run.target?.kind!=='map' || String(run.target.number)!==binding.map ||
       !run.runId || !run.nodes?.length || run.paused || run.scope!=='workflow' ||
       run.mode!=='autonomous' || run.status==='accepted' || !run.criteria.length) return false
@@ -226,11 +228,11 @@ export async function liveHandoff(root,binding,adapter,continuing=false,sender,o
   }
   if (binding.intakeProject) {
     if (binding.intakeProject!==snap.projectId || !binding.owner) fail()
-    const owned=snap.runs.filter(r=>(active(r) || observation?.forced && r.status==='stale' && r.mode==='autonomous' && !r.paused) && r.scope==='workflow' && r.strategy===binding.strategy &&
+    const owned=snap.runs.filter(r=>(!binding.directMap || r.map===binding.map) &&
+      (active(r) || observation?.forced && r.status==='stale' && r.mode==='autonomous' && !r.paused) && r.scope==='workflow' && r.strategy===binding.strategy &&
       (pendingRows(r).some(([,row])=>row.owner===binding.owner) ||
         !pendingRows(r).length && Object.values(r.execution??{}).some(row=>row.owner===binding.owner && row.phase==='accepted')))
-    if (owned.length!==1 || (binding.directMap && owned[0].map!==binding.map) ||
-        !matchesSubject(owned[0],binding.subjects)) fail()
+    if (owned.length!==1 || !matchesSubject(owned[0],binding.subjects)) fail()
     run=owned[0]
   } else run=snap.runs.find(r=>r.map===binding.map)
   if (binding.intakeProject && sender && binding.owner!=='codex-'+hash(sender)) fail()
