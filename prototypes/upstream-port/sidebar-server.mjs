@@ -9,7 +9,7 @@ import { rpcManifest, WRITE_ENDPOINTS } from "./rpc-endpoints.mjs";
 import { ENABLED_WRITE_ENDPOINTS } from "./write-policy.mjs";
 import { createDeckToolsForHost } from "../../vendor/mattskills-1.8.0-rc.7/lib/platform/deckToolsAssembly.js";
 
-import { pressureTools, pressureAction, codexPressure, requireBusiness } from './pressure-tools.mjs';
+import { pressureTools, pressureRoot, pressureAction, codexPressure, requireBusiness } from './pressure-tools.mjs';
 import { promptTool, getPrompt } from './prompt-tool.mjs';
 import { sandboxTools, dispatchSandbox } from '../sandbox-tasks/adapter.mjs';
 import { repositoryBinding, verifyProjectDirectory } from '../../shared/mattskillsdeck/v4/workspace.mjs';
@@ -151,7 +151,7 @@ async function handle(request) {
       if (pressureTools.some(tool => tool.name === request.params.name)) {
         try {
           const project = await resolveProject(request.params._meta);
-          const value = await pressureAction(request.params.name, projectKey(project), project.threadId, request.params.arguments);
+          const value = await pressureAction(request.params.name, pressureRoot(request.params.name,project), project.threadId, request.params.arguments);
           return { content: [{ type: 'text', text: JSON.stringify(value) }], structuredContent: value };
         } catch (error) { return { isError: true, content: [{ type: 'text', text: error.message }] }; }
       }

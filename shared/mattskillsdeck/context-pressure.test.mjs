@@ -498,6 +498,19 @@ test('pressure tool exposes preflight and prediction separately',async()=>{
   assert.equal(tool.inputSchema.properties.handoffSha256.pattern,'^[0-9a-f]{64}$')
   await assert.rejects(pressureAction(tool.name,'.','invalid',{handoffSha256:'bad'}))
 })
+test('global pressure: host-resolved non-project chats can read and claim only in their exact cwd',async t=>{
+  const {pressureRoot}=await import('../../prototypes/upstream-port/pressure-tools.mjs')
+  const x=await fixture(t)
+  const project={source:'state_5',cwd:x.root,threadId:x.id,sourceConflict:false,projectRoot:null}
+  for(const tool of ['deck_context_pressure','deck_handoff_claim']){
+    assert.equal(pressureRoot(tool,project),x.root)
+    assert.throws(()=>pressureRoot(tool,{...project,sourceConflict:true}))
+    assert.throws(()=>pressureRoot(tool,{...project,source:'rollout'}))
+    assert.throws(()=>pressureRoot(tool,{...project,cwd:undefined}))
+  }
+  assert.throws(()=>pressureRoot('deck_handoff_save',project))
+  assert.throws(()=>pressureRoot('deck_factory_write',project))
+})
 
 function savedEvent(x,result){
   return x.event({type:'item_completed',turn_id:x.turn_id,item:{type:'McpToolCall',server:'deck-sidebar-probe',
@@ -1000,11 +1013,15 @@ test('host hook blocks business at 80% independently of Deck calls', async t=>{
 test('global pressure: warning visible once per threshold, ordinary chats never launch',async t=>{
   const {pressureHook}=await import('./v4/pressure-hook.mjs')
   const x=await fixture(t,{composer:true,interactive:true})
-  const warn=()=>pressureHook({session_id:x.id,cwd:x.root,turn_id:x.turn_id,hook_event_name:'PreModelRequest'},x.opt)
+  const warn=(event='PreToolUse')=>pressureHook({session_id:x.id,cwd:x.root,turn_id:x.turn_id,hook_event_name:event},x.opt)
   await x.tokens(6999)
   assert.deepEqual(await warn(),{})
   await x.tokens(7000)
-  assert.match((await warn()).systemMessage,/70/)
+  assert.deepEqual(await warn('PreModelRequest'),{})
+  const message=await warn()
+  assert.match(message.systemMessage,/70/)
+  assert.match(message.hookSpecificOutput.additionalContext,/70/)
+  assert.equal(message.hookSpecificOutput.hookEventName,'PreToolUse')
   assert.deepEqual(await warn(),{})
   await x.tokens(8100)
   assert.match((await warn()).systemMessage,/81/)

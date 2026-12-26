@@ -17,7 +17,9 @@ export async function pressureHook(input,options={}) {
       !['PreModelRequest','PreCompact','PreToolUse','PostToolUse','Stop'].includes(event)) return {}
   const state=await codexPressure(cwd,id,options)
   if (input.turn_id && input.turn_id!==state.turn) return {}
-  if (event==='PreModelRequest' && state.turn && state.phase==='warn' && !state.locked &&
+  // PreModelRequest is observer-only. Its stdout is diagnostic and cannot
+  // consume a notice meant for the host and the active model.
+  if ((event==='PreToolUse' || event==='Stop') && state.turn && state.phase==='warn' && !state.locked &&
       state.notice && !state.monitoring) {
     // Hooks run in separate processes. Never store the prompt in a marker.
     const root=options.home || process.env.CODEX_HOME || path.join(homedir(),'.codex')
@@ -28,7 +30,9 @@ export async function pressureHook(input,options={}) {
       await mkdir(folder,{recursive:true})
       await writeFile(path.join(folder,key),String(threshold),{flag:'wx',mode:0o600})
     } catch(error) { if(error.code==='EEXIST')return {} }
-    return {systemMessage:state.notice+(state.autonomous?'':' 当前未核实自动交接授权，不会自动派发。')}
+    const systemMessage=state.notice+(state.autonomous?'':' 当前未核实自动交接授权，不会自动派发。')
+    return event==='Stop' ? {systemMessage} : {systemMessage,
+      hookSpecificOutput:{hookEventName:event,additionalContext:systemMessage}}
   }
   if (!state.autonomous || !state.locked ||
       (input.turn_id && input.turn_id!==state.turn)) return {}

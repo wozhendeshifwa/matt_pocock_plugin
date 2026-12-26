@@ -1,5 +1,6 @@
 import {serverClaim,preflightHandoff,codexPressure,requireBusiness,saveCodexHandoff} from '../../shared/mattskillsdeck/v4/codex-pressure.mjs'
 
+import {isAbsolute as absolutePath} from 'node:path'
 const read = 'deck_context_pressure'
 const save = 'deck_handoff_save'
 const schema = (properties,required=[]) => ({type:'object',additionalProperties:false,properties,required})
@@ -13,6 +14,17 @@ export const pressureTools = [
     inputSchema:schema({early:{type:'boolean'},language:{enum:['zh','en'],type:'string'},summary:{type:'string',minLength:16,maxLength:60000}},['summary'])},
 ].map(tool=>({...tool,annotations:{readOnlyHint:tool.name===read,destructiveHint:false,openWorldHint:false},
   _meta:{ui:{visibility:['model']}}}))
+
+// A standalone app-server recipient need not be pinned in the desktop project
+// list. Only its own meter and existing delivery receipt may use the indexed
+// cwd. Both recheck the exact rollout, and a claim also checks its target.
+export function pressureRoot(name,project) {
+  if (project?.sourceConflict || !project?.threadId) throw Error('聊天目录不一致，请重新核对。')
+  if ((name===read || name===claim) && project.source==='state_5' &&
+      typeof project.cwd==='string' && absolutePath(project.cwd)) return project.cwd
+  if (!project.projectRoot) throw Error('未核实聊天工作目录，不能使用项目交接。')
+  return project.projectRoot
+}
 
 export async function pressureAction(name,root,id,args={}) {
   const tool=pressureTools.find(t=>t.name===name)
