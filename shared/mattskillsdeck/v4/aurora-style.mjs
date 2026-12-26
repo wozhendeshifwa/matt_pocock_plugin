@@ -122,7 +122,15 @@ export const css = `
 .au .au-map {margin:12px 0;overflow:auto;max-height:45dvh;scrollbar-width:thin;background:radial-gradient(var(--line) .65px,transparent .9px);background-size:13px 13px}
 .au .au-map path {opacity:.54}
 .au .au-map path.au-lit {opacity:1;stroke-width:2.6}
-.au .au-map .au-stop {position:absolute;transform:translate(-50%,-50%);width:28px;height:28px;border-radius:50%;background:var(--paper)}
+.au .au-map .au-stop {position:absolute;box-sizing:border-box;height:68px;padding:6px 9px;gap:3px;
+  flex-direction:column;align-items:stretch;justify-content:flex-start;text-align:left;border:1px solid var(--line);
+  background:var(--paper);font-size:13px;line-height:17px;color:var(--ink)}
+.au .au-stop-meta {display:flex;align-items:center;gap:4px;font-size:12px;white-space:nowrap;color:var(--muted)}
+.au .au-stop-meta b {flex:1;overflow:hidden;text-overflow:ellipsis;color:var(--ink)}
+.au .au-stop-meta svg {flex:none}
+.au .au-stop-title {display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;
+  overflow:hidden;overflow-wrap:anywhere;white-space:normal}
+.au .au-map .au-stop:hover {border-color:var(--blue)}
 .au .au-map .au-stop[aria-pressed=true] {outline:2px solid var(--blue);outline-offset:1px}
 .mattskills-shell[data-aurora] .mattskills-tabpanel {min-width:0;scrollbar-width:thin}
 .mattskills-shell [data-draft-toolbar] {display:flex;flex-wrap:wrap;gap:6px;padding:8px 12px 0}

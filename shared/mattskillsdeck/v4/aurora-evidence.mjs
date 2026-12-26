@@ -87,12 +87,16 @@ export function createEvidence(React) {
     }
     const levels = []
     items.forEach(c => (levels[layer(c)] ||= []).push(c))
-    const width = Math.max(308, 62 * levels.length)
-    const height = 54 * Math.max(...levels.map(l => l.length)) + 12
+    const card = 144, pitch = card + 36
+    const bypass = items.some(c => c.dependsOn.some(id => depth.get(id) < layer(c) - 1))
+    const top = bypass ? 22 : 0
+    const width = pitch * levels.length - 20
+    const rows = 84 * Math.max(...levels.map(l => l.length))
+    const height = rows + top
     const points = new Map()
     levels.forEach((level, i) => level.forEach((c, row) => {
-      points.set(c.id, { x: levels.length === 1 ? width / 2 : 26 + i * (width - 52) / (levels.length - 1),
-        y: height / 2 + 50 * (row - (level.length - 1) / 2) })
+      points.set(c.id, { x: 8 + card / 2 + i * pitch,
+        y: top + rows / 2 + 84 * (row - (level.length - 1) / 2) })
     }))
     const stage = React.useRef(null)
     const choose = next => {
@@ -125,14 +129,18 @@ export function createEvidence(React) {
               if (!a) return null
               const mid = (a.x + b.x) / 2
               return h('path', { key: id + '/' + c.id, className: active.id === id || active.id === c.id ? 'au-lit' : undefined,
-                d: 'M' + a.x + ' ' + a.y + ' C' + mid + ' ' + a.y + ' ' + mid + ' ' + b.y + ' ' + (b.x - 16) + ' ' + b.y + ' m-5 -4 5 4 -5 4',
+                d: connection(a, b, card, mid, pitch),
                 stroke: ['#4084e8', '#8372dc', '#25a497'][layer(c) % 3], strokeWidth: 1.6 })
             }))),
           items.map((c, i) => {
             const p = points.get(c.id)
-            return h('button', { type: 'button', key: c.id, className: 'au-stop', 'aria-label': c.text + ' · ' + t.label(c.status),
+            return h('button', { type: 'button', key: c.id, className: 'au-stop', 'aria-label': c.id + ' · ' + c.text + ' · ' + t.label(c.status),
               title: c.text, 'data-stop': i, 'aria-pressed': active === c, onClick: () => choose(i),
-              style: { left: p.x * stops[zoom], top: p.y * stops[zoom] } }, icon(t.icon(c.status), 18))
+              style: { left: p.x * stops[zoom], top: p.y * stops[zoom], width: card,
+                transform: 'translate(-50%,-50%) scale(' + stops[zoom] + ')' } },
+              h('span', { className: 'au-stop-meta' }, icon(t.icon(c.status), 15),
+                h('b', null, c.id), h('span', null, t.label(c.status))),
+              h('span', { className: 'au-stop-title' }, c.text))
           }))),
       h('div', { className: 'au-inspect', 'aria-live': 'polite' },
         h('b', null, active.id + ' · ' + t.label(active.status)), h('p', null, active.text),
@@ -144,4 +152,13 @@ export function createEvidence(React) {
         'aria-pressed': active === c }, icon(t.icon(c.status)), h('span', null, c.id, ' · ', c.text), h('small', null, t.label(c.status)))))
   }
   return { Meter, Events, Lines }
+}
+
+// Skip intermediate columns through the clear strip above the first row.
+function connection(a, b, card, mid, pitch) {
+  const x = a.x + card / 2 + 3, end = b.x - card / 2 - 4
+  const route = b.x - a.x > pitch
+    ? `H${x + 10} V11 H${end - 10} V${b.y} H${end}`
+    : `C${mid} ${a.y} ${mid} ${b.y} ${end} ${b.y}`
+  return `M${x} ${a.y} ${route} m-5 -4 5 4 -5 4`
 }
