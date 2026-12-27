@@ -1003,7 +1003,7 @@ test('host hook blocks business at 80% independently of Deck calls', async t=>{
   await x.tokens(7999)
   const before=await call()
   assert.match(before.systemMessage,/预警/)
-  assert.equal(before.hookSpecificOutput.permissionDecision,undefined)
+  assert.equal(before.hookSpecificOutput,undefined)
   assert.deepEqual(await call(),{})
   await x.tokens(8000)
   await x.tokens(1234)
@@ -1012,10 +1012,10 @@ test('host hook blocks business at 80% independently of Deck calls', async t=>{
   const y=await fixture(t,{interactive:true})
   await y.tokens(9500)
   const ordinary=await pressureHook({hook_event_name:'PreToolUse',session_id:y.id,cwd:y.root,tool_name:'Bash'},y.opt)
-  assert.match(ordinary.systemMessage,/不会自动派发/)
-  assert.equal(ordinary.hookSpecificOutput.permissionDecision,undefined)
+  assert.match(ordinary.systemMessage,/不满足接续条件/)
+  assert.equal(ordinary.hookSpecificOutput,undefined)
 })
-test('global pressure: warning visible once per threshold, ordinary chats never launch',async t=>{
+test('global pressure: ordinary chats transfer at 80% without changing execution rights',async t=>{
   const {pressureHook}=await import('./v4/pressure-hook.mjs')
   const x=await fixture(t,{composer:true,interactive:true})
   const warn=(event='PreToolUse')=>pressureHook({session_id:x.id,cwd:x.root,turn_id:x.turn_id,hook_event_name:event},x.opt)
@@ -1025,15 +1025,43 @@ test('global pressure: warning visible once per threshold, ordinary chats never 
   assert.deepEqual(await warn('PreModelRequest'),{})
   const message=await warn()
   assert.match(message.systemMessage,/70/)
-  assert.match(message.hookSpecificOutput.additionalContext,/70/)
-  assert.equal(message.hookSpecificOutput.hookEventName,'PreToolUse')
+  assert.equal(message.hookSpecificOutput,undefined)
   assert.deepEqual(await warn(),{})
   await x.tokens(8100)
-  assert.match((await warn()).systemMessage,/81/)
-  assert.deepEqual(await warn(),{})
-  assert.equal((await x.read()).locked,false)
+  let launched=0
+  const result=await pressureHook({session_id:x.id,cwd:x.root,turn_id:x.turn_id,hook_event_name:'PreToolUse'},
+    {...x.opt,launch:async()=>{launched++;return 'queued'}})
+  assert.equal(result.hookSpecificOutput.permissionDecision,'deny')
+  assert.equal(launched,1)
+  assert.equal((await x.read()).locked,true)
+  assert.equal((await x.read()).autonomous,false)
+  assert.equal((await x.read()).relayEligible,true)
+  await assert.rejects(saveCodexHandoff(x.root,x.id,'Do not enable manual forwarding',x.opt))
 })
-test('global pressure: observer notifies the desktop once even without a normal tool; never consumes model warnings',async t=>{
+test('ordinary chat keeps live user answers without interpreting the question as an instruction',async t=>{
+  for(const [answer,allow] of [['普通模式也适用',true],['先暂停',false],['不要自动交接',false]]){
+    const x=await fixture(t,{composer:true,text:'核对报表，保留当前权限'})
+    const replies=[{questionItemId:'q1',question:'需要暂停或停止吗？',answer}]
+    await x.append('response_item',userText('<send_user_message_question_reply>\n'+JSON.stringify(replies)+'\n</send_user_message_question_reply>'))
+    await x.append('response_item',userText('请注意第二列。'))
+    await x.tokens(8070)
+    const state=await x.read()
+    assert.equal(state.relayEligible,allow,answer)
+    assert.equal(state.autonomous,false)
+    assert.equal(state.locked,allow)
+  }
+})
+test('ordinary source honors a later pause, final response, abort, and opt-out',async t=>{
+  for(const stop of ['暂停','结束任务','不要自动交接','stop','final','abort']){
+    const x=await fixture(t,{composer:true,text:'分析报表，请先问我再修改'})
+    if(stop==='final')await x.append('response_item',{type:'message',role:'assistant',phase:'final_answer',content:[{type:'output_text',text:'已说明'}]})
+    else if(stop==='abort')await x.event({type:'turn_aborted',turn_id:x.turn_id})
+    else await x.append('response_item',userText(stop))
+    await x.tokens(8100)
+    assert.equal((await x.read()).relayEligible,false,stop)
+  }
+})
+test('global pressure: observer notifies the desktop once even without a normal tool',async t=>{
   const {pressureHook}=await import('./v4/pressure-hook.mjs')
   const x=await fixture(t,{composer:true,interactive:true})
   const notices=[]
@@ -1213,7 +1241,8 @@ test('direct autonomous instruction survives task details, stops on withdrawal',
     assert.equal((await y.read()).autonomous,false)
   }
 })
-for(const order of ['继续自主推进，直到验收。',factoryOrder])
+const ordinaryOrder='核对本地清单，只读，有问题先跟我确认。'
+for(const order of ['继续自主推进，直到验收。',factoryOrder,ordinaryOrder])
 for(const interrupted of [false,true])
 test('official app-server transfer is unique, scoped, and requires exact receiver and claim: '+order+interrupted,async t=>{
   const {dispatchServer}=await import('./v4/pressure-server.mjs')
@@ -1226,6 +1255,13 @@ test('official app-server transfer is unique, scoped, and requires exact receive
   active.events=[]
   const snap={...project,projectId:intakeProject,runs:[active,{...active,map:'300',runId:'map-300',target:{kind:'map',number:300,parent:null}}]}
   if(order===factoryOrder) x.opt.adapter={readFactory:async()=>snap,checkDispatchTarget:async()=>{}}
+  if (order===ordinaryOrder) {
+    await x.append('turn_context',{turn_id:x.turn_id,model:'test',approval_policy:'untrusted',
+      sandbox_policy:{type:'read-only',network_access:false}})
+    const replies=[{questionItemId:'q',question:'要停止还是继续？',answer:'核对第二列'}]
+    await x.append('response_item',userText('<send_user_message_question_reply>\n'+JSON.stringify(replies)+'\n</send_user_message_question_reply>'))
+    await x.append('response_item',userText('输出用中文。'))
+  }
   const transport=interrupted ? await resumeInterrupted(x) : x.turn_id
   await x.tokens(8000)
   const serverTurn=randomUUID()
@@ -1235,8 +1271,13 @@ test('official app-server transfer is unique, scoped, and requires exact receive
     calls.push(method)
     if(method==='thread/read') return {thread:{id:x.id,cwd:x.root,model:'sample',modelProvider:'provider'}}
     if(method==='thread/start'){
+      if(order===ordinaryOrder){
+        assert.equal(args.sandbox,'read-only')
+        assert.equal(args.approvalPolicy,'untrusted')
+      }
       target=randomUUID()
-      return {thread:{id:target,cwd:x.root},cwd:x.root,model:'sample',modelProvider:'provider'}
+      return {thread:{id:target,cwd:x.root},cwd:x.root,model:'sample',modelProvider:'provider',
+        sandbox:{type:'readOnly',networkAccess:false}}
     }
     assert.equal(method,'turn/start')
     assert.equal(args.threadId,target)
@@ -1293,7 +1334,7 @@ test('official app-server transfer is unique, scoped, and requires exact receive
     y.turn_id=await retryTurn(y,{trigger:null,error:null,text:'补查原交接状态，按原范围核验并认领。SHA-256 '+sha256})
     assert.equal((await serverClaim(y.root,y.id,{sha256},y.opt)).status,'verified')
   }
-  if(!interrupted && order!==factoryOrder) {
+  if(!interrupted && order!==factoryOrder && order!==ordinaryOrder) {
     await retryTurn(y,{trigger:null,error:null,text:'补查原交接状态，按原范围核验并认领。SHA-256 '+sha256})
     await assert.rejects(serverClaim(y.root,y.id,{sha256},y.opt),/No matching active recipient/)
     return
@@ -1304,7 +1345,14 @@ test('official app-server transfer is unique, scoped, and requires exact receive
   const results=await Promise.allSettled([1,2].map(()=>serverClaim(y.root,y.id,args,y.opt)))
   assert.equal(results.filter(r=>r.value?.status==='accepted').length,1)
   await assert.rejects(serverClaim(y.root,y.id,{sha256},y.opt),/Already claimed/)
-  assert.equal((await y.read(y.opt)).autonomous,true)
+  assert.equal((await y.read(y.opt)).autonomous,order!==ordinaryOrder)
+  assert.equal((await y.read(y.opt)).relayEligible,true)
+  if(order===ordinaryOrder){
+    assert.match(prompt,/原交互/)
+    assert.equal(verify.sourceRequest,ordinaryOrder)
+    assert.equal(verify.latestUpdate,'核对第二列\n输出用中文。')
+    assert.equal(results.find(r=>r.status==='fulfilled').value.autonomous,false)
+  }
   if(order===factoryOrder){
     const received=await preflightHandoff(y.root,y.id,sha256,y.opt)
     assert.equal(received.role,'recipient')
@@ -1376,8 +1424,9 @@ test('native hook ignores excluded chats and runs the independent launcher at th
   assert.match((await pressureHook(input,opt)).systemMessage,/queued/)
   assert.equal(launches,1)
 })
-test('exact local skill attachments do not revoke a managed task, edits still revoke',async t=>{
-  const x=await fixture(t)
+for (const ordinary of [false,true])
+test('exact local skill attachments preserve '+(ordinary?'ordinary':'managed')+' tasks, edits still revoke',async t=>{
+  const x=await fixture(t,ordinary?{composer:true,text:'$diagnosing-bugs 请只读检查'}:{})
   const folder=join(x.home,'skills','diagnosing-bugs')
   await mkdir(folder,{recursive:true})
   const file=join(folder,'SKILL.md'), body='Stop and say so explicitly.\n'
@@ -1386,6 +1435,7 @@ test('exact local skill attachments do not revoke a managed task, edits still re
   await x.append('response_item',userText(attachment))
   await x.tokens(8000)
   assert.equal((await x.read()).locked,true)
+  assert.equal((await x.read()).autonomous,!ordinary)
   await x.append('response_item',userText(attachment+'\n暂停'))
-  assert.equal((await x.read()).autonomous,false)
+  assert.equal((await x.read()).relayEligible,false)
 })

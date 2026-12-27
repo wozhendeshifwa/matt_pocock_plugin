@@ -131,7 +131,8 @@ for(const order of [start,resume]) test('direct factory owner reaches 70 warning
   await factory(x)
   x.submit(order)
   x.usage(7000)
-  assert.match((await x.step()).messages[0]?.content[0].text ?? '',/70%.*预警/)
+  assert.equal((await x.step()).messages.length,0)
+  assert.deepEqual(x.notices,[['DSH',70]])
   assert.equal((await x.read()).autonomous,true)
   assert.equal(x.created(),0)
   x.usage(8300)
@@ -164,22 +165,22 @@ for (const before of [true,false]) test('revision change cannot drop the pressur
   assert.equal(x.guard('write'),undefined)
 })
 
-test('ordinary DSH chats see warnings without a transfer or a business lock',async t=>{
+test('ordinary DSH chats transfer at 80% while preserving interactive permissions',async t=>{
   const x=await fixture(t,'interactive')
   x.submit('这张地图进度怎么样？')
   x.usage(6999)
   assert.equal((await x.step()).messages.length,0)
   x.usage(7000)
-  assert.match((await x.step()).messages[0]?.content[0].text ?? '',/70%.*预警/)
+  assert.equal((await x.step()).messages.length,0)
   assert.equal((await x.step()).messages.length,0)
   assert.deepEqual(x.notices,[['DSH',70]])
   x.usage(8300)
-  assert.match((await x.step()).messages[0]?.content[0].text ?? '',/83%.*预警/)
-  assert.equal((await x.step()).messages.length,0)
-  assert.equal(x.created(),0)
-  assert.equal(x.guard('write'),undefined)
+  assert.match((await x.step()).messages[0]?.content[0].text ?? '',/强制交接已触发/)
+  await x.step()
+  assert.equal(x.created(),1)
+  assert.ok(x.guard('write'))
   assert.equal((await x.read()).autonomous,false)
-  assert.deepEqual(await readdir(x.dir),[])
+  assert.equal((await x.read()).relayEligible,true)
 })
 
 const generic='请完全自主、静默输入，持续推进当前任务直到完成验收。'
@@ -189,7 +190,7 @@ test('quoted, stale, unadmitted, interrupted and delegated input cannot spend a 
     x.submit(text)
     x.usage(8300)
     await x.step()
-    assert.equal(x.created(),0)
+    assert.equal(x.created(),text.startsWith('暂停') ? 0 : 1)
     assert.equal((await x.read()).autonomous,false)
   }
   for (const change of [
@@ -267,7 +268,8 @@ test('live stream usage, projection deltas, warning deduplication, split estimat
   assert.equal((await x.read()).phase, 'normal')
   x.usage(6999, 7000)
   assert.equal((await x.read()).estimated, true)
-  assert.match((await x.step()).messages[0].content[0].text, /预警/)
+  assert.equal((await x.step()).messages.length,0)
+  assert.deepEqual(x.notices,[['DSH',70]])
   assert.equal((await x.step()).messages.length, 0)
   x.usage(7999)
   assert.equal((await x.read()).percent, 79.99)
@@ -326,11 +328,11 @@ test('DSH supported schema and stale anchors cannot produce an actionable readin
   assert.match(x.guard('write'), /强制交接/)
 })
 
-test('interactive, unsubmitted, delegated, stopped and completed work never gain transfer authority', async t => {
+test('interactive work can transfer automatically but never manually, stopped and child work cannot transfer', async t => {
   const interactive = await fixture(t, 'interactive')
   interactive.usage(9000)
-  assert.equal((await interactive.read()).phase, 'warn')
-  assert.equal(interactive.guard('pwsh'), undefined)
+  assert.equal((await interactive.read()).phase, 'handoff')
+  assert.ok(interactive.guard('pwsh'))
   assert.equal((await interactive.run('deck_handoff_save', { summary: 'no permission' })).status, 'denied')
   for (const change of [
     x => x.events.splice(0, 2),

@@ -1,5 +1,4 @@
 import {planProblem} from './acceptance-plan.mjs'
-import { handoffConsent } from '../factory.mjs'
 import { draftData, isReporterPath } from './draft-data.mjs'
 import { hasObservation, normalizedText } from './observation.mjs'
 
@@ -132,13 +131,8 @@ function experimentHandoff(host, run, plan, t) {
   const dsh = host === 'dsh'
   const lines = [
     dsh && '/wayfinder #' + run.map + ' · experiment ' + plan.requestId,
-    t('完全自主，仅主代理交接本试验。开工先读 CLI handoff ' + run.map + ' 的 policy，不转发整图 prompt。',
-      'Autonomous lead only. Before starting read the policy from CLI handoff ' + run.map + ' en. Do not forward the map prompt.'),
-    t('每批前用 deck_context_pressure 核实用量，默认70%预警、80%强制交接，遵守实配阈值。锁定后用 deck_handoff_save({summary}) 保存并回读，按实际文件交接，确认接手才退。',
-      'Check deck_context_pressure before each batch. Honor configured limits. Default 70% warning and 80% mandatory handoff. When locked use deck_handoff_save({summary}) to save and verify. Transfer the returned file. Confirm takeover before exiting.'),
-    t('交接限原 planId、criterion、head 和范围，不得扩大到整图或其他计划。每次接手先只读复查原授权和 status，核对暂停、阻塞、已测轮次与缺口。失效、已完成或不符即停。',
-      'Keep the original planId, criterion, head and scope. Never take over the map or another plan. At each transfer first recheck authorization, status, pauses, blockers, trials and gaps read-only. Stop on stale data, completion or mismatch.'),
-    dsh && handoffConsent(t(false, true)),
+    t('完全自主，仅处理本试验。核对 planId、criterion、head 和范围，不得扩大到整图或其他计划。只读复查 status、暂停、阻塞与未测项。失效或完成即停。',
+      'Autonomous, this experiment only. Keep the original planId, criterion, head and scope. Never take over the map or another plan. Recheck status, pauses, blockers and outstanding trials. Stop on stale data or completion.'),
   ]
   return lines.filter(Boolean)
 }

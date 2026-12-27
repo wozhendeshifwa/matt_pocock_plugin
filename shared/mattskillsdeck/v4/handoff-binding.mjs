@@ -18,7 +18,7 @@ export function draftBinding(text) {
     if (!version) fail()
     return {map,hash:hashValue,revision:Number(version[1]),head:version[2]}
   }
-  if (/^(?:完全自主，仅主代理交接本试验。|Autonomous lead only\. Before starting read the policy from CLI handoff )/.test(normalized)) {
+  if (/^(?:完全自主，仅处理本试验。|Autonomous, this experiment only\.|完全自主，仅主代理交接本试验。|Autonomous lead only\. Before starting read the policy from CLI handoff )/.test(normalized)) {
     const {map,revision,head,planId}=JSON.parse(normalized.split('\n').find(line=>line.startsWith('{"projectId":')))
     return {map,revision,head,planId,hash:hashValue}
   }

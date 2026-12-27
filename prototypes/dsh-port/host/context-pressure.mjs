@@ -12,7 +12,7 @@ const source = 'sessionProjections.contextPressure'
 const rootTool = 'deck_handoff_start'
 const saveTool = 'deck_handoff_save'
 const meterTool = 'deck_context_pressure'
-const instructions = '用 deck_handoff_save({summary}) 保存并校验，按返回的 file 调用一次 deck_handoff_start({file})。只用 check:true 监看。'
+const instructions = '宿主负责保存和投递。停止新业务，不得自行创建或重发。'
 
 export function reportResult(result,request){
   const {revision}=result
@@ -130,7 +130,8 @@ export function registerContextPressure(ctx, owner = ctx, notify = desktopNotice
       if (state.locked && (!previous?.locked || previous.key !== task.key)) s.lockedAt = sequence
       s.task = state
     }
-    return observation(state, used, window, value?.projectedTokens != null, !!task)
+    const reading=observation(state,used,window,value?.projectedTokens!=null,!!task && !task.ordinary)
+    return task?.ordinary ? {...reading,relayEligible:true} : reading
   }
 
   // The projection callback runs inside session/event. Keep the exact cut until
@@ -186,7 +187,7 @@ export function registerContextPressure(ctx, owner = ctx, notify = desktopNotice
       return '交接已发起。只用 deck_handoff_start({file,check:true}) 核对结果，勿重发或并写。'
     }
     if (exec.name === rootTool || exec.name === saveTool) return
-    if (state.locked) return pressureNotice(state) + instructions
+    if (state.locked) return '已进入强制交接。' + instructions
     if (state.phase === 'unknown' && exec.name === 'read' &&
         !(Number.isInteger(exec.arguments?.limit) && exec.arguments.limit > 0 && exec.arguments.limit <= 100)) {
       return pressureNotice(state) + '请将每次 read 限制在 100 行以内。'
@@ -223,7 +224,7 @@ export function registerContextPressure(ctx, owner = ctx, notify = desktopNotice
         const summary = '上下文触线，已停止新业务。回查来源会话至事件序号 ' + seq +
           ' 前的原始目标、最新授权与暂停、最后工具结果及未决写入。先核实进度和在途结果，勿重复执行。无法确认则停止。'
         const attempt = async () => {
-          const snapshot = await save.execute({summary}, {agent, signal})
+          const snapshot = await save.execute({summary}, {agent, signal, automatic:automaticSave})
           if (snapshot.status !== 'saved' || signal.aborted || agent.session.seq !== seq ||
               active(agent)?.key !== task.key) return 'blocked'
           const result = await dispatchPressureCheckpoint(owner, agent, signal, task.key, snapshot.file)
@@ -242,7 +243,8 @@ export function registerContextPressure(ctx, owner = ctx, notify = desktopNotice
       !task && state.percent!==null && state.percent>=state.limits.force])
     if (s.notice === marker) return decision
     s.notice = marker
-    if (task?.monitoring || state.phase === 'normal' || !task && state.phase!=='warn') return decision
+    // The native notice is sufficient. Never insert a synthetic user reminder.
+    if (task?.monitoring || state.phase === 'normal' || state.phase==='warn' || !task) return decision
     const text = pressureNotice(state) + (state.locked ? instructions : '')
     return { ...decision, messages: [...decision.messages, { id: randomUUID(), role: 'user',
       source: { kind: 'mattskillsdeck-pressure' }, content: [{ type: 'text', text }] }] }
@@ -263,13 +265,14 @@ export function registerContextPressure(ctx, owner = ctx, notify = desktopNotice
       }
       return { ...state, notice: pressureNotice(state) }
     })
+  const automaticSave=Symbol('host threshold')
   const save = tool(saveTool, 'Save and verify one private handoff in this workspace. Current snapshot only. Aim for 2000 characters, preserve critical constraints. No previous prompts. Summarize scope, limits, pending writes, progress, evidence, blockers and next step. Does not send.',
-    { required: ['summary'], properties: { summary: { type: 'string' } } }, async (args, { agent, signal }) => {
+    { required: ['summary'], properties: { summary: { type: 'string' } } }, async (args, { agent, signal, automatic }) => {
       try {
         if (typeof args?.summary !== 'string' || !args.summary.trim() || nestedSnapshot(args.summary) || Buffer.byteLength(args.summary) > 60_000 ||
             Object.keys(args).length !== 1) return { status: 'denied' }
         const task = await validatePressureTask(owner, agent)
-        if (!task || task.monitoring || task.undelivered) return { status: 'denied' }
+        if (!task || task.monitoring || task.undelivered || (task.ordinary && automatic!==automaticSave)) return { status: 'denied' }
         const check = () => {
           signal.throwIfAborted()
           const current = active(agent)

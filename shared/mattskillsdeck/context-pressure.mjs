@@ -2,6 +2,17 @@
 // The host binds key to a project, root agent and original task, not a tool call.
 export const defaultLimits = Object.freeze({ warn: 70, force: 80 })
 
+// A live owner message permits continuity, never a change of execution mode.
+// Both hosts independently verify root identity, current turn and delivery.
+export function permitsContinuation(text) {
+  if (typeof text!=='string') return false
+  const s=text.normalize('NFKC').trim()
+  if (!s || /^(?:<[^>]+>|MattSkillsDeck 官方接续 |DSH 自主接续·|# AGENTS\.md instructions)/iu.test(s)) return false
+  if (/(?:^|[\s,。!;])(?:请|请你|现在|先|立即|这次|本次|暂时)*(?:暂停|暂缓|停一下|停下|停一停|先停|别继续|停止|终止|中止|取消|不再继续|不要继续|结束任务|到此为止|撤销授权|撤回授权|不用做了)|\b(?:stop|pause|abort|cancel|suspend)\b/i.test(s)) return false
+  if (/(?:不要|禁止|不允许|不许|不能|拒绝|不用|无需|不得|关闭|禁用|别|勿|取消|暂停|停止)(?:再)?(?:自动|自主)?(?:交接|接续|转交|新开会话|新建会话|创建新会话)|(?:never|do not|don't|disable|no) (?:auto(?:matic)? )?(?:handoff|hand off|transfer)/i.test(s)) return false
+  return !/^(?:已完成|任务已完成|已结束|结束|完成了|谢谢|不用了|先这样|done|finished|thanks)[。.!]*$/i.test(s)
+}
+
 function validLimits(v) {
   return Number.isFinite(v?.warn) && Number.isFinite(v.force) &&
     v.warn > 0 && v.warn < v.force && v.force < 100

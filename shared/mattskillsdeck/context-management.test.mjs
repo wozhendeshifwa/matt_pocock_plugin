@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { contextRequest } from './context-requests.mjs'
-import { handoffConsent, handoffPolicy } from './factory.mjs'
 import { issueActionRequest, renderIssueActionRequest } from './issue-actions.mjs'
 
 const automated = /create_thread|deck_handoff_start|\.claim/
@@ -14,17 +13,8 @@ for (const language of ['zh', 'en']) for (const host of ['codex', 'dsh']) {
   const issue = (labels, extra) => issueActionRequest({ ...target, labels }, target.url, { ...options, ...extra }).text
   const scope = en ? /Single stage/ : /单阶段执行/
   const checkRelay = text => {
-    assert.equal(text.split(handoffPolicy(options).trim()).length, 2, 'exactly one host policy')
-    assert.equal(text.split('\n').filter(line => line === handoffConsent(en)).length, Number(dsh))
-    assert.match(text, /\.scratch\/handoff\//)
-    assert.match(text, /\.claim.*wx.*id,sessionId,verified,next/)
-    assert.match(text, en ? /Subagents report back/ : /子代理只回报/)
-    assert.match(text, en ? /Queued is insufficient/ : /排队不算接手/)
-    assert.match(text, en ? /before retiring/ : /实际核验后才退出/)
-    assert.match(text, en ? /Repeat as needed/ : /必要时再次交接/)
-    assert.match(text, dsh ? /DSH_SESSION_ID.*deck_handoff_start\(\{file\}\).*check:true.*accepted/s
-      : /create_thread.*projectId.*local.*prompt.*SHA-256.*read_thread.*cancelled=true/s)
-    assert.doesNotMatch(text, dsh ? /create_thread/ : /deck_handoff_start/)
+    assert.doesNotMatch(text,/deck_context_pressure|deck_handoff_|create_thread|\.claim|授权 DSH|Allow DSH/)
+    assert.match(text,en?/Autonomous/:/自主/)
   }
   test(host + ' ' + language + ' production routes retain context, mode and narrower scope', () => {
     for (const skill of ['diagnosing-bugs', 'wayfinder', 'code-review']) {
@@ -33,7 +23,7 @@ for (const language of ['zh', 'en']) for (const host of ['codex', 'dsh']) {
         assert.equal(text.match(/^\$[\w-]+$/gm)?.length,1)
         assert.ok(text.length<450)
         assert.match(text,en?/Autonomous · Single stage, within authority/:/自主 · 单阶段执行，限已授权范围/)
-        assert.ok(text.includes(dsh?handoffConsent(en):'deck_handoff_save'))
+        checkRelay(text)
       } else checkRelay(text)
       assert.match(text, scope)
       assert.doesNotMatch(request('skill', { skill, mode: 'interactive' }), automated)
@@ -64,7 +54,7 @@ for (const language of ['zh', 'en']) for (const host of ['codex', 'dsh']) {
         assert.equal(text.match(/^\$[\w-]+$/gm)?.length,1)
         assert.ok(text.length<450)
         assert.match(text,en?/Autonomous · Single stage, within authority/:/自主 · 单阶段执行，限已授权范围/)
-        assert.ok(text.includes(dsh?handoffConsent(en):'deck_handoff_save'))
+        checkRelay(text)
       } else checkRelay(text)
       assert.match(text, scope)
       assert.match(text, /base\/head/)

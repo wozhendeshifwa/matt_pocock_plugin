@@ -1,7 +1,7 @@
 // Version 3 is the only active request catalog. Legacy stored text stays intact
 // for recovery; it is deliberately not an input to request composition.
 
-import { factoryPreparation, factoryOptions, factoryPolicy, domainPolicy, handoffConsent } from './factory.mjs'
+import { factoryPreparation, factoryOptions, factoryPolicy, domainPolicy } from './factory.mjs'
 
 export const CONTEXT_REQUEST_VERSION = 3
 
@@ -34,8 +34,6 @@ const skillGoals = new Map(Object.entries({
     (auto ? (en?'Autonomous':'自主') : (en?'Interactive':'按需交互'))+' · '+
       (en?'Single stage':'单阶段执行')+
       (en?', within authority.':'，限已授权范围。'),
-    auto && skill!=='handoff' ? (host==='dsh'?handoffConsent(en):
-      (en?'Check deck_context_pressure. Relay only the first deck_handoff_save prompt once.':'交接仅转发首次 deck_handoff_save 消息一次。')) : '',
   ].filter(Boolean).join('\n')
 }
 

@@ -34,17 +34,16 @@ export async function pressureHook(input,options={}) {
       await firstNotice(options,id,state,'desktop-notices')) {
     options.notify('Codex',state)
   }
-  // PreModelRequest is observer-only. Its stdout is diagnostic and cannot
-  // consume a notice meant for the host and the active model.
+  // Keep warnings on the host surface. No composer text or model reminder
+  // is needed for the next sample to launch the independent worker.
   if ((event==='PreToolUse' || event==='Stop') && state.turn && state.phase==='warn' && !state.locked &&
       state.notice && !state.monitoring) {
     // Hooks run in separate processes. Never store the prompt in a marker.
     if(!await firstNotice(options,id,state,'notices'))return {}
-    const systemMessage=state.notice+(state.autonomous?'':' 当前未核实自动交接授权，不会自动派发。')
-    return event==='Stop' ? {systemMessage} : {systemMessage,
-      hookSpecificOutput:{hookEventName:event,additionalContext:systemMessage}}
+    const systemMessage=state.notice+(state.relayEligible?' 未完成的主任务达到强制线后会自动接续，原权限不变。':' 当前会话不满足接续条件。')
+    return {systemMessage}
   }
-  if (!state.autonomous || !state.locked ||
+  if (!state.relayEligible || !state.locked ||
       (input.turn_id && input.turn_id!==state.turn)) return {}
   if (options.launch || state.monitoring) {
     const status=state.monitoring ? 'monitoring' : await options.launch(cwd,id,state.turn)
@@ -53,6 +52,7 @@ export async function pressureHook(input,options={}) {
     if(event==='PreToolUse') return {hookSpecificOutput:{hookEventName:event,permissionDecision:'deny',permissionDecisionReason:notice}}
     return {systemMessage:notice}
   }
+  if (!state.autonomous) return {}
   if (event==='Stop') return input.stop_hook_active ? {} : {decision:'block',reason}
   if (closeout.has(tool)) return {}
   if (event==='PostToolUse') return {hookSpecificOutput:{hookEventName:event,additionalContext:reason}}

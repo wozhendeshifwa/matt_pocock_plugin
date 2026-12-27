@@ -53,7 +53,7 @@ export function desktopNotice(host,state) {
   const percent=Math.floor(state.percent*100)/100
   const title=host+'   上下文已用 '+percent+'%'
   const detail=state.locked ? '已触发交接保护，请核对接手回执。' :
-    state.autonomous ? '达到 '+state.limits.force+'% 时将核验授权并尝试交接。' :
+    state.relayEligible || state.autonomous ? '未完成任务达到 '+state.limits.force+'% 时自动交接，原权限不变。' :
     '请保存当前进度。此会话未启用自动交接。'
   const {SystemRoot,TEMP,TMP}=process.env
   if(!SystemRoot) return

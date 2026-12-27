@@ -1,5 +1,4 @@
 import {planProblem} from './acceptance-plan.mjs'
-import { handoffConsent } from '../factory.mjs'
 import { isReporterPath } from './draft-data.mjs'
 
 // Only trusted identity fields enter an executable example. Free-form notes,
@@ -70,9 +69,6 @@ export function factoryPrompt(snapshot, run, { host, language = 'zh' }) {
     t('help/apply，', 'See help. Pipe one UTF-8 JSON to apply. ') + actions +
       t('记结果阻碍后续，疑回读，确认preview再revise。',
         ' log results, blockers, next steps. Recheck uncertain writes. Confirm preview before revise.'),
-    mode === 'autonomous' && t('读CLI handoff ' + map + '，每批查' + (host === 'dsh' ? '守卫' : 'deck_context_pressure') + '。70%警80%交接，接手才退。',
-      'Read CLI handoff ' + map + ' en first. Check ' + (host === 'dsh' ? 'guard' : 'deck_context_pressure') + ' per batch. Warn 70%, hand off 80%. Verify takeover.'),
-    mode === 'autonomous' && host === 'dsh' && handoffConsent(en),
     !planning && t('验收完成或无可推进项即停。', 'Stop on acceptance or when nothing can progress.'),
   ].filter(Boolean).join('\n')
 }

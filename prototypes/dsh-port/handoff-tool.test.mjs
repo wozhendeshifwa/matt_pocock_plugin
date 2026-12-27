@@ -147,7 +147,8 @@ for (const language of ['zh', 'en']) {
     assert.equal(message.content[0].text.includes('private handoff notes'), false)
     assert.equal(message.content[0].text.includes('只交付原阶段成果'), true)
     assert.ok(message.content[0].text.includes(x.source.events[1].data.id))
-    assert.match(message.content[0].text, /deck_context_pressure.+按实配.+deck_handoff_save/u)
+    assert.match(message.content[0].text, /accepted 后复查 deck_context_pressure/u)
+    assert.doesNotMatch(message.content[0].text, /deck_handoff_save|每批及派工/u)
     assert.equal((await x.run(check)).status, 'queued')
     x.add(agent, 'user/message', message)
     assert.equal((await x.run(check)).status, 'running')
@@ -851,4 +852,45 @@ test('desktop workflow: observe the existing queue without sending another assig
   assert.equal(await validatePressureTask(x.ctx,agent),null)
   await write({op:'pause'})
   assert.equal(await validatePressureTask(x.ctx,agent),null)
+})
+
+test('the verified receiver can claim without choosing the filename or using a shell', async t=>{
+  const x=await setup(t)
+  await x.prepare(prompt())
+  assert.equal((await x.run()).status,'queued')
+  const [{agent,message}]=x.sent
+  x.add(agent,'user/message',message)
+  const args={...check,verified:'Checked the delivered project and matching source digest',next:'Review issue 168 in this workspace'}
+  const pathName=path.join(x.directory,file+'.claim')
+  assert.equal((await x.run({...check,verify:false})).status,'running')
+  assert.equal((await x.run(args,agent)).status,'unverified')
+  await x.executeCheck(agent)
+  for(const bad of [{...args,verify:true},{...args,sessionId:agent.id},{...args,verified:'ok'},{...args,next:''},{...args,file:nextFile}])
+    assert.equal((await x.run(bad,agent)).status,'unverified')
+  assert.equal((await x.run(args)).status,'unverified')
+  await assert.rejects(readFile(pathName),{code:'ENOENT'})
+  assert.equal((await x.run({...args,verify:false},agent)).status,'accepted')
+  const original=await readFile(pathName,'utf8')
+  assert.deepEqual(JSON.parse(original),{id:id(file),sessionId:agent.id,verified:args.verified,next:args.next})
+  assert.equal((await x.run({...args,next:'Change my signed observation'},agent)).status,'unverified')
+  assert.equal(await readFile(pathName,'utf8'),original)
+  for(const caller of [x.source,agent])assert.equal((await x.run(check,caller)).status,'accepted')
+})
+
+test('native claim never writes after user stop or over a competing receipt',async t=>{
+  for(const conflict of [false,true]){
+    const x=await setup(t)
+    await x.prepare(prompt())
+    await x.run()
+    const [{agent,message}]=x.sent
+    x.add(agent,'user/message',message)
+    await x.executeCheck(agent)
+    const pathName=path.join(x.directory,file+'.claim')
+    if(conflict)await writeFile(pathName,'occupied')
+    else x.add(x.source,'user/message',{source:{kind:'user'},content:[{type:'text',text:'暂停'}]})
+    const res=await x.run({...check,verified:'Verified the live source and project',next:'Read issue 168'},agent)
+    assert.notEqual(res.status,'accepted')
+    if(conflict)assert.equal(await readFile(pathName,'utf8'),'occupied')
+    else await assert.rejects(readFile(pathName),{code:'ENOENT'})
+  }
 })

@@ -5,7 +5,7 @@ import {mkdir,open,realpath,lstat,readFile} from 'node:fs/promises'
 import {spawn} from 'node:child_process'
 import {createInterface} from 'node:readline'
 import {pathToFileURL} from 'node:url'
-import {codexPressure,saveCodexHandoff,verifyServerSnapshot} from './codex-pressure.mjs'
+import {codexPressure,saveCodexHandoff,verifyServerSnapshot,relayPolicy} from './codex-pressure.mjs'
 
 const digest=s=>createHash('sha256').update(s).digest('hex')
 const same=(x,y)=>typeof x==='string' && path.isAbsolute(x) &&
@@ -16,7 +16,7 @@ async function deposit(file,value) {
 }
 export async function dispatchServer(root,source,turn,rpc,options={}) {
   const state=await codexPressure(root,source,options)
-  if (!state.autonomous || !state.locked || state.monitoring || state.turn!==turn ||
+  if (!state.relayEligible || !state.locked || state.monitoring || state.turn!==turn ||
       (state.task!==turn && !state.resumed) || state.intent || state.percent==null) return 'inactive'
   const folder=path.join(options.home||process.env.CODEX_HOME||path.join(homedir(),'.codex'),'deck-relay-v1')
   await mkdir(folder,{recursive:true,mode:0o700})
@@ -45,13 +45,23 @@ export async function dispatchServer(root,source,turn,rpc,options={}) {
   // dispatch. From the first side-effecting RPC onwards never retry.
   try {await deposit(base+'.lock',{source,turn,at:Date.now()})}
   catch(e){if(e.code==='EEXIST')return 'reserved';throw e}
-  const created=await rpc('thread/start',{cwd:root,model:parent.model,modelProvider:parent.modelProvider,ephemeral:false})
+  // Keep the user's configured defaults unless the originating turn imposed
+  // a stricter boundary. Never request a more privileged sandbox.
+  const policy=state[relayPolicy]
+  const created=await rpc('thread/start',{cwd:root,model:parent.model,modelProvider:parent.modelProvider,ephemeral:false,
+    ...(policy?.readOnly && {sandbox:'read-only'}),
+    ...(['untrusted','never'].includes(policy?.approval) && {approvalPolicy:policy.approval})})
+  if ((policy?.readOnly && created.sandbox?.type!=='readOnly') ||
+      (policy?.restricted && !['readOnly','workspaceWrite'].includes(created.sandbox?.type)) ||
+      (policy?.offline && created.sandbox?.networkAccess!==false)) throw Error('Receiver scope mismatch')
   const target=created.thread.id
   if(!/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(target) || target===source ||
     !same(created.cwd,root) || !same(created.thread.cwd,root) || created.model!==parent.model ||
     created.modelProvider!==parent.modelProvider || created.thread.turns?.length) throw Error('Target mismatch')
   await check()
   const text=['MattSkillsDeck 官方接续 '+source+' '+state.task,
+    !state.autonomous ?
+    '普通主会话自动接续，保留原交互、只读和审批边界。交接不授予自主执行、写入、发布等权限。先调用 deck_handoff_claim({sha256}) 只读核对来源、原始请求、最新变更和快照。完成、暂停、有未决写入或存疑时停下。核实后同一工具加 verified 和 next 两项具体结论独占认领。仅在 accepted 且 deck_context_pressure 返回 relayEligible=true 后继续原任务，autonomous=false 符合预期。禁止重派。' :
     '仅完全自主主代理接续。首步直接调用 deck_handoff_claim({sha256}) 只读核对来源、项目、原始请求、最新变更与快照。无需 shell。存疑、完成、暂停、有未决写入即停。核实后调用同一工具加 verified 和 next 两项具体结论独占认领。只在 accepted 且 deck_context_pressure 返回 autonomous=true 后按原范围推进。不得重派。若来源是隔离压力验收，认领即完成，报告并结束。',
     '.scratch/handoff/'+saved.file,'SHA-256 '+saved.sha256].join('\n')
   // Durable before send. A timeout is ambiguous and never retried.
@@ -69,7 +79,11 @@ export async function runWorker(cli,root,source,turn,notify=()=>{}) {
   // standalone host owns its own thread and MCP connections. Retain the
   // configured sandbox, network, provider and approval policy.
   const env={...process.env}
-  for(const key of ['CODEX_APP_RUNTIME_CLI_PATH','CODEX_APP_TOOLS_PIPE_PATH','CODEX_INTERNAL_ORIGINATOR_OVERRIDE','CODEX_THREAD_ID','CODEX_SESSION_ID','CODEX_MCP_PARENT_BINDING','CODEX_MCP_PARENT_PID','CODEX_TOOL_CALL_ID']) delete env[key]
+  // The installed Windows CLI provisions its own sandbox. The registered
+  // desktop core's service and package identity belong to the parent only.
+  for(const key of ['CODEX_APP_RUNTIME_CLI_PATH','CODEX_APP_TOOLS_PIPE_PATH','CODEX_INTERNAL_ORIGINATOR_OVERRIDE',
+    'CODEX_THREAD_ID','CODEX_SESSION_ID','CODEX_MCP_PARENT_BINDING','CODEX_MCP_PARENT_PID','CODEX_TOOL_CALL_ID',
+    'CODEX_WINDOWS_REGISTERED_CORE','CODEX_WINDOWS_SANDBOX_PACKAGE_FAMILY']) delete env[key]
   const child=spawn(cli,['app-server','--listen','stdio://'],{cwd:homedir(),env,windowsHide:true,stdio:['pipe','pipe','ignore']})
   const pending=new Map()
   let seq=0,finish,started
