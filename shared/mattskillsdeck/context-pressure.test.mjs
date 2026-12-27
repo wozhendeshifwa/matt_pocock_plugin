@@ -1150,6 +1150,14 @@ test('forced handover can coordinate fresh host verification while the execution
   assert.ok(checked>0)
   assert.equal(active.preflightBlocked,true)
   assert.equal(first.status,'blocked')
+  const {liveHandoff}=await import('./v4/handoff-binding.mjs')
+  const doc=await readFile(join(x.root,'.scratch','handoff',saved.file),'utf8')
+  const binding=JSON.parse(doc.split('\n')[5].slice(8))
+  const recipient=randomUUID()
+  await assert.rejects(liveHandoff(x.root,binding,adapter,true,recipient,{forced:false}))
+  await assert.rejects(liveHandoff(x.root,binding,adapter,true,recipient,{forced:true}))
+  active.status='blocked'
+  await liveHandoff(x.root,binding,adapter,false,undefined,{reader:recipient})
 })
 test('global pressure: direct map scope verifies the owner, child, and live run before dispatch',async t=>{
   const x=await fixture(t,{composer:true,text:factoryOrder})

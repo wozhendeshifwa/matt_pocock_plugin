@@ -245,6 +245,8 @@ export async function liveHandoff(root,binding,adapter,continuing=false,sender,o
   }
   const eligible=r=>{
     if (!r || !['waiting','blocked'].includes(r.status) || !binding.relayOwner && !binding.intakeProject && !binding.continuity && !sender) return false
+    if (r.status==='blocked' && (binding.continuity?.hostGaps || binding.directMap && observation?.forced) &&
+        hostRecheck(r,binding.owner ?? binding.relayOwner)) return true
     const owners=[binding.relayOwner,binding.owner,continuing && observation?.reader && 'codex-'+hash(observation.reader),
       sender && 'codex-'+hash(sender)]
     return coordination(r,owners,binding.continuity)?.action==='observe'
@@ -318,6 +320,8 @@ export async function liveHandoff(root,binding,adapter,continuing=false,sender,o
   const narrow=binding.runId ? binding.narrow : binding.intakeProject ? {} : draftScope(binding,snap,run)
   const current={projectId:snap.projectId,map:run.map,runId:run.runId,scope:run.scope,
     strategy:run.strategy,target:run.target,revision:snap.revision,head:snap.head,narrow}
+  if (sender && binding.continuity?.hostGaps &&
+      (!observation?.forced || binding.relayOwner!=='codex-'+hash(sender))) fail()
   const repair=(binding.continuity?.hostGaps || sender && observation?.forced && binding.directMap) &&
     hostRecheck(run,binding.owner ?? binding.relayOwner)
   // An observer inherits neither execution nor certification. Keep holding
