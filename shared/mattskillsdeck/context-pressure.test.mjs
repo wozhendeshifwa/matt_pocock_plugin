@@ -1334,6 +1334,8 @@ test('official app-server transfer is unique, scoped, and requires exact receive
   await resumeInterrupted(y)
   assert.equal((await y.read(y.opt)).autonomous,false)
   await assert.rejects(serverClaim(y.root,y.id,{sha256},y.opt))
+  await retryTurn(y,{trigger:null,error:null,text:prompt})
+  assert.equal((await y.read(y.opt)).autonomous,false)
   const z=await fixture(t,{existingHome:x.home,text:prompt})
   assert.equal((await z.read()).autonomous,false)
   await assert.rejects(serverClaim(z.root,z.id,args,z.opt))

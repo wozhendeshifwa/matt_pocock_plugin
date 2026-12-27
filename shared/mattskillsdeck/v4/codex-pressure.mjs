@@ -615,7 +615,7 @@ function consume(frame, row) {
       if (frame.first && frame.lead && !frame.delegated && text.startsWith('MattSkillsDeck 官方接续 ')) {
         const [label,source,turn]=text.split('\n')[0].split(' ').slice(1)
         if (uuid.test(source) && uuid.test(turn) && source!==frame.id)
-          frame.serverPrompt={source,turn,hash:digest(text)}
+          frame.serverPrompt={source,turn,hash:digest(text),queued:frame.task}
       }
       if (frame.expectSkill) {
         const expected=frame.expectSkill
@@ -840,12 +840,17 @@ async function samplePressure(root,id,identity,options) {
     frame=await sampleFile(await indexedFile(id,root,dir),id,root,env,now,dir)
     if (frame.serverPrompt && !frame.intent) {
       const {source,turn,hash}=frame.serverPrompt
+      // Live delivery files are observations, never cached transcript facts.
+      frame={...frame,transfer:undefined}
       const proof=await serverReceipt(dir,source,turn)
       if (proof?.target===frame.id && proof.prompt===hash && same(proof.root,root) &&
           (!frame.acceptedServer || frame.acceptedServer===proof.sha) &&
           proof.file===checkpointName(turn) && uuid.test(proof.turn)) {
-        frame.parentTurn=proof.turn
-        frame.transfer={source,id:proof.file.slice(0,-3),hashes:[proof.sha],server:true}
+        const queued=JSON.parse(await readRecord(path.join(dir,'deck-relay-v1',source+'-'+turn+'.queued'),16384))
+        if (queued.target===id && queued.turn===frame.serverPrompt.queued) {
+          frame.parentTurn=proof.turn
+          frame.transfer={source,id:proof.file.slice(0,-3),hashes:[proof.sha],server:true}
+        }
       }
     }
     // Live ownership is a sample, not a transcript event. An early probe
