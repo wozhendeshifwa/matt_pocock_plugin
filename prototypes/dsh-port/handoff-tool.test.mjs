@@ -123,6 +123,9 @@ async function setup(t, direct=false) {
     const prompt = sent.find(item => item.agent === agent).message.content[0].text
     const request = JSON.parse(prompt.match(/deck_handoff_start\((\{[^)]+"verify":true\})\)/u)[1])
     const result = await run(request, agent)
+    const schema=tools.definition.output.schema
+    assert.equal(schema.additionalProperties,false)
+    for(const key of Object.keys(result)) assert.ok(Object.hasOwn(schema.properties,key),'Undeclared handoff result: '+key)
     assert.equal(result.status, 'verified')
     assert.equal(result.sessionId, agent.id)
     assert.equal(result.workspaceId, workspace.id)
@@ -756,6 +759,16 @@ async function queuedFactoryTransfer(t) {
   x.add(agent,'user/message',message)
   return {x,agent}
 }
+
+test('native receiver output schema covers project reads without admitting command text or output',async t=>{
+  const x=await setup(t)
+  const activity=x.tools.definition.output.schema.properties.recentActivity
+  assert.equal(activity?.type,'array')
+  assert.equal(activity.items.type,'object')
+  assert.equal(activity.items.additionalProperties,false)
+  assert.deepEqual(activity.items.required.toSorted(),['seq','status','tool'])
+  assert.deepEqual(activity.items.properties,{seq:{type:'integer'},tool:{type:'string'},status:{type:'string'},file:{type:'string'}})
+})
 
 test('direct factory transfer retains the actual source and accepted receipt without a composer draft',async t=>{
   const {x,agent}=await queuedFactoryTransfer(t)

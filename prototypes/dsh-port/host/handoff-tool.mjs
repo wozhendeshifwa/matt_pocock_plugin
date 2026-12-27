@@ -845,7 +845,10 @@ export function registerHandoffTool(ctx, owner = ctx) {
     output: {
       schema: { type: 'object', additionalProperties: false, required: ['status'],
         properties: { status: { type: 'string' }, sessionId: { type: 'string' }, source: { type: 'string' },
-          workspaceId: { type: 'string' }, file: { type: 'string' }, sha256: { type: 'string' }, revision: { type: 'integer' }, request:{type:'string'} } },
+          workspaceId: { type: 'string' }, file: { type: 'string' }, sha256: { type: 'string' }, revision: { type: 'integer' }, request:{type:'string'},
+          recentActivity: { type: 'array', items: { type: 'object', additionalProperties: false,
+            required: ['seq','tool','status'], properties: { seq: { type: 'integer' }, tool: { type: 'string' },
+              status: { type: 'string' }, file: { type: 'string' } } } } } },
       render: (_, result) => [{ type: 'text', text: JSON.stringify(result) }],
     },
     async execute(args, exec) {
