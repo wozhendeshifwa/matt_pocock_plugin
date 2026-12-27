@@ -90,7 +90,7 @@ test('one missing condition blocks the entire single ticket even when the select
   await apply(confirm('draft',{condition:'preserve'}),owner)
   assert.deepEqual((await read()).available,['c1','draft'])
 })
-const unmetEnvironment=['测试环境尚未满足','执行环境尚未搭建','环境尚未配置','环境尚未安装']
+const unmetEnvironment=['测试环境尚未满足','执行环境尚未搭建','环境尚未配置','环境尚未安装','未启动测试环境','尚未配置']
 test('negative scenarios in the expected behavior are not availability declarations',async t=>{
   const item=ticket(50,'Restore focus',{
     expected:'环境不可用时应阻止开工，提示测试环境尚未满足、执行环境尚未搭建或复核人尚未到位',
@@ -99,6 +99,16 @@ test('negative scenarios in the expected behavior are not availability declarati
   const {apply,read}=await factory(t,standalone,[item])
   await apply(confirm(),owner)
   assert.deepEqual((await read()).available,['c1'])
+})
+for(const [field,value] of [
+  ['proof','Codex 与 DSH 环境已就绪，单阶段计划未启动任务'],
+  ['evidence','双端未启动任务的面板原始截图和日志'],
+]) test('an inactive task is valid '+field+' when resources are ready',async t=>{
+  const item=ticket(50,'Restore focus',field==='evidence'?{evidence:value}:{})
+  const {apply,read}=await factory(t,standalone,[item])
+  await apply(confirm('c1',field==='proof'?{proof:value}:{}),owner)
+  assert.deepEqual((await read()).available,['c1'])
+  await apply(start,owner)
 })
 for(const [field,confirmation,value] of [
   ['role','qualification','复核人尚未到位'],

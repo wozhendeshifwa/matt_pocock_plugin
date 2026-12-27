@@ -21,17 +21,23 @@ export function startsWork(event){
   return event.op==='progress' && (event.state==='running' || event.workerId || event.inputs || event.task)
 }
 
+// A setup verb may describe the feature under test. Require an adjacent
+// resource ("环境未启动", "未启动测试环境") or a standalone status.
+const setupResource='(?:(?:测试|执行|验证|运行)?环境(?:条件|要求)?|(?:复核|审查|审核|执行|测试|验证)(?:人员?|者|员)|角色|资格|资质|权限|凭据|证据|codex|dsh)'
+const setupStatus='(?:尚|仍|暂|还)?(?:未|待|没有|没能|无法)(?:满足|搭建|配置|安装|到位|启用|启动)'
+const setupGap=new RegExp(`${setupResource}${setupStatus}|${setupStatus}${setupResource}|^${setupStatus}$`,'u')
+
 // Only capacity declarations make a claim about resources. A status can come
 // before or after the resource name, or in a clause of a longer confirmation.
 function resourceGap(value){
   const text=normalizedText(value).replace(/\b(is|are|has|have|was|were)n['’]t\b/gu,'$1 not')
     .replace(/[\p{P}\p{S}\s]+/gu,' ').trim()
   const compact=text.replace(/ /g,'')
-  const unconfirmed=/(?:未|待|没有|没能|无法)(?:明确|指定|分配|安排|提供|补充?|确认|核实|核验|验证|落实|就绪|准备好|通过|具备|满足|搭建|配置|安装|到位|启用|启动)/u
+  const unconfirmed=/(?:未|待|没有|没能|无法)(?:明确|指定|分配|安排|提供|补充?|确认|核实|核验|验证|落实|就绪|准备好|通过|具备)/u
   const missing=/(?:缺|无|没有|未找到|未配备|不符合|不满足)(?:可用的?)?(?:独立)?(?:复核|审查|审核|执行|测试|验证)?(?:人员?|者|员)?的?(?:资格|资质|凭据|证据|证明|环境|角色|权限)/u
   const absent=/(?:缺|无|没有|未找到|未配备)(?:可用的?|合格的?)?(?:独立)?(?:复核|审查|审核|执行|测试|验证)(?:人员?|者|员)/u
   const invalid=/(?:资格|资质|凭据|证据|环境|角色|执行者|复核人)(?:暂?无|没有|不足|不符|未知|不满足)/u
-  if([unconfirmed,missing,absent,invalid].some(pattern=>pattern.test(compact)) ||
+  if([setupGap,unconfirmed,missing,absent,invalid].some(pattern=>pattern.test(compact)) ||
       /不可用|无法使用|离线|缺失|缺少|缺乏|不具备|不具有|待定|不合格/u.test(compact)) return true
 
   return /\b(?:unassigned|unspecified|unqualified|unavailable|unverified|unconfirmed|offline|missing|ineligible)\b/u.test(text) ||
