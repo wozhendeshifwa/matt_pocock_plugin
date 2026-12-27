@@ -189,6 +189,21 @@ test('linked worktree starts independently and its candidate must belong to the 
   const reported=await apply(root,owner,{...item,op:'evidence',kind:'codex',result:'pass',
     proof:folder+'desktop.md:1',observation:{checks:[row]}})
   assert.equal(reported.runs[0].schedule.requests.find(r=>r.id===request.id)?.status,'passed')
+  const failure={...item,op:'evidence',kind:'codex',result:'fail',proof:'刷新后草稿丢失，未能保存原件'}
+  const failedCheck={id:row.id,result:'fail',host:'codex'}
+  const failedReport={...failure,projectId,head,map:'42',revision:reported.revision,requestId:'lost-draft'}
+  for (const conflict of [{host:'dsh'},{head:'old'},{loaded:{source:'dsh:factory-panel'}},
+    {loaded:{projectId:'other'}},{loaded:{map:'43'}},{loaded:{head:'old'}},
+    {trace:{kind:'dsh'}},{trace:{head:'old'}},{trace:{actor:worker}}]) {
+    for (const stageOnly of [false,true]) {
+      const observation={checks:[failedCheck,{...failedCheck,id:'second',...conflict}]}
+      await assert.rejects(writeFactory(root,{...failedReport,...(stageOnly && {stageOnly}),observation},undefined,()=>owner),/宿主/)
+    }
+  }
+  const unchanged=await readFactory(root)
+  assert.equal(unchanged.revision,reported.revision)
+  assert.deepEqual(unchanged.runs[0].registrations,reported.runs[0].registrations)
+  assert.equal(unchanged.runs[0].schedule.requests.find(r=>r.id===request.id)?.status,'passed')
   await assert.rejects(sign(other,'spec',2),/复用/)
   const fourth='codex-'+'5'.repeat(64)
   const stage=(actor,kind,n)=>apply(root,actor,{...item,op:'evidence',kind,result:'pass',proof:source+':'+n,
@@ -225,6 +240,8 @@ test('linked worktree starts independently and its candidate must belong to the 
   const changed=await readFactory(root)
   assert.notEqual(changed.runs[0].status,'accepted')
   assert.notEqual(changed.runs[0].execution.a.phase,'accepted')
+  const failed=await apply(root,owner,{...failure,observation:{checks:[failedCheck]}})
+  assert.equal(failed.runs[0].registrations.find(r=>r.revision===failed.revision)?.proofState,'unverified')
 })
 
 test('a revised condition cannot reuse the earlier observation, whose original binding remains readable',async()=>{
