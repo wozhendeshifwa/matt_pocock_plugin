@@ -1271,15 +1271,39 @@ test('official app-server transfer is unique, scoped, and requires exact receive
     active.paused=true
     await assert.rejects(serverClaim(y.root,y.id,{sha256},y.opt))
     delete active.paused
+    active.registrations=[{criterion:'t',kind:'test',status:'pending',proof:'private'}]
+    const info=await serverClaim(y.root,y.id,{sha256},y.opt)
+    assert.deepEqual(info.handoff.unresolvedRegistrations,[{criterion:'t',kind:'test',status:'pending'}])
+    await assert.rejects(serverClaim(y.root,y.id,{sha256,verified:'verified source',next:'continue task'},y.opt),/Pending factory/)
+    active.registrations=[]
   }
   const verify=await serverClaim(y.root,y.id,{sha256},y.opt)
   assert.equal(verify.source,x.id)
   assert.equal(verify.status,'verified')
+  if(order===factoryOrder){
+    assert.equal(verify.handoff.map,'219')
+    assert.equal(verify.handoff.revision,2)
+    assert.deepEqual(verify.handoff.activeWorkers,['t'])
+    assert.equal(verify.handoff.paused,false)
+    assert.equal(verify.handoff.sourceWrites,'locked')
+  }
+  if(!interrupted && order===factoryOrder) {
+    await y.event({type:'item_completed',turn_id:y.turn_id,item:{type:'McpToolCall',server:'deck-sidebar-probe',
+      status:'completed',tool:'deck_handoff_claim',arguments:{sha256},result:{structuredContent:verify}}})
+    y.turn_id=await retryTurn(y,{trigger:null,error:null,text:'补查原交接状态，按原范围核验并认领。SHA-256 '+sha256})
+    assert.equal((await serverClaim(y.root,y.id,{sha256},y.opt)).status,'verified')
+  }
+  if(!interrupted && order!==factoryOrder) {
+    await retryTurn(y,{trigger:null,error:null,text:'补查原交接状态，按原范围核验并认领。SHA-256 '+sha256})
+    await assert.rejects(serverClaim(y.root,y.id,{sha256},y.opt),/No matching active recipient/)
+    return
+  }
   assert.equal((await y.read()).autonomous,false)
   const args={sha256,verified:'verified source',next:'continue task'}
   await assert.rejects(serverClaim(y.root,y.id,{...args,sha256:'0'.repeat(64)},y.opt))
   const results=await Promise.allSettled([1,2].map(()=>serverClaim(y.root,y.id,args,y.opt)))
   assert.equal(results.filter(r=>r.value?.status==='accepted').length,1)
+  await assert.rejects(serverClaim(y.root,y.id,{sha256},y.opt),/Already claimed/)
   assert.equal((await y.read(y.opt)).autonomous,true)
   await y.append('response_item',userText('停止所有任务'))
   await resumeInterrupted(y)

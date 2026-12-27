@@ -361,6 +361,7 @@ async function claimed(frame, dir, adapter, prospective) {
         const observation={ticket:frame.renewTicket,reader:frame.id}
         const current=await liveHandoff(frame.root,binding,adapter,frame.confirmed===proof,undefined,observation)
         frame.coordination=current.freshReview ? {action:'reverify'} : observation.plan
+        frame.handoff=observation.handoff
         frame.acceptance=proof
         frame.binding=binding
       } else if (parent.binding || frame.resumeClaim) return false
@@ -489,6 +490,14 @@ function consume(frame, row) {
       frame.heldRelay=undefined
       frame.resumeClaim=false
       if (!frame.completed || p.turn_attribution?.turn_trigger!=='composer') frame.discussion=undefined
+      // A recipient can finish its first read without claiming. Permit one
+      // follow-up inspection in that same chat only after a native verified
+      // result. The original queue, live sender and exclusive claim still apply.
+      frame.pendingInspection=frame.completed && frame.lead && !frame.intent && !frame.retired &&
+        !frame.monitoring && !frame.dispatch && !frame.saved && !frame.serverPrompt?.recheck &&
+        !attr?.parent_turn_id && !attr?.initiating_agent_path && attr?.turn_trigger==null &&
+        frame.inspection && {prompt:frame.serverPrompt,sha:frame.inspection,queued:frame.task}
+      frame.inspection=undefined
       frame.completed=false
       frame.renewTicket=undefined
       if (frame.dispatch) frame.retired=true
@@ -539,6 +548,12 @@ function consume(frame, row) {
       ? {tool:p.item.tool,args:p.item.arguments,result:p.item.result?.structuredContent}
       : localClientReceipt(frame,p.item)
     const {tool,args,result}=receipt??{}
+    if (frame.serverPrompt && tool==='deck_handoff_claim') {
+      frame.inspection=p.item.status==='completed' && result?.status==='verified' && result.target===frame.id &&
+        result.source===frame.serverPrompt.source && result.turn===frame.serverPrompt.turn &&
+        result.sha256===args?.sha256 && /^[a-f0-9]{64}$/.test(args.sha256) && Object.keys(args).length===1
+        ? args.sha256 : undefined
+    }
     if (tool==='deck_handoff_save' && result?.created && typeof result.prompt==='string' &&
         result.file===checkpointName(frame.task) && !frame.saved)
       frame.saved={sha:result.sha256,prompt:digest(result.prompt)}
@@ -568,6 +583,14 @@ function consume(frame, row) {
   if (row.type === 'response_item' && p.type === 'message' && p.role === 'user') {
     const text = p.content?.map(x=>x.text ?? '').join('\n') ?? ''
     if (!text.startsWith('<environment_context>') && !text.startsWith('# AGENTS.md instructions')) {
+      const inspection=frame.pendingInspection
+      frame.pendingInspection=undefined
+      if (inspection && frame.first && p.content.length===1 && p.content[0].type==='input_text' &&
+          text.trim()==='补查原交接状态，按原范围核验并认领。SHA-256 '+inspection.sha) {
+        frame.serverPrompt={...inspection.prompt,recheck:true,queued:inspection.queued}
+        frame.first=false
+        return
+      }
       if (frame.first && frame.lead && !frame.delegated && text.startsWith('MattSkillsDeck 官方接续 ')) {
         const [label,source,turn]=text.split('\n')[0].split(' ').slice(1)
         if (uuid.test(source) && uuid.test(turn) && source!==frame.id)
@@ -589,6 +612,7 @@ function consume(frame, row) {
         const question=/^(?:达到|已达到)上下文预警[，,]为什么没有(?:自动)?交接(?:到)?新会话[?？]?$/.test(line)
         const repair=frame.pressureQuestion && /^(?:请)?修复(?:这个|此)断点[。！!]?$/.test(line)
         frame.pressureQuestion=question
+        if (question || repair) frame.latestUpdate=line
         if (question || repair || /^(?:hi|hello|在吗|还在吗|进度如何)\s*[?？!！]*$/i.test(line)) return
       }
       if(!text.startsWith('<skill>') && !frame.serverPrompt) {
@@ -759,7 +783,7 @@ async function sampleFile(file, id, root, env, now, dir=home()) {
           const header=line.toString('utf8',0,260)
           if (/^\s*\{/.test(header) && (/"(session_meta|turn_context|task_started|task_complete|turn_aborted|token_count|compacted|context_compacted)"/.test(header) ||
             /"role":\s*"user"/.test(header) || (frame.first && /"name":\s*"create_thread"/.test(header)) ||
-            (/"item_(started|completed)"/.test(header) && /"(create_thread|deck_handoff_save|deck_context_pressure)"|pressure-tools\.mjs/.test(line.toString('utf8',0,1024))))) {
+            (/"item_(started|completed)"/.test(header) && /"(create_thread|deck_handoff_save|deck_handoff_claim|deck_context_pressure)"|pressure-tools\.mjs/.test(line.toString('utf8',0,1024))))) {
             consume(frame, JSON.parse(line.toString('utf8')))
           }
         }
@@ -892,7 +916,8 @@ export async function serverClaim(root,id,args,options={}) {
       !same(proof.root,root) || proof.file!==checkpointName(turn) || !uuid.test(proof.turn))
     throw Error('No matching active recipient')
   const queued=JSON.parse(await readRecord(path.join(dir,'deck-relay-v1',source+'-'+turn+'.queued'),16384))
-  if (queued.target!==id || queued.turn!==(frame.resumed ? frame.task : frame.turn)) throw Error('Delivery not confirmed for this turn')
+  const original=frame.serverPrompt.queued ?? (frame.resumed ? frame.task : frame.turn)
+  if (queued.target!==id || queued.turn!==original) throw Error('Delivery not confirmed for this turn')
   const stem=proof.file.slice(0,-3)
   const receipt={id:stem,sessionId:id,verified:verified??'inspect only',next:next??'verify scope'}
   const file=path.join(root,'.scratch','handoff',proof.file)
@@ -900,7 +925,12 @@ export async function serverClaim(root,id,args,options={}) {
   const parent=await load(source)
   const probe={...frame,parentTurn:proof.turn,transfer:{source,id:stem,hashes:[sha256],server:true}}
   if(digest(body)!==sha256 || !await claimed(probe,dir,options.adapter,receipt)) throw Error('Stale delivery or scope')
+  if (await lstat(file+'.claim').then(()=>true,e=>{if(e.code!=='ENOENT')throw e;return false}))
+    throw Error('Already claimed or cancelled. Do not resend.')
+  if (!inspect && probe.handoff?.unresolvedRegistrations?.length) throw Error('Pending factory registration')
   if(inspect) return {status:'verified',source,target:id,turn,sha256,root,file:proof.file,
+    ...(probe.handoff && {handoff:{...probe.handoff,sourceWrites:'locked',sourceTurn:proof.turn,
+      instruction:'已复核来源交接锁、实时地图、暂停与在途执行。以本次核验为准，旧快照只作线索。仅在无冲突时独占认领，按协调范围复验，不代签。'}}),
     sourceRequest:parent.sourceRequest,latestUpdate:parent.latestUpdate,snapshot:body.toString().split('\n').slice(6).join('\n')}
   const h=await open(file+'.claim','wx',0o600)
   try{await h.writeFile(JSON.stringify(receipt));await h.sync()}finally{await h.close()}

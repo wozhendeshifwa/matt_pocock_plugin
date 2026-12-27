@@ -385,5 +385,16 @@ export async function liveHandoff(root,binding,adapter,continuing=false,sender,o
   if (!latest || latest.runId!==run.runId || latest.paused || latest.status!==run.status ||
       JSON.stringify(latest.execution)!==JSON.stringify(run.execution)) fail()
   if (recheck) await recheck()
+  if (observation?.reader && latest.execution) {
+    const last=latest.events?.at(-1)
+    observation.handoff={map:latest.map,revision:next.revision,head:next.head,paused:latest.paused===true,
+      lastCompleted:last && {revision:last.revision,op:last.op,section:last.section,kind:last.kind,
+        result:last.result,criterion:last.criterion,at:last.at},
+      unresolvedRegistrations:latest.registrations?.filter(r=>['pending','conflict'].includes(r.status))
+        .map(({criterion,kind,status})=>({criterion,kind,status})),
+      activeWorkers:pendingRows(latest).filter(([,row])=>isOccupied(row)).map(([id])=>id),
+      pending:pendingRows(latest).map(([id,row])=>({id,phase:row.phase})),
+      coordination:observation.plan, guidance:coordinationNotice(observation.plan)}
+  }
   return current
 }
