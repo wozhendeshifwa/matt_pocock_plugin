@@ -117,7 +117,7 @@ try {
         assert.ok(text.includes(temp));
         assert.match(text, zh ? /自主 · 单阶段执行，限已授权范围。/ : /Autonomous · Single stage, within authority\./);
         assert.doesNotMatch(text, platform === 'dsh' ? /deck_handoff_save/ : dshConsent);
-        assert.match(text, platform === 'dsh' ? dshConsent : codexRelay);
+        assert.doesNotMatch(text, platform === 'dsh' ? dshConsent : codexRelay);
         if (name === 'code-review') assert.doesNotMatch(text, /deck_issue_report/);
         load.click();
         await wait(()=>drafts.length > before+1);

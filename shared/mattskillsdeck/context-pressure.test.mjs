@@ -5,6 +5,7 @@ import {randomUUID,createHash} from 'node:crypto'
 import {mkdtemp,writeFile,appendFile,mkdir,rm,realpath,readFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
+import {pathToFileURL} from 'node:url'
 import {pressureLimits,pressureState,pressureNotice} from './context-pressure.mjs'
 import {preflightHandoff,delegationRequest,codexPressure,requireBusiness,saveCodexHandoff} from './v4/codex-pressure.mjs'
 import {factoryPrompt} from './v4/factory-prompt.mjs'
@@ -15,6 +16,17 @@ import {experimentDraft} from './v4/experiment.mjs'
 import {runsFrom} from './v4/run.mjs'
 
 const input={key:'a',model:'model',sequence:10,used:7000,window:10000,autonomous:true}
+const factoryOrder='继续启动软件工厂，按照 #219 规格地图，从 #220 开始，完全自主、静默输入，持续推进所有子票，直到完成双端验收交付。'
+test('global pressure: explicit factory and plain autonomous instructions, never examples',async()=>{
+  const {directFactoryScope,directAutonomy}=await import('./context-pressure.mjs')
+  assert.deepEqual(directFactoryScope(factoryOrder),{map:'219',child:'220'})
+  assert.deepEqual(directFactoryScope('启动软件工厂，按照 #91 规格地图，完全自主、静默输入，持续推进所有子票，直到完成双端验收交付。'),{map:'91',child:undefined})
+  assert.equal(directAutonomy('请完全自主、静默输入，持续推进当前任务直到完成验收。'),true)
+  for(const text of ['先暂停，'+factoryOrder,'请翻译：'+factoryOrder,'“'+factoryOrder+'”',factoryOrder+'不要自动交接',factoryOrder+'？',factoryOrder.replace('220','219'),factoryOrder.replace('完全自主','按需交互'),'完全自主、静默输入，直到验收吗？','修复自动交接机制']){
+    assert.equal(directFactoryScope(text),undefined)
+    assert.equal(directAutonomy(text),false)
+  }
+})
 test('thresholds compare actual samples, warn on projected overflow and preserve valid settings',()=>{
   for(const [used,phase] of [[6999,'normal'],[7000,'warn'],[7999,'warn'],[8000,'handoff'],[10200,'handoff']]){
     const s=pressureState(null,{...input,used})
@@ -47,10 +59,10 @@ test('compaction, duplicate events and model changes never unlock a pending hand
 const project = {head:'abc',projectId:'test',revision:2,cliPath:'/deck/cli.mjs'}
 const run = {mode:'autonomous',map:'42',scope:'workflow',strategy:'parallel'}
 const userText = (text) => ({type:'message',role:'user',content:[{type:'input_text',text}]})
-async function fixture(t,{subagent=false,interactive=false,fork=false,delegated=false,existingHome,parentTurn,composer=false,text}={}) {
+async function fixture(t,{subagent=false,interactive=false,fork=false,delegated=false,existingHome,parentTurn,composer=false,text,sessionId,serverTurn}={}) {
   const home=existingHome ?? await mkdtemp(join(await realpath(tmpdir()),'ctx-meter-'))
   if (!existingHome) t.after(()=>rm(home,{force:true,recursive:true}))
-  const id=randomUUID(), root=join(home,'project'), turn_id='019bcdef-abcd-7'+randomUUID().slice(15)
+  const id=sessionId??randomUUID(), root=join(home,'project'), turn_id=serverTurn??'019bcdef-abcd-7'+randomUUID().slice(15)
   if (!existingHome) {await mkdir(root);await mkdir(join(home,'sessions'))}
   const file=join(home,'sessions','rollout-'+id+'.jsonl')
   const db=new DatabaseSync(join(home,'state_5.sqlite'))
@@ -68,7 +80,8 @@ async function fixture(t,{subagent=false,interactive=false,fork=false,delegated=
   }
   await event({type:'task_started',turn_id,turn_attribution:delegated?
     {turn_trigger:'app_tool_create_thread',parent_turn_id:parentTurn??randomUUID(),initiating_agent_path:null}:composer?{turn_trigger:"composer"}:undefined})
-  await append('turn_context',{turn_id,model:'test'})
+  await append('turn_context',{turn_id,model:'test',approval_policy:'on-request',
+    sandbox_policy:{type:'workspace-write',network_access:false}})
   await append('response_item',userText(text ?? (delegated?'# AGENTS.md instructions for project':
     interactive?'ordinary interactive request':contextRequest('skill',{host:'codex',mode:'autonomous',executionScope:'stage',skill:'diagnosing-bugs'},'zh'))))
   const tokens=n=>event({type:'token_count',info:{model_context_window:10000,
@@ -486,6 +499,19 @@ test('pressure tool exposes preflight and prediction separately',async()=>{
   assert.equal(tool.inputSchema.properties.predicted.type,'integer')
   assert.equal(tool.inputSchema.properties.handoffSha256.pattern,'^[0-9a-f]{64}$')
   await assert.rejects(pressureAction(tool.name,'.','invalid',{handoffSha256:'bad'}))
+})
+test('global pressure: host-resolved non-project chats can read and claim only in their exact cwd',async t=>{
+  const {pressureRoot}=await import('../../prototypes/upstream-port/pressure-tools.mjs')
+  const x=await fixture(t)
+  const project={source:'state_5',cwd:x.root,threadId:x.id,sourceConflict:false,projectRoot:null}
+  for(const tool of ['deck_context_pressure','deck_handoff_claim']){
+    assert.equal(pressureRoot(tool,project),x.root)
+    assert.throws(()=>pressureRoot(tool,{...project,sourceConflict:true}))
+    assert.throws(()=>pressureRoot(tool,{...project,source:'rollout'}))
+    assert.throws(()=>pressureRoot(tool,{...project,cwd:undefined}))
+  }
+  assert.throws(()=>pressureRoot('deck_handoff_save',project))
+  assert.throws(()=>pressureRoot('deck_factory_write',project))
 })
 
 function savedEvent(x,result){
@@ -971,4 +997,559 @@ test('handoff remote check retries only a disconnected read, never a write or an
     else await assert.rejects(request)
     assert.equal(calls,retry?2:1)
   }
+})
+test('host hook blocks business at 80% independently of Deck calls', async t=>{
+  const {pressureHook}=await import('./v4/pressure-hook.mjs')
+  const x=await fixture(t)
+  const call=(tool_name='Bash')=>pressureHook({hook_event_name:'PreToolUse',session_id:x.id,cwd:x.root,tool_name},x.opt)
+  await x.tokens(7999)
+  const before=await call()
+  assert.match(before.systemMessage,/预警/)
+  assert.equal(before.hookSpecificOutput,undefined)
+  assert.deepEqual(await call(),{})
+  await x.tokens(8000)
+  await x.tokens(1234)
+  assert.equal((await call()).hookSpecificOutput.permissionDecision,'deny')
+  assert.deepEqual(await call('mcp__deck-sidebar-probe__deck_handoff_save'),{})
+  const y=await fixture(t,{interactive:true})
+  await y.tokens(9500)
+  const ordinary=await pressureHook({hook_event_name:'PreToolUse',session_id:y.id,cwd:y.root,tool_name:'Bash'},y.opt)
+  assert.match(ordinary.systemMessage,/不满足接续条件/)
+  assert.equal(ordinary.hookSpecificOutput,undefined)
+})
+test('global pressure: ordinary chats transfer at 80% without changing execution rights',async t=>{
+  const {pressureHook}=await import('./v4/pressure-hook.mjs')
+  const x=await fixture(t,{composer:true,interactive:true})
+  const warn=(event='PreToolUse')=>pressureHook({session_id:x.id,cwd:x.root,turn_id:x.turn_id,hook_event_name:event},x.opt)
+  await x.tokens(6999)
+  assert.deepEqual(await warn(),{})
+  await x.tokens(7000)
+  assert.deepEqual(await warn('PreModelRequest'),{})
+  const message=await warn()
+  assert.match(message.systemMessage,/70/)
+  assert.equal(message.hookSpecificOutput,undefined)
+  assert.deepEqual(await warn(),{})
+  await x.tokens(8100)
+  let launched=0
+  const result=await pressureHook({session_id:x.id,cwd:x.root,turn_id:x.turn_id,hook_event_name:'PreToolUse'},
+    {...x.opt,launch:async()=>{launched++;return 'queued'}})
+  assert.equal(result.hookSpecificOutput.permissionDecision,'deny')
+  assert.equal(launched,1)
+  assert.equal((await x.read()).locked,true)
+  assert.equal((await x.read()).autonomous,false)
+  assert.equal((await x.read()).relayEligible,true)
+  await assert.rejects(saveCodexHandoff(x.root,x.id,'Do not enable manual forwarding',x.opt))
+})
+test('ordinary chat keeps live user answers without interpreting the question as an instruction',async t=>{
+  for(const [answer,allow] of [['普通模式也适用',true],['先暂停',false],['不要自动交接',false]]){
+    const x=await fixture(t,{composer:true,text:'核对报表，保留当前权限'})
+    const replies=[{questionItemId:'q1',question:'需要暂停或停止吗？',answer}]
+    await x.append('response_item',userText('<send_user_message_question_reply>\n'+JSON.stringify(replies)+'\n</send_user_message_question_reply>'))
+    await x.append('response_item',userText('请注意第二列。'))
+    await x.tokens(8070)
+    const state=await x.read()
+    assert.equal(state.relayEligible,allow,answer)
+    assert.equal(state.autonomous,false)
+    assert.equal(state.locked,allow)
+  }
+})
+test('ordinary source honors a later pause, final response, abort, and opt-out',async t=>{
+  for(const stop of ['暂停','这个任务先暂停','这项工作停一下','现在把这个任务停止','结束任务','不要自动交接','stop','final','abort']){
+    const x=await fixture(t,{composer:true,text:'分析报表，请先问我再修改'})
+    if(stop==='final')await x.append('response_item',{type:'message',role:'assistant',phase:'final_answer',content:[{type:'output_text',text:'已说明'}]})
+    else if(stop==='abort')await x.event({type:'turn_aborted',turn_id:x.turn_id})
+    else await x.append('response_item',userText(stop))
+    await x.tokens(8100)
+    assert.equal((await x.read()).relayEligible,false,stop)
+  }
+})
+test('an English interactive workflow can relay without promoting its execution mode',async t=>{
+  const text=factoryPrompt(project,{...run,mode:'interactive'},{host:'codex',language:'en'})
+  const x=await fixture(t,{composer:true,text})
+  await x.tokens(8100)
+  const state=await x.read()
+  assert.equal(state.autonomous,false)
+  assert.equal(state.relayEligible,true)
+})
+test('concurrent hooks confirm the same delivery even when the other launcher owns it',async t=>{
+  const {pressureHook}=await import('./v4/pressure-hook.mjs')
+  const x=await fixture(t,{composer:true,interactive:true})
+  await x.tokens(8100)
+  for(const phase of ['existing','reserved','queued','inactive','unconfirmed']){
+    const input={session_id:x.id,cwd:x.root,turn_id:x.turn_id,hook_event_name:'PreToolUse'}
+    const opt={...x.opt,launch:async()=>phase,confirm:async(root,id,task)=>{
+      assert.deepEqual([root,id,task],[x.root,x.id,x.turn_id])
+      return 'accepted'
+    }}
+    assert.match((await pressureHook(input,opt)).hookSpecificOutput.permissionDecisionReason,/已确认接手/,phase)
+    const closing={...input,hook_event_name:'Stop'}
+    assert.equal((await pressureHook(closing,{...opt,confirm:async()=>'pending'})).decision,'block')
+    assert.equal((await pressureHook(closing,opt)).decision,undefined)
+  }
+})
+test('global pressure: observer notifies the desktop once even without a normal tool',async t=>{
+  const {pressureHook}=await import('./v4/pressure-hook.mjs')
+  const x=await fixture(t,{composer:true,interactive:true})
+  const notices=[]
+  const input={session_id:x.id,cwd:x.root,turn_id:x.turn_id,hook_event_name:'PreModelRequest'}
+  const invoke=()=>pressureHook(input,{...x.opt,notify:(host,s)=>notices.push([host,s.percent])})
+  await x.tokens(6999)
+  await invoke()
+  await x.tokens(7000)
+  await Promise.all([invoke(),invoke()])
+  assert.match((await pressureHook({...input,hook_event_name:'PreToolUse'},x.opt)).systemMessage,/70/)
+  await x.tokens(8030)
+  await invoke()
+  await invoke()
+  assert.deepEqual(notices,[['Codex',70],['Codex',80.3]])
+})
+async function resumeInterrupted(x){
+  const turn_id=randomUUID()
+  await x.event({type:'task_started',turn_id,turn_attribution:{turn_trigger:'resume_interrupted_task',
+    root_turn_id:turn_id,parent_turn_id:null,initiating_agent_path:null}})
+  await x.append('turn_context',{turn_id,model:'test'})
+  return turn_id
+}
+test('native interrupted-task recovery keeps the same grant and checkpoint, never a stale sample',async t=>{
+  const x=await fixture(t,{composer:true,text:'继续自主推进，直到验收。'})
+  await x.tokens(7010)
+  assert.equal((await x.read()).autonomous,true)
+  const turn=await resumeInterrupted(x)
+  assert.equal((await x.read()).percent,null)
+  await x.tokens(8000)
+  const state=await x.read()
+  assert.equal(state.autonomous,true)
+  assert.equal(state.locked,true)
+  assert.equal(state.turn,turn)
+  assert.equal(state.task,x.turn_id)
+  await x.append('response_item',userText('停止'))
+  await resumeInterrupted(x)
+  await x.tokens(9100)
+  assert.equal((await x.read()).autonomous,false)
+})
+test('manual factory continuity needs the native source, explicit release, exclusive receipt and current owner',async t=>{
+  const x=await fixture(t,{composer:true,text:factoryOrder})
+  const y=await fixture(t,{existingHome:x.home,delegated:true,parentTurn:x.turn_id})
+  const owner='codex-'+createHash('sha256').update(y.id).digest('hex')
+  const runId='project/run1'
+  const active={...run,runId,map:'219',target:{kind:'map',number:219,parent:null},status:'running',
+    head:project.head,nodes:['verified'],events:[],criteria:[{id:'t',text:'#220 原始需求',status:'running',
+      blockedBy:[],counters:[{status:'passed'}]}],execution:{t:{owner,phase:'running',head:project.head,
+      revision:2,workspace:'b'.repeat(64),executor:'codex-'+'c'.repeat(64)}}}
+  const adapter={readFactory:async()=>({...project,runs:[active]}),checkDispatchTarget:async()=>{}}
+  const note='来源 '+x.id+' 原回合 '+x.turn_id+' #219'
+  const prompt='手动接续 '+note+' .scratch/219-resume-abc.md，SHA-256 '+createHash('sha256').update(note).digest('hex')+
+    ' 独占接手回执 .scratch/219-resume-abc.receipt.json 完全自主、静默输入'
+  await y.append('response_item',{type:'function_call_output',name:'create_thread',namespace:'codex_app',
+    output:'<codex_delegation><source_thread_id>'+x.id+'</source_thread_id><input>'+prompt+'</input></codex_delegation>'})
+  await mkdir(join(x.root,'.scratch'))
+  const base=join(x.root,'.scratch','219-resume-abc')
+  await writeFile(base+'.md',note)
+  const receipt={mode:'manual',threadId:y.id,runId,verified:'已核对最新范围',next:'复验第一项'}
+  await writeFile(base+'.receipt.json',JSON.stringify(receipt))
+  await y.tokens(8010)
+  assert.equal((await y.read({adapter})).autonomous,false)
+  for(const text of ['等一下，为什么没有上下文预警和自动交接','修复自动交接机制','修复后双端验收并交接'])
+    await x.append('response_item',userText(text))
+  await x.event({type:'item_completed',turn_id:x.turn_id,item:{type:'McpToolCall',server:'codex_app',
+    tool:'create_thread',arguments:{prompt,target:{type:'project',projectId:randomUUID(),environment:{type:'local'}}},
+    status:'completed',result:{content:[{type:'text',text:JSON.stringify({threadId:y.id,hostId:'local'})}]}}})
+  assert.equal((await y.read({adapter})).autonomous,false)
+  await x.event({type:'task_complete',turn_id:x.turn_id})
+  for(let i=0;i<3;i++) await resumeInterrupted(y)
+  await y.tokens(7010)
+  assert.equal((await y.read({adapter})).autonomous,true)
+  await y.append('response_item',userText('达到上下文预警，为什么没有交接新会话'))
+  await y.append('response_item',userText('修复这个断点'))
+  await y.append('response_item',userText('hello ?'))
+  await y.tokens(9100)
+  assert.equal((await y.read({adapter})).phase,'handoff')
+  const saved=await saveCodexHandoff(y.root,y.id,'已核对手动回执与同一地图，继续核对当前版本与在途执行者',{...y.opt,adapter})
+  assert.equal(saved.created,true)
+  for(const change of [{paused:true},{runId:'project/other'},{execution:{}}]){
+    assert.equal((await y.read({adapter:{readFactory:async()=>({...project,runs:[{...active,...change}]})}})).autonomous,false)
+  }
+  await writeFile(base+'.md','changed')
+  assert.equal((await y.read({adapter})).autonomous,false)
+  await assert.rejects(requireBusiness(y.root,y.id,{...y.opt,adapter}),/尚未核实/)
+  await writeFile(base+'.md',note)
+  await x.append('response_item',userText('停止所有任务'))
+  assert.equal((await y.read({adapter})).autonomous,false)
+})
+test('forced handover can coordinate fresh host verification while the execution gate remains closed',async t=>{
+  const x=await fixture(t,{composer:true,text:factoryOrder})
+  const owner='codex-'+createHash('sha256').update(x.id).digest('hex')
+  const row={owner,phase:'review',revision:1,workspace:'a'.repeat(64),executor:'codex-'+'b'.repeat(64),
+    commit:'c'.repeat(40),integration:'d'.repeat(40),candidate:'e'.repeat(64)}
+  const first={id:'t',text:'#220 原始需求',status:'blocked',blockedBy:[],missing:[],
+    sourceGaps:['codex','dsh'],counters:[{status:'passed',round:0}]}
+  const active={...run,map:'219',target:{kind:'map',number:219,parent:null},status:'rework',preflightBlocked:true,
+    runId:'map-219',head:project.head,nodes:['verified'],events:[],criteria:[first,
+      {...first,id:'later',text:'#221 下游',sourceGaps:undefined,blockedBy:['t']}],
+    execution:{t:row,later:{...row,phase:'rework'}}}
+  const snap={...project,projectId:intakeProject,runs:[active]}
+  let checked=0
+  const adapter={readFactory:async()=>snap,checkDispatchTarget:async()=>{throw Error('blocked by preflight')},
+    checkRemoteTarget:async()=>{checked++}}
+  const save=()=>saveCodexHandoff(x.root,x.id,'仅协调当前版本补证，保留所有门禁、历史凭据及失败记录',{...x.opt,adapter})
+  await x.tokens(8200)
+  for(const patch of [{sourceGaps:[]},{sourceGaps:['test']},{blockedBy:['later']},{counters:[{status:'failed',round:10}]}]){
+    active.criteria[0]={...first,...patch}
+    await assert.rejects(save())
+  }
+  active.criteria[0]=first
+  await assert.rejects(saveCodexHandoff(x.root,x.id,'仅协调当前版本补证，保留所有门禁、历史凭据及失败记录',{...x.opt,adapter,early:true}))
+  const saved=await save()
+  assert.equal(saved.created,true)
+  assert.ok(checked>0)
+  assert.equal(active.preflightBlocked,true)
+  assert.equal(first.status,'blocked')
+  const {liveHandoff}=await import('./v4/handoff-binding.mjs')
+  const doc=await readFile(join(x.root,'.scratch','handoff',saved.file),'utf8')
+  const binding=JSON.parse(doc.split('\n')[5].slice(8))
+  const recipient=randomUUID()
+  await assert.rejects(liveHandoff(x.root,binding,adapter,true,recipient,{forced:false}))
+  await assert.rejects(liveHandoff(x.root,binding,adapter,true,recipient,{forced:true}))
+  active.status='blocked'
+  await liveHandoff(x.root,binding,adapter,false,undefined,{reader:recipient})
+})
+test('global pressure: direct map scope verifies the owner, child, and live run before dispatch',async t=>{
+  const x=await fixture(t,{composer:true,text:factoryOrder})
+  const owner='codex-'+createHash('sha256').update(x.id).digest('hex')
+  const active={...run,map:'219',target:{kind:'map',number:219,parent:null},mode:'autonomous',scope:'workflow',
+    strategy:'persistent',status:'running',runId:'map-219',head:project.head,nodes:['verified'],
+    criteria:[{id:'t',text:'#220 原始需求',status:'running',blockedBy:[]}],execution:{t:{owner,phase:'running'}}}
+  active.events=[]
+  const snap={...project,projectId:intakeProject,runs:[]}
+  const adapter={readFactory:async()=>snap,checkDispatchTarget:async()=>{}}
+  const opt={...x.opt,adapter}
+  await x.tokens(7010)
+  assert.equal((await x.read(opt)).autonomous,false)
+  snap.runs=[active]
+  assert.equal((await x.read(opt)).autonomous,true)
+  await x.tokens(8000)
+  assert.equal((await x.read(opt)).locked,true)
+  for(const change of [{events:[{op:'pause',at:new Date(x.opt.now).toISOString()},{op:'resume'}]},
+      {paused:true},{scope:'stage'},{mode:'interactive'},{execution:{}},{criteria:[]},{map:'220'},{status:'accepted'}]){
+    snap.runs=[{...active,...change}]
+    assert.equal((await x.read(opt)).autonomous,false)
+    await assert.rejects(saveCodexHandoff(x.root,x.id,'Validate scope and owner',opt))
+  }
+  snap.runs=[active]
+  assert.equal((await x.read(opt)).autonomous,true)
+  await x.append('response_item',userText('仅暂停其他地图 #83'))
+  assert.equal((await x.read(opt)).autonomous,true)
+  await x.append('response_item',userText('等一下，为什么没有上下文预警和自动交接'))
+  assert.equal((await x.read(opt)).autonomous,false)
+  await assert.rejects(saveCodexHandoff(x.root,x.id,'Validate scope after stop',opt))
+})
+test('global pressure: a new instruction cannot carry a direct grant to a different task',async t=>{
+  const map=await fixture(t,{composer:true,text:factoryOrder})
+  await map.append('response_item',userText('仅暂停地图 #0219'))
+  assert.equal((await map.read()).intent,'stop')
+  for(const change of ['撤销','先别','改做 #218','换到 #300 地图','改为只做 #220','撤回']){
+    const x=await fixture(t,{composer:true,text:'完全自主，静默输入，持续推进本次任务，直到完成。'})
+    await x.tokens(8000)
+    assert.equal((await x.read()).autonomous,true)
+    await x.append('response_item',userText(change))
+    assert.equal((await x.read()).autonomous,false,change)
+  }
+})
+test('direct autonomous instruction survives task details, stops on withdrawal',async t=>{
+  const x=await fixture(t,{composer:true,text:'开始模型训练。继续自主推进，直到验收。策略由模型学习。'})
+  await x.tokens(8000)
+  assert.equal((await x.read()).locked,true)
+  await x.append('response_item',userText('暂停交接'))
+  assert.equal((await x.read()).autonomous,false)
+  for(const text of ['是否继续自主推进，直到验收？','不要继续自主推进，直到验收。','暂停交接。继续自主推进，直到验收。']){
+    const y=await fixture(t,{composer:true,text})
+    await y.tokens(8000)
+    assert.equal((await y.read()).autonomous,false)
+  }
+})
+const ordinaryOrder='核对本地清单，只读，有问题先跟我确认。'
+for(const order of ['继续自主推进，直到验收。',factoryOrder,ordinaryOrder])
+for(const interrupted of [false,true])
+test('official app-server transfer is unique, scoped, and requires exact receiver and claim: '+order+interrupted,async t=>{
+  const {dispatchServer}=await import('./v4/pressure-server.mjs')
+  const x=await fixture(t,{composer:true,text:order})
+  const owner='codex-'+createHash('sha256').update(x.id).digest('hex')
+  const active={...run,map:'219',target:{kind:'map',number:219,parent:null},status:'running',
+    runId:'map-219',head:project.head,nodes:['verified'],
+    criteria:[{id:'t',text:'#220 原始需求',status:'running',blockedBy:[],counters:[{status:'passed'}]}],
+    execution:{t:{owner,phase:'running',head:project.head,revision:2,workspace:'b'.repeat(64),executor:'codex-'+'c'.repeat(64)}}}
+  active.events=[]
+  const snap={...project,projectId:intakeProject,runs:[active,{...active,map:'300',runId:'map-300',target:{kind:'map',number:300,parent:null}}]}
+  if(order===factoryOrder) x.opt.adapter={readFactory:async()=>snap,checkDispatchTarget:async()=>{}}
+  if (order===ordinaryOrder) {
+    await x.append('turn_context',{turn_id:x.turn_id,model:'test',approval_policy:'untrusted',
+      sandbox_policy:{type:'read-only',network_access:false}})
+    const replies=[{questionItemId:'q',question:'要停止还是继续？',answer:'核对第二列'}]
+    await x.append('response_item',userText('<send_user_message_question_reply>\n'+JSON.stringify(replies)+'\n</send_user_message_question_reply>'))
+    await x.append('response_item',userText('输出用中文。'))
+    const action=cmd=>x.event({type:'item_completed',turn_id:x.turn_id,item:{type:'CommandExecution',
+      command:['pwsh','-Command',cmd],cwd:pathToFileURL(x.root).href,source:'unified_exec_startup',
+      status:'completed',exit_code:0,aggregated_output:'private result'}})
+    for(let n=1;n<=8;n++)await action('Get-Content ledger/'+n+'.csv')
+    await action('Get-Content ../private.txt')
+    await action('Get-Content local.txt; echo private')
+    await x.append('response_item',{type:'message',role:'assistant',phase:'commentary',content:[
+      {type:'output_text',text:'Checked through 8.csv'}]})
+    await action("Get-Content -LiteralPath 'ledger/11.csv' -TotalCount 64")
+    await x.event({type:'item_completed',turn_id:randomUUID(),item:{type:'CommandExecution',status:'failed'}})
+  }
+  const transport=interrupted ? await resumeInterrupted(x) : x.turn_id
+  await x.tokens(8000)
+  const serverTurn=randomUUID()
+  let target, prompt
+  const calls=[]
+  const rpc=async (method,args)=>{
+    calls.push(method)
+    if(method==='thread/read') return {thread:{id:x.id,cwd:x.root,model:'sample',modelProvider:'provider',
+      ...(order===ordinaryOrder && {projectId:'project-42'})}}
+    if(method==='thread/start'){
+      if(order===ordinaryOrder){
+        assert.equal(args.projectId,'project-42')
+        assert.equal(args.sandbox,'read-only')
+        assert.equal(args.approvalPolicy,'untrusted')
+      }
+      target=randomUUID()
+      return {thread:{id:target,cwd:x.root,projectId:args.projectId},cwd:x.root,model:'sample',modelProvider:'provider',approvalPolicy:args.approvalPolicy,
+        sandbox:{type:'readOnly',networkAccess:false}}
+    }
+    assert.equal(method,'turn/start')
+    assert.equal(args.threadId,target)
+    prompt=args.input[0].text
+    return {turn:{id:serverTurn}}
+  }
+  const send=()=>dispatchServer(x.root,x.id,transport,rpc,x.opt)
+  if (order===factoryOrder && interrupted) {
+    let checks=0
+    x.opt.adapter.checkDispatchTarget=async()=>{if(++checks===4)throw Error('offline before dispatch')}
+    await assert.rejects(send(),/offline before dispatch/)
+    assert.equal(calls.includes('thread/start'),false)
+  }
+  await Promise.all([send(),send()])
+  if(interrupted) {
+    const nextTurn=await resumeInterrupted(x)
+    await x.tokens(8100)
+    assert.equal(await dispatchServer(x.root,x.id,nextTurn,rpc,x.opt),'inactive')
+  }
+  assert.equal(calls.filter(m=>m==='thread/start').length,1)
+  assert.equal(calls.filter(m=>m==='turn/start').length,1)
+  assert.equal((await x.read(x.opt)).monitoring,true)
+  const y=await fixture(t,{existingHome:x.home,text:prompt,sessionId:target,serverTurn})
+  if(interrupted) await resumeInterrupted(y)
+  y.opt.adapter=x.opt.adapter
+  await y.tokens(100)
+  assert.equal((await y.read()).autonomous,false)
+  const file=prompt.match(/handoff\/([^\n]+\.md)/)[1]
+  const {serverClaim}=await import('./v4/codex-pressure.mjs')
+  const sha256=prompt.match(/SHA-256 ([a-f0-9]{64})/)[1]
+  const submit={sha256,verified:'verified source',next:'continue task'}
+  await assert.rejects(serverClaim(y.root,y.id,submit,y.opt),/inspection/)
+  if(order===factoryOrder){
+    active.paused=true
+    await assert.rejects(serverClaim(y.root,y.id,{sha256},y.opt))
+    delete active.paused
+    active.registrations=[{criterion:'t',kind:'test',status:'pending',proof:'private'}]
+    const info=await serverClaim(y.root,y.id,{sha256},y.opt)
+    assert.deepEqual(info.handoff.unresolvedRegistrations,[{criterion:'t',kind:'test',status:'pending'}])
+    await assert.rejects(serverClaim(y.root,y.id,{sha256,verified:'verified source',next:'continue task'},y.opt),/Pending factory/)
+    active.registrations=[]
+  }
+  const verify=await serverClaim(y.root,y.id,{sha256},y.opt)
+  assert.equal(verify.source,x.id)
+  assert.equal(verify.status,'verified')
+  if(order===factoryOrder){
+    assert.equal(verify.handoff.map,'219')
+    assert.equal(verify.handoff.revision,2)
+    assert.deepEqual(verify.handoff.activeWorkers,['t'])
+    assert.equal(verify.handoff.paused,false)
+    assert.equal(verify.handoff.sourceWrites,'locked')
+  }
+  if(interrupted || order===ordinaryOrder || order===factoryOrder) {
+    await y.event({type:'item_completed',turn_id:(await y.read()).turn,item:{type:'McpToolCall',server:'deck-sidebar-probe',
+      status:'completed',tool:'deck_handoff_claim',arguments:{sha256},result:{structuredContent:verify}}})
+  }
+  if(!interrupted && order===factoryOrder) {
+    y.turn_id=await retryTurn(y,{trigger:null,error:null,text:'补查原交接状态，按原范围核验并认领。SHA-256 '+sha256})
+    const repeat=await serverClaim(y.root,y.id,{sha256},y.opt)
+    assert.equal(repeat.status,'verified')
+    await y.event({type:'item_completed',turn_id:y.turn_id,item:{type:'McpToolCall',server:'deck-sidebar-probe',
+      status:'completed',tool:'deck_handoff_claim',arguments:{sha256},result:{structuredContent:repeat}}})
+  }
+  if(!interrupted && order!==factoryOrder && order!==ordinaryOrder) {
+    await retryTurn(y,{trigger:null,error:null,text:'补查原交接状态，按原范围核验并认领。SHA-256 '+sha256})
+    await assert.rejects(serverClaim(y.root,y.id,{sha256},y.opt),/No matching active recipient/)
+    return
+  }
+  assert.equal((await y.read()).autonomous,false)
+  const args={sha256,verified:'verified source',next:'continue task'}
+  if(order===ordinaryOrder){
+    const item={type:'FileChange',id:'edit-1'}
+    const turn_id=(await x.read()).turn
+    await x.event({type:'item_started',turn_id,item})
+    await assert.rejects(serverClaim(y.root,y.id,args,y.opt),/in flight/)
+    await x.event({type:'item_completed',turn_id,item:{...item,status:'completed'}})
+  }
+  await assert.rejects(serverClaim(y.root,y.id,{...args,sha256:'0'.repeat(64)},y.opt))
+  const results=await Promise.allSettled([1,2].map(()=>serverClaim(y.root,y.id,args,y.opt)))
+  assert.equal(results.filter(r=>r.value?.status==='accepted').length,1)
+  await assert.rejects(serverClaim(y.root,y.id,{sha256},y.opt),/Already claimed/)
+  assert.equal((await y.read(y.opt)).autonomous,order!==ordinaryOrder)
+  assert.equal((await y.read(y.opt)).relayEligible,true)
+  if(order===ordinaryOrder){
+    assert.match(prompt,/原交互/)
+    assert.equal(verify.sourceRequest,ordinaryOrder)
+    assert.equal(verify.latestUpdate,'核对第二列\n输出用中文。')
+    assert.equal(verify.sourceState.sourceWrites,'locked')
+    assert.equal(verify.sourceState.reason,'context_limit')
+    assert.match(verify.sourceState.instruction,/无需等待来源会话/)
+    assert.equal(verify.recentActivity.length,8)
+    assert.equal(verify.recentActivity[0].file,'ledger/4.csv')
+    const last=verify.recentActivity.at(-1)
+    assert.deepEqual(last,{seq:last.seq,type:'CommandExecution',status:'completed',file:'ledger/11.csv'})
+    assert.equal(verify.progress,undefined)
+    assert.equal(verify.earlierReport.text,'Checked through 8.csv')
+    assert.ok(verify.recentActivity.at(-2).seq<verify.earlierReport.seq && verify.earlierReport.seq<last.seq)
+    assert.match(verify.sourceState.instruction,/认领后只读核对/)
+    assert.equal(verify.recentActivity.at(-2).file,undefined)
+    assert.doesNotMatch(JSON.stringify(verify.recentActivity),/private|Get-Content/)
+    const accepted=results.find(r=>r.status==='fulfilled').value
+    assert.equal(accepted.autonomous,false)
+    const observed=await preflightHandoff(y.root,y.id,sha256,y.opt)
+    assert.equal(observed.role,'recipient')
+    assert.equal(observed.relayEligible,true)
+    assert.equal(observed.autonomous,false)
+    assert.equal(observed.verified,undefined)
+    await assert.rejects(preflightHandoff(y.root,y.id,'0'.repeat(64),y.opt))
+    const {serverAcceptance}=await import('./v4/codex-pressure.mjs')
+    assert.equal(await serverAcceptance(x.root,x.id,x.turn_id,x.opt),'pending')
+    await y.event({type:'item_completed',turn_id:(await y.read()).turn,item:{type:'McpToolCall',server:'deck-sidebar-probe',
+      status:'completed',tool:'deck_handoff_claim',arguments:args,result:{structuredContent:accepted}}})
+    assert.equal(await serverAcceptance(x.root,x.id,x.turn_id,x.opt),'accepted')
+    const {pressureHook}=await import('./v4/pressure-hook.mjs')
+    const input={session_id:x.id,cwd:x.root,turn_id:(await x.read()).turn,hook_event_name:'PreToolUse',tool_name:'Bash'}
+    const opt={...x.opt,confirm:()=>serverAcceptance(x.root,x.id,x.turn_id,x.opt),
+      launch:()=>assert.fail('monitor must never launch')}
+    const blocked=await pressureHook(input,opt)
+    assert.equal(blocked.hookSpecificOutput.permissionDecision,'deny')
+    assert.match(blocked.hookSpecificOutput.permissionDecisionReason,/已确认接手/)
+    assert.match((await pressureHook({...input,hook_event_name:'Stop'},opt)).systemMessage,/已确认接手/)
+  }
+  if(order===factoryOrder){
+    const received=await preflightHandoff(y.root,y.id,sha256,y.opt)
+    assert.equal(received.role,'recipient')
+    assert.equal(received.autonomous,true)
+    assert.equal(received.verified,undefined)
+    assert.equal(received.sha256,sha256)
+    await assert.rejects(preflightHandoff(y.root,y.id,'0'.repeat(64),y.opt))
+    if(!interrupted) {
+      const tool=(name,arguments_,structuredContent)=>y.event({type:'item_completed',turn_id:y.turn_id,
+        item:{type:'McpToolCall',server:'deck-sidebar-probe',tool:name,arguments:arguments_,
+          status:'completed',result:{structuredContent}}})
+      await tool('deck_handoff_claim',args,results.find(r=>r.value?.status==='accepted').value)
+      await tool('deck_context_pressure',{},await y.read(y.opt))
+      const claimFile=join(y.root,'.scratch','handoff',file+'.claim')
+      const claimBytes=await readFile(claimFile)
+      await writeFile(claimFile,JSON.stringify({...JSON.parse(claimBytes),next:'changed next step'}))
+      await assert.rejects(preflightHandoff(y.root,y.id,sha256,y.opt))
+      await writeFile(claimFile,claimBytes)
+      y.turn_id=await retryTurn(y,{trigger:null,error:null,text:'继续执行原任务直到验收。'})
+      assert.equal((await preflightHandoff(y.root,y.id,sha256,y.opt)).autonomous,true)
+    }
+    active.paused=true
+    await assert.rejects(preflightHandoff(y.root,y.id,sha256,y.opt))
+    delete active.paused
+  }
+  await y.append('response_item',userText('停止所有任务'))
+  await resumeInterrupted(y)
+  assert.equal((await y.read(y.opt)).autonomous,false)
+  await assert.rejects(serverClaim(y.root,y.id,{sha256},y.opt))
+  await retryTurn(y,{trigger:null,error:null,text:prompt})
+  assert.equal((await y.read(y.opt)).autonomous,false)
+  const z=await fixture(t,{existingHome:x.home,text:prompt})
+  assert.equal((await z.read()).autonomous,false)
+  await assert.rejects(serverClaim(z.root,z.id,args,z.opt))
+})
+test('server dispatch never retries unknown delivery or sends after cancellation',async t=>{
+  const {dispatchServer}=await import('./v4/pressure-server.mjs')
+  for(const cancel of [false,true]){
+    const x=await fixture(t,{composer:true,text:'继续自主推进，直到验收。'})
+    await x.tokens(8010)
+    let starts=0, sends=0
+    const meta={cwd:x.root,model:'sample',modelProvider:'provider'}
+    const rpc=async method=>{
+      if(method==='thread/read') return {thread:{...meta,id:x.id}}
+      if(method==='thread/start'){
+        starts++
+        if(cancel) await x.append('response_item',userText('暂停'))
+        return {...meta,thread:{...meta,id:randomUUID()},sandbox:{type:'workspaceWrite',networkAccess:false},approvalPolicy:'on-request'}
+      }
+      sends++
+      throw Error('timeout')
+    }
+    const send=()=>dispatchServer(x.root,x.id,x.turn_id,rpc,x.opt)
+    await assert.rejects(send)
+    await send()
+    assert.equal(starts,1)
+    assert.equal(sends,cancel?0:1)
+  }
+})
+test('receiver retains approval routing and rejects broader workspace, network or policy before input',async t=>{
+  const {dispatchServer}=await import('./v4/pressure-server.mjs')
+  for(const change of ['root','network','approval','reviewer','temporary','none']){
+    const x=await fixture(t,{composer:true,text:'只读检查报表'})
+    await x.append('turn_context',{turn_id:x.turn_id,model:'test',approval_policy:'on-request',approvals_reviewer:'auto_review',
+      sandbox_policy:{type:'workspace-write',network_access:false,writable_roots:[join(x.root,'data')],exclude_slash_tmp:true}})
+    await x.tokens(8200)
+    const meta={cwd:x.root,model:'sample',modelProvider:'provider'}
+    let sent=0
+    const rpc=async(method,args)=>{
+      if(method==='thread/read')return {thread:{...meta,id:x.id}}
+      if(method==='thread/start'){
+        assert.equal(args.sandbox,'workspace-write')
+        assert.equal(args.approvalPolicy,'on-request')
+        assert.equal(args.approvalsReviewer,'auto_review')
+        return {...meta,thread:{...meta,id:randomUUID()},approvalPolicy:change==='approval'?'never':args.approvalPolicy,
+          approvalsReviewer:change==='reviewer'?'user':args.approvalsReviewer,
+          sandbox:{type:'workspaceWrite',networkAccess:change==='network',excludeSlashTmp:change!=='temporary',
+            writableRoots:[change==='root'?x.home:join(x.root,'data')]}}
+      }
+      sent++
+      return {turn:{id:randomUUID()}}
+    }
+    const send=()=>dispatchServer(x.root,x.id,x.turn_id,rpc,x.opt)
+    if(change==='none') assert.equal(await send(),'queued')
+    else await assert.rejects(send,/scope mismatch/)
+    assert.equal(sent,Number(change==='none'))
+  }
+})
+test('native hook ignores excluded chats and runs the independent launcher at threshold',async t=>{
+  const {pressureHook}=await import('./v4/pressure-hook.mjs')
+  const x=await fixture(t)
+  let launches=0
+  const input={session_id:x.id,cwd:x.root,hook_event_name:'PreModelRequest',turn_id:x.turn_id}
+  const opt={...x.opt,launch:async()=>{launches++;return 'queued'}}
+  await x.tokens(8000)
+  assert.deepEqual(await pressureHook(input,{...opt,excluded:[x.id]}),{})
+  assert.deepEqual(await pressureHook({...input,turn_id:randomUUID()},opt),{})
+  assert.match((await pressureHook(input,opt)).systemMessage,/queued/)
+  assert.equal(launches,1)
+})
+for (const ordinary of [false,true])
+test('exact local skill attachments preserve '+(ordinary?'ordinary':'managed')+' tasks, edits still revoke',async t=>{
+  const x=await fixture(t,ordinary?{composer:true,text:'$diagnosing-bugs 请只读检查'}:{})
+  const folder=join(x.home,'skills','diagnosing-bugs')
+  await mkdir(folder,{recursive:true})
+  const file=join(folder,'SKILL.md'), body='Stop and say so explicitly.\n'
+  await writeFile(file,body)
+  const attachment='<skill>\n<name>diagnosing-bugs</name>\n<path>'+file+'</path>\n'+body+'\n</skill>'
+  await x.append('response_item',userText(attachment))
+  await x.tokens(8000)
+  assert.equal((await x.read()).locked,true)
+  assert.equal((await x.read()).autonomous,!ordinary)
+  await x.append('response_item',userText(attachment+'\n暂停'))
+  assert.equal((await x.read()).relayEligible,false)
 })

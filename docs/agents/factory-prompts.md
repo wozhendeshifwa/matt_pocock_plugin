@@ -19,11 +19,13 @@
 
 ## 跨会话推进
 
-技能模式不扩大授权。直接请求 implement、implement-spec 或 tdd 只给准备说明。预览、取词、填入及手动存档都不自动发送。用户发出原任务后，完全自主主代理负责后续交接。子代理把证据交回主代理，不另开主会话。
+技能模式不扩大授权。直接请求 implement、implement-spec 或 tdd 只给准备说明。预览、取词、填入及手动存档都不自动发送。用户发出任务后，宿主自动处理未完成主会话的上下文交接，交互与完全自主模式均适用。生成草稿时无需追加交接指令。子代理把证据交回主代理，不另开主会话。
+
+自动交接由宿主保存和投递一次。触线后原会话不得另行调用手动派发入口。Codex 接收方先用 `deck_handoff_claim({sha256})` 核验来源，DSH 用 `deck_handoff_start({file,check:true,verify:true})`。核实任务仍待推进、权限和执行权无冲突后，在同一工具上提交 `verified` 和 `next` 的具体内容（DSH 保留 `check:true`，去掉 `verify:true`）。由工具独占创建并核验回执，确认 `accepted` 后在原权限内继续。普通主会话保留 `autonomous=false`。
 
 每批前后、派工和大输出前，用 `deck_context_pressure` 核对当前用量。可用 `predicted` 传下一批预计新增的 token 数。默认达到 70% 时记录目标、约束、在途操作、证据位置和下一步，限制大输出。达到 80% 时停止启动新业务，核清在途写入和最新授权。用量未知先重采，预计触线先拆分。临近压缩、重复探索或发现遗漏约束时可提前交接。详见[阈值与受管范围](../specs/context-handoff-thresholds.md)。
 
-任务仍获准推进时，统一调用 `deck_handoff_save({summary})` 保存并回读快照。保留来源、授权、范围、暂停项、当前状态、下一步和验收条件，使用实际返回的文件、编号和摘要。保存不发送。已有记录先核查，不重发。Codex 投递前调用 `deck_context_pressure({handoffSha256})`，仅 verified=true 才能继续。
+以下手动流程仅适用于有权提前交接且尚未启动自动交接的任务。调用 `deck_handoff_save({summary})` 保存并回读快照。保留来源、授权、范围、暂停项、当前状态、下一步和验收条件，使用实际返回的文件、编号和摘要。保存不发送。已有记录先核查，不重发。Codex 投递前调用 `deck_context_pressure({handoffSha256})`，仅 verified=true 才能继续。
 
 | 阶段 | 接手时核对 |
 | --- | --- |

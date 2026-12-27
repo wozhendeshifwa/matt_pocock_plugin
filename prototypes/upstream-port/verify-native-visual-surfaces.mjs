@@ -32,7 +32,8 @@ async function scenario() {
   const snapshot=envelope({ok:true,workspaceRoot:'/fixture',repoRoot:'/fixture',repo:{owner:'fixture',name:'repo'},repository:{name:'fixture/repo',refId:'fixture/repo'},issues:[{...issue,key:'110',number:110},map],maps:[map],labels:[],selection,backendModules:[{id:'github'}]});
   const calls=[];
   let failSkill=false;
-  window.MattSkillsCodex.mount(document.getElementById('root'),{
+  const mount = factory => window.MattSkillsCodex.mount(document.getElementById('root'),{
+    factory,
     sandboxTasks:{setCurrentIssue(){},async call(method){if(method==='list')return {tasks:[],models:['fixture-model'],defaultModel:'fixture-model',limit:2};throw new Error('No execution allowed')}},
     sessions:{list:{getSnapshot:()=>sessions,subscribe:()=>()=>{}},get:()=>session},
     codexActions:{capabilities:{nativeDraftRequest:true,active:true,new:true},prefill(){throw new Error('fixture must never fill a draft')}},
@@ -49,6 +50,7 @@ async function scenario() {
     }}},
   },{sessionId:session.id,session,useSessions:sel=>typeof sel==='function'?sel(sessions):sessions});
   const button=text=>[...document.querySelectorAll('button')].find(b=>b.textContent.trim()===text);
+  let dispose=mount();
   await wait(()=>button('技能'));
   button('技能').click();
   await wait(()=>document.querySelector('.pixel-skillrow'));
@@ -144,12 +146,28 @@ async function scenario() {
     check(options[0].getAttribute('aria-checked')==='false','responsive schema keeps single-selection semantics');
     await layout('schema-form');
     [...form.querySelectorAll('button')].find(b=>/取消|关闭/.test(b.textContent)).click();
+    // These pages use Aurora navigation only when a factory transport is mounted.
+    dispose();
+    dispose=mount({async read(){return {runs:[]}}});
+    await wait(()=>document.querySelector('[data-mattskills-tab=menu]'));
     for(const tab of ['settings','status','run','sandbox']){
-      document.querySelector('[data-mattskills-tab='+tab+']').click();await layout(tab);
-      const active=document.querySelector('.mattskills-tabs .is-active');const inactive=document.querySelector('.mattskills-tabs button:not(.is-active)');
-      check(getComputedStyle(active).backgroundColor!==getComputedStyle(inactive).backgroundColor,'active top tab visibly differs');
+      document.querySelector('[data-mattskills-tab=menu]').click();
+      await wait(()=>document.querySelector('.au-menu'));
+      const active=document.querySelector('.au-tabs [aria-selected=true]');
+      const inactive=document.querySelector('.au-tabs [aria-selected=false]');
+      check(active?.dataset.mattskillsTab==='menu' && inactive &&
+        getComputedStyle(active).backgroundColor!==getComputedStyle(inactive).backgroundColor,'active menu tab visibly differs');
+      const entry=document.querySelector('.au-menu '+(tab==='sandbox'?'[data-mattskills-tab=sandbox]':'[data-aurora-route='+tab+']'));
+      check(entry && !entry.disabled,tab+' available from the Aurora menu');
+      entry.click();
+      await wait(()=>document.querySelector('[data-mattskills-panel='+tab+']:not([hidden])'));
+      await layout(tab);
     }
     document.querySelector('[data-mattskills-tab=board]').click();
+    await wait(()=>document.querySelector('[data-mattskills-panel=board]:not([hidden])'));
+    dispose();
+    dispose=mount();
+    await wait(()=>button('技能'));
   }
   failSkill=true;
   for(const mode of ['light','dark']){

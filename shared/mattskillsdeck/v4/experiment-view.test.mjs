@@ -138,11 +138,11 @@ for (const host of ['codex', 'dsh']) {
       const label = scope === 'stage' ? en ? 'Experiment plan' : '试验规划草稿' : en ? 'Experiment draft' : '并行试验草稿'
       const action = scope === 'stage' ? en ? 'Draft experiment plan' : '填入试验规划草稿' : en ? 'Draft parallel experiment' : '填入并行试验草稿'
       const preview = ui.field(label).value
-      assert.match(preview, /CLI handoff 11/)
-      assert.match(preview, /70%.*80%/)
+      assert.doesNotMatch(preview, /CLI handoff|deck_handoff|deck_context_pressure/)
+      assert.doesNotMatch(preview, /70%.*80%/)
       assert.match(preview, /不得扩大到整图|Never take over the map/)
       assert.ok(preview.includes(ui.log[1].command.requestId))
-      assert.equal(preview.split('\n').filter(row => /^(授权 DSH |Allow DSH )/.test(row)).length, Number(host === 'dsh'))
+      assert.equal(preview.split('\n').filter(row => /^(授权 DSH |Allow DSH )/.test(row)).length, 0)
       if (scope === 'stage') assert.doesNotMatch(preview, /cliPath> apply|并行研发|develop in parallel/)
       assert.equal(ui.drafts.length, 0)
       await ui.click(action)

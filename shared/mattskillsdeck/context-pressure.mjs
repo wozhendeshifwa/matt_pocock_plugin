@@ -2,6 +2,21 @@
 // The host binds key to a project, root agent and original task, not a tool call.
 export const defaultLimits = Object.freeze({ warn: 70, force: 80 })
 
+// A live owner message permits continuity, never a change of execution mode.
+// Both hosts independently verify root identity, current turn and delivery.
+export function permitsContinuation(text) {
+  if (typeof text!=='string') return false
+  const s=text.normalize('NFKC').trim()
+  if (!s || /^(?:<[^>]+>|MattSkillsDeck 官方接续 |DSH 自主接续·|# AGENTS\.md instructions)/iu.test(s)) return false
+  // The factory's conditional stop rules describe future gates. Preserve
+  // any actual user instruction appended to, or sent after, the draft.
+  const controls=/\bmode=interactive scope=(stage|workflow) strategy=/.test(s)
+    ? s.replace(/\bStop (?:on change or uncertainty|on doubt or pause|if blocked|at two until human manualProof|on acceptance or when nothing can progress)\./g,'') : s
+  if (/(?:^|[\s,。!;:，]|任务|工作|操作|执行|项目|流程|会话|本轮|这次|这里|把它|还是)(?:请|请你|现在|先|立即|暂时|就|都)*(?:暂停|暂缓|停一下|停下|停一停|先停|别继续|停止|终止|中止|取消|不再继续|不要继续|结束任务|到此为止|撤销授权|撤回授权|不用做了)|\b(?:stop|pause|abort|cancel|suspend)\b/i.test(controls)) return false
+  if (/(?:不要|禁止|不允许|不许|不能|拒绝|不用|无需|不得|关闭|禁用|别|勿|取消|暂停|停止)(?:再)?(?:自动|自主)?(?:交接|接续|转交|新开会话|新建会话|创建新会话)|(?:never|do not|don't|disable|no) (?:auto(?:matic)? )?(?:handoff|hand off|transfer)/i.test(s)) return false
+  return !/^(?:已完成|任务已完成|已结束|结束|完成了|谢谢|不用了|先这样|done|finished|thanks)[。.!]*$/i.test(s)
+}
+
 function validLimits(v) {
   return Number.isFinite(v?.warn) && Number.isFinite(v.force) &&
     v.warn > 0 && v.warn < v.force && v.force < 100
@@ -14,6 +29,26 @@ export function pressureLimits(env = process.env, previous = defaultLimits) {
     force: Number(env.MSD_CONTEXT_FORCE ?? fallback.force),
   }
   return validLimits(values) ? values : { ...fallback }
+}
+
+// Only entire, affirmative composer instructions. Quoted examples, negatives
+// and attached text are not authorization. The host must still verify origin.
+function directive(text) {
+  if (typeof text!=='string' || text.length>1000 || /[\r\n]/.test(text)) return ''
+  return text.normalize('NFKC').trim().replace(/[ \t]+/g,'').replace(/[、，]/g,',')
+}
+
+export function directFactoryScope(text) {
+  const line=directive(text)
+  const found=/^(?:请)?(?:继续)?(?:启动|运行|接续)软件工厂,?按(?:照)?#([1-9]\d*)(?:规格)?地图,(?:从#([1-9]\d*)开始,)?完全自主,静默输入,(?:持续|继续)推进(?:所有|全部)子票,?(?:直到|直至)(?:完成)?(?:双端)?验收(?:交付|通过)?[。!]?$/u.exec(line)
+  if (!found) return
+  const [,map,child]=found
+  if (map===child || ![map,child].filter(Boolean).every(n=>Number.isSafeInteger(Number(n)))) return
+  return {map,child}
+}
+
+export function directAutonomy(text) {
+  return /^(?:请)?(?:继续)?完全自主(?:,静默输入)?,?(?:持续|继续)?(?:推进|执行)(?:本次任务|当前任务|本任务|该任务)?,?(?:直到|直至)(?:完成(?:验收(?:交付)?)?|验收(?:通过|交付)?)[。!]?$/u.test(directive(text))
 }
 
 export function pressureState(previous, input) {

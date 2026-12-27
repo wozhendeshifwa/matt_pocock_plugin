@@ -1,17 +1,18 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { lstat, mkdir, open, realpath } from 'node:fs/promises'
 import path from 'node:path'
-import { executionSession, nestedSnapshot, hasWorkflowReceipt, isHandoffCandidate, resolvePressureTask, savePressureCheckpoint, validatePressureTask } from './handoff-tool.mjs'
+import { currentPressureTask, dispatchPressureCheckpoint, executionSession, nestedSnapshot, hasWorkflowReceipt, isHandoffCandidate, pressureGuardTask, resolvePressureTask, savePressureCheckpoint, validatePressureTask, waitForPressureReceipt } from './handoff-tool.mjs'
 
 const shared = new URL(import.meta.url.includes('/prototypes/dsh-port/host/')
   ? '../../../shared/mattskillsdeck/' : '../shared/mattskillsdeck/', import.meta.url)
 const { pressureState, pressureNotice, pressureLimits } = await import(new URL('context-pressure.mjs', shared))
+const {desktopNotice}=await import(new URL('v4/desktop-notice.mjs',shared))
 const hosts = new WeakMap()
 const source = 'sessionProjections.contextPressure'
 const rootTool = 'deck_handoff_start'
 const saveTool = 'deck_handoff_save'
 const meterTool = 'deck_context_pressure'
-const instructions = '用 deck_handoff_save({summary}) 保存并校验，按返回的 file 调用一次 deck_handoff_start({file})。只用 check:true 监看。'
+const instructions = '宿主负责保存和投递。停止新业务，不得自行创建或重发。'
 
 function route(selection) {
   return selection?.provider && selection.model ? JSON.stringify([selection.provider, selection.model]) : ''
@@ -79,7 +80,7 @@ function tool(name, description, input, execute) {
       render: (_, result) => [{ type: 'text', text: JSON.stringify(result) }] }, execute }
 }
 
-export function registerContextPressure(ctx, owner = ctx) {
+export function registerContextPressure(ctx, owner = ctx, notify = desktopNotice) {
   const projections = ctx.get('sessionProjections')
   const tools = ctx.get('tools')
   const agents = ctx.get('agents')
@@ -119,7 +120,8 @@ export function registerContextPressure(ctx, owner = ctx) {
       if (state.locked && (!previous?.locked || previous.key !== task.key)) s.lockedAt = sequence
       s.task = state
     }
-    return observation(state, used, window, value?.projectedTokens != null, !!task)
+    const reading=observation(state,used,window,value?.projectedTokens!=null,!!task && !task.ordinary)
+    return task?.ordinary ? {...reading,relayEligible:true} : reading
   }
 
   // The projection callback runs inside session/event. Keep the exact cut until
@@ -138,7 +140,7 @@ export function registerContextPressure(ctx, owner = ctx) {
     s.cut = undefined
     if (!eventSample && !settlement) return
     const agent = agents.get(session.id)
-    const task = agent?.session === session && active(agent)
+    const task = agent?.session === session && pressureGuardTask(owner,agent)
     if (task) sample(session, agent, task, { eventSample })
   }
 
@@ -159,22 +161,23 @@ export function registerContextPressure(ctx, owner = ctx) {
         s.checked = true
       }
     }
-    return sample(session, agent, active(agent))
+    return sample(session, agent, await currentPressureTask(owner,agent))
   }
 
   function guard(exec) {
-    const task = active(exec.agent)
+    const task = pressureGuardTask(owner,exec.agent)
     if (!task) return
     const state = sample(exec.agent.session, exec.agent, task)
     // PTC's sole outer transport is run_code. Its nested tools each traverse
     // this same guard with their own immutable name and arguments.
     if ((exec.name === 'run_code' && exec.parent === undefined) || exec.name === meterTool) return
+    if (task.needsRecheck && state.locked) return pressureNotice(state) + '工厂修订已变化，须先重新核实授权和进度。'
     if (task.monitoring) {
       if (exec.name === rootTool && exec.arguments?.check === true) return
       return '交接已发起。只用 deck_handoff_start({file,check:true}) 核对结果，勿重发或并写。'
     }
     if (exec.name === rootTool || exec.name === saveTool) return
-    if (state.locked) return pressureNotice(state) + instructions
+    if (state.locked) return '已进入强制交接。' + instructions
     if (state.phase === 'unknown' && exec.name === 'read' &&
         !(Number.isInteger(exec.arguments?.limit) && exec.arguments.limit > 0 && exec.arguments.limit <= 100)) {
       return pressureNotice(state) + '请将每次 read 限制在 100 行以内。'
@@ -183,19 +186,60 @@ export function registerContextPressure(ctx, owner = ctx) {
 
   async function preStep({ agent, signal, messages, step }, next) {
     const decision = await next()
-    if (decision.kind !== 'enter' || signal.aborted ||
+    if (decision.kind !== 'enter' || signal.aborted) return decision
+    const task = await currentPressureTask(owner,agent) || active(agent)
+    if (signal.aborted || hosts.get(owner)!==runtime ||
         (!decision.messages.length && (step === 1 || messages.length))) return decision
-    const task = active(agent)
-    if (!task) return decision
+    if (!task) {
+      // A warning never grants permission to save, dispatch or stop work.
+      try { executionSession(ctx,agent) } catch { return decision }
+    }
     const s = slot(agent.session)
-    const resume = task.undelivered && s.compacted > s.lockedAt && s.usage?.seq > s.compacted &&
+    const resume = task?.undelivered && s.compacted > s.lockedAt && s.usage?.seq > s.compacted &&
       (await validatePressureTask(owner, agent))?.undelivered === true
-    if (signal.aborted || active(agent)?.key !== task.key) return decision
+    if (signal.aborted || active(agent)?.key !== task?.key) return decision
     const state = sample(agent.session, agent, task, { resume })
-    const marker = JSON.stringify([task.key, state.phase, task.monitoring])
+    if (!task?.monitoring && state.percent!==null) {
+      const threshold=state.percent>=state.limits.force ? state.limits.force :
+        state.percent>=state.limits.warn ? state.limits.warn : 0
+      if (!threshold) s.notified=undefined
+      else if (!s.notified || s.notified<threshold) {
+        s.notified=threshold
+        notify('DSH',state)
+      }
+    }
+    if (state.locked && !task.monitoring && !task.undelivered) {
+      if (s.pending?.key !== task.key) {
+        const seq = agent.session.seq
+        const summary = '上下文触线，已停止新业务。回查来源会话至事件序号 ' + seq +
+          ' 前的原始目标、最新授权与暂停、最后工具结果及未决写入。先核实进度和在途结果，勿重复执行。无法确认则停止。'
+        const attempt = async () => {
+          const snapshot = await save.execute({summary}, {agent, signal, automatic:automaticSave})
+          if (snapshot.status !== 'saved' || signal.aborted || agent.session.seq !== seq ||
+              active(agent)?.key !== task.key) return {delivery:'blocked'}
+          const result = await dispatchPressureCheckpoint(owner, agent, signal, task.key, snapshot.file)
+          const delivery = result.status + ' ' + snapshot.file
+          if (!['queued','unknown'].includes(result.status)) return {delivery}
+          const ack = await waitForPressureReceipt(owner, agent, signal, snapshot.file)
+          return {delivery,ack}
+        }
+        s.pending = {key:task.key, result:attempt().catch(() => ({delivery:'unverified'}))}
+      }
+      const {delivery,ack} = await s.pending.result
+      if (signal.aborted || s.reported === s.pending || active(agent)?.key !== task.key) return decision
+      s.reported = s.pending
+      return { ...decision, messages: [...decision.messages, { id: randomUUID(), role:'user',
+        source:{kind:'mattskillsdeck-pressure'}, content:[{type:'text',text:
+          '强制交接已触发。' + delivery + (ack ? '。宿主回读 ' + ack.status + ' ' + ack.sessionId : '') +
+          '。原会话仅收尾，勿重复保存或投递。' +
+          (ack?.status==='accepted' ? '接手已确认，无需再次核验。' : '接手未确认，请报告阻碍。')}] }] }
+    }
+    const marker = JSON.stringify([task?.key, state.phase, task?.monitoring,
+      !task && state.percent!==null && state.percent>=state.limits.force])
     if (s.notice === marker) return decision
     s.notice = marker
-    if (task.monitoring || state.phase === 'normal') return decision
+    // The native notice is sufficient. Never insert a synthetic user reminder.
+    if (task?.monitoring || state.phase === 'normal' || state.phase==='warn' || !task) return decision
     const text = pressureNotice(state) + (state.locked ? instructions : '')
     return { ...decision, messages: [...decision.messages, { id: randomUUID(), role: 'user',
       source: { kind: 'mattskillsdeck-pressure' }, content: [{ type: 'text', text }] }] }
@@ -216,13 +260,14 @@ export function registerContextPressure(ctx, owner = ctx) {
       }
       return { ...state, notice: pressureNotice(state) }
     })
+  const automaticSave=Symbol('host threshold')
   const save = tool(saveTool, 'Save and verify one private handoff in this workspace. Current snapshot only. Aim for 2000 characters, preserve critical constraints. No previous prompts. Summarize scope, limits, pending writes, progress, evidence, blockers and next step. Does not send.',
-    { required: ['summary'], properties: { summary: { type: 'string' } } }, async (args, { agent, signal }) => {
+    { required: ['summary'], properties: { summary: { type: 'string' } } }, async (args, { agent, signal, automatic }) => {
       try {
         if (typeof args?.summary !== 'string' || !args.summary.trim() || nestedSnapshot(args.summary) || Buffer.byteLength(args.summary) > 60_000 ||
             Object.keys(args).length !== 1) return { status: 'denied' }
         const task = await validatePressureTask(owner, agent)
-        if (!task || task.monitoring || task.undelivered) return { status: 'denied' }
+        if (!task || task.monitoring || task.undelivered || (task.ordinary && automatic!==automaticSave)) return { status: 'denied' }
         const check = () => {
           signal.throwIfAborted()
           const current = active(agent)

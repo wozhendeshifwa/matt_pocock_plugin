@@ -1,14 +1,16 @@
-import {draftBinding,liveHandoff,coordinationNotice} from './handoff-binding.mjs'
+import {draftBinding,liveHandoff,coordinationNotice,ownsRequestedMap} from './handoff-binding.mjs'
 const savedKey=Symbol('saved')
 const unverifiedRelay=Symbol('unverifiedRelay')
 const scopeKey=Symbol('scope')
+const incomingKey=Symbol('incoming')
+export const relayPolicy=Symbol('relayPolicy')
 import {createHash} from 'node:crypto'
 import {readFileSync,realpathSync} from 'node:fs'
 import {fileURLToPath} from 'node:url'
 import {open, lstat, mkdir, realpath, stat, readdir} from 'node:fs/promises'
 import {homedir} from 'node:os'
 import path from 'node:path'
-import {pressureLimits, pressureNotice, pressureState, resumeRequest, relayBoundary} from '../context-pressure.mjs'
+import {pressureLimits, pressureNotice, pressureState, resumeRequest, relayBoundary, directFactoryScope, directAutonomy, permitsContinuation} from '../context-pressure.mjs'
 import {codexContinuation,handoffPolicy} from '../factory.mjs'
 import {contextRequest,compactSkillPrefix} from '../context-requests.mjs'
 
@@ -98,9 +100,10 @@ function workflowIntake(text,frame) {
 // Desktop appends the installed skill as a separate user-role item. A word
 // like “Stop” in that attachment is documentation, not a change of intent.
 // Never read the path supplied by the message or discard unmatched text.
-function wayfinderAttachment(text,dir) {
-  const file=path.join(dir,'skills','wayfinder','SKILL.md')
-  const prefix='<skill>\n<name>wayfinder</name>\n<path>'+file+'</path>\n'
+function exactSkillAttachment(text,dir,skill) {
+  if (!/^[a-z][a-z0-9-]{0,63}$/.test(skill)) return false
+  const file=path.join(dir,'skills',skill,'SKILL.md')
+  const prefix='<skill>\n<name>'+skill+'</name>\n<path>'+file+'</path>\n'
   const clean=text.replaceAll('\r\n','\n')
   if (!clean.startsWith(prefix)) return false
   try {
@@ -160,25 +163,25 @@ function managed(text) {
   text=text.replaceAll('\r\n','\n')
   const name=/^\$([a-z][a-z0-9-]*)\r?\n/.exec(text)?.[1]
   // Retired standalone implementation drafts cannot activate automatic relay.
-  if (['implement','implement-spec','tdd'].includes(name)) return false
+  if (['implement','implement-spec','tdd','handoff','setup-matt-pocock-skills'].includes(name)) return false
   if (name && !['handoff','setup-matt-pocock-skills'].includes(name)) {
     for(const lang of ['zh','en']){
       const prefix=compactSkillPrefix(name,'codex','autonomous','stage',lang)
-      if(prefix && (text===prefix || text.startsWith(prefix+'\n')))return !changedIntent(text.slice(prefix.length))
+      if(prefix && (text===prefix || text.startsWith(prefix+'\n')))return !changedIntent(text.slice(prefix.length).replace(/^\n(?:交接仅转发首次 deck_handoff_save 消息一次。|Check deck_context_pressure\. Relay only the first deck_handoff_save prompt once\.)/,'').replaceAll('.scratch/handoff/','.scratch/'))
     }
   }
-  if (!text.includes('deck_context_pressure')) return false
   if (/^\$(?:wayfinder|implement) #[1-9]\d* · /.test(text)) {
     return /^projectId=".*" mode=autonomous scope=(?:stage|workflow) strategy=(?:standard|persistent|parallel)$/m.test(text) &&
-      /CLI handoff [1-9]\d*/.test(text)
+      /^revision=\d+ head=[\w.-]+$/m.test(text)
   }
-  if (/^(?:完全自主，仅主代理交接本试验。|Autonomous lead only\. Before starting read the policy from CLI handoff )/.test(text)) {
+  if (/^(?:完全自主，仅处理本试验。|Autonomous, this experiment only\.|完全自主，仅主代理交接本试验。|Autonomous lead only\. Before starting read the policy from CLI handoff )/.test(text)) {
     const data = text.split('\n').find(line => line.startsWith('{"projectId":'))
-    try { return JSON.parse(data).mode === 'autonomous' && text.includes('deck_handoff_save') }
+    try { return JSON.parse(data).mode === 'autonomous' && !!JSON.parse(data).planId }
     catch { return false }
   }
+  if(name!=='code-review' && /只读核查，|Read only\./.test(text))return false
   return /(?:单阶段执行：|Single stage:)/.test(text) && /^\$[\w-]+\r?\n/.test(text) && /^(?:完全自主、静默输入：|Autonomous: decide routine matters)/m.test(text) &&
-    !/^(?:按需交互：|Interactive: investigate)/m.test(text) && policies.some(policy => text.includes(policy))
+    !/^(?:按需交互：|Interactive: investigate)/m.test(text) && (policies.some(policy => text.includes(policy)) || /^(?:完全自主、静默输入：授权内常规取舍由 AI 决定并简记依据，勿冒充用户确认。|Autonomous: decide routine matters within authority, document reasons and distinguish AI choices from user confirmation\.)/m.test(text))
 }
 
 // Desktop represents create_thread as a native tool result, never as a
@@ -214,6 +217,16 @@ function transferFrom(p, frame) {
   // Desktop XML-escapes tool input. Decode one layer before exact matching.
   const input = wire.replace(/&(lt|gt|amp|quot|apos);/g, (_, key) =>
     ({lt:'<',gt:'>',amp:'&',quot:'"',apos:"'"})[key])
+  // An explicit Desktop handover is a lookup key only. It is not a plugin
+  // transfer, does not create a .claim and cannot confer authority by itself.
+  const resume=/\.scratch\/([1-9]\d*-resume-[a-z0-9-]{1,80})\.md\b/.exec(input)?.[1]
+  const sha=/\bSHA-256\s+([a-f0-9]{64})\b/i.exec(input)?.[1]
+  if (resume && sha && uuid.test(source) && source!==frame.id && input.includes('手动接续') &&
+      input.includes('.scratch/'+resume+'.receipt.json') && input.includes(frame.parentTurn) && input.includes(source)) {
+    frame.manual={source,resume,sha:sha.toLowerCase(),prompt:digest(input)}
+    frame.sourceRequest=input.slice(0,3000)
+    return
+  }
   const compact=/^\$([a-z][a-z0-9-]*)\n[^\n]+\n[^\n]+\n授权指纹 ([a-zA-Z0-9_-]{43})$/.exec(input)
   if(compact && uuid.test(source) && source!==frame.id) {
     const hash=Buffer.from(compact[2],'base64url').toString('hex')
@@ -253,7 +266,58 @@ async function readRecord(file, maxBytes) {
   try { return await reader.readFile() } finally { await reader.close() }
 }
 
-async function claimed(frame, dir, adapter) {
+// Keep the original task stopped. A subsequent explicit instruction to hand
+// off that map can authorize a different lead only after the sender finishes.
+// An unrelated instruction, withdrawal or ambiguous reply closes this path.
+function releaseUpdate(pending,line) {
+  if (!pending || pending.sent) return
+  if (!pending.approved && /^等一下[，,]为什么没有(?:上下文预警和)?自动交接[？?]?$/.test(line))
+    return {...pending,investigating:true}
+  if (pending.investigating && !pending.approved &&
+      /^(?:修复自动交接机制|确保正常功能|不仅该会话，而且要保证全局聊天正常，包括DSH\s*端)$/.test(line)) return pending
+  if (/^(?:请)?(?:修复后双端验收并|核实后|继续)交接[。！!]?$/.test(line)) return {...pending,approved:true}
+  if (pending.approved && /^并提交推送[。！!]?$/.test(line)) return pending
+  if (pending.approved && line.startsWith('<send_user_message_question_reply>')) {
+    try {
+      const [reply,...rest]=JSON.parse(/^<send_user_message_question_reply>([\s\S]*)<\/send_user_message_question_reply>$/.exec(line)[1])
+      if (!rest.length && /^允许，仅更新这四条并验收$/.test(reply.answer) && reply.question.includes('全局交接钩子')) return pending
+    } catch {}
+  }
+}
+
+function recordRelease(frame,item) {
+  const pending=frame.release
+  frame.release=undefined
+  if (!pending?.approved || pending.sent || item.status!=='completed' || item.result?.isError ||
+      item.arguments?.target?.type!=='project' || !uuid.test(item.arguments.target.projectId) ||
+      item.arguments.target.environment?.type!=='local' || typeof item.arguments.prompt!=='string') return
+  try {
+    const {threadId,hostId}=JSON.parse(item.result.content[0].text)
+    if (hostId==='local' && uuid.test(threadId))
+      frame.release={...pending,sent:{target:threadId,prompt:digest(item.arguments.prompt)}}
+  } catch {}
+}
+
+async function manualScope(frame,dir) {
+  const {source,resume,sha,prompt}=frame.manual
+  const prior=await sampleFile(await indexedFile(source,frame.root,dir),source,frame.root,{},frame.now,dir)
+  const grant=prior.release
+  if (!prior.lead || !prior.completed || prior.active || prior.turn!==frame.parentTurn ||
+      !grant?.approved || grant.sent?.target!==frame.id || grant.sent.prompt!==prompt ||
+      !resume.startsWith(grant.map+'-') || prior.dispatch || prior.retired || prior.monitoring) return
+  const base=path.join(frame.root,'.scratch',resume)
+  const note=await readRecord(base+'.md',128*1024)
+  if (digest(note)!==sha || !note.includes(source) || !note.includes(prior.turn)) return
+  const receipt=JSON.parse(await readRecord(base+'.receipt.json',16384))
+  if (receipt.mode!=='manual' || receipt.cancelled || receipt.threadId!==frame.id ||
+      ![receipt.runId,receipt.verified,receipt.next].every(v=>typeof v==='string' && v.trim().length>1)) return
+  return {map:grant.map,child:grant.child,authorizedAt:grant.authorizedAt,directMap:true,
+    owner:'codex-'+digest(frame.id),manualRun:receipt.runId}
+}
+
+async function claimed(frame, dir, adapter, prospective, visited=new Set()) {
+  if(visited.has(frame.id)) return false
+  visited.add(frame.id)
   const {source,id,hashes} = frame.transfer
   try {
     const parentFile=await indexedFile(source,frame.root,dir)
@@ -266,26 +330,63 @@ async function claimed(frame, dir, adapter) {
       return true
     }
     const file = path.join(frame.root,'.scratch','handoff',id+'.md')
-    const receipt = JSON.parse(await readRecord(file+'.claim',16384))
+    const receipt = prospective ?? JSON.parse(await readRecord(file+'.claim',16384))
     if (receipt.cancelled || receipt.id !== id || receipt.sessionId !== frame.id ||
         ![receipt.verified,receipt.next].every(s => typeof s === 'string' && /[\p{L}\p{N}].+[\p{L}\p{N}]/u.test(s))) return false
     const note = await readRecord(file,128*1024)
     if (!hashes.includes(digest(note)) || !note.includes(source) || !note.includes(id)) return false
     if (/^\d{8}-\d{6}-\d{3}-codex-/.test(id)) {
-      const parent=await sampleFile(parentFile,source,frame.root,{},frame.now,dir)
+      const prior=await sampleFile(parentFile,source,frame.root,{},frame.now,dir)
+      const parent={...prior}
+      if (frame.transfer.server) {
+        const proof=await serverReceipt(dir,source,parent.task)
+        if (!proof || proof.target!==frame.id || !sameTaskTurn(parent,proof.turn) ||
+            proof.sha!==digest(note) || !same(proof.root,frame.root) ||
+            !parent.state?.locked || parent.dispatch || parent.intent ||
+            (!parent.active && !parent.completed)) return false
+        parent.monitoring=true
+        parent.dispatch=proof.sha
+        if (parent.serverPrompt && parent.acceptedServer && !parent.transfer) {
+          // A receiver may itself run out of context. Reconstruct its inbound
+          // receipt from the original delivery, never from copied prompt text.
+          const incoming=parent.serverPrompt
+          const first=await serverReceipt(dir,incoming.source,incoming.turn)
+          if (!first || first.target!==source || first.prompt!==incoming.hash ||
+              first.sha!==parent.acceptedServer || !same(first.root,frame.root) ||
+              first.file!==checkpointName(incoming.turn)) return false
+          const queued=JSON.parse(await readRecord(path.join(dir,'deck-relay-v1',incoming.source+'-'+incoming.turn+'.queued'),16384))
+          if(queued.target!==source || queued.turn!==incoming.queued) return false
+          parent.parentTurn=first.turn
+          parent.transfer={source:incoming.source,id:first.file.slice(0,-3),hashes:[first.sha],server:true}
+          if(!await claimed(parent,dir,adapter,undefined,visited))return false
+        }
+      }
       const lines=note.toString().split('\n',6)
       if (!same(lines[1]?.match(/^Codex Desktop · (.+)$/)?.[1],frame.root) || lines[2]!=='source='+source ||
-          lines[3]!=='turn='+parent.task || frame.parentTurn!==parent.turn || parent.intent || !parent.monitoring ||
+          lines[3]!=='turn='+parent.task || !sameTaskTurn(parent,frame.parentTurn) || parent.intent || !parent.monitoring ||
           !parent.dispatch || !hashes.includes(parent.dispatch) ||
-          (!parent.auto && !parent.transfer)) return false
+          (!parent.auto && !parent.transfer && !parent.manual && !(frame.transfer.server && parent.ordinary))) return false
+      if (parent.ordinary) {
+        if (!frame.transfer.server || parent.binding || parent.intent) return false
+        frame.ordinary=true
+      }
+      frame.originalRequest=parent.originalRequest ?? parent.sourceRequest
+      frame.originalUpdates=parent.originalUpdates ?? parent.latestUpdate
       const binding=JSON.parse(lines[5].slice('binding='.length))
+      if (parent.manual) {
+        const manual=await manualScope(parent,dir)
+        if (!manual || binding?.runId!==manual.manualRun || binding.map!==manual.map ||
+            binding.relayOwner!==manual.owner) return false
+      }
       if (binding) {
         const proof=digest(JSON.stringify([frame.id,parent.dispatch,receipt]))
+        if (frame.transfer.server && frame.confirmed && frame.confirmed!==proof) return false
         if (binding.freshReview && (!parent.state?.locked || binding.relayOwner!=='codex-'+digest(source))) return false
         if ((frame.renewTicket || frame.resumeClaim) && (frame.confirmed!==proof || !binding.relayOwner || binding.scope!=='workflow')) return false
         const observation={ticket:frame.renewTicket,reader:frame.id}
         const current=await liveHandoff(frame.root,binding,adapter,frame.confirmed===proof,undefined,observation)
         frame.coordination=current.freshReview ? {action:'reverify'} : observation.plan
+        frame.handoff=observation.handoff
         frame.acceptance=proof
         frame.binding=binding
       } else if (parent.binding || frame.resumeClaim) return false
@@ -305,13 +406,31 @@ function transientRead(error) {
     (error?.code==='ERR_SQLITE_ERROR' && [5,6].includes(error.errcode))
 }
 
+function otherMapPause(line,map) {
+  const other=/^(?:请)?(?:仅|只)(?:暂停|停止)(?:其他|另一张)?地图\s*#(\d+)[。.!！]?$/.exec(line)
+  return !!(other && map && map!==other[1].replace(/^0+(?=\d)/,''))
+}
+
+// Desktop serializes answers together with the question. Only answers are
+// owner updates. A reply cannot begin a task or upgrade execution rights.
+function ordinaryUpdates(line) {
+  const match=/^<send_user_message_question_reply>\s*([\s\S]+?)\s*<\/send_user_message_question_reply>$/.exec(line)
+  if (!match) return [line]
+  try {
+    const replies=JSON.parse(match[1])
+    if (Array.isArray(replies) && replies.length && replies.every(reply=>
+      typeof reply?.questionItemId==='string' && typeof reply.question==='string' &&
+      typeof reply.answer==='string')) return replies.map(reply=>reply.answer.trim())
+  } catch { /* Incomplete or unrecognized control input cannot authorize a relay. */ }
+  return []
+}
+
 function changedIntent(text,map) {
   const line=text.normalize('NFKC').trim()
   // Descriptive questions alone cannot grant, revoke or reopen a workflow.
   if (/^(?:怎么回事[?，,]\s*)?(?:自动)?交接(?:又|是否|是不是|现在|还)*(?:出现问题|出问题|失败|卡住|正常|成功)(?:了|吗|了吗)?[?]$/.test(line)) return
   if (/^(?:请|麻烦)?(?:先)?(?:稍等|等一下|等一等|等等|等会儿|等一会|缓一缓)|范围(?:改了|有变|变了)/.test(line)) return 'stop'
-  const other=/^(?:请)?(?:仅|只)(?:暂停|停止)(?:其他|另一张)?地图\s*#(\d+)[。.!！]?$/.exec(line)
-  if (other && map && map!==other[1]) return
+  if (otherMapPause(line,map)) return
   const task=line.replace(/(?:暂停|停止|取消)(?:自动)?交接|(?:stop|cancel) (?:auto(?:matic)? )?handoff/gi,'')
   if (/(?:暂停|停止|暂缓|终止|取消|先停|停一下|先别做|不要继续|\b(?:stop|pause|cancel)\b)/i.test(task)) return 'stop'
   if (/^(?:请|先|这次|现在|立即|暂时|本轮|帮我|麻烦|\s)*(?:不要|别|取消|停止|禁止|无需|不再|撤回|关闭|暂停|勿)(?:再)?(?:自动)?(?:交接|转交|开新会话|新开会话|创建会话)|(?:do not|don't|disable|cancel) (?:auto(?:matic)? )?handoff/i.test(line)) return 'manual'
@@ -371,6 +490,26 @@ function rememberRelay(frame) {
   return frame.heldRelay
 }
 
+function sameTaskTurn(frame,turn) {
+  return frame.turn===turn || !!frame.resumedTurns?.includes(turn)
+}
+
+// Activity is a cursor for the receiver, never an authorization receipt.
+// Only expose a plain project-relative read. Never replay shell text or output.
+function recentRead(item,root) {
+  if (item.type!=='CommandExecution' || item.source!=='unified_exec_startup' ||
+      item.exit_code!==0 || item.status!=='completed' || !Array.isArray(item.command)) return
+  const cmd=item.command.at(-1)
+  if (typeof cmd!=='string' || cmd.length>640 || item.command.at(-2)!=='-Command') return
+  const match=/^Get-Content +(?:-(?:Literal)?Path +)?(?:(['"])([\p{L}\p{N}_.\\/ -]+)\1|([\p{L}\p{N}_.\\/-]+))(?: +-(?:TotalCount|Tail) +\d+)?$/iu.exec(cmd)
+  const file=match?.[2]??match?.[3]
+  if (!file || file.startsWith('-') || path.isAbsolute(file) || file.split(/[\\/]/).includes('..')) return
+  try {
+    const rel=path.relative(root,path.resolve(fileURLToPath(item.cwd),file))
+    if (rel && !path.isAbsolute(rel) && rel.split(path.sep)[0]!=='..') return rel.split(path.sep).join('/')
+  } catch { /* Missing or invalid host working directory. */ }
+}
+
 function consume(frame, row) {
   const p = row.payload
   if (row.type === 'session_meta') {
@@ -388,29 +527,66 @@ function consume(frame, row) {
   if (row.type === 'event_msg' && p.type === 'task_started') {
     if (!uuid.test(p.turn_id)) throw Error('Invalid turn')
     if (frame.turn !== p.turn_id) {
+      // Desktop restarts an interrupted request with a new transport turn.
+      // Keep the task (including withdrawals, dispatch and the checkpoint
+      // key), but require fresh usage. Never bridge an abort or completion.
+      const attr=p.turn_attribution
+      if (frame.lead && frame.active && frame.turn && !frame.first &&
+          attr?.turn_trigger==='resume_interrupted_task' && !attr.initiating_agent_path &&
+          !attr.parent_turn_id && attr.root_turn_id===p.turn_id) {
+        frame.resumed=frame.resumed || frame.task===frame.turn
+        frame.resumedTurns=[...(frame.resumedTurns??[]),frame.turn]
+        frame.turn=p.turn_id
+        frame.started=row.timestamp
+        frame.sample=frame.model=undefined
+        return
+      }
       frame.priorRelay=p.turn_attribution?.turn_trigger==='composer' ? rememberRelay(frame) : undefined
       frame.heldRelay=undefined
       frame.resumeClaim=false
       if (!frame.completed || p.turn_attribution?.turn_trigger!=='composer') frame.discussion=undefined
+      // A recipient can finish its first read without claiming. Permit one
+      // follow-up inspection in that same chat only after a native verified
+      // result. The original queue, live sender and exclusive claim still apply.
+      frame.pendingInspection=frame.completed && frame.lead && !frame.intent && !frame.retired &&
+        !frame.monitoring && !frame.dispatch && !frame.saved && !frame.serverPrompt?.recheck &&
+        !attr?.parent_turn_id && !attr?.initiating_agent_path && attr?.turn_trigger==null &&
+        frame.inspection && {prompt:frame.serverPrompt,sha:frame.inspection,queued:frame.task}
+      frame.inspection=undefined
+      frame.priorServerClaim=frame.completed && frame.lead && frame.serverPrompt && frame.acceptedServer &&
+        frame.confirmed && !frame.intent && !frame.retired && !frame.monitoring && !frame.dispatch &&
+        !frame.saved && !attr?.parent_turn_id && !attr?.initiating_agent_path &&
+        (attr?.turn_trigger==null || attr.turn_trigger==='composer') &&
+        {serverPrompt:frame.serverPrompt,acceptedServer:frame.acceptedServer,confirmed:frame.confirmed}
+      frame.acceptedServer=undefined
       frame.completed=false
       frame.renewTicket=undefined
       if (frame.dispatch) frame.retired=true
       if (frame.monitoring || frame.dispatch || frame.saved) frame.intake=undefined
       frame.retry = p.turn_attribution?.turn_trigger === 'composer' && frame.quotaFailure
-        ? {auto:frame.auto,transfer:frame.transfer,key:frame.key,state:frame.state,
+        ? {auto:frame.auto,directGrant:frame.directGrant,transfer:frame.transfer,key:frame.key,state:frame.state,
           task:frame.task,monitoring:frame.monitoring,binding:frame.binding,dispatch:frame.dispatch} : undefined
       frame.quotaFailure = false
       frame.monitoring = false
       frame.saved=frame.confirmed=frame.intent=frame.binding=frame.dispatch=undefined
+      frame.serverPrompt=frame.sourceRequest=frame.latestUpdate=frame.progress=undefined
+      frame.recentActivity=frame.inFlight=undefined
+      frame.manual=frame.release=frame.pressureQuestion=undefined
       frame.task = p.turn_id
+      frame.resumed=false
+      frame.resumedTurns=undefined
       frame.turn = p.turn_id
       frame.key = digest(JSON.stringify(['codex',frame.id,frame.root,p.turn_id]))
       frame.state = undefined
+      frame.policy=undefined
       frame.sample = undefined
       frame.model = undefined
       frame.started = row.timestamp
       frame.parentTurn=p.turn_attribution?.parent_turn_id
       frame.composer=p.turn_attribution?.turn_trigger==='composer'
+      frame.rootInput=frame.lead && !attr?.parent_turn_id && !attr?.initiating_agent_path &&
+        (frame.composer || (attr?.turn_trigger===null && attr.root_turn_id===p.turn_id))
+      frame.ordinary=frame.finalAnswer=false
       frame.previousDiagnostic = frame.diagnosticOnly && frame.grant
       frame.grant=undefined
       frame.diagnosticOnly=false
@@ -418,6 +594,7 @@ function consume(frame, row) {
         !p.turn_attribution.initiating_agent_path && uuid.test(p.turn_attribution.parent_turn_id)
       frame.transfer = undefined
       frame.auto = false
+      frame.directGrant=false
       frame.expectSkill = false
       frame.first = true
     }
@@ -431,24 +608,51 @@ function consume(frame, row) {
       p.error?.codex_error_info==='usage_limit_exceeded' && !!(frame.auto || frame.transfer)
     frame.active = false
   }
+  // A command that has started may still change the project. Never treat a
+  // missing completion as evidence that it was denied before execution.
+  if (row.type==='event_msg' && p.turn_id===frame.turn && p.item?.id &&
+      ['CommandExecution','McpToolCall','FileChange'].includes(p.item.type) &&
+      ['item_started','item_completed'].includes(p.type)) {
+    const open=new Set(frame.inFlight)
+    if (p.type==='item_started' || p.item.status==='inProgress') open.add(p.item.id)
+    else open.delete(p.item.id)
+    frame.inFlight=open
+  }
   // Trust only actual tool completions recorded by the native host.
   if (row.type==='event_msg' && p.type==='item_completed' && p.turn_id===frame.turn) {
+    if (['CommandExecution','McpToolCall','FileChange'].includes(p.item?.type)) {
+      const {type,status}=p.item
+      const file=recentRead(p.item,frame.root)
+      const entry={seq:frame.seq,type,status:['completed','failed','declined'].includes(status)?status:'unknown',...(file && {file})}
+      frame.recentActivity=[...(frame.recentActivity??[]).slice(-7),entry]
+    }
     const receipt=p.item?.type==='McpToolCall' && p.item.server==='deck-sidebar-probe' && !p.item.result?.isError
       ? {tool:p.item.tool,args:p.item.arguments,result:p.item.result?.structuredContent}
       : localClientReceipt(frame,p.item)
     const {tool,args,result}=receipt??{}
+    if (frame.serverPrompt && tool==='deck_handoff_claim') {
+      if (p.item.status==='completed' && result?.status==='accepted' && (result.autonomous || result.relayEligible) &&
+          result.target===frame.id && result.source===frame.serverPrompt.source &&
+          result.sha256===args?.sha256 && /^[a-f0-9]{64}$/.test(result.sha256))
+        frame.acceptedServer=result.sha256
+      frame.inspection=p.item.status==='completed' && result?.status==='verified' && result.target===frame.id &&
+        result.source===frame.serverPrompt.source && result.turn===frame.serverPrompt.turn &&
+        result.sha256===args?.sha256 && /^[a-f0-9]{64}$/.test(args.sha256) && Object.keys(args).length===1
+        ? args.sha256 : undefined
+    }
     if (tool==='deck_handoff_save' && result?.created && typeof result.prompt==='string' &&
         result.file===checkpointName(frame.task) && !frame.saved)
       frame.saved={sha:result.sha256,prompt:digest(result.prompt)}
     if (tool==='deck_context_pressure' && frame.saved && result?.verified===true &&
         result.file===checkpointName(frame.task) && result.sha256===frame.saved.sha &&
         args?.handoffSha256===frame.saved.sha) frame.saved={...frame.saved,verified:true}
-    if (tool==='deck_context_pressure' && result?.autonomous && result.acceptance && frame.transfer)
+    if (tool==='deck_context_pressure' && result?.autonomous && result.acceptance && (frame.transfer || frame.acceptedServer))
       frame.confirmed=result.acceptance
   }
   if (row.type==='event_msg' && ['item_started','item_completed'].includes(p.type) &&
       p.turn_id===frame.turn && p.item?.type==='McpToolCall' && p.item.server==='codex_app' &&
       p.item.tool==='create_thread') {
+    if (p.type==='item_completed') recordRelease(frame,p.item)
     const args=p.item.arguments
     const hash=typeof args?.prompt==='string' && /^SHA-256 ([a-f0-9]{64})$/m.exec(args.prompt)?.[1]
     if (hash && frame.saved?.sha===hash && frame.saved.verified && frame.saved.prompt===digest(args.prompt) &&
@@ -462,18 +666,66 @@ function consume(frame, row) {
     frame.transfer = transferFrom(p,frame)
     frame.first = false
   }
+  if (row.type==='response_item' && p.type==='message' && p.role==='assistant' && p.phase==='final_answer')
+    frame.finalAnswer=true
+  if(row.type==='response_item' && p.type==='message' && p.role==='assistant' && p.phase==='commentary') {
+    const text=p.content?.find(c=>c.type==='output_text')?.text?.slice(-1000)
+    if (text) frame.progress={seq:frame.seq,text}
+  }
   if (row.type === 'response_item' && p.type === 'message' && p.role === 'user') {
     const text = p.content?.map(x=>x.text ?? '').join('\n') ?? ''
     if (!text.startsWith('<environment_context>') && !text.startsWith('# AGENTS.md instructions')) {
+      const inspection=frame.pendingInspection
+      frame.pendingInspection=undefined
+      const priorClaim=frame.priorServerClaim
+      frame.priorServerClaim=undefined
+      if (priorClaim && frame.first && p.content.length===1 && p.content[0].type==='input_text' &&
+          resumeRequest(text.trim()) && !changedIntent(text)) {
+        Object.assign(frame,priorClaim)
+        frame.resumeClaim=true
+        frame.first=false
+        return
+      }
+      if (inspection && frame.first && p.content.length===1 && p.content[0].type==='input_text' &&
+          text.trim()==='补查原交接状态，按原范围核验并认领。SHA-256 '+inspection.sha) {
+        frame.serverPrompt={...inspection.prompt,recheck:true,queued:inspection.queued}
+        frame.first=false
+        return
+      }
+      if (frame.first && frame.lead && !frame.delegated && text.startsWith('MattSkillsDeck 官方接续 ')) {
+        const [label,source,turn]=text.split('\n')[0].split(' ').slice(1)
+        if (uuid.test(source) && uuid.test(turn) && source!==frame.id)
+          frame.serverPrompt={source,turn,hash:digest(text),queued:frame.task}
+      }
       if (frame.expectSkill) {
+        const expected=frame.expectSkill
         frame.expectSkill=false
-        if (p.content.length===1 && p.content[0].type==='input_text' && wayfinderAttachment(text,frame.dir)) return
+        if (p.content.length===1 && p.content[0].type==='input_text' && exactSkillAttachment(text,frame.dir,expected)) return
       }
       // A brief Q&A suspends the same explicitly authorized ticket. No
       // background event or answer can restart it. Discard on ambiguity.
       const directMessage=frame.lead && frame.composer && !frame.delegated &&
         p.content.length===1 && p.content[0].type==='input_text'
       const line=text.trim()
+      const updates=frame.ordinary && !frame.first ? ordinaryUpdates(line) : undefined
+      if (updates && (!updates.length || !updates.every(permitsContinuation))) {
+        frame.ordinary=false
+        frame.intent='stop'
+      }
+      if (!frame.first && frame.release) frame.release=directMessage && releaseUpdate(frame.release,line)
+      if (!frame.first && (frame.manual || frame.directGrant) && !frame.intent &&
+          p.content.length===1 && p.content[0].type==='input_text') {
+        const question=/^(?:达到|已达到)上下文预警[，,]为什么没有(?:自动)?交接(?:到)?新会话[?？]?$/.test(line)
+        const repair=frame.pressureQuestion && /^(?:请)?修复(?:这个|此)断点[。！!]?$/.test(line)
+        frame.pressureQuestion=question
+        if (question || repair) frame.latestUpdate=line
+        if (question || repair || /^(?:hi|hello|在吗|还在吗|进度如何)\s*[?？!！]*$/i.test(line)) return
+      }
+      if(!text.startsWith('<skill>') && !frame.serverPrompt) {
+        if(frame.first) frame.sourceRequest=line.slice(0,3000)
+        else if (updates) frame.latestUpdate=[frame.latestUpdate,...updates].filter(Boolean).join('\n').slice(-3000)
+        else frame.latestUpdate=line.slice(0,1500)
+      }
       if (frame.priorRelay) {
         const prior=frame.priorRelay
         // Replay retains only identity across ordinary conversation. A
@@ -537,29 +789,58 @@ function consume(frame, row) {
         if (frame.lead && frame.retry && /^(?:继续|continue)[。.!！]?$/i.test(text.trim())) Object.assign(frame,frame.retry)
         else {
           const direct=frame.lead && frame.composer && !frame.delegated && p.content.length===1 && p.content[0].type==='input_text'
+          // A plain composer instruction binds only the current turn.
+          // Never infer a ticket, factory binding or a prior task from it.
+          const explicitLead=direct && !frame.retired && !frame.monitoring &&
+            line.length<=1000 && !changedIntent(line) &&
+            !/[\r\n?？“”「」"<>]|示例|引用|翻译|复述|提示词|如果|假设|不要|禁止|不得|撤销|取消|暂停|交接|仅当|无须|无需/.test(line) &&
+            /(?:^|[。！])(?:请)?(?:继续|全程|完全)自主(?:推进|执行)[，,]?直到验收(?:通过)?(?:[。！]|$)/.test(line)
+          const plain=direct && !frame.retired && !frame.monitoring && !changedIntent(line)
+          const requested=plain && directFactoryScope(line)
+          frame.directGrant=!!(requested || explicitLead || plain && directAutonomy(line))
           const intake=direct && workflowIntake(text,frame)
-          if (/^(?:\$[a-z]|完全自主，仅主代理交接本试验。|Autonomous lead only\.)/.test(text) || managed(text)) frame.intake=undefined
+          if (/^(?:\$[a-z]|完全自主，仅处理本试验。|Autonomous, this experiment only\.|完全自主，仅主代理交接本试验。|Autonomous lead only\.)/.test(text) || managed(text)) frame.intake=undefined
           if (intake) {
             frame.intake=intake
-            frame.expectSkill=true
+            frame.expectSkill='wayfinder'
           }
           const renewed=direct && frame.intake && renewWorkflow(text)
           const follow=direct && frame.priorRelay && requestedRelayTicket(text)
-          if (follow) {
+          if (requested) {
+            frame.intake=undefined
+            frame.auto=true
+            frame.binding={...requested,directMap:true,authorizedAt:Date.parse(row.timestamp),owner:'codex-'+digest(frame.id)}
+            frame.release=frame.binding
+          } else if (follow) {
             Object.assign(frame,frame.priorRelay)
             frame.renewTicket=follow
           } else if (intake || renewed) {
             frame.auto=true
             frame.binding=renewed ? {...frame.intake,...renewed} : frame.intake
-          } else frame.auto = frame.lead && !frame.delegated && managed(text)
+          } else frame.auto = frame.directGrant || (frame.lead && !frame.delegated && managed(text))
         }
+        if (frame.auto && !frame.expectSkill) frame.expectSkill=/^\$([a-z][a-z0-9-]*)\r?\n/.exec(text)?.[1]
         if (frame.auto && !frame.binding) {
           frame.binding=draftBinding(text)
         }
+        // Automatic continuity is independent of the user's execution mode.
+        // Never downgrade a failed transfer or an invalid factory grant to
+        // an unbound chat, or treat tool-injected context as a new task.
+        if (frame.rootInput && !frame.auto && !frame.transfer && !frame.binding &&
+            !frame.retired && !frame.monitoring && !frame.intent && !frame.serverPrompt &&
+            !frame.heldRelay && !frame.manual && !frame.discussion && p.content?.some(v=>v.type==='input_text') &&
+            permitsContinuation(line)) {
+          frame.ordinary=true
+          frame.expectSkill=/^\$([a-z][a-z0-9-]*)\b/.exec(text)?.[1]
+        }
         frame.retry=undefined
       }
-      else if (frame.auto || frame.transfer || frame.intent) {
-        const intent=changedIntent(text,frame.binding?.map)
+      else if (frame.auto || frame.transfer || frame.intent || frame.manual || frame.serverPrompt) {
+        if (frame.directGrant && directMessage && otherMapPause(line.normalize('NFKC'),frame.binding?.map)) return
+        const intent=changedIntent(text,frame.binding?.map) ||
+          ((frame.directGrant || frame.manual || frame.serverPrompt) && ((!directMessage && !frame.manual && !frame.serverPrompt) ||
+            p.content.length!==1 || p.content[0].type!=='input_text' ||
+            !/^(?:继续(?:吧|做|执行)?[。！!]?|(?:当前)?进度[?？]?)$/.test(line)) && 'stop')
         if (!intent) return
         if (intent==='stop' && !frame.intent && directMessage && frame.renewTicket &&
             frame.confirmed && frame.transfer?.id && !frame.saved && !frame.monitoring &&
@@ -578,6 +859,15 @@ function consume(frame, row) {
   if (row.type === 'turn_context' && (!p.turn_id || p.turn_id === frame.turn)) {
     if (frame.model !== p.model) frame.sample = undefined
     frame.model = p.model
+    if (p.sandbox_policy) frame.policy={
+      mode:p.sandbox_policy.type,
+      roots:p.sandbox_policy.writable_roots??[],
+      excludeTmpdir:p.sandbox_policy.exclude_tmpdir_env_var===true,
+      excludeSlashTmp:p.sandbox_policy.exclude_slash_tmp===true,
+      offline:p.sandbox_policy.network_access!==true,
+      approval:p.approval_policy,
+      reviewer:p.approvals_reviewer
+    }
   }
   if (row.type === 'event_msg' && p.type === 'token_count') {
     const info = p.info
@@ -587,13 +877,14 @@ function consume(frame, row) {
     frame.sample = sample
     // Replay all token events in this turn, even if compaction already
     // lowered the most recent sample before the next business operation.
-    frame.state = pressureState(frame.state,{key:frame.key,autonomous:frame.auto || !!frame.transfer,limits:frame.limits,
+    frame.state = pressureState(frame.state,{key:frame.key,autonomous:!frame.intent &&
+      !!(frame.auto || frame.ordinary || frame.transfer || frame.manual || frame.acceptedServer),limits:frame.limits,
       ...sample,valid:sample.at >= Date.parse(frame.started) && sample.at <= frame.now+5000 &&
         (!info?.model || info.model===frame.model) && (!p.model || p.model===frame.model)})
   }
 }
 
-// Parse only relevant rollout rows. Cache counters and identity, never conversation content.
+// Retain bounded user instructions for a verified receiver. Never cache tool output or reasoning.
 async function sampleFile(file, id, root, env, now, dir=home()) {
   const meta = await stat(file)
   if (!meta.isFile()) throw Error('Not a transcript')
@@ -618,8 +909,9 @@ async function sampleFile(file, id, root, env, now, dir=home()) {
           if (!line.length || frame.seq <= frame.history) continue
           const header=line.toString('utf8',0,260)
           if (/^\s*\{/.test(header) && (/"(session_meta|turn_context|task_started|task_complete|turn_aborted|token_count|compacted|context_compacted)"/.test(header) ||
-            /"role":\s*"user"/.test(header) || (frame.first && /"name":\s*"create_thread"/.test(header)) ||
-            (/"item_(started|completed)"/.test(header) && /"(create_thread|deck_handoff_save|deck_context_pressure)"|pressure-tools\.mjs/.test(line.toString('utf8',0,1024))))) {
+            /"role":\s*"user"/.test(header) || (/"role":\s*"assistant"/.test(header) && (line.includes('"final_answer"') || line.includes('"commentary"'))) ||
+            (frame.first && /"name":\s*"create_thread"/.test(header)) ||
+            (/"item_(started|completed)"/.test(header) && /"(CommandExecution|McpToolCall|FileChange|create_thread|deck_handoff_save|deck_handoff_claim|deck_context_pressure)"|pressure-tools\.mjs/.test(line.toString('utf8',0,1024))))) {
             consume(frame, JSON.parse(line.toString('utf8')))
           }
         }
@@ -649,11 +941,37 @@ async function samplePressure(root,id,identity,options) {
   const now=options.now ?? Date.now()
   const env=options.env || process.env
   const dir=options.home ?? home()
-  let frame, autonomous=false, unavailable=false, recovered
+  let frame, autonomous=false, relayEligible=false, unavailable=false, recovered
   for(let attempt=0; ;attempt++) try {
     if (!uuid.test(id) || !path.isAbsolute(root)) throw Error('Unknown identity')
     frame=await sampleFile(await indexedFile(id,root,dir),id,root,env,now,dir)
-    const verified=!!(frame.active && (frame.auto || (frame.transfer && await claimed(frame,dir,options.adapter))))
+    if (frame.serverPrompt && !frame.intent) {
+      const {source,turn,hash}=frame.serverPrompt
+      // Live delivery files are observations, never cached transcript facts.
+      frame={...frame,transfer:undefined}
+      const proof=await serverReceipt(dir,source,turn)
+      if (proof?.target===frame.id && proof.prompt===hash && same(proof.root,root) &&
+          (!frame.acceptedServer || frame.acceptedServer===proof.sha) &&
+          proof.file===checkpointName(turn) && uuid.test(proof.turn)) {
+        const queued=JSON.parse(await readRecord(path.join(dir,'deck-relay-v1',source+'-'+turn+'.queued'),16384))
+        if (queued.target===id && queued.turn===frame.serverPrompt.queued) {
+          frame.parentTurn=proof.turn
+          frame.transfer={source,id:proof.file.slice(0,-3),hashes:[proof.sha],server:true}
+        }
+      }
+    }
+    // Live ownership is a sample, not a transcript event. An early probe
+    // before the queue exists must not erase the composer's grant.
+    let authorized=frame.auto
+    if (frame.active && frame.manual && !frame.intent) {
+      frame={...frame,binding:await manualScope(frame,dir)}
+      authorized=!!frame.binding
+    }
+    if (frame.active && authorized && frame.binding?.directMap) {
+      const {readFactory}=options.adapter ?? await import('./store.mjs')
+      authorized=ownsRequestedMap(await readFactory(root),frame.binding)
+    }
+    const verified=!!(frame.active && (authorized || (frame.transfer && await claimed(frame,dir,options.adapter))))
     if (attempt && verified && frame.transfer) {
       const identity=JSON.stringify([frame.turn,frame.task,frame.transfer,frame.binding,frame.acceptance])
       if (!recovered) {
@@ -664,7 +982,9 @@ async function samplePressure(root,id,identity,options) {
       }
       if (identity!==recovered) break
     }
-    autonomous=verified
+    autonomous=verified && !frame.ordinary
+    relayEligible=!!(frame.active && !frame.finalAnswer && !frame.intent &&
+      (verified || frame.ordinary && !frame.transfer && !frame.serverPrompt && !frame.binding))
     break
   } catch (error) {
     if (!recovered && transientRead(error) && attempt<2) {
@@ -683,27 +1003,126 @@ async function samplePressure(root,id,identity,options) {
     frame.state?.percent!=null && now-s.at>=-5000 && now-s.at<=120_000)
   // A previously observed lock survives any missing, stale or low sample.
   // On a cold read do not manufacture a lock from an expired reading alone.
-  const prev=lock?.key===key ? lock : autonomous && valid ? frame.state : undefined
-  const state=pressureState(prev,{key,limits,...s,valid,predicted:options.predicted,autonomous})
-  const monitoring=!!(frame?.retired || (frame?.monitoring && (autonomous || frame.dispatch)))
+  const prev=lock?.key===key ? lock : relayEligible && valid ? frame.state : undefined
+  const state=pressureState(prev,{key,limits,...s,valid,predicted:options.predicted,autonomous:relayEligible})
+  const serverSent=frame?.task && await serverReceipt(dir,id,frame.task)
+  const monitoring=!!(serverSent || frame?.retired || (frame?.monitoring && (autonomous || frame.dispatch)))
   if(monitoring) {state.locked=true;state.phase='handoff'}
   if (state.locked) latches.set(identity,state)
   else if (frame?.turn) latches.delete(identity)
-  return {[unverifiedRelay]:!!(frame?.transfer?.id || frame?.heldRelay) && !autonomous,[savedKey]:frame?.saved,[scopeKey]:frame?.binding,host:'codex',source:'token_count',guard:true,phase:state.phase,locked:state.locked,
+  return {[unverifiedRelay]:!!(frame?.transfer?.id || frame?.heldRelay || frame?.manual || frame?.serverPrompt) && !relayEligible,[savedKey]:frame?.saved,[scopeKey]:frame?.binding,host:'codex',source:'token_count',guard:true,phase:state.phase,locked:state.locked,
+    [incomingKey]:relayEligible && frame?.transfer?.server && frame.transfer.hashes[0],
     limits,percent:state.percent,used:valid?s.used:null,window:valid?s.window:null,sequence:state.sequence,
-    ...(frame?.intent && {intent:frame.intent}),autonomous,estimated:false,turn:frame?.turn,task:frame?.task,monitoring,
+    ...(frame?.intent && {intent:frame.intent}),...(frame?.resumed && {resumed:true}),
+    [relayPolicy]:frame?.policy,autonomous,relayEligible,estimated:false,turn:frame?.turn,task:frame?.task,monitoring,
     ...(autonomous && !monitoring && frame.coordination && {coordination:frame.coordination.action,guidance:coordinationNotice(frame.coordination)}),
     ...(autonomous && frame.acceptance && {acceptance:frame.acceptance}),
-    ...(autonomous ? {origin:frame.transfer?.origin ?? id} : {}),
+    ...(relayEligible ? {origin:frame.transfer?.origin ?? id} : {}),
     ...(unavailable && {authorization:'unavailable'}),
     notice:unavailable ? '认领后异常先停写，只读复查最多3次。同源同范围连续两次授权为真且无冲突，自动续做未完成项，勿重派。撤权、暂停或仍存疑即停。' : monitoring ? (options.language==='en' ? 'Dispatch observed. Monitor the original transfer only. Never resend.' :
       '已检测到派发。只核对原投递，不重发、不并写。') : pressureNotice(state,options.language) ||
       (autonomous && frame.resumeClaim && frame.coordination ? coordinationNotice(frame.coordination) : '')}
 }
 
+async function serverReceipt(dir,source,task) {
+  if (!uuid.test(source) || !uuid.test(task)) return
+  const file=path.join(dir,'deck-relay-v1',source+'-'+task+'.sent')
+  try {
+    const record=JSON.parse(await readRecord(file,16384))
+    if (record.source===source && uuid.test(record.target) && record.task===task) return record
+    throw Error('Invalid server receipt')
+  } catch(e){if(e.code!=='ENOENT')throw e}
+}
+
+// A queued turn or a claim file alone is not evidence of a takeover. The
+// receiver must have recorded the native tool's accepted result for this
+// delivery, and the same receipt and scope must still verify.
+export async function serverAcceptance(root,source,task,options={}) {
+  const dir=options.home??home()
+  const proof=await serverReceipt(dir,source,task)
+  if (!proof || !same(proof.root,root) || proof.file!==checkpointName(task) ||
+      !uuid.test(proof.turn) || !/^[a-f0-9]{64}$/.test(proof.sha)) return
+  try {
+    const queued=JSON.parse(await readRecord(path.join(dir,'deck-relay-v1',source+'-'+task+'.queued'),16384))
+    const id=proof.target
+    if (queued.target!==id || !uuid.test(queued.turn)) return
+    const target=await sampleFile(await indexedFile(id,root,dir),id,root,options.env??process.env,options.now??Date.now(),dir)
+    if (!target.acceptedServer) return target.active ? 'pending' : 'unconfirmed'
+    const prompt=target.serverPrompt
+    if (!target.lead || target.intent || prompt?.source!==source || prompt.turn!==task ||
+        prompt.hash!==proof.prompt || prompt.queued!==queued.turn || target.acceptedServer!==proof.sha) return 'unconfirmed'
+    const probe={...target,parentTurn:proof.turn,transfer:{source,id:proof.file.slice(0,-3),hashes:[proof.sha],server:true}}
+    return await claimed(probe,dir,options.adapter) ? 'accepted' : 'unconfirmed'
+  } catch { return 'pending' }
+}
+
+// Only a locally recorded, active app-server recipient can inspect or claim.
+// No paths or source/session identities are accepted from the model.
+export async function serverClaim(root,id,args,options={}) {
+  const {sha256,verified,next}=args
+  if (!uuid.test(id) || !/^[0-9a-f]{64}$/.test(sha256) ||
+      Object.keys(args).some(k=>!['sha256','verified','next'].includes(k))) throw Error('Invalid claim')
+  const inspect=verified===undefined && next===undefined
+  if (!inspect && ![verified,next].every(s=>typeof s==='string' && s.length<=500 &&
+      /[\p{L}\p{N}].+[\p{L}\p{N}]/u.test(s))) throw Error('Describe verification and next step')
+  const dir=options.home??home(),now=options.now??Date.now()
+  const load=async key=>sampleFile(await indexedFile(key,root,dir),key,root,options.env??process.env,now,dir)
+  const frame=await load(id)
+  const {source,turn,hash}=frame.serverPrompt??{}
+  const proof=await serverReceipt(dir,source,turn)
+  if (!frame.active || !frame.lead || frame.intent || frame.monitoring || frame.retired ||
+      !proof || proof.target!==id || proof.prompt!==hash || proof.sha!==sha256 ||
+      !same(proof.root,root) || proof.file!==checkpointName(turn) || !uuid.test(proof.turn))
+    throw Error('No matching active recipient')
+  const queued=JSON.parse(await readRecord(path.join(dir,'deck-relay-v1',source+'-'+turn+'.queued'),16384))
+  const original=frame.serverPrompt.queued ?? (frame.resumed ? frame.task : frame.turn)
+  if (queued.target!==id || queued.turn!==original) throw Error('Delivery not confirmed for this turn')
+  const stem=proof.file.slice(0,-3)
+  const receipt={id:stem,sessionId:id,verified:verified??'inspect only',next:next??'verify scope'}
+  const file=path.join(root,'.scratch','handoff',proof.file)
+  const body=await readRecord(file,128*1024)
+  const parent=await load(source)
+  const probe={...frame,parentTurn:proof.turn,transfer:{source,id:stem,hashes:[sha256],server:true}}
+  if(digest(body)!==sha256 || !await claimed(probe,dir,options.adapter,receipt)) throw Error('Stale delivery or scope')
+  if (await lstat(file+'.claim').then(()=>true,e=>{if(e.code!=='ENOENT')throw e;return false}))
+    throw Error('Already claimed or cancelled. Do not resend.')
+  if (!inspect && probe.handoff?.unresolvedRegistrations?.length) throw Error('Pending factory registration')
+  if (!inspect && frame.inspection!==sha256) throw Error('Missing matching native inspection')
+  if (!inspect && parent.inFlight?.size) throw Error('Source operation still in flight. Check again.')
+  if(inspect) return {status:'verified',source,target:id,turn,sha256,root,file:proof.file,
+    sourceState:{sourceWrites:'locked',reason:'context_limit',active:parent.active,inFlight:parent.inFlight?.size??0,
+      instruction:'来源会话因上下文阈值锁定。系统拦截仅限来源，和用户暂停分开判断。无需等待来源会话结束。按 seq 排序，earlierReport 是较早的进度汇报，后续操作以 recentActivity 为准。工具完成不等于业务验收通过。确认身份、授权与任务未完成，且无暂停或未决写入后立即认领。进度细节待查可作为下一步，认领后只读核对。勿重派。'},
+    recentActivity:parent.recentActivity??[],
+    ...(parent.progress && (parent.recentActivity?.at(-1)?.seq>parent.progress.seq
+      ? {earlierReport:parent.progress} : {progress:parent.progress.text})),
+    ...(probe.handoff && {handoff:{...probe.handoff,sourceWrites:'locked',sourceTurn:proof.turn,
+      instruction:'已复核来源交接锁、实时地图、暂停与在途执行。以本次核验为准，旧快照只作线索。仅在无冲突时独占认领，按协调范围复验，不代签。'}}),
+    sourceRequest:probe.originalRequest ?? parent.sourceRequest,latestUpdate:probe.originalUpdates,
+    snapshot:body.toString().split('\n').slice(6).join('\n')}
+  const h=await open(file+'.claim','wx',0o600)
+  try{await h.writeFile(JSON.stringify(receipt));await h.sync()}finally{await h.close()}
+  const current=await codexPressure(root,id,options)
+  if(!current.relayEligible || current.monitoring || current.turn!==frame.turn) throw Error('Claim uncertain, do not resend')
+  return {status:'accepted',source,target:id,sha256,autonomous:current.autonomous,
+    ...(!current.autonomous && {relayEligible:true})}
+}
+
 export async function preflightHandoff(root,id,sha256,options={}) {
+  return verifySnapshot(root,id,sha256,options,false)
+}
+export async function verifyServerSnapshot(root,id,sha256,options={}) {
+  return verifySnapshot(root,id,sha256,options,true)
+}
+async function verifySnapshot(root,id,sha256,options,server) {
   const state=await codexPressure(root,id,options)
-  if (state[savedKey]?.sha!==sha256 || !state.autonomous || state.monitoring || !state.task || !/^[a-f0-9]{64}$/.test(sha256)) throw Error('交接授权已变化。')
+  // Incoming and outgoing hashes have different meanings. A live recipient
+  // may inspect its accepted claim, never certify another dispatch.
+  if (!server && state[incomingKey] && state[incomingKey]===sha256 &&
+      state.relayEligible && !state.intent && !state.monitoring) {
+    return {...state,role:'recipient',sha256}
+  }
+  if (options.expectedTask && (state.task!==options.expectedTask || state.turn!==options.expectedTurn)) throw Error('Source changed')
+  if ((server ? !state.locked || state[savedKey] : !state.autonomous || state[savedKey]?.sha!==sha256) || !state.relayEligible || state.monitoring || !state.task || !/^[a-f0-9]{64}$/.test(sha256)) throw Error('交接授权已变化。')
   const file=path.join(root,'.scratch','handoff',checkpointName(state.task))
   const doc=await readRecord(file,128*1024)
   if (digest(doc)!==sha256) throw Error('交接文件不匹配。')
@@ -719,7 +1138,7 @@ export async function preflightHandoff(root,id,sha256,options={}) {
     if (JSON.stringify(expected)!==JSON.stringify(binding)) throw Error('交接范围已变化。')
   }
   const live=await codexPressure(root,id,options)
-  if (!live.autonomous || live.monitoring || live.turn!==state.turn || live.origin!==state.origin ||
+  if (!live.relayEligible || live.autonomous!==state.autonomous || live.monitoring || live.turn!==state.turn || live.origin!==state.origin ||
       digest(await readRecord(file,128*1024))!==sha256 ||
       await lstat(file+'.claim').then(()=>true,e=>{if(e.code!=='ENOENT')throw e;return false}))
     throw Error('停止交接，请核对原投递。')
@@ -743,7 +1162,10 @@ export async function saveCodexHandoff(root,id,summary,options={}) {
   if (typeof summary!=='string'||summary.trim().length<16||Buffer.byteLength(summary)>60000 ||
     summary.includes('\0')) throw Error('Supply a concise task summary with scope, evidence and next step.')
   const state=await codexPressure(root,id,options)
-  if (!state.autonomous || (!state.locked && options.early!==true) || !state.turn || state.monitoring) throw Error('No active autonomous handoff')
+  if (options.expectedTask && (state.task!==options.expectedTask || state.turn!==options.expectedTurn)) throw Error('Source changed')
+  const automatic=options.expectedTask===state.task && options.expectedTurn===state.turn && !!options.onPrepared
+  if (!state.relayEligible || (!state.autonomous && (!automatic || options.early)) ||
+      (!state.locked && options.early!==true) || !state.turn || state.monitoring) throw Error('No active autonomous handoff')
   if (/\$wayfinder\b|以下初始用户原文|请自主推进主线地图|^# \d{8}-\d{6}-\d{3}-|^Codex Desktop · |^SHA-256 [a-f0-9]{64}|^origin=|^<codex_delegation>/imu.test(summary))
     throw Error('Rewrite current snapshot without prior checkpoints, prompts or dispatch envelopes.')
   return ordered('save:'+id+':'+state.task,()=>saveRecord(root,id,summary,options,state))
@@ -773,7 +1195,7 @@ async function saveRecord(root,id,summary,options,state) {
   const check=async()=>{
     if (binding) await liveHandoff(root,binding,options.adapter)
     const live=await codexPressure(root,id,options)
-    if (!live.autonomous || (!live.locked && options.early!==true) || live.monitoring || live.turn!==state.turn || live.origin!==state.origin) throw Error('Handoff authorization changed')
+    if (!live.relayEligible || live.autonomous!==state.autonomous || (!live.locked && options.early!==true) || live.monitoring || live.turn!==state.turn || live.origin!==state.origin) throw Error('Handoff authorization changed')
     const already=await lstat(file+'.claim').then(()=>true,e=>{if(e.code!=='ENOENT')throw e;return false})
     if (already) throw Error('Already claimed or cancelled. Reconcile existing transfer.')
   }
@@ -785,6 +1207,7 @@ async function saveRecord(root,id,summary,options,state) {
   } catch(e){if(e.code!=='EEXIST')throw e}
   const actual=await readRecord(file,Buffer.byteLength(doc))
   if (digest(actual)!==digest(doc)) throw Error('Handoff differs. Do not dispatch.')
+  if (created && options.onPrepared) await options.onPrepared(digest(actual))
   await check()
   const chars=Array.from(summary.trim()).length
   return {file:name,id:stem,sha256:digest(actual),created,chars,overBudget:chars>2000,

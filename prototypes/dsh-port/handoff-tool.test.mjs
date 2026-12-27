@@ -5,8 +5,25 @@ import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile, utimes, link } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { registerHandoffTool, recordHandoffDraft, isHandoffCandidate, resolvePressureTask, savePressureCheckpoint, validatePressureTask } from './host/handoff-tool.mjs'
+import { recentSourceActivity, registerHandoffTool, recordHandoffDraft, isHandoffCandidate, resolvePressureTask,
+  savePressureCheckpoint, validatePressureTask, currentPressureTask, dispatchPressureCheckpoint } from './host/handoff-tool.mjs'
 import { factoryPrompt } from '../../shared/mattskillsdeck/v4/factory-prompt.mjs'
+
+test('receiver sees the actual read boundary, not an old request or a replayed tool result',()=>{
+  const call=(seq,file_path,name='read')=>({seq,type:'tool/call',data:{
+    name,callId:'id'+seq,arguments:JSON.stringify({file_path,secret:'not delivered'})}})
+  const result=(seq,id,isError=false)=>({seq,type:'tool/result',data:{
+    message:{toolCallId:'id'+id,isError,content:[{type:'text',text:'not delivered'}]}}})
+  const events=[call(1,'old'),call(3,'ledger/086.tsv'),result(4,3),
+    call(5,'ledger/087.tsv'),result(6,5,true),result(7,3,true),
+    call(8,'../private'),call(9,'raw command','shell'),call(10,'future')]
+  const activity=recentSourceActivity(events,{sourceSeq:2,dispatchSeq:9,root:process.cwd()})
+  assert.deepEqual(activity,[
+    {seq:3,tool:'read',file:'ledger/086.tsv',status:'succeeded'},
+    {seq:5,tool:'read',file:'ledger/087.tsv',status:'failed'},
+    {seq:8,tool:'read',status:'pending'},
+    {seq:9,tool:'shell',status:'pending'}])
+})
 import { counterDraft } from '../../shared/mattskillsdeck/v4/counter-view.mjs'
 import { activeExperiment, experimentDraft } from '../../shared/mattskillsdeck/v4/experiment.mjs'
 import { contextRequest } from '../../shared/mattskillsdeck/context-requests.mjs'
@@ -106,6 +123,9 @@ async function setup(t, direct=false) {
     const prompt = sent.find(item => item.agent === agent).message.content[0].text
     const request = JSON.parse(prompt.match(/deck_handoff_start\((\{[^)]+"verify":true\})\)/u)[1])
     const result = await run(request, agent)
+    const schema=tools.definition.output.schema
+    assert.equal(schema.additionalProperties,false)
+    for(const key of Object.keys(result)) assert.ok(Object.hasOwn(schema.properties,key),'Undeclared handoff result: '+key)
     assert.equal(result.status, 'verified')
     assert.equal(result.sessionId, agent.id)
     assert.equal(result.workspaceId, workspace.id)
@@ -146,7 +166,8 @@ for (const language of ['zh', 'en']) {
     assert.equal(message.content[0].text.includes('private handoff notes'), false)
     assert.equal(message.content[0].text.includes('只交付原阶段成果'), true)
     assert.ok(message.content[0].text.includes(x.source.events[1].data.id))
-    assert.match(message.content[0].text, /deck_context_pressure.+按实配.+deck_handoff_save/u)
+    assert.match(message.content[0].text, /accepted 后复查 deck_context_pressure/u)
+    assert.doesNotMatch(message.content[0].text, /deck_handoff_save|每批及派工/u)
     assert.equal((await x.run(check)).status, 'queued')
     x.add(agent, 'user/message', message)
     assert.equal((await x.run(check)).status, 'running')
@@ -719,6 +740,129 @@ test('only an explicit pause for another map preserves the original submission',
   assert.equal(await validatePressureTask(x.ctx,x.source),null)
 })
 
+async function queuedFactoryTransfer(t) {
+  const x=await setup(t,true)
+  const {projectId,head}=await readFactory(x.root)
+  await writeFactory(x.root,{projectId,revision:0,head,requestId:randomUUID(),map:'42',
+    op:'create',title:'Map',mode:'autonomous',strategy:'standard',scope:'workflow',
+    criteria:[{id:'a',text:'#43 Checks',needs:['test'],dependsOn:[]}]})
+  x.submit('启动软件工厂，按照 #42 规格地图，从 #43 开始，完全自主、静默输入，持续推进所有子票，直到完成双端验收交付。')
+  assert.ok(await currentPressureTask(x.ctx,x.source))
+  const task=await validatePressureTask(x.ctx,x.source)
+  assert.equal(task.checkpoint.continuity.action,'next')
+  const target=await x.document()
+  await savePressureCheckpoint(x.ctx,task,'fixture',async()=>({file,sha256:createHash('sha256').update(await readFile(target)).digest('hex')}))
+  const transfer=await dispatchPressureCheckpoint(x.ctx,x.source,new AbortController().signal,task.key,file)
+  assert.equal(transfer.status,'queued')
+  const [{agent,message}]=x.sent
+  assert.match(message.content[0].text,/工厂地图 #42/)
+  x.add(agent,'user/message',message)
+  return {x,agent}
+}
+
+test('ordinary handoff retains admitted instructions before a follow-up and the source waits for acceptance',async t=>{
+  const {waitForPressureReceipt}=await import('./host/handoff-tool.mjs')
+  const x=await setup(t,true)
+  x.submit('Previous task')
+  x.add(x.source,'turn/end',{reason:{kind:'completed'}})
+  x.add(x.source,'turn/start',{})
+  x.submit('只读检查代码，不修改文件。')
+  x.add(x.source,'tool/call',{name:'read',callId:'read1',arguments:JSON.stringify({file_path:'log.txt'})})
+  x.add(x.source,'tool/result',{message:{toolCallId:'read1',isError:false}})
+  x.submit('输出用中文。')
+  assert.ok((await currentPressureTask(x.ctx,x.source)).ordinary)
+  const task=await validatePressureTask(x.ctx,x.source)
+  const target=await x.document()
+  await savePressureCheckpoint(x.ctx,task,'fixture',async()=>({file,sha256:createHash('sha256').update(await readFile(target)).digest('hex')}))
+  const signal=new AbortController().signal
+  const sent=await dispatchPressureCheckpoint(x.ctx,x.source,signal,task.key,file)
+  const [{agent,message}]=x.sent
+  x.add(agent,'user/message',message)
+  const info=await x.executeCheck(agent)
+  assert.equal(info.request,'只读检查代码，不修改文件。\n【同轮补充】输出用中文。')
+  assert.equal(info.recentActivity.at(-1)?.file,'log.txt')
+  assert.equal(sent.status,'queued')
+  const abort=new AbortController()
+  const cancelled=waitForPressureReceipt(x.ctx,x.source,abort.signal,file)
+  abort.abort()
+  await assert.rejects(cancelled)
+  const receipt=waitForPressureReceipt(x.ctx,x.source,signal,file)
+  const claim=await x.run({...check,verified:'Verified the matching project, origin and current document',next:'Check the remaining pages in read-only mode'},agent)
+  assert.equal(claim.status,'accepted')
+  assert.deepEqual(await receipt,{status:'accepted',sessionId:agent.id})
+  assert.equal(x.created.length,1)
+})
+test('a later formatting instruction cannot hide an ordinary pause',async t=>{
+  const x=await setup(t,true)
+  x.submit('只读检查代码')
+  x.submit('这个任务先暂停')
+  x.submit('输出用中文。')
+  assert.equal(await currentPressureTask(x.ctx,x.source),null)
+})
+test('native receiver output schema covers project reads without admitting command text or output',async t=>{
+  const x=await setup(t)
+  const activity=x.tools.definition.output.schema.properties.recentActivity
+  assert.equal(activity?.type,'array')
+  assert.equal(activity.items.type,'object')
+  assert.equal(activity.items.additionalProperties,false)
+  assert.deepEqual(activity.items.required.toSorted(),['seq','status','tool'])
+  assert.deepEqual(activity.items.properties,{seq:{type:'integer'},tool:{type:'string'},status:{type:'string'},file:{type:'string'}})
+})
+
+test('direct factory transfer retains the actual source and accepted receipt without a composer draft',async t=>{
+  const {x,agent}=await queuedFactoryTransfer(t)
+  await x.executeCheck(agent)
+  await x.claim(agent)
+  assert.equal((await x.run(check,agent)).status,'accepted')
+  assert.equal((await x.run(check)).status,'accepted')
+  assert.equal((await x.run()).status,'duplicate')
+  assert.equal(x.created.length,1)
+  assert.equal((await validatePressureTask(x.ctx,agent)).checkpoint.continuity.action,'next')
+  x.submit('暂停')
+  assert.equal(await validatePressureTask(x.ctx,agent),null)
+})
+
+test('automatic factory closeout permits a completed sender but still requires receiver verification and claim',async t=>{
+  const {x,agent}=await queuedFactoryTransfer(t)
+  x.add(x.source,'turn/end',{reason:{kind:'completed'}})
+  assert.equal((await x.run(check,agent)).status,'unverified')
+  await x.executeCheck(agent)
+  assert.equal((await x.run(check,agent)).status,'unverified')
+  await x.claim(agent)
+  assert.equal((await x.run(check,agent)).status,'accepted')
+  assert.equal((await x.run(check)).status,'accepted')
+  assert.equal((await x.run()).status,'duplicate')
+  assert.equal(x.created.length,1)
+})
+
+for(const kind of ['aborted','error','pause','restart']) test('automatic factory closeout refuses '+kind+' before claim',async t=>{
+  const {x,agent}=await queuedFactoryTransfer(t)
+  await x.executeCheck(agent)
+  x.add(x.source,'turn/end',{reason:{kind:kind==='pause'||kind==='restart'?'completed':kind}})
+  if (kind==='pause') x.submit('暂停')
+  if (kind==='restart') x.add(x.source,'turn/start',{})
+  await x.claim(agent)
+  assert.equal((await x.run(check,agent)).status,'stopped')
+  assert.equal((await x.run(check)).status,'stopped')
+  assert.equal(x.created.length,1)
+})
+
+test('direct factory authorization cannot replace the owner of an active assignment',async t=>{
+  const x=await setup(t,true)
+  const {projectId,head}=await readFactory(x.root)
+  const write=(revision,action,identify)=>writeFactory(x.root,{projectId,revision,head,
+    requestId:randomUUID(),map:'42',...action},undefined,identify)
+  await write(0,{op:'create',title:'Map',mode:'autonomous',strategy:'standard',scope:'workflow',
+    criteria:[{id:'a',text:'#43 Checks',needs:['test'],dependsOn:[]}]})
+  await write(1,{op:'counter',criterion:'a',action:'define',caseId:'negative',input:'x',expected:'y'})
+  await write(2,{op:'progress',criterion:'a',state:'waiting',workerId:'b'.repeat(64),note:'queue'},
+    ()=>'dsh-'+'a'.repeat(64))
+  x.submit('启动软件工厂，按照 #42 规格地图，从 #43 开始，完全自主、静默输入，持续推进所有子票，直到完成双端验收交付。')
+  assert.equal(await currentPressureTask(x.ctx,x.source),null)
+  assert.equal((await x.run()).status,'denied')
+  assert.equal(x.created.length,0)
+})
+
 test('desktop workflow: observe the existing queue without sending another assignment',async t=>{
   const x=await setup(t,true)
   const write=async(fields,identify)=>{
@@ -776,4 +920,45 @@ test('desktop workflow: observe the existing queue without sending another assig
   assert.equal(await validatePressureTask(x.ctx,agent),null)
   await write({op:'pause'})
   assert.equal(await validatePressureTask(x.ctx,agent),null)
+})
+
+test('the verified receiver can claim without choosing the filename or using a shell', async t=>{
+  const x=await setup(t)
+  await x.prepare(prompt())
+  assert.equal((await x.run()).status,'queued')
+  const [{agent,message}]=x.sent
+  x.add(agent,'user/message',message)
+  const args={...check,verified:'Checked the delivered project and matching source digest',next:'Review issue 168 in this workspace'}
+  const pathName=path.join(x.directory,file+'.claim')
+  assert.equal((await x.run({...check,verify:false})).status,'running')
+  assert.equal((await x.run(args,agent)).status,'unverified')
+  await x.executeCheck(agent)
+  for(const bad of [{...args,verify:true},{...args,sessionId:agent.id},{...args,verified:'ok'},{...args,next:''},{...args,file:nextFile}])
+    assert.equal((await x.run(bad,agent)).status,'unverified')
+  assert.equal((await x.run(args)).status,'unverified')
+  await assert.rejects(readFile(pathName),{code:'ENOENT'})
+  assert.equal((await x.run({...args,verify:false},agent)).status,'accepted')
+  const original=await readFile(pathName,'utf8')
+  assert.deepEqual(JSON.parse(original),{id:id(file),sessionId:agent.id,verified:args.verified,next:args.next})
+  assert.equal((await x.run({...args,next:'Change my signed observation'},agent)).status,'unverified')
+  assert.equal(await readFile(pathName,'utf8'),original)
+  for(const caller of [x.source,agent])assert.equal((await x.run(check,caller)).status,'accepted')
+})
+
+test('native claim never writes after user stop or over a competing receipt',async t=>{
+  for(const conflict of [false,true]){
+    const x=await setup(t)
+    await x.prepare(prompt())
+    await x.run()
+    const [{agent,message}]=x.sent
+    x.add(agent,'user/message',message)
+    await x.executeCheck(agent)
+    const pathName=path.join(x.directory,file+'.claim')
+    if(conflict)await writeFile(pathName,'occupied')
+    else x.add(x.source,'user/message',{source:{kind:'user'},content:[{type:'text',text:'暂停'}]})
+    const res=await x.run({...check,verified:'Verified the live source and project',next:'Read issue 168'},agent)
+    assert.notEqual(res.status,'accepted')
+    if(conflict)assert.equal(await readFile(pathName,'utf8'),'occupied')
+    else await assert.rejects(readFile(pathName),{code:'ENOENT'})
+  }
 })
