@@ -57,6 +57,8 @@ const setupGap=new RegExp(`${setupResource}${setupStatus}|${setupStatus}${setupR
 // A role or host alone can be a valid resource. Require an explicit status
 // and match a whole clause so an artifact describing a failure stays valid.
 const unavailableResource=missingDeclaration([
+  /(?:windows|linux|macos|android|ios)(?:\d+)?(?:测试|运行|验证|test)?(?:环境|environment)?/u,
+  /(?:原始|验收|实测|测试|验证)(?:证据|凭据|证明)(?:要求)?|(?:raw|acceptance|test)(?:evidence|proof)(?:requirements?)?/u,
   /(?:codex|dsh)(?:(?:和|与|and)?(?:codex|dsh))?(?:环境|environment)?/u,
   /(?:独立)?(?:复核|审查|审核|执行|测试|验证)(?:人员?|者|员)/u,
   /(?:独立)?(?:复核|审查|审核|执行|测试|验证)?(?:人员?|者|员)?的?(?:角色|资格|资质|凭据|证据|证明|环境|权限|方法|路径)(?:条件|要求)?/u,
