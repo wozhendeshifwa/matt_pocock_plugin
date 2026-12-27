@@ -192,14 +192,42 @@ test('linked worktree starts independently and its candidate must belong to the 
   const failure={...item,op:'evidence',kind:'codex',result:'fail',proof:'刷新后草稿丢失，未能保存原件'}
   const failedCheck={id:row.id,result:'fail',host:'codex'}
   const failedReport={...failure,projectId,head,map:'42',revision:reported.revision,requestId:'lost-draft'}
+  // A second, independently sealed line must not mask a conflicting identity.
+  await writeFile(join(root,folder+'another.md'),'复测 '+row.actual)
+  const conflicts={
+    id:{id:'other-ticket'},
+    fingerprint:{fingerprint:'f'.repeat(64)},
+    build:{loaded:{...loaded,build:'000000000000'}},
+    condition:{findings:[{condition:'another',check:'other',actual:'错票测量数据',location:'wrong.md#L1'}]},
+    proof:{proof:'wrong.md#L1'},
+    source:{loaded:{...loaded,source:'dsh:factory-panel'}},
+    head:{loaded:{...loaded,head:'old'}},
+    kind:{trace:{...row.trace,kind:'dsh'}},
+    actor:{trace:{...row.trace,actor:worker}},
+    traceHead:{trace:{...row.trace,head:'old'}},
+    traceId:{trace:{...row.trace,id:'other-ticket'}},
+    traceFingerprint:{trace:{...row.trace,fingerprint:tree}},
+  }
+  for (const [name,conflict] of Object.entries(conflicts)) {
+    for (const result of ['fail','pass']) for (const stageOnly of [false,true]) {
+      const observation={checks:[{...row,result,...conflict}]}
+      const command={...failedReport,result,observation,...(stageOnly && {stageOnly})}
+      if (result==='pass') command.proof=folder+'another.md:1'
+      await assert.rejects(writeFactory(root,command,undefined,()=>owner),/宿主/,name+' '+result+' stageOnly='+stageOnly)
+    }
+  }
   for (const conflict of [{host:'dsh'},{head:'old'},{loaded:{source:'dsh:factory-panel'}},
     {loaded:{projectId:'other'}},{loaded:{map:'43'}},{loaded:{head:'old'}},
     {trace:{kind:'dsh'}},{trace:{head:'old'}},{trace:{actor:worker}}]) {
     for (const stageOnly of [false,true]) {
-      const observation={checks:[failedCheck,{...failedCheck,id:'second',...conflict}]}
+      const observation={checks:[{...failedCheck,...conflict}]}
       await assert.rejects(writeFactory(root,{...failedReport,...(stageOnly && {stageOnly}),observation},undefined,()=>owner),/宿主/)
     }
   }
+  await assert.rejects(writeFactory(root,{...failedReport,observation:{checks:[row]}},undefined,()=>owner),/宿主/)
+  await assert.rejects(writeFactory(root,{...failedReport,observation:{checks:[failedCheck,failedCheck]}},undefined,()=>owner),/宿主/)
+  const reversal={...failedReport,observation:{checks:[{...row,result:'fail'}]}}
+  await assert.rejects(writeFactory(root,reversal,undefined,()=>owner),/冲突/)
   const unchanged=await readFactory(root)
   assert.equal(unchanged.revision,reported.revision)
   assert.deepEqual(unchanged.runs[0].registrations,reported.runs[0].registrations)
@@ -240,8 +268,13 @@ test('linked worktree starts independently and its candidate must belong to the 
   const changed=await readFactory(root)
   assert.notEqual(changed.runs[0].status,'accepted')
   assert.notEqual(changed.runs[0].execution.a.phase,'accepted')
-  const failed=await apply(root,owner,{...failure,observation:{checks:[failedCheck]}})
+  await assert.rejects(apply(root,owner,{...failure,observation:{checks:[failedCheck]}}),/宿主/)
+  const current=changed.runs[0].schedule.requests.find(r=>r.check.host==='codex' && r.check.stage==='native')
+  const failed=await apply(root,owner,{...failure,observation:{checks:[{...failedCheck,id:current.id}]}})
   assert.equal(failed.runs[0].registrations.find(r=>r.revision===failed.revision)?.proofState,'unverified')
+  const noRow=await apply(root,owner,{...failure,proof:'刷新时面板意外退出，未能采集检查记录'})
+  assert.equal(noRow.runs[0].criteria[0].status,'rework')
+  assert.equal(noRow.runs[0].registrations.find(r=>r.revision===noRow.revision)?.proofState,'unverified')
 })
 
 test('a revised condition cannot reuse the earlier observation, whose original binding remains readable',async()=>{

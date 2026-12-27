@@ -56,6 +56,76 @@ function locator(value, kind) {
   return (document ? 'L' : 'frame') === match[3] && (!review(kind) || document)
 }
 
+function traceGap(request,row,kind,actor,sealedReview) {
+  const {id,fingerprint,head,check}=request
+  const {trace}=row
+  if ((!sealedReview && !locator(row.proof,kind)) || !trace ||
+      trace.location !== row.proof || trace.actor !== actor || trace.kind !== kind ||
+      trace.id !== id || trace.fingerprint !== fingerprint || trace.head !== head ||
+      trace.input !== check.scenario || row.input !== trace.input || row.observed !== trace.value)
+    return '缺少可复核的行为或审查实测依据'
+  if (check.stage==='native' && row.refresh !== refreshObservation(request,row.loaded).actual) return '缺少刷新观察'
+  if (row.actual !== bindObservation(request,row,trace).actual) return '观察与逐项结论不一致'
+}
+
+function validFindings(item,kind,findings) {
+  if (!Array.isArray(findings) || !Object.hasOwn(hostNames,kind)) return false
+  const seen = new Set()
+  for (const found of findings) {
+    const condition = item.plan?.conditions?.find(c=>c.id===found?.condition)
+    const probe = condition?.checks.find(c=>c.id===found.check)
+    if (!probe || seen.has(probe) || !hostNames[kind].test(probe.environment) ||
+        !locator(found.location,kind)) return false
+    seen.add(probe)
+  }
+  return true
+}
+
+// Validate each supplied measurement against the schedule visible before
+// registration. Failures can lack an observation or have only a partial one.
+export function checkObservationBindings(run, command) {
+  const {criterion,kind,actor,head,projectId,map,result,observation} = command
+  const item = run.criteria.find(c => c.id === criterion)
+  const rows = observation.checks
+  const conflict = (value, expected) => value !== undefined && value !== expected
+  const reject = () => { throw Error('观察与本次宿主、检查、版本、执行者或证据位置不匹配。') }
+  if (!Array.isArray(rows) || !rows.length || !rows.some(row=>row?.result===result)) reject()
+  const requests = new Map(run.schedule.requests.filter(r=>r.criterion===criterion).map(r=>[r.id,r]))
+  for (const row of rows) {
+    const request = requests.get(row?.id)
+    if (!request) reject()
+    requests.delete(row.id)
+    const {check,fingerprint} = request
+    const native = check.stage==='native'
+    const runner = native ? check.host : check.runner==='counter' ? 'test' : check.runner
+    const {loaded,trace,findings} = row
+    if (runner!==kind || !['pass','fail'].includes(row.result) ||
+        conflict(row.host,check.host) || conflict(row.head,head) || conflict(row.fingerprint,fingerprint) ||
+        conflict(row.input,check.scenario) || conflict(trace?.input,check.scenario) ||
+        conflict(trace?.id,row.id) || conflict(trace?.fingerprint,fingerprint) ||
+        conflict(trace?.kind,kind) || conflict(trace?.actor,actor) || conflict(trace?.head,head) ||
+        conflict(trace?.location,row.proof) || conflict(trace?.value,row.observed)) reject()
+    if (loaded!==undefined && (!native || !loaded || conflict(loaded.source,kind+':factory-panel') ||
+        conflict(loaded.projectId,projectId) || conflict(loaded.map,map) || conflict(loaded.head,head) ||
+        loaded.build!==undefined && digest(loaded.build)!==check.inputs[criterion+'/host:'+kind+':build'])) reject()
+    if (findings!==undefined && !validFindings(item,kind,findings)) reject()
+    if (row.result==='fail') {
+      if (native && row.proof!==undefined && !locator(row.proof,kind)) reject()
+      const prior=request.receipt
+      if (prior?.status==='passed' && prior.proof===row.proof && prior.actual===row.actual)
+        throw Error('逐项结论与已通过的实测冲突，请记录新的观察或证据位置。')
+      continue
+    }
+    if (row.fingerprint!==fingerprint || row.head!==head ||
+        native && nativeGap(check,row,request) ||
+        (native || review(kind)) && traceGap(request,row,kind,actor,review(kind) && row.proof===command.proof)) reject()
+    if (native && trace.field==='planReview') {
+      const bound=bindPlanObservation(run,request,row,{actor,location:row.proof,findings})
+      if (bound.trace.value!==trace.value) reject()
+    }
+  }
+}
+
 export function bindObservation(request, row, {actor, location, field, value, before}) {
   const {id, fingerprint, head, check} = request
   const kind = check.stage === 'native' ? check.host : check.runner
@@ -438,13 +508,9 @@ export async function executeNative(request, { snapshot, command, sealed=false, 
         return blocked((!supported?'unsupported ':trace.value==null?'missing ':'mismatch ')+trace.field)
       }
     }
-    if ((!localReport && !locator(command.proof,kind)) ||
-        (!(localReport && !native && command.proof===row.proof) && !locator(row.proof,kind)) || !trace ||
-        trace.location !== row.proof || trace.actor !== actor || trace.kind !== kind ||
-        trace.id !== id || trace.fingerprint !== fingerprint || trace.head !== head ||
-        trace.input !== check.scenario || row.input !== trace.input || row.observed !== trace.value) return blocked('缺少可复核的行为或审查实测依据')
-    if (native && row.refresh !== refreshObservation(request,row.loaded).actual) return blocked('缺少刷新观察')
-    if (row.actual !== bindObservation(request,row,trace).actual) return blocked('观察与逐项结论不一致')
+    if (!localReport && !locator(command.proof,kind)) return blocked('缺少可复核的行为或审查实测依据')
+    const missing = traceGap(request,row,kind,actor,localReport && !native && command.proof===row.proof)
+    if (missing) return blocked(missing)
   }
   return { status: result === 'pass' ? 'passed' : 'failed', actor, task, actual:row.actual, proof:row.proof, trace:row.trace, refresh:row.refresh, result, input:row.input, observed:row.observed,
     ...(native && { loaded:row.loaded, sent:row.sent, draftPreserved:row.draftPreserved }) }
