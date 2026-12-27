@@ -221,7 +221,7 @@ export function verificationPlan(previous,current) {
   return current.checks.map(check=>{
     const changed=changes.get(check.id)??[]
     const prior=valid && previous.checks.find(c=>c.id===check.id)
-    const gaps=valid?[...check.gaps,...prior?.gaps??[]]:delta.gaps
+    const gaps=valid?[...check.gaps,...prior?.gaps??[]]:[...delta.gaps]
     const indirect=changed.filter(key=>key.includes('/dependency:'))
     const type=!valid || gaps.length?'unknown':!changed.length?'unaffected':
       changed.length===indirect.length?'indirect':'direct'

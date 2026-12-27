@@ -696,6 +696,15 @@ export async function writeFactory(root, command, verify, identify) {
   if(prior&&['evidence','counter'].includes(command.op)&&command.result==='pass'){
     let line
     const value=await proofDigest(state.dir,prior.events[0].revision,command.proof,false,text=>{line=text})
+    // Old unbound callers do not have a certification. Do not let them
+    // relabel the same archived file as a fresh measurement after drift.
+    if(!identify && typeof command.proof==='string' &&
+        /^\.scratch\/mattskillsdeck-v6\//i.test(command.proof.trim().replaceAll('\\','/'))){
+      const file=command.proof.split(':')[0].toLowerCase()
+      if(!value || prior.events.some(e=>e.head!==state.head &&
+          state.log[e.revision-1]?.measurement===value && e.proof?.split(':')[0].toLowerCase()===file))
+        throw Error('原始凭据缺失或属于旧版本，请重新取证。')
+    }
     if(identify)command.certification=bindSource(state,prior,command,line,value)
     if(value){
       entry.measurement=value

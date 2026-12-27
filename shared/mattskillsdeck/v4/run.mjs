@@ -413,6 +413,13 @@ function describe(run, currentHead, carry) {
       run.next.push(item.id + ' · ' + zh)
       run.nextEn.push(item.id + ' · ' + en)
     }
+    // Normalize only the live projection. Replay must retain its original transitions.
+    if (item.status==='stale' && !item.contributors.length && !run.acceptanceHistory?.has(item.id) &&
+        !run.events.some(e=>e.criterion===item.id && (e.op==='evidence' || e.op==='progress' ||
+          e.op==='counter' && e.action!=='define'))) {
+      item.status='prepared'
+      run.impacts?.delete(item.id)
+    }
     item.blockedBy = blockedBy(run, item)
     if (run.scope === 'workflow' && !item.counters.length) item.missing.push('counter')
     const failed = item.counters.filter(c => c.status === 'failed')
