@@ -623,7 +623,7 @@ function consume(frame, row) {
     if (['CommandExecution','McpToolCall','FileChange'].includes(p.item?.type)) {
       const {type,status}=p.item
       const file=recentRead(p.item,frame.root)
-      const entry={type,status:['completed','failed','declined'].includes(status)?status:'unknown',...(file && {file})}
+      const entry={seq:frame.seq,type,status:['completed','failed','declined'].includes(status)?status:'unknown',...(file && {file})}
       frame.recentActivity=[...(frame.recentActivity??[]).slice(-7),entry]
     }
     const receipt=p.item?.type==='McpToolCall' && p.item.server==='deck-sidebar-probe' && !p.item.result?.isError
@@ -668,8 +668,10 @@ function consume(frame, row) {
   }
   if (row.type==='response_item' && p.type==='message' && p.role==='assistant' && p.phase==='final_answer')
     frame.finalAnswer=true
-  if(row.type==='response_item' && p.type==='message' && p.role==='assistant' && p.phase==='commentary')
-    frame.progress=p.content?.find(c=>c.type==='output_text')?.text?.slice(-1000)
+  if(row.type==='response_item' && p.type==='message' && p.role==='assistant' && p.phase==='commentary') {
+    const text=p.content?.find(c=>c.type==='output_text')?.text?.slice(-1000)
+    if (text) frame.progress={seq:frame.seq,text}
+  }
   if (row.type === 'response_item' && p.type === 'message' && p.role === 'user') {
     const text = p.content?.map(x=>x.text ?? '').join('\n') ?? ''
     if (!text.startsWith('<environment_context>') && !text.startsWith('# AGENTS.md instructions')) {
@@ -1089,12 +1091,14 @@ export async function serverClaim(root,id,args,options={}) {
   if (!inspect && parent.inFlight?.size) throw Error('Source operation still in flight. Check again.')
   if(inspect) return {status:'verified',source,target:id,turn,sha256,root,file:proof.file,
     sourceState:{sourceWrites:'locked',reason:'context_limit',active:parent.active,inFlight:parent.inFlight?.size??0,
-      instruction:'来源会话因上下文阈值锁定。系统拦截仅限来源，和用户暂停分开判断。无需等待来源会话结束。按原请求、用户变更与最近操作核对，确认未完成且无暂停或未决写入时立即认领。存疑先只读核实，勿重派。'},
+      instruction:'来源会话因上下文阈值锁定。系统拦截仅限来源，和用户暂停分开判断。无需等待来源会话结束。按 seq 排序，earlierReport 是较早的进度汇报，后续操作以 recentActivity 为准。工具完成不等于业务验收通过。确认身份、授权与任务未完成，且无暂停或未决写入后立即认领。进度细节待查可作为下一步，认领后只读核对。勿重派。'},
     recentActivity:parent.recentActivity??[],
+    ...(parent.progress && (parent.recentActivity?.at(-1)?.seq>parent.progress.seq
+      ? {earlierReport:parent.progress} : {progress:parent.progress.text})),
     ...(probe.handoff && {handoff:{...probe.handoff,sourceWrites:'locked',sourceTurn:proof.turn,
       instruction:'已复核来源交接锁、实时地图、暂停与在途执行。以本次核验为准，旧快照只作线索。仅在无冲突时独占认领，按协调范围复验，不代签。'}}),
     sourceRequest:probe.originalRequest ?? parent.sourceRequest,latestUpdate:probe.originalUpdates,
-    progress:parent.progress,snapshot:body.toString().split('\n').slice(6).join('\n')}
+    snapshot:body.toString().split('\n').slice(6).join('\n')}
   const h=await open(file+'.claim','wx',0o600)
   try{await h.writeFile(JSON.stringify(receipt));await h.sync()}finally{await h.close()}
   const current=await codexPressure(root,id,options)

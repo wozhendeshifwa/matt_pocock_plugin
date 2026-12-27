@@ -1293,6 +1293,8 @@ test('official app-server transfer is unique, scoped, and requires exact receive
     for(let n=1;n<=8;n++)await action('Get-Content ledger/'+n+'.csv')
     await action('Get-Content ../private.txt')
     await action('Get-Content local.txt; echo private')
+    await x.append('response_item',{type:'message',role:'assistant',phase:'commentary',content:[
+      {type:'output_text',text:'Checked through 8.csv'}]})
     await action("Get-Content -LiteralPath 'ledger/11.csv' -TotalCount 64")
     await x.event({type:'item_completed',turn_id:randomUUID(),item:{type:'CommandExecution',status:'failed'}})
   }
@@ -1406,7 +1408,12 @@ test('official app-server transfer is unique, scoped, and requires exact receive
     assert.match(verify.sourceState.instruction,/无需等待来源会话/)
     assert.equal(verify.recentActivity.length,8)
     assert.equal(verify.recentActivity[0].file,'ledger/4.csv')
-    assert.deepEqual(verify.recentActivity.at(-1),{type:'CommandExecution',status:'completed',file:'ledger/11.csv'})
+    const last=verify.recentActivity.at(-1)
+    assert.deepEqual(last,{seq:last.seq,type:'CommandExecution',status:'completed',file:'ledger/11.csv'})
+    assert.equal(verify.progress,undefined)
+    assert.equal(verify.earlierReport.text,'Checked through 8.csv')
+    assert.ok(verify.recentActivity.at(-2).seq<verify.earlierReport.seq && verify.earlierReport.seq<last.seq)
+    assert.match(verify.sourceState.instruction,/认领后只读核对/)
     assert.equal(verify.recentActivity.at(-2).file,undefined)
     assert.doesNotMatch(JSON.stringify(verify.recentActivity),/private|Get-Content/)
     const accepted=results.find(r=>r.status==='fulfilled').value

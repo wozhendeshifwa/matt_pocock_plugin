@@ -87,7 +87,7 @@ export async function dispatchServer(root,source,turn,rpc,options={}) {
   await check()
   const text=['MattSkillsDeck 官方接续 '+source+' '+state.task,
     !state.autonomous ?
-    '普通主会话自动接续，保留原交互、只读和审批边界。交接不授予自主执行、写入、发布等权限。先调用 deck_handoff_claim({sha256}) 只读核对来源、原始请求、最新变更和快照。完成、暂停、有未决写入或存疑时停下。核实后同一工具加 verified 和 next 两项具体结论独占认领。仅在 accepted 且 deck_context_pressure 返回 relayEligible=true 后继续原任务，autonomous=false 符合预期。禁止重派。' :
+    '普通主会话自动接续，保留原交互、只读和审批边界。交接不授予自主执行、写入、发布等权限。先调用 deck_handoff_claim({sha256}) 只读核对来源、原始请求、最新变更和快照。任务完成、用户暂停、身份或范围不明、有未决写入时停下。否则同一工具加 verified 和 next 两项具体结论独占认领。进度细节可在接手后只读核对，避免重做。仅在 accepted 且 deck_context_pressure 返回 relayEligible=true 后继续原任务，autonomous=false 符合预期。禁止重派。' :
     '仅完全自主主代理接续。首步直接调用 deck_handoff_claim({sha256}) 只读核对来源、项目、原始请求、最新变更与快照。无需 shell。存疑、完成、暂停、有未决写入即停。核实后调用同一工具加 verified 和 next 两项具体结论独占认领。只在 accepted 且 deck_context_pressure 返回 autonomous=true 后按原范围推进。不得重派。若来源是隔离压力验收，认领即完成，报告并结束。',
     '.scratch/handoff/'+saved.file,'SHA-256 '+saved.sha256].join('\n')
   // Durable before send. A timeout is ambiguous and never retried.
