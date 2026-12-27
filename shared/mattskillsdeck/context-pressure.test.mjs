@@ -1305,6 +1305,26 @@ test('official app-server transfer is unique, scoped, and requires exact receive
   assert.equal(results.filter(r=>r.value?.status==='accepted').length,1)
   await assert.rejects(serverClaim(y.root,y.id,{sha256},y.opt),/Already claimed/)
   assert.equal((await y.read(y.opt)).autonomous,true)
+  if(order===factoryOrder){
+    const received=await preflightHandoff(y.root,y.id,sha256,y.opt)
+    assert.equal(received.role,'recipient')
+    assert.equal(received.autonomous,true)
+    assert.equal(received.verified,undefined)
+    assert.equal(received.sha256,sha256)
+    await assert.rejects(preflightHandoff(y.root,y.id,'0'.repeat(64),y.opt))
+    if(!interrupted) {
+      const tool=(name,arguments_,structuredContent)=>y.event({type:'item_completed',turn_id:y.turn_id,
+        item:{type:'McpToolCall',server:'deck-sidebar-probe',tool:name,arguments:arguments_,
+          status:'completed',result:{structuredContent}}})
+      await tool('deck_handoff_claim',args,results.find(r=>r.value?.status==='accepted').value)
+      await tool('deck_context_pressure',{},await y.read(y.opt))
+      y.turn_id=await retryTurn(y,{trigger:null,error:null,text:'继续执行原任务直到验收。'})
+      assert.equal((await preflightHandoff(y.root,y.id,sha256,y.opt)).autonomous,true)
+    }
+    active.paused=true
+    await assert.rejects(preflightHandoff(y.root,y.id,sha256,y.opt))
+    delete active.paused
+  }
   await y.append('response_item',userText('停止所有任务'))
   await resumeInterrupted(y)
   assert.equal((await y.read(y.opt)).autonomous,false)

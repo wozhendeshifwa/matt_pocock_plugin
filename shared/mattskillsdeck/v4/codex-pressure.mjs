@@ -2,6 +2,7 @@ import {draftBinding,liveHandoff,coordinationNotice,ownsRequestedMap} from './ha
 const savedKey=Symbol('saved')
 const unverifiedRelay=Symbol('unverifiedRelay')
 const scopeKey=Symbol('scope')
+const incomingKey=Symbol('incoming')
 import {createHash} from 'node:crypto'
 import {readFileSync,realpathSync} from 'node:fs'
 import {fileURLToPath} from 'node:url'
@@ -498,6 +499,12 @@ function consume(frame, row) {
         !attr?.parent_turn_id && !attr?.initiating_agent_path && attr?.turn_trigger==null &&
         frame.inspection && {prompt:frame.serverPrompt,sha:frame.inspection,queued:frame.task}
       frame.inspection=undefined
+      frame.priorServerClaim=frame.completed && frame.lead && frame.serverPrompt && frame.acceptedServer &&
+        frame.confirmed && !frame.intent && !frame.retired && !frame.monitoring && !frame.dispatch &&
+        !frame.saved && !attr?.parent_turn_id && !attr?.initiating_agent_path &&
+        (attr?.turn_trigger==null || attr.turn_trigger==='composer') &&
+        {serverPrompt:frame.serverPrompt,acceptedServer:frame.acceptedServer,confirmed:frame.confirmed}
+      frame.acceptedServer=undefined
       frame.completed=false
       frame.renewTicket=undefined
       if (frame.dispatch) frame.retired=true
@@ -549,6 +556,10 @@ function consume(frame, row) {
       : localClientReceipt(frame,p.item)
     const {tool,args,result}=receipt??{}
     if (frame.serverPrompt && tool==='deck_handoff_claim') {
+      if (p.item.status==='completed' && result?.status==='accepted' && result.autonomous &&
+          result.target===frame.id && result.source===frame.serverPrompt.source &&
+          result.sha256===args?.sha256 && /^[a-f0-9]{64}$/.test(result.sha256))
+        frame.acceptedServer=result.sha256
       frame.inspection=p.item.status==='completed' && result?.status==='verified' && result.target===frame.id &&
         result.source===frame.serverPrompt.source && result.turn===frame.serverPrompt.turn &&
         result.sha256===args?.sha256 && /^[a-f0-9]{64}$/.test(args.sha256) && Object.keys(args).length===1
@@ -560,7 +571,7 @@ function consume(frame, row) {
     if (tool==='deck_context_pressure' && frame.saved && result?.verified===true &&
         result.file===checkpointName(frame.task) && result.sha256===frame.saved.sha &&
         args?.handoffSha256===frame.saved.sha) frame.saved={...frame.saved,verified:true}
-    if (tool==='deck_context_pressure' && result?.autonomous && result.acceptance && frame.transfer)
+    if (tool==='deck_context_pressure' && result?.autonomous && result.acceptance && (frame.transfer || frame.acceptedServer))
       frame.confirmed=result.acceptance
   }
   if (row.type==='event_msg' && ['item_started','item_completed'].includes(p.type) &&
@@ -585,6 +596,15 @@ function consume(frame, row) {
     if (!text.startsWith('<environment_context>') && !text.startsWith('# AGENTS.md instructions')) {
       const inspection=frame.pendingInspection
       frame.pendingInspection=undefined
+      const priorClaim=frame.priorServerClaim
+      frame.priorServerClaim=undefined
+      if (priorClaim && frame.first && p.content.length===1 && p.content[0].type==='input_text' &&
+          resumeRequest(text.trim()) && !changedIntent(text)) {
+        Object.assign(frame,priorClaim)
+        frame.resumeClaim=true
+        frame.first=false
+        return
+      }
       if (inspection && frame.first && p.content.length===1 && p.content[0].type==='input_text' &&
           text.trim()==='补查原交接状态，按原范围核验并认领。SHA-256 '+inspection.sha) {
         frame.serverPrompt={...inspection.prompt,recheck:true,queued:inspection.queued}
@@ -821,6 +841,7 @@ async function samplePressure(root,id,identity,options) {
       const {source,turn,hash}=frame.serverPrompt
       const proof=await serverReceipt(dir,source,turn)
       if (proof?.target===frame.id && proof.prompt===hash && same(proof.root,root) &&
+          (!frame.acceptedServer || frame.acceptedServer===proof.sha) &&
           proof.file===checkpointName(turn) && uuid.test(proof.turn)) {
         frame.parentTurn=proof.turn
         frame.transfer={source,id:proof.file.slice(0,-3),hashes:[proof.sha],server:true}
@@ -875,6 +896,7 @@ async function samplePressure(root,id,identity,options) {
   if (state.locked) latches.set(identity,state)
   else if (frame?.turn) latches.delete(identity)
   return {[unverifiedRelay]:!!(frame?.transfer?.id || frame?.heldRelay || frame?.manual || frame?.serverPrompt) && !autonomous,[savedKey]:frame?.saved,[scopeKey]:frame?.binding,host:'codex',source:'token_count',guard:true,phase:state.phase,locked:state.locked,
+    [incomingKey]:autonomous && frame?.transfer?.server && frame.acceptance && frame.transfer.hashes[0],
     limits,percent:state.percent,used:valid?s.used:null,window:valid?s.window:null,sequence:state.sequence,
     ...(frame?.intent && {intent:frame.intent}),...(frame?.resumed && {resumed:true}),
     autonomous,estimated:false,turn:frame?.turn,task:frame?.task,monitoring,
@@ -947,6 +969,12 @@ export async function verifyServerSnapshot(root,id,sha256,options={}) {
 }
 async function verifySnapshot(root,id,sha256,options,server) {
   const state=await codexPressure(root,id,options)
+  // Incoming and outgoing hashes have different meanings. A live recipient
+  // may inspect its accepted factory claim, never certify another dispatch.
+  if (!server && state[incomingKey] && state[incomingKey]===sha256 &&
+      state.autonomous && !state.intent && !state.monitoring) {
+    return {...state,role:'recipient',sha256}
+  }
   if (options.expectedTask && (state.task!==options.expectedTask || state.turn!==options.expectedTurn)) throw Error('Source changed')
   if ((server ? !state.locked || state[savedKey] : state[savedKey]?.sha!==sha256) || !state.autonomous || state.monitoring || !state.task || !/^[a-f0-9]{64}$/.test(sha256)) throw Error('交接授权已变化。')
   const file=path.join(root,'.scratch','handoff',checkpointName(state.task))
