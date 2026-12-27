@@ -261,6 +261,22 @@ test('linked worktree starts independently and its candidate must belong to the 
   assert.equal(passed.runs[0].registrations.find(row=>row.requestId==='stage-quality').status,'registered')
   assert.equal(passed.runs[0].status,'accepted')
   assert.equal(passed.runs[0].criteria[0].acceptance.sources.length,5)
+  // Restart the reader with a different reporter build, leaving the target tree untouched.
+  const changedBuild=JSON.parse(execFileSync(process.execPath,['--input-type=module','-e',`
+    import {registerHooks} from 'node:module'
+    registerHooks({load(url,context,next){
+      if(url.endsWith('/build-factory.mjs'))return {format:'module',shortCircuit:true,
+        source:"export async function factoryBuildId(){return 'fedcba987654'}"}
+      return next(url,context)
+    }})
+    const {readFactory}=await import(${JSON.stringify(new URL('./store.mjs',import.meta.url).href)})
+    const snapshot=await readFactory(process.argv[1])
+    console.log(JSON.stringify(snapshot.runs[0].progressSummary))
+  `,root],{windowsHide:true,encoding:'utf8'}))
+  assert.equal(changedBuild.counts.historical,1)
+  assert.equal(changedBuild.counts.current,0)
+  assert.ok(changedBuild.rows[0].revalidation.reasons.includes('a/host:codex:build'))
+  assert.ok(changedBuild.rows[0].revalidation.redo.some(p=>p.host==='codex'&&p.requestId))
   const history=passed.runs[0].registrations
   assert.equal(history.length,7)
   assert.ok(history.every(r=>r.status==='registered' && r.ticket===43 && r.integration===commit))

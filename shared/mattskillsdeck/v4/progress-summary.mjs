@@ -118,6 +118,40 @@ export function progressTracker(inventory,verified,damaged){
   }
 }
 
+// Project only gated results. A plan condition has no separate input manifest,
+// so the narrowest provable scope is its owning criterion.
+function revalidation(run,rows,plan){
+  const downstream=new Map(rows.map(r=>[r.id,new Set()]))
+  for(const row of rows){
+    const ancestors=new Set(row.blocked)
+    for(const path of row.impact?.paths??[])for(const id of path)if(id!==row.id)ancestors.add(id)
+    for(const id of ancestors){
+      downstream.get(id)?.add(row.id)
+      for(const parent of rows.find(r=>r.id===id)?.blocked??[])ancestors.add(parent)
+    }
+  }
+  for(const row of rows){
+    const {id,prior,status,impact,issues}=row
+    const item=run.criteria.find(c=>c.id===id)
+    const reasons=new Set([...impact?.changed??[],...impact?.gaps??[],...issues.map(i=>i.reason)])
+    let uncertain=impact?.type==='unknown'
+    for(const request of run.schedule.requests){
+      if(!request.check.criteria.includes(id) || request.status==='passed')continue
+      const delta=request.impact
+      for(const key of delta?.changed??[])reasons.add(key)
+      for(const gap of delta?.gaps??[])reasons.add(gap)
+      if(delta?.type==='unknown')uncertain=true
+    }
+    for(const parent of row.blocked)reasons.add('dependency:'+parent)
+    for(const [op,key,revision] of row.triggers)reasons.add(op+':'+key+'@'+revision)
+    const state=status==='accepted'?'current':status==='rework'?'failed':!prior?'unaccepted':
+      uncertain?'unknown':'recheck'
+    const redo=plan.filter(p=>p.criteria.includes(id))
+    row.revalidation={state,downstream:[...downstream.get(id)],reasons:[...reasons],redo,
+      conditions:item.plan?.conditions?.map(c=>({id:c.id,checks:c.checks.map(k=>k.id)}))??null}
+  }
+}
+
 export function summarize(run,head){
   for(const item of run.criteria)if(item.status==='accepted'&&item.evidence.every(e=>e.head===head)){
     const revision=Math.max(...item.evidence.map(e=>e.revision))
@@ -147,13 +181,15 @@ export function summarize(run,head){
     tasks.get(task).criteria.push(id)
     const gated=run.schedule.gate?.find(g=>g.criterion===id)
     const row={id,task,status:i.status,prior,impact,head,blocked:i.blockedBy,issues:gated?.issues??[],
-      triggers:run.events.filter(e=>prior&&e.revision>prior.revision&&(e.affected?.includes(id)||e.criterion===id)).map(e=>[e.op,e.caseId??e.action??e.kind,e.revision])}
+      triggers:run.events.filter(e=>prior&&e.revision>prior.revision&&(e.affected?.includes(id)||e.criterion===id)).map(e=>[e.op,e.caseId??e.action??e.kind??e.state??e.op,e.revision])}
     rows.push(row)
     if(i.status==='accepted')continue
     if(gated?.issues.length&&!i.missing.length)for(const issue of gated.issues){
       if(!run.schedule.requests.some(r=>r.id===issue.id))plan.set('issue:'+id+':'+issue.id,{method:issue.reason,criteria:[id],level:depth(i),blocked:i.blockedBy})
     }
-    for(const method of [...i.missing,...i.counters.filter(c=>c.status!=='passed').map(c=>'counter:'+c.caseId)]){
+    const branch=prior && i.blockedBy.length
+    const missing=branch ? i.needs : i.missing
+    for(const method of [...missing,...i.counters.filter(c=>branch||c.status!=='passed').map(c=>'counter:'+c.caseId)]){
       plan.set(JSON.stringify([id,method]),{method,criteria:[id],level:depth(i),blocked:i.blockedBy})
     }
   }
@@ -162,9 +198,10 @@ export function summarize(run,head){
     const criteria=r.check.criteria
     const affected=run.criteria.filter(i=>criteria.includes(i.id))
     for(const id of criteria)for(const o of r.check.originals)if(o.criterion===id)plan.delete(JSON.stringify([id,o.method]))
-    plan.set(r.id,{method:r.check.method,criteria,level:Math.max(...affected.map(depth)),
+    plan.set(r.id,{requestId:r.id,checkId:r.check.id,method:r.check.method,criteria,level:Math.max(...affected.map(depth)),
       blocked:[...new Set(affected.flatMap(i=>i.blockedBy))],evidence:r.check.evidence,host:r.check.host})
   }
+  revalidation(run,rows,[...plan.values()])
   run.progressSummary=JSON.parse(JSON.stringify({rows,tasks:[...tasks.values()],removed:[...history.values()].filter(i=>!rows.some(r=>r.id===i.id)),
     plan:[...plan.values()].sort((a,b)=>a.level-b.level),
     counts:{implemented:[...tasks.values()].filter(t=>t.proof).length,tasks:tasks.size,
