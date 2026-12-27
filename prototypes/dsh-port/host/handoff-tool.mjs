@@ -293,6 +293,34 @@ function submitted(events, draft) {
   return { seq: entry.seq, time: entry.time, origin: { session: draft.source, id: message.id, seq: entry.seq, hash: digest(body) } }
 }
 
+// The user input can predate substantial work. Match the first real result
+// to each source call before dispatch. Never include shell arguments, output
+// or model reasoning. Project-local read paths are data, not instructions.
+export function recentSourceActivity(events,{sourceSeq,dispatchSeq,root}) {
+  const calls=new Map()
+  for(const {seq,type,data} of events) {
+    if (!(seq>sourceSeq && seq<=dispatchSeq)) continue
+    if (type==='tool/call' && typeof data.callId==='string' && !calls.has(data.callId)) {
+      const tool=/^[a-zA-Z0-9_.-]{1,80}$/.test(data.name) ? data.name : 'tool'
+      const item={seq,tool,status:'pending'}
+      if (tool==='read') try {
+        const file=JSON.parse(data.arguments).file_path
+        const relative=path.relative(root,path.resolve(root,file))
+        if (relative && relative.length<=220 && !path.isAbsolute(relative) &&
+            !relative.startsWith('..') && !/[:\x00-\x1f]/.test(relative))
+          item.file=relative.split(path.sep).join('/')
+      } catch { /* A malformed path contributes no evidence. */ }
+      calls.set(data.callId,item)
+    } else if (type==='tool/result') {
+      const msg=data.message
+      const call=calls.get(msg?.toolCallId)
+      if (call?.status==='pending' && typeof msg.isError==='boolean')
+        call.status=msg.isError ? 'failed' : 'succeeded'
+    }
+  }
+  return [...calls.values()].slice(-8)
+}
+
 async function verifyOrigin(ctx, record) {
   const { session, seq, id, hash } = record.origin
   requireMatch(workspace(ctx, session).workspaceId === record.workspaceId)
@@ -595,7 +623,7 @@ function continuation(record,legacy=false) {
     ...(record.stageOnly ? ['只交付原阶段成果，不进入后续阶段。'] : []),
     '先调用 deck_handoff_start(' + JSON.stringify({ file: record.file, check: true, verify: true }) +
       ')。仅 verified 后核对本会话、项目、来源、现场及 .scratch/handoff/ 下该文件 SHA-256 ' + record.digest + '。',
-    ...(record.automatic ? ['verified 字段必须写出核实的具体来源会话 ID、项目和文件摘要，不能只写 verified、通过等状态。next 写具体下一步。核验失败立即停止并报告，禁止改写认领文件或搜索安装目录。'] : []),
+    ...(record.automatic ? ['request 是原始请求。recentActivity 是此后本轮投递前的最近工具记录，succeeded 仅指工具成功，failed 和 pending 不算已完成。优先核对本批实际进度，旧批次文件不能作为当前进度。verified 字段必须写出核实的具体来源会话 ID、项目和文件摘要，不能只写 verified、通过等状态。next 写具体下一步。核验失败立即停止并报告，禁止改写认领文件或搜索安装目录。'] : []),
     record.nativeClaim
       ? '核实后直接再次调用 deck_handoff_start，传入相同 file、check:true、verified:具体核验结论、next:具体下一步。宿主按当前会话身份独占写回并核验，勿用 shell、勿自行写回执。仅 accepted 后复查 deck_context_pressure 并按原范围继续。'
       : '另步 wx 独占建同路径追加 .claim 的 UTF-8 JSON {id:文件名去.md,sessionId:DSH_SESSION_ID,verified:核验结果,next:下一步}。另调 deck_handoff_start({file,check:true})，仅 accepted 后继续。',
@@ -684,7 +712,8 @@ async function inspect(state, record, caller, signal, verify = false, claim) {
       unclaimed(root, file)
       record.verified = { seq: received.seq, time: Date.now() }
       return { status: 'verified', sessionId: target, source, workspaceId: bound.workspaceId,
-        file, sha256: doc.digest, ...(record.nativeClaim && {request:request.slice(0,6000)}),
+        file, sha256: doc.digest, ...(record.nativeClaim && {request:request.slice(0,6000),
+          ...(record.automatic && {recentActivity:recentSourceActivity(events,record)})}),
         ...(revision !== undefined && { revision }) }
     }
     if (claim) {

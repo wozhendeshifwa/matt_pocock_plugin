@@ -1,4 +1,4 @@
-import {codexPressure} from './codex-pressure.mjs'
+import {codexPressure,serverAcceptance} from './codex-pressure.mjs'
 import {desktopNotice} from './desktop-notice.mjs'
 import {fork} from 'node:child_process'
 import {mkdir,writeFile} from 'node:fs/promises'
@@ -24,7 +24,20 @@ async function firstNotice(options,id,state,channel) {
   } catch { return false }
 }
 
+// Keep the source at the blocked tool (and, if necessary, the stop hook)
+// until the matching receiver confirms ownership. Stay below the host's
+// 60-second hook timeout, including any time spent starting the worker.
+async function waitForReceiver(cwd,id,task,deadline) {
+  while (Date.now()<deadline) {
+    const status=await serverAcceptance(cwd,id,task).catch(()=>undefined)
+    if (status!=='pending') return status
+    await new Promise(resolve=>setTimeout(resolve,650))
+  }
+  return 'unconfirmed'
+}
+
 export async function pressureHook(input,options={}) {
+  const deadline=Date.now()+47000
   const {session_id:id,cwd,hook_event_name:event,tool_name:tool}=input
   if (!id || !cwd || options.excluded?.includes(id) ||
       !['PreModelRequest','PreCompact','PreToolUse','PostToolUse','Stop'].includes(event)) return {}
@@ -43,12 +56,15 @@ export async function pressureHook(input,options={}) {
     const systemMessage=state.notice+(state.relayEligible?' 未完成的主任务达到强制线后会自动接续，原权限不变。':' 当前会话不满足接续条件。')
     return {systemMessage}
   }
-  if (!state.relayEligible || !state.locked ||
-      (input.turn_id && input.turn_id!==state.turn)) return {}
+  if (!state.locked || state.intent || (!state.relayEligible && !state.monitoring)) return {}
   if (options.launch || state.monitoring) {
-    const status=state.monitoring ? 'monitoring' : await options.launch(cwd,id,state.turn)
-    const notice='上下文已锁定。自动交接状态 '+status+'。停止新业务，禁止重派。排队不代表已接手，待核查独占认领。'
-    if(event==='Stop') return {}
+    let status=state.monitoring ? 'monitoring' : await options.launch(cwd,id,state.turn)
+    if (options.confirm && ['PreToolUse','Stop'].includes(event) && ['queued','monitoring'].includes(status))
+      status=(await options.confirm(cwd,id,state.task,deadline)) ?? status
+    const notice=status==='accepted'
+      ? '上下文已锁定。已确认接手，新会话按原范围继续。原会话仅收尾，禁止重派。'
+      : '上下文已锁定。自动交接状态 '+status+'。停止新业务，禁止重派。排队不代表已接手，待核查独占认领。'
+    if(event==='Stop') return options.confirm ? {systemMessage:notice} : {}
     if(event==='PreToolUse') return {hookSpecificOutput:{hookEventName:event,permissionDecision:'deny',permissionDecisionReason:notice}}
     return {systemMessage:notice}
   }
@@ -78,5 +94,6 @@ if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
     child.once('error',()=>finish('unconfirmed'))
     child.once('exit',()=>finish('unconfirmed'))
   })
-  process.stdout.write(JSON.stringify(await pressureHook(JSON.parse(raw),{excluded,launch,notify:desktopNotice})))
+  process.stdout.write(JSON.stringify(await pressureHook(JSON.parse(raw),{
+    excluded,launch,confirm:waitForReceiver,notify:desktopNotice})))
 }

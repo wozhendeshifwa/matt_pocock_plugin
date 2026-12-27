@@ -972,7 +972,7 @@ async function samplePressure(root,id,identity,options) {
   if (state.locked) latches.set(identity,state)
   else if (frame?.turn) latches.delete(identity)
   return {[unverifiedRelay]:!!(frame?.transfer?.id || frame?.heldRelay || frame?.manual || frame?.serverPrompt) && !relayEligible,[savedKey]:frame?.saved,[scopeKey]:frame?.binding,host:'codex',source:'token_count',guard:true,phase:state.phase,locked:state.locked,
-    [incomingKey]:autonomous && frame?.transfer?.server && frame.acceptance && frame.transfer.hashes[0],
+    [incomingKey]:relayEligible && frame?.transfer?.server && frame.transfer.hashes[0],
     limits,percent:state.percent,used:valid?s.used:null,window:valid?s.window:null,sequence:state.sequence,
     ...(frame?.intent && {intent:frame.intent}),...(frame?.resumed && {resumed:true}),
     [relayPolicy]:frame?.policy,autonomous,relayEligible,estimated:false,turn:frame?.turn,task:frame?.task,monitoring,
@@ -993,6 +993,28 @@ async function serverReceipt(dir,source,task) {
     if (record.source===source && uuid.test(record.target) && record.task===task) return record
     throw Error('Invalid server receipt')
   } catch(e){if(e.code!=='ENOENT')throw e}
+}
+
+// A queued turn or a claim file alone is not evidence of a takeover. The
+// receiver must have recorded the native tool's accepted result for this
+// delivery, and the same receipt and scope must still verify.
+export async function serverAcceptance(root,source,task,options={}) {
+  const dir=options.home??home()
+  const proof=await serverReceipt(dir,source,task)
+  if (!proof || !same(proof.root,root) || proof.file!==checkpointName(task) ||
+      !uuid.test(proof.turn) || !/^[a-f0-9]{64}$/.test(proof.sha)) return
+  try {
+    const queued=JSON.parse(await readRecord(path.join(dir,'deck-relay-v1',source+'-'+task+'.queued'),16384))
+    const id=proof.target
+    if (queued.target!==id || !uuid.test(queued.turn)) return
+    const target=await sampleFile(await indexedFile(id,root,dir),id,root,options.env??process.env,options.now??Date.now(),dir)
+    if (!target.acceptedServer) return target.active ? 'pending' : 'unconfirmed'
+    const prompt=target.serverPrompt
+    if (!target.lead || target.intent || prompt?.source!==source || prompt.turn!==task ||
+        prompt.hash!==proof.prompt || prompt.queued!==queued.turn || target.acceptedServer!==proof.sha) return 'unconfirmed'
+    const probe={...target,parentTurn:proof.turn,transfer:{source,id:proof.file.slice(0,-3),hashes:[proof.sha],server:true}}
+    return await claimed(probe,dir,options.adapter) ? 'accepted' : 'unconfirmed'
+  } catch { return 'pending' }
 }
 
 // Only a locally recorded, active app-server recipient can inspect or claim.
@@ -1048,9 +1070,9 @@ export async function verifyServerSnapshot(root,id,sha256,options={}) {
 async function verifySnapshot(root,id,sha256,options,server) {
   const state=await codexPressure(root,id,options)
   // Incoming and outgoing hashes have different meanings. A live recipient
-  // may inspect its accepted factory claim, never certify another dispatch.
+  // may inspect its accepted claim, never certify another dispatch.
   if (!server && state[incomingKey] && state[incomingKey]===sha256 &&
-      state.autonomous && !state.intent && !state.monitoring) {
+      state.relayEligible && !state.intent && !state.monitoring) {
     return {...state,role:'recipient',sha256}
   }
   if (options.expectedTask && (state.task!==options.expectedTask || state.turn!==options.expectedTurn)) throw Error('Source changed')

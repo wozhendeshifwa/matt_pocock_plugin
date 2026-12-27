@@ -49,6 +49,7 @@ export async function dispatchServer(root,source,turn,rpc,options={}) {
   // a stricter boundary. Never request a more privileged sandbox.
   const policy=state[relayPolicy]
   const created=await rpc('thread/start',{cwd:root,model:parent.model,modelProvider:parent.modelProvider,ephemeral:false,
+    ...(parent.projectId && {projectId:parent.projectId}),
     ...(policy?.readOnly && {sandbox:'read-only'}),
     ...(['untrusted','never'].includes(policy?.approval) && {approvalPolicy:policy.approval})})
   if ((policy?.readOnly && created.sandbox?.type!=='readOnly') ||
@@ -56,7 +57,8 @@ export async function dispatchServer(root,source,turn,rpc,options={}) {
       (policy?.offline && created.sandbox?.networkAccess!==false)) throw Error('Receiver scope mismatch')
   const target=created.thread.id
   if(!/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(target) || target===source ||
-    !same(created.cwd,root) || !same(created.thread.cwd,root) || created.model!==parent.model ||
+    !same(created.cwd,root) || !same(created.thread.cwd,root) ||
+    (parent.projectId && created.thread.projectId!==parent.projectId) || created.model!==parent.model ||
     created.modelProvider!==parent.modelProvider || created.thread.turns?.length) throw Error('Target mismatch')
   await check()
   const text=['MattSkillsDeck 官方接续 '+source+' '+state.task,

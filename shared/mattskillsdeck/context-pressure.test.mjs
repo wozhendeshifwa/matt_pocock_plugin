@@ -1269,14 +1269,16 @@ test('official app-server transfer is unique, scoped, and requires exact receive
   const calls=[]
   const rpc=async (method,args)=>{
     calls.push(method)
-    if(method==='thread/read') return {thread:{id:x.id,cwd:x.root,model:'sample',modelProvider:'provider'}}
+    if(method==='thread/read') return {thread:{id:x.id,cwd:x.root,model:'sample',modelProvider:'provider',
+      ...(order===ordinaryOrder && {projectId:'project-42'})}}
     if(method==='thread/start'){
       if(order===ordinaryOrder){
+        assert.equal(args.projectId,'project-42')
         assert.equal(args.sandbox,'read-only')
         assert.equal(args.approvalPolicy,'untrusted')
       }
       target=randomUUID()
-      return {thread:{id:target,cwd:x.root},cwd:x.root,model:'sample',modelProvider:'provider',
+      return {thread:{id:target,cwd:x.root,projectId:args.projectId},cwd:x.root,model:'sample',modelProvider:'provider',
         sandbox:{type:'readOnly',networkAccess:false}}
     }
     assert.equal(method,'turn/start')
@@ -1351,7 +1353,27 @@ test('official app-server transfer is unique, scoped, and requires exact receive
     assert.match(prompt,/原交互/)
     assert.equal(verify.sourceRequest,ordinaryOrder)
     assert.equal(verify.latestUpdate,'核对第二列\n输出用中文。')
-    assert.equal(results.find(r=>r.status==='fulfilled').value.autonomous,false)
+    const accepted=results.find(r=>r.status==='fulfilled').value
+    assert.equal(accepted.autonomous,false)
+    const observed=await preflightHandoff(y.root,y.id,sha256,y.opt)
+    assert.equal(observed.role,'recipient')
+    assert.equal(observed.relayEligible,true)
+    assert.equal(observed.autonomous,false)
+    assert.equal(observed.verified,undefined)
+    await assert.rejects(preflightHandoff(y.root,y.id,'0'.repeat(64),y.opt))
+    const {serverAcceptance}=await import('./v4/codex-pressure.mjs')
+    assert.equal(await serverAcceptance(x.root,x.id,x.turn_id,x.opt),'pending')
+    await y.event({type:'item_completed',turn_id:(await y.read()).turn,item:{type:'McpToolCall',server:'deck-sidebar-probe',
+      status:'completed',tool:'deck_handoff_claim',arguments:args,result:{structuredContent:accepted}}})
+    assert.equal(await serverAcceptance(x.root,x.id,x.turn_id,x.opt),'accepted')
+    const {pressureHook}=await import('./v4/pressure-hook.mjs')
+    const input={session_id:x.id,cwd:x.root,turn_id:(await x.read()).turn,hook_event_name:'PreToolUse',tool_name:'Bash'}
+    const opt={...x.opt,confirm:()=>serverAcceptance(x.root,x.id,x.turn_id,x.opt),
+      launch:()=>assert.fail('monitor must never launch')}
+    const blocked=await pressureHook(input,opt)
+    assert.equal(blocked.hookSpecificOutput.permissionDecision,'deny')
+    assert.match(blocked.hookSpecificOutput.permissionDecisionReason,/已确认接手/)
+    assert.match((await pressureHook({...input,hook_event_name:'Stop'},opt)).systemMessage,/已确认接手/)
   }
   if(order===factoryOrder){
     const received=await preflightHandoff(y.root,y.id,sha256,y.opt)

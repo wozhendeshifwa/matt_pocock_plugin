@@ -5,9 +5,25 @@ import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile, utimes, link } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { registerHandoffTool, recordHandoffDraft, isHandoffCandidate, resolvePressureTask,
+import { recentSourceActivity, registerHandoffTool, recordHandoffDraft, isHandoffCandidate, resolvePressureTask,
   savePressureCheckpoint, validatePressureTask, currentPressureTask, dispatchPressureCheckpoint } from './host/handoff-tool.mjs'
 import { factoryPrompt } from '../../shared/mattskillsdeck/v4/factory-prompt.mjs'
+
+test('receiver sees the actual read boundary, not an old request or a replayed tool result',()=>{
+  const call=(seq,file_path,name='read')=>({seq,type:'tool/call',data:{
+    name,callId:'id'+seq,arguments:JSON.stringify({file_path,secret:'not delivered'})}})
+  const result=(seq,id,isError=false)=>({seq,type:'tool/result',data:{
+    message:{toolCallId:'id'+id,isError,content:[{type:'text',text:'not delivered'}]}}})
+  const events=[call(1,'old'),call(3,'ledger/086.tsv'),result(4,3),
+    call(5,'ledger/087.tsv'),result(6,5,true),result(7,3,true),
+    call(8,'../private'),call(9,'raw command','shell'),call(10,'future')]
+  const activity=recentSourceActivity(events,{sourceSeq:2,dispatchSeq:9,root:process.cwd()})
+  assert.deepEqual(activity,[
+    {seq:3,tool:'read',file:'ledger/086.tsv',status:'succeeded'},
+    {seq:5,tool:'read',file:'ledger/087.tsv',status:'failed'},
+    {seq:8,tool:'read',status:'pending'},
+    {seq:9,tool:'shell',status:'pending'}])
+})
 import { counterDraft } from '../../shared/mattskillsdeck/v4/counter-view.mjs'
 import { activeExperiment, experimentDraft } from '../../shared/mattskillsdeck/v4/experiment.mjs'
 import { contextRequest } from '../../shared/mattskillsdeck/context-requests.mjs'
