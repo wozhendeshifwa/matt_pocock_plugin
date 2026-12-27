@@ -10,7 +10,7 @@ import {fileURLToPath} from 'node:url'
 import {open, lstat, mkdir, realpath, stat, readdir} from 'node:fs/promises'
 import {homedir} from 'node:os'
 import path from 'node:path'
-import {pressureLimits, pressureNotice, pressureState, resumeRequest, relayBoundary, directFactoryScope, directAutonomy, permitsContinuation} from '../context-pressure.mjs'
+import {continuationGuidance, pressureLimits, pressureNotice, pressureState, resumeRequest, relayBoundary, directFactoryScope, directAutonomy, permitsContinuation} from '../context-pressure.mjs'
 import {codexContinuation,handoffPolicy} from '../factory.mjs'
 import {contextRequest,compactSkillPrefix} from '../context-requests.mjs'
 
@@ -636,6 +636,7 @@ function consume(frame, row) {
           result.sha256===args?.sha256 && /^[a-f0-9]{64}$/.test(result.sha256))
         frame.acceptedServer=result.sha256
       frame.inspection=p.item.status==='completed' && result?.status==='verified' && result.target===frame.id &&
+        result.sourceState?.inFlight===0 &&
         result.source===frame.serverPrompt.source && result.turn===frame.serverPrompt.turn &&
         result.sha256===args?.sha256 && /^[a-f0-9]{64}$/.test(args.sha256) && Object.keys(args).length===1
         ? args.sha256 : undefined
@@ -1087,11 +1088,13 @@ export async function serverClaim(root,id,args,options={}) {
   if (await lstat(file+'.claim').then(()=>true,e=>{if(e.code!=='ENOENT')throw e;return false}))
     throw Error('Already claimed or cancelled. Do not resend.')
   if (!inspect && probe.handoff?.unresolvedRegistrations?.length) throw Error('Pending factory registration')
-  if (!inspect && frame.inspection!==sha256) throw Error('Missing matching native inspection')
   if (!inspect && parent.inFlight?.size) throw Error('Source operation still in flight. Check again.')
+  if (!inspect && frame.inspection!==sha256) throw Error('Missing matching native inspection')
   if(inspect) return {status:'verified',source,target:id,turn,sha256,root,file:proof.file,
     sourceState:{sourceWrites:'locked',reason:'context_limit',active:parent.active,inFlight:parent.inFlight?.size??0,
-      instruction:'来源会话因上下文阈值锁定。系统拦截仅限来源，和用户暂停分开判断。无需等待来源会话结束。按 seq 排序，earlierReport 是较早的进度汇报，后续操作以 recentActivity 为准。工具完成不等于业务验收通过。确认身份、授权与任务未完成，且无暂停或未决写入后立即认领。进度细节待查可作为下一步，认领后只读核对。勿重派。'},
+      nextAction:parent.inFlight?.size ? 'wait-and-recheck' : 'verify-scope',
+      instruction:(parent.inFlight?.size ? '来源仍有在途操作，暂不可认领。核实归属后只读等待，再用相同 sha256 复查。' : '')+
+        '来源会话因上下文阈值锁定。系统拦截仅限来源，和用户暂停分开判断。无需等待来源会话结束。按 seq 排序，earlierReport 是较早的进度汇报，后续操作以 recentActivity 为准。工具完成不等于业务验收通过。确认身份、授权与任务未完成，且无暂停或未决写入后立即认领。进度细节待查可作为下一步，认领后只读核对。勿重派。'+continuationGuidance},
     recentActivity:parent.recentActivity??[],
     ...(parent.progress && (parent.recentActivity?.at(-1)?.seq>parent.progress.seq
       ? {earlierReport:parent.progress} : {progress:parent.progress.text})),

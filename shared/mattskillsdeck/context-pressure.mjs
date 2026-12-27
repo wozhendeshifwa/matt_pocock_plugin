@@ -2,6 +2,8 @@
 // The host binds key to a project, root agent and original task, not a tool call.
 export const defaultLimits = Object.freeze({ warn: 70, force: 80 })
 
+export const continuationGuidance = '仅有已核实属于原任务、可观察且正常推进的在途操作时，留在本轮按合理间隔只读等待，禁止重复启动、抢写或提前认领。结束后复查结果，重新调用首步核验工具检查授权、暂停和剩余任务，符合条件即认领。归属不明、冲突、停滞或授权失效时停止并报告。认领和权限复核通过后，本轮直接执行原范围内下一步，无需用户再输入“继续”。保留原审批、暂停和完成条件。'
+
 // A live owner message permits continuity, never a change of execution mode.
 // Both hosts independently verify root identity, current turn and delivery.
 export function permitsContinuation(text) {

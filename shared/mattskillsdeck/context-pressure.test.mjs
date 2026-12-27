@@ -1359,6 +1359,10 @@ test('official app-server transfer is unique, scoped, and requires exact receive
     active.registrations=[]
   }
   const verify=await serverClaim(y.root,y.id,{sha256},y.opt)
+  assert.match(prompt,/只读等待/)
+  assert.doesNotMatch(prompt,/有未决写入(?:时停下|即停)/)
+  assert.match(verify.sourceState.instruction,/只读等待/)
+  assert.match(prompt,/无需用户再输入/)
   assert.equal(verify.source,x.id)
   assert.equal(verify.status,'verified')
   if(order===factoryOrder){
@@ -1390,8 +1394,20 @@ test('official app-server transfer is unique, scoped, and requires exact receive
     const item={type:'FileChange',id:'edit-1'}
     const turn_id=(await x.read()).turn
     await x.event({type:'item_started',turn_id,item})
+    const waiting=await serverClaim(y.root,y.id,{sha256},y.opt)
+    assert.equal(waiting.sourceState.inFlight,1)
+    assert.equal(waiting.sourceState.nextAction,'wait-and-recheck')
+    await y.event({type:'item_completed',turn_id:(await y.read()).turn,item:{type:'McpToolCall',server:'deck-sidebar-probe',
+      status:'completed',tool:'deck_handoff_claim',arguments:{sha256},result:{structuredContent:waiting}}})
     await assert.rejects(serverClaim(y.root,y.id,args,y.opt),/in flight/)
     await x.event({type:'item_completed',turn_id,item:{...item,status:'completed'}})
+    const cold=await import('./v4/codex-pressure.mjs?restart='+randomUUID())
+    await assert.rejects(cold.serverClaim(y.root,y.id,args,y.opt),/inspection/)
+    const refreshed=await cold.serverClaim(y.root,y.id,{sha256},y.opt)
+    assert.equal(refreshed.sourceState.nextAction,'verify-scope')
+    assert.equal(refreshed.sourceState.inFlight,0)
+    await y.event({type:'item_completed',turn_id:(await y.read()).turn,item:{type:'McpToolCall',server:'deck-sidebar-probe',
+      status:'completed',tool:'deck_handoff_claim',arguments:{sha256},result:{structuredContent:refreshed}}})
   }
   await assert.rejects(serverClaim(y.root,y.id,{...args,sha256:'0'.repeat(64)},y.opt))
   const results=await Promise.allSettled([1,2].map(()=>serverClaim(y.root,y.id,args,y.opt)))

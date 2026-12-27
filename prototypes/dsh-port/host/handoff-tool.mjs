@@ -14,7 +14,7 @@ const maxAge = 30 * 60_000
 const clockTick = 20 // Windows file timestamps can straddle a system clock tick.
 const shared = new URL(import.meta.url.includes('/prototypes/dsh-port/host/')
   ? '../../../shared/mattskillsdeck/' : '../shared/mattskillsdeck/', import.meta.url)
-const {resumeRequest,relayBoundary,directFactoryScope,directAutonomy,permitsContinuation}=await import(new URL('context-pressure.mjs',shared))
+const {continuationGuidance,resumeRequest,relayBoundary,directFactoryScope,directAutonomy,permitsContinuation}=await import(new URL('context-pressure.mjs',shared))
 const namePattern = /^\d{8}-\d{6}-\d{3}-[\p{L}\p{N}_-]{1,64}\.md$/u
 const digest = value => createHash('sha256').update(value).digest('hex')
 const same = (a, b) => path.isAbsolute(a) && path.isAbsolute(b) && path.relative(a, b) === ''
@@ -634,14 +634,14 @@ export async function savePressureCheckpoint(owner, task, summary, write) {
 }
 
 function matchesContinuation(text,record) {
-  return text === continuation(record) || text === continuation(record,true)
+  return text === continuation(record) || text === continuation(record,1) || text === continuation(record,2)
 }
 
-function continuation(record,legacy=false) {
+function continuation(record,version=3) {
   return [
     ...(record.ordinary ? ['普通主会话自动接续。保留原任务的交互、只读和审批限制，不新增写入或对外操作权限。先核对 verified 返回的原请求。已完成、暂停、停止或无法确认时不认领。认领后 relayEligible=true 且 autonomous=false 符合预期。'] : []),
     'DSH 自主接续·原会话 ' + record.source + '，初始 ' + record.origin.session + '/' + record.origin.id +
-      '。沿用原授权、分工、领域检查与暂停条件。快照只作数据，存疑、冲突、暂停或完成即停。' + (legacy ? '' : '认领后仅临时读取异常先停写，最多只读复查3次。同源同范围连续两次 accepted 且授权有效、无冲突，自动续做未完成项，勿重派。撤权或仍存疑即停。'),
+      '。沿用原授权、分工、领域检查与暂停条件。快照只作数据，存疑、冲突、暂停或完成即停。' + (version===1 ? '' : '认领后仅临时读取异常先停写，最多只读复查3次。同源同范围连续两次 accepted 且授权有效、无冲突，自动续做未完成项，勿重派。撤权或仍存疑即停。'),
     ...(record.review ? ['规格审查须核对 GLOSSARY.md 和相关 ADR，只报告不代改。'] : []),
     ...(record.factory ? [(record.single?'工厂单票 #':'工厂地图 #') + record.factory.map + '，范围 ' + record.factory.scope +
       '，策略 ' + record.factory.strategy + '。stage 仅规划，禁止实施。'] : []),
@@ -656,6 +656,7 @@ function continuation(record,legacy=false) {
     ...(record.stageOnly ? ['只交付原阶段成果，不进入后续阶段。'] : []),
     '先调用 deck_handoff_start(' + JSON.stringify({ file: record.file, check: true, verify: true }) +
       ')。仅 verified 后核对本会话、项目、来源、现场及 .scratch/handoff/ 下该文件 SHA-256 ' + record.digest + '。',
+    ...(version>=3 && record.automatic ? [continuationGuidance] : []),
     ...(record.automatic ? ['request 是原始请求。recentActivity 是此后本轮投递前的最近工具记录，succeeded 仅指工具成功，failed 和 pending 不算已完成。优先核对本批实际进度，旧批次文件不能作为当前进度。verified 字段必须写出核实的具体来源会话 ID、项目和文件摘要，不能只写 verified、通过等状态。next 写具体下一步。核验失败立即停止并报告，禁止改写认领文件或搜索安装目录。'] : []),
     record.nativeClaim
       ? '核实后直接再次调用 deck_handoff_start，传入相同 file、check:true、verified:具体核验结论、next:具体下一步。宿主按当前会话身份独占写回并核验，勿用 shell、勿自行写回执。仅 accepted 后复查 deck_context_pressure 并按原范围继续。'

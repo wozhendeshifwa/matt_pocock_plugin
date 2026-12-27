@@ -780,6 +780,8 @@ test('ordinary handoff retains admitted instructions before a follow-up and the 
   x.add(agent,'user/message',message)
   const info=await x.executeCheck(agent)
   assert.equal(info.request,'只读检查代码，不修改文件。\n【同轮补充】输出用中文。')
+  assert.match(message.content[0].text,/只读等待/)
+  assert.match(message.content[0].text,/无需用户再输入/)
   assert.equal(info.recentActivity.at(-1)?.file,'log.txt')
   assert.equal(sent.status,'queued')
   const abort=new AbortController()
