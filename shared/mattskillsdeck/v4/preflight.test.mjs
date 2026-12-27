@@ -79,6 +79,17 @@ test('independent path requires verified, version-bound confirmation and can be 
   assert.equal((await read()).execution.c1.phase,'running')
 })
 
+for(const procedure of ['未指定操作','复核步骤未提供','无复核步骤','操作步骤：待补充','procedure: not specified']){
+  test('confirmation cannot replace missing steps: '+procedure,async t=>{
+    const {apply,read}=await factory(t,standalone,[ticket(50,'Restore focus',{procedure})])
+    await apply(confirm(),owner)
+    const run=await read()
+    assert.deepEqual(run.available,[])
+    assert.ok(run.next.some(line=>line.includes('focus.inspect · procedure · 请写明可重复操作')))
+    await assert.rejects(apply(start,owner),/focus.inspect.*procedure/)
+  })
+}
+
 test('one missing condition blocks the entire single ticket even when the selected check is ready',async t=>{
   const a=ticket(50,'Restore focus')
   const b={...ticket(50,'Keep draft'),id:'draft'}
@@ -121,7 +132,7 @@ for(const [field,confirmation,value] of [
   assert.deepEqual((await read()).available,[])
   await assert.rejects(apply(start,owner),new RegExp('focus.inspect.*'+field))
 })
-test('confirmation does not replace a missing role, environment or evidence plan',async t=>{
+test('confirmation does not replace required plan fields',async t=>{
   const {apply,read}=await factory(t,standalone,[ticket(50,'Restore focus')])
   await apply(confirm(),owner)
   const run=await read()
@@ -131,6 +142,10 @@ test('confirmation does not replace a missing role, environment or evidence plan
     role:['未指定执行者','缺少执行者','未确认执行角色','无复核人','缺执行角色','role: none','unassigned reviewer','no executor'],
     environment:[...unmetEnvironment,'Codex 和 DSH 环境不可用。','未核实测试环境','环境：无','environment unspecified','Windows: not available'],
     evidence:['未指定证据','未提供凭据','证据要求未明确','无证据','证据待补','evidence not specified','proof: N/A','no evidence'],
+    procedure:['操作步骤','操作：无','复核操作尚未明确','没有可用的操作步骤','无法执行复核','不能复核','无法操作','复核人无法操作',
+      '不具备复核能力','review steps: TBD','no steps provided','procedure unavailable','unable to perform review'],
+    expected:['未指定预期','无可观察结果','预期结果尚未提供','预期行为：待补充','expected: not specified','no expected result','expected outcome missing'],
+    version:['未指定版本','无适用版本','适用版本未提供','版本：待补充','version: not specified','no applicable version','build: TBD'],
   }
   for(const [field,values] of Object.entries(cases)){
     const saved=plan[field]
@@ -140,6 +155,13 @@ test('confirmation does not replace a missing role, environment or evidence plan
     }
     plan[field]=saved
   }
+  Object.assign(plan,{
+    procedure:'模拟未指定操作并回读错误提示',
+    expected:'无可观察结果时应阻止开工并显示“预期结果未提供”',
+    version:'当前集成提交及两端实际加载的构建',
+  })
+  assert.deepEqual(preflight(run,item,head),[])
+  Object.assign(plan,{procedure:'Verify that “no steps provided” is shown',expected:'Show “version: not specified”',version:'offline-2026.12'})
   assert.deepEqual(preflight(run,item,head),[])
 })
 test('a structured map cannot omit one ticket plan or confirm an unsupported method into service',async t=>{
@@ -208,7 +230,7 @@ test('explicitly absent reviewers are not available for independent review',()=>
 test('an available flag cannot override unconfirmed qualifications or missing resources',()=>{
   const entry={available:true,proof:'VM-17 ready',qualification:'独立复核人已核实资质，未参与实施'}
   for(const [field,values] of Object.entries({
-    qualification:['复核人资格未确认','未核实复核人资格','复核资质：尚未确认。','尚未验证审核人资质',
+    qualification:['复核人资格未确认','未核实复核人资格','复核资质：尚未确认。','尚未验证审核人资质','复核人无法操作','无复核能力','reviewer cannot perform review',
       '资格：无，待恢复','复核人资格无效','复核人资格未通过核验','复核人不满足资格要求',
       'reviewer qualifications not yet confirmed','unverified reviewer credentials','reviewer: TBD',
       'reviewer has not been verified','no qualified reviewer','reviewer is not eligible'],
