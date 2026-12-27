@@ -426,7 +426,7 @@ export function createFactoryView(React, extensions = {}) {
     const planStale=planned&&planned.status==='accepted'&&qualityState(snapshot,run,planned)!=='passed'
     const needsCheck = Boolean(run && !acceptance)
     React.useEffect(() => {
-      if (!needsCheck || !active || stale || mismatch || paused || run.status==='accepted') return
+      if (!needsCheck || !active || stale || mismatch || paused || run.status==='accepted' || run.preflightBlocked) return
       let disposed = false
       setChecked(null)
       if (!run.runId) {
@@ -444,11 +444,16 @@ export function createFactoryView(React, extensions = {}) {
       }).catch(error=>{ if (!disposed) setChecked({run,error:String(error.message || error)}) })
       return ()=>{disposed=true}
     },[run,port,active,stale,mismatch,paused,needsCheck,snapshot])
-    const verified = !needsCheck || (active && !stale && checked?.run===run && !checked?.error)
+    const verified = !needsCheck || (active && !stale && !run.preflightBlocked && checked?.run===run && !checked?.error)
     let prompt, unavailable
     if (run && !acceptance) {
       unavailable = planProblem(run) || (run.head && run.head !== snapshot.head ? t('版本已变化，请重新核对计划。','Version changed. Recheck the plan.') : '')
-      if (!verified && !paused && run.status!=='accepted') unavailable = checked?.run===run && checked.error || t('正在核对工单及计划…','Checking issue and plan…')
+      if (!verified && !paused && run.status!=='accepted') {
+        if (run.preflightBlocked && !unsure) unavailable ||= t(
+          '开工检查尚未完成，暂不能生成接续草稿。请展开“运行进度”中的“下一步”，逐项核对并登记后刷新。',
+          'Preflight checks are incomplete. Open Next steps under Progress, verify and record each check, then refresh to enable the continuation draft.')
+        else if (!run.preflightBlocked) unavailable = checked?.run===run && checked.error || t('正在核对工单及计划…','Checking issue and plan…')
+      }
       try { if (verified) prompt = factoryPrompt(snapshot, run, { host, language }) }
       catch (err) { unavailable = err.message }
     }
@@ -716,7 +721,7 @@ export function createFactoryView(React, extensions = {}) {
         !unsure && h(Progress, { t, run, language,snapshot }),
         h(Adoptions, { t, snapshot, run, disabled, stale,
           control: (source, entry) => handled(writeTo({ op:'record', section:'retro', entry }, source)) }),
-        unavailable && h('div', { role: !verified && !checked?.error ? 'status' : 'alert' }, unavailable),
+        unavailable && h('div', { role: !verified && !(checked?.run===run && checked.error) ? 'status' : 'alert' }, unavailable),
         unresolved && h('div',{role:'alert'},
           t('上次填入结果待核对。检查原聊天输入框后再决定是否追加。','Check the original composer before requesting another draft.'),
           h('button',{type:'button',disabled:busy || pendingReceipt?.mine===false,onClick:()=>{
