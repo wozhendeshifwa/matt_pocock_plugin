@@ -176,12 +176,17 @@ function criterionRevision(run,item) {
 // remeasurement after closure. It supplies no evidence for the new head.
 function priorAcceptance(log,run,command) {
   const id=command.criterion
-  if (run.target.kind!=='map' || !(command.op==='evidence' ||
+  if (run.target.kind!=='map' || !(command.op==='evidence' || command.op==='progress' && command.reverify ||
       command.op==='counter' && command.action==='verify') ||
       !run.criteria.some(item=>item.dependsOn.includes(id))) return
   const accepted=run.acceptanceHistory.get(id)
   if (!accepted || accepted.head===command.head) return
-  const start=Math.max(run.execution[id].revision,criterionRevision(run,{id}))
+  // A new coordinator can commission an isolated measurement, never a
+  // second implementation of a closed prerequisite. Follow the entire
+  // assignment chain back to the original sealed acceptance.
+  const implementation=run.events.findLast(e=>e.op==='progress' && e.criterion===id && !e.reverify)
+  if(!implementation?.commit) return
+  const start=Math.max(implementation.revision,criterionRevision(run,{id}))
   // The closure follows the first approval, not later remeasurements.
   return run.events.find(e=>{
     if (e.revision<=start || e.revision>accepted.revision || e.criterion!==id ||
@@ -649,9 +654,22 @@ export async function writeFactory(root, command, verify, identify) {
       checkObservationBindings(live,command)
     }
     const accepted=priorAcceptance(state.log,prior,command)
-    if (prior.execution?.[command.criterion]?.phase==='stopPending' && command.state==='blocked') command.ticketNode=prior.events.find(e=>e.criterion===command.criterion && e.execution)?.ticketNode
+    const stopping=prior.execution?.[command.criterion]?.phase==='stopPending' && command.state==='blocked'
+    if(command.op==='progress' && !stopping){
+      const last=prior.events.findLast(e=>e.op==='progress' && e.criterion===command.criterion)
+      if(command.sourceWorker && Boolean(last?.reverify)!==Boolean(command.reverify))
+        throw Error('复验状态与排队记录不符。')
+      if(command.reverify && (!accepted || command.inputs || command.task))
+        throw Error('隔离复验需要已有验收记录，不得替换实施输入。')
+    }
+    if (stopping) command.ticketNode=prior.events.find(e=>e.criterion===command.criterion && e.execution)?.ticketNode
     else command.ticketNode=await verifyExecutionTicket(state.root,prior,command,accepted?.at)
     if (command.state==='ready') command.commit=await integratedCommit(root)
+    if(accepted && command.op==='progress' && !stopping){
+      const integrated=await integratedCommit(state.root,accepted.integration)
+      if(command.sourceWorker && await integratedCommit(root)!==integrated)
+        throw Error('隔离复验必须使用当前集成版本。')
+    }
     if (command.op!=='progress') {
       const receipt=prior.execution?.[command.criterion]
       if (!receipt?.commit) throw Error('缺少实施提交。')
@@ -700,9 +718,8 @@ export async function writeFactory(root, command, verify, identify) {
     // relabel the same archived file as a fresh measurement after drift.
     if(!identify && typeof command.proof==='string' &&
         /^\.scratch\/mattskillsdeck-v6\//i.test(command.proof.trim().replaceAll('\\','/'))){
-      const file=command.proof.split(':')[0].toLowerCase()
       if(!value || prior.events.some(e=>e.head!==state.head &&
-          state.log[e.revision-1]?.measurement===value && e.proof?.split(':')[0].toLowerCase()===file))
+          state.log[e.revision-1]?.measurement===value))
         throw Error('原始凭据缺失或属于旧版本，请重新取证。')
     }
     if(identify)command.certification=bindSource(state,prior,command,line,value)

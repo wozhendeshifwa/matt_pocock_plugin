@@ -2,7 +2,7 @@ import './github-read.fixture.mjs'
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
-import {mkdir,mkdtemp,realpath,rm,writeFile,unlink} from 'node:fs/promises'
+import {copyFile,mkdir,mkdtemp,realpath,rm,writeFile,unlink} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {readFactory,writeFactory} from './store.mjs'
@@ -105,6 +105,10 @@ test('unmapped input requires verification and an old file cannot certify the ne
   const changed=(await read()).progressSummary
   assert.equal(changed.counts.current,0)
   assert.ok(changed.rows.every(r=>r.revalidation.state==='unknown'))
+  const folder='.scratch/mattskillsdeck-v6/0000000001.rev/'
+  await copyFile(join(root,folder,'free1.log'),join(root,folder,'renamed.log'))
+  await assert.rejects(add({op:'counter',criterion:'free',caseId:'boundary',action:'verify',
+    actor:'tester',result:'pass',actual:'观察到返回零',proof:folder+'renamed.log:1'}),/旧版本/)
   await assert.rejects(add({op:'counter',criterion:'free',caseId:'boundary',action:'verify',
     actor:'tester',result:'pass',actual:'观察到返回零',proof:'.scratch/mattskillsdeck-v6/0000000001.rev/free1.log:1'}),/旧版本/)
   await unlink(join(root,'.scratch/mattskillsdeck-v6/0000000001.rev/free1.log'))

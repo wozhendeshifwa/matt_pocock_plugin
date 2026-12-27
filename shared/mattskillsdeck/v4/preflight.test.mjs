@@ -162,7 +162,7 @@ test('confirmation does not replace required plan fields',async t=>{
       '测试环境不支持','Codex 环境尚不完整','Windows 环境不支持','Linux 测试环境不完整','macOS environment unavailable','environment is not supported','unsupported environment'],
     evidence:['未指定证据','未提供凭据','证据要求未明确','无证据','证据待补','evidence not specified','proof: N/A','no evidence',
       '证据要求不全','证据不完整','证据要求未齐全','不完整的证据','证据要求：不足','证据要求缺失','证据要求不支持',
-      '原始证据不完整','验收证据不全','raw evidence incomplete','incomplete evidence','evidence requirements incomplete','evidence requirements are not complete','insufficient proof'],
+      '原始证据不完整','验收证据不全','证据材料不全','原始证据材料不足','raw evidence incomplete','incomplete evidence','evidence requirements incomplete','evidence requirements are not complete','insufficient proof'],
     procedure:['操作步骤','操作：无','复核操作尚未明确','没有可用的操作步骤','无法执行复核','不能复核','无法操作','复核人无法操作',
       '不具备复核能力','review steps: TBD','no steps provided','procedure unavailable','unable to perform review',
       '方法不支持','复核步骤不全','验证方法暂不支持','unsupported procedure','review method not supported'],

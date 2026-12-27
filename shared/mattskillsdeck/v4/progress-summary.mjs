@@ -8,7 +8,7 @@ function mappings(run){
   const table=new Map()
   for(const e of run.events){
     if(e.op==='revise') for(const id of e.affected)table.delete(id)
-    if(e.op==='progress'&&['ready','running'].includes(e.state))table.set(e.criterion,e.inputs)
+    if(e.op==='progress'&&!e.reverify&&['ready','running'].includes(e.state))table.set(e.criterion,e.inputs)
   }
   return table
 }
@@ -171,7 +171,7 @@ export function summarize(run,head){
   }
   // Promotion grants future work. It never reclassifies planning notes as delivery.
   const execution = run.scope==='stage' ? [] :
-    run.events.slice(run.events.findLastIndex(event=>event.op==='promote')+1)
+    run.events.slice(run.events.findLastIndex(event=>event.op==='promote')+1).filter(e=>!e.reverify)
   for(const i of run.criteria){
     const id=i.id, prior=history.get(id), impact=impacts.get(id)
     const implementation=execution.findLast(e=>e.criterion===id&&e.op==='progress'&&e.state==='ready'&&!e.unverified)

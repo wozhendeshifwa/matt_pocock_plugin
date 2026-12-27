@@ -481,7 +481,7 @@ const operations = {
   pause: [],
   resume: [],
   promote: ['confirmed'],
-  progress: ['criterion', 'state', 'note', 'inputs','task','workerId','sourceWorker','workerHead'],
+  progress: ['criterion', 'state', 'note', 'inputs','task','workerId','sourceWorker','workerHead','reverify'],
   evidence: ['criterion', 'kind', 'proof', 'result', 'observation'],
   revise: ['criteria', 'counterChanges', 'confirmed'],
   record: ['section', 'entry'],
@@ -617,6 +617,8 @@ export function runsFrom(log, currentHead, tracker) {
     if (command.actor !== undefined) text(command.actor, 'actor', 120)
     if (command.head !== undefined || op === 'evidence' || op === 'counter') check(command.head === version, 'Missing or stale head; recheck the workspace')
     if (command.inputs !== undefined) check(format>=7 && command.head===version,'Missing or stale input mapping')
+    if (command.reverify!==undefined) check(command.reverify===true && command.execution &&
+      (command.workerId || command.sourceWorker) && !command.task && !command.inputs,'无效的隔离复验')
     if (op === 'evidence' && command.observation !== undefined) {
       const rows = command.observation?.checks
       check(Array.isArray(rows) && rows.length && rows.every(row => typeof row?.id === 'string'), 'Invalid check observation')

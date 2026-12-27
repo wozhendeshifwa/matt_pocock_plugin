@@ -21,7 +21,7 @@ test('a completed prerequisite needs new measurements and both reviews after dow
   git(root,'commit','-qm','baseline')
   const remote=issues=>writeFile(join(root,'.scratch/remote.json'),JSON.stringify(issues))
   await remote({})
-  const [owner,worker,spec,quality]=['1','2','3','4'].map(n=>'codex-'+n.repeat(64))
+  const [owner,worker,spec,quality,receiver,verifier]=['1','2','3','4','5','6'].map(n=>'codex-'+n.repeat(64))
   let snapshot=await readFactory(root)
   const apply=async (actor,fields,path=root)=>{
     const {projectId,revision,head}=snapshot
@@ -95,6 +95,22 @@ test('a completed prerequisite needs new measurements and both reviews after dow
   git(root,'commit','-qam','next integration')
   snapshot=await readFactory(root)
   const later=await measure('a',git(root,'rev-parse','HEAD'))
-  const pending=await apply(owner,later.verify)
+  const fresh=join(base,'fresh')
+  git(root,'worktree','add','-q','--detach',fresh)
+  const original=snapshot.runs[0].progressSummary.tasks
+  const step={op:'progress',criterion:'a',note:'verify only',reverify:true}
+  const queue={...step,state:'waiting',workerId:(await readFactory(fresh)).workerId}
+  await assert.rejects(apply(receiver,{...queue,inputs:{modules:['a'],dependencies:[]}}),/#43|复验/)
+  await apply(receiver,queue)
+  assert.deepEqual(snapshot.runs[0].progressSummary.tasks,original)
+  await apply(verifier,{...step,state:'running'},fresh)
+  await writeFile(join(fresh,'a'),'different')
+  await assert.rejects(apply(verifier,{...step,state:'ready'},fresh),/候选|复验/)
+  await writeFile(join(fresh,'a'),'feature')
+  await apply(verifier,{...step,state:'ready'},fresh)
+  await assert.rejects(apply(owner,later.verify),/主管/)
+  const pending=await apply(receiver,later.verify)
+  assert.equal(pending.runs[0].execution.a.executor,verifier)
+  assert.deepEqual(pending.runs[0].progressSummary.tasks,original)
   assert.deepEqual(pending.runs[0].criteria[1].blockedBy,['a'])
 })
