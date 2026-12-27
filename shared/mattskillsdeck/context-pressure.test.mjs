@@ -1318,6 +1318,11 @@ test('official app-server transfer is unique, scoped, and requires exact receive
           status:'completed',result:{structuredContent}}})
       await tool('deck_handoff_claim',args,results.find(r=>r.value?.status==='accepted').value)
       await tool('deck_context_pressure',{},await y.read(y.opt))
+      const claimFile=join(y.root,'.scratch','handoff',file+'.claim')
+      const claimBytes=await readFile(claimFile)
+      await writeFile(claimFile,JSON.stringify({...JSON.parse(claimBytes),next:'changed next step'}))
+      await assert.rejects(preflightHandoff(y.root,y.id,sha256,y.opt))
+      await writeFile(claimFile,claimBytes)
       y.turn_id=await retryTurn(y,{trigger:null,error:null,text:'继续执行原任务直到验收。'})
       assert.equal((await preflightHandoff(y.root,y.id,sha256,y.opt)).autonomous,true)
     }

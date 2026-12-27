@@ -357,6 +357,7 @@ async function claimed(frame, dir, adapter, prospective) {
       }
       if (binding) {
         const proof=digest(JSON.stringify([frame.id,parent.dispatch,receipt]))
+        if (frame.transfer.server && frame.confirmed && frame.confirmed!==proof) return false
         if (binding.freshReview && (!parent.state?.locked || binding.relayOwner!=='codex-'+digest(source))) return false
         if ((frame.renewTicket || frame.resumeClaim) && (frame.confirmed!==proof || !binding.relayOwner || binding.scope!=='workflow')) return false
         const observation={ticket:frame.renewTicket,reader:frame.id}
