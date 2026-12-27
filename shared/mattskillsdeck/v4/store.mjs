@@ -655,11 +655,11 @@ export async function writeFactory(root, command, verify, identify) {
     }
     const accepted=priorAcceptance(state.log,prior,command)
     const stopping=prior.execution?.[command.criterion]?.phase==='stopPending' && command.state==='blocked'
-    if(command.op==='progress' && !stopping){
+    if(command.op==='progress'){
       const last=prior.events.findLast(e=>e.op==='progress' && e.criterion===command.criterion)
       if(command.sourceWorker && Boolean(last?.reverify)!==Boolean(command.reverify))
         throw Error('复验状态与排队记录不符。')
-      if(command.reverify && (!accepted || command.inputs || command.task))
+      if(command.reverify && ((!stopping && !accepted) || command.inputs || command.task))
         throw Error('隔离复验需要已有验收记录，不得替换实施输入。')
     }
     if (stopping) command.ticketNode=prior.events.find(e=>e.criterion===command.criterion && e.execution)?.ticketNode
