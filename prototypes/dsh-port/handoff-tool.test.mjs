@@ -760,6 +760,45 @@ async function queuedFactoryTransfer(t) {
   return {x,agent}
 }
 
+test('ordinary handoff retains admitted instructions before a follow-up and the source waits for acceptance',async t=>{
+  const {waitForPressureReceipt}=await import('./host/handoff-tool.mjs')
+  const x=await setup(t,true)
+  x.submit('Previous task')
+  x.add(x.source,'turn/end',{reason:{kind:'completed'}})
+  x.add(x.source,'turn/start',{})
+  x.submit('只读检查代码，不修改文件。')
+  x.add(x.source,'tool/call',{name:'read',callId:'read1',arguments:JSON.stringify({file_path:'log.txt'})})
+  x.add(x.source,'tool/result',{message:{toolCallId:'read1',isError:false}})
+  x.submit('输出用中文。')
+  assert.ok((await currentPressureTask(x.ctx,x.source)).ordinary)
+  const task=await validatePressureTask(x.ctx,x.source)
+  const target=await x.document()
+  await savePressureCheckpoint(x.ctx,task,'fixture',async()=>({file,sha256:createHash('sha256').update(await readFile(target)).digest('hex')}))
+  const signal=new AbortController().signal
+  const sent=await dispatchPressureCheckpoint(x.ctx,x.source,signal,task.key,file)
+  const [{agent,message}]=x.sent
+  x.add(agent,'user/message',message)
+  const info=await x.executeCheck(agent)
+  assert.equal(info.request,'只读检查代码，不修改文件。\n【同轮补充】输出用中文。')
+  assert.equal(info.recentActivity.at(-1)?.file,'log.txt')
+  assert.equal(sent.status,'queued')
+  const abort=new AbortController()
+  const cancelled=waitForPressureReceipt(x.ctx,x.source,abort.signal,file)
+  abort.abort()
+  await assert.rejects(cancelled)
+  const receipt=waitForPressureReceipt(x.ctx,x.source,signal,file)
+  const claim=await x.run({...check,verified:'Verified the matching project, origin and current document',next:'Check the remaining pages in read-only mode'},agent)
+  assert.equal(claim.status,'accepted')
+  assert.deepEqual(await receipt,{status:'accepted',sessionId:agent.id})
+  assert.equal(x.created.length,1)
+})
+test('a later formatting instruction cannot hide an ordinary pause',async t=>{
+  const x=await setup(t,true)
+  x.submit('只读检查代码')
+  x.submit('这个任务先暂停')
+  x.submit('输出用中文。')
+  assert.equal(await currentPressureTask(x.ctx,x.source),null)
+})
 test('native receiver output schema covers project reads without admitting command text or output',async t=>{
   const x=await setup(t)
   const activity=x.tools.definition.output.schema.properties.recentActivity

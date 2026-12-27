@@ -371,6 +371,7 @@ async function claimed(frame, dir, adapter, prospective, visited=new Set()) {
         frame.ordinary=true
       }
       frame.originalRequest=parent.originalRequest ?? parent.sourceRequest
+      frame.originalUpdates=parent.originalUpdates ?? parent.latestUpdate
       const binding=JSON.parse(lines[5].slice('binding='.length))
       if (parent.manual) {
         const manual=await manualScope(parent,dir)
@@ -569,7 +570,7 @@ function consume(frame, row) {
       frame.monitoring = false
       frame.saved=frame.confirmed=frame.intent=frame.binding=frame.dispatch=undefined
       frame.serverPrompt=frame.sourceRequest=frame.latestUpdate=frame.progress=undefined
-      frame.recentActivity=undefined
+      frame.recentActivity=frame.inFlight=undefined
       frame.manual=frame.release=frame.pressureQuestion=undefined
       frame.task = p.turn_id
       frame.resumed=false
@@ -606,6 +607,16 @@ function consume(frame, row) {
     frame.quotaFailure = frame.active && p.type==='task_complete' && !p.last_agent_message &&
       p.error?.codex_error_info==='usage_limit_exceeded' && !!(frame.auto || frame.transfer)
     frame.active = false
+  }
+  // A command that has started may still change the project. Never treat a
+  // missing completion as evidence that it was denied before execution.
+  if (row.type==='event_msg' && p.turn_id===frame.turn && p.item?.id &&
+      ['CommandExecution','McpToolCall','FileChange'].includes(p.item.type) &&
+      ['item_started','item_completed'].includes(p.type)) {
+    const open=new Set(frame.inFlight)
+    if (p.type==='item_started' || p.item.status==='inProgress') open.add(p.item.id)
+    else open.delete(p.item.id)
+    frame.inFlight=open
   }
   // Trust only actual tool completions recorded by the native host.
   if (row.type==='event_msg' && p.type==='item_completed' && p.turn_id===frame.turn) {
@@ -847,10 +858,13 @@ function consume(frame, row) {
     if (frame.model !== p.model) frame.sample = undefined
     frame.model = p.model
     if (p.sandbox_policy) frame.policy={
-      readOnly:p.sandbox_policy.type==='read-only',
-      restricted:p.sandbox_policy.type==='workspace-write',
-      offline:p.sandbox_policy.network_access===false,
-      approval:p.approval_policy
+      mode:p.sandbox_policy.type,
+      roots:p.sandbox_policy.writable_roots??[],
+      excludeTmpdir:p.sandbox_policy.exclude_tmpdir_env_var===true,
+      excludeSlashTmp:p.sandbox_policy.exclude_slash_tmp===true,
+      offline:p.sandbox_policy.network_access!==true,
+      approval:p.approval_policy,
+      reviewer:p.approvals_reviewer
     }
   }
   if (row.type === 'event_msg' && p.type === 'token_count') {
@@ -1071,13 +1085,15 @@ export async function serverClaim(root,id,args,options={}) {
   if (await lstat(file+'.claim').then(()=>true,e=>{if(e.code!=='ENOENT')throw e;return false}))
     throw Error('Already claimed or cancelled. Do not resend.')
   if (!inspect && probe.handoff?.unresolvedRegistrations?.length) throw Error('Pending factory registration')
+  if (!inspect && frame.inspection!==sha256) throw Error('Missing matching native inspection')
+  if (!inspect && parent.inFlight?.size) throw Error('Source operation still in flight. Check again.')
   if(inspect) return {status:'verified',source,target:id,turn,sha256,root,file:proof.file,
-    sourceState:{sourceWrites:'locked',reason:'context_limit',active:parent.active,
+    sourceState:{sourceWrites:'locked',reason:'context_limit',active:parent.active,inFlight:parent.inFlight?.size??0,
       instruction:'来源会话因上下文阈值锁定。系统拦截仅限来源，和用户暂停分开判断。无需等待来源会话结束。按原请求、用户变更与最近操作核对，确认未完成且无暂停或未决写入时立即认领。存疑先只读核实，勿重派。'},
     recentActivity:parent.recentActivity??[],
     ...(probe.handoff && {handoff:{...probe.handoff,sourceWrites:'locked',sourceTurn:proof.turn,
       instruction:'已复核来源交接锁、实时地图、暂停与在途执行。以本次核验为准，旧快照只作线索。仅在无冲突时独占认领，按协调范围复验，不代签。'}}),
-    sourceRequest:probe.originalRequest ?? parent.sourceRequest,latestUpdate:parent.latestUpdate,
+    sourceRequest:probe.originalRequest ?? parent.sourceRequest,latestUpdate:probe.originalUpdates,
     progress:parent.progress,snapshot:body.toString().split('\n').slice(6).join('\n')}
   const h=await open(file+'.claim','wx',0o600)
   try{await h.writeFile(JSON.stringify(receipt));await h.sync()}finally{await h.close()}

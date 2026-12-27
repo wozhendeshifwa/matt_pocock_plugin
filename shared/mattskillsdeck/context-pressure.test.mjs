@@ -80,7 +80,8 @@ async function fixture(t,{subagent=false,interactive=false,fork=false,delegated=
   }
   await event({type:'task_started',turn_id,turn_attribution:delegated?
     {turn_trigger:'app_tool_create_thread',parent_turn_id:parentTurn??randomUUID(),initiating_agent_path:null}:composer?{turn_trigger:"composer"}:undefined})
-  await append('turn_context',{turn_id,model:'test'})
+  await append('turn_context',{turn_id,model:'test',approval_policy:'on-request',
+    sandbox_policy:{type:'workspace-write',network_access:false}})
   await append('response_item',userText(text ?? (delegated?'# AGENTS.md instructions for project':
     interactive?'ordinary interactive request':contextRequest('skill',{host:'codex',mode:'autonomous',executionScope:'stage',skill:'diagnosing-bugs'},'zh'))))
   const tokens=n=>event({type:'token_count',info:{model_context_window:10000,
@@ -1053,13 +1054,37 @@ test('ordinary chat keeps live user answers without interpreting the question as
   }
 })
 test('ordinary source honors a later pause, final response, abort, and opt-out',async t=>{
-  for(const stop of ['暂停','结束任务','不要自动交接','stop','final','abort']){
+  for(const stop of ['暂停','这个任务先暂停','这项工作停一下','现在把这个任务停止','结束任务','不要自动交接','stop','final','abort']){
     const x=await fixture(t,{composer:true,text:'分析报表，请先问我再修改'})
     if(stop==='final')await x.append('response_item',{type:'message',role:'assistant',phase:'final_answer',content:[{type:'output_text',text:'已说明'}]})
     else if(stop==='abort')await x.event({type:'turn_aborted',turn_id:x.turn_id})
     else await x.append('response_item',userText(stop))
     await x.tokens(8100)
     assert.equal((await x.read()).relayEligible,false,stop)
+  }
+})
+test('an English interactive workflow can relay without promoting its execution mode',async t=>{
+  const text=factoryPrompt(project,{...run,mode:'interactive'},{host:'codex',language:'en'})
+  const x=await fixture(t,{composer:true,text})
+  await x.tokens(8100)
+  const state=await x.read()
+  assert.equal(state.autonomous,false)
+  assert.equal(state.relayEligible,true)
+})
+test('concurrent hooks confirm the same delivery even when the other launcher owns it',async t=>{
+  const {pressureHook}=await import('./v4/pressure-hook.mjs')
+  const x=await fixture(t,{composer:true,interactive:true})
+  await x.tokens(8100)
+  for(const phase of ['existing','reserved','queued','inactive','unconfirmed']){
+    const input={session_id:x.id,cwd:x.root,turn_id:x.turn_id,hook_event_name:'PreToolUse'}
+    const opt={...x.opt,launch:async()=>phase,confirm:async(root,id,task)=>{
+      assert.deepEqual([root,id,task],[x.root,x.id,x.turn_id])
+      return 'accepted'
+    }}
+    assert.match((await pressureHook(input,opt)).hookSpecificOutput.permissionDecisionReason,/已确认接手/,phase)
+    const closing={...input,hook_event_name:'Stop'}
+    assert.equal((await pressureHook(closing,{...opt,confirm:async()=>'pending'})).decision,'block')
+    assert.equal((await pressureHook(closing,opt)).decision,undefined)
   }
 })
 test('global pressure: observer notifies the desktop once even without a normal tool',async t=>{
@@ -1287,7 +1312,7 @@ test('official app-server transfer is unique, scoped, and requires exact receive
         assert.equal(args.approvalPolicy,'untrusted')
       }
       target=randomUUID()
-      return {thread:{id:target,cwd:x.root,projectId:args.projectId},cwd:x.root,model:'sample',modelProvider:'provider',
+      return {thread:{id:target,cwd:x.root,projectId:args.projectId},cwd:x.root,model:'sample',modelProvider:'provider',approvalPolicy:args.approvalPolicy,
         sandbox:{type:'readOnly',networkAccess:false}}
     }
     assert.equal(method,'turn/start')
@@ -1319,6 +1344,8 @@ test('official app-server transfer is unique, scoped, and requires exact receive
   const file=prompt.match(/handoff\/([^\n]+\.md)/)[1]
   const {serverClaim}=await import('./v4/codex-pressure.mjs')
   const sha256=prompt.match(/SHA-256 ([a-f0-9]{64})/)[1]
+  const submit={sha256,verified:'verified source',next:'continue task'}
+  await assert.rejects(serverClaim(y.root,y.id,submit,y.opt),/inspection/)
   if(order===factoryOrder){
     active.paused=true
     await assert.rejects(serverClaim(y.root,y.id,{sha256},y.opt))
@@ -1339,11 +1366,16 @@ test('official app-server transfer is unique, scoped, and requires exact receive
     assert.equal(verify.handoff.paused,false)
     assert.equal(verify.handoff.sourceWrites,'locked')
   }
-  if(!interrupted && order===factoryOrder) {
-    await y.event({type:'item_completed',turn_id:y.turn_id,item:{type:'McpToolCall',server:'deck-sidebar-probe',
+  if(interrupted || order===ordinaryOrder || order===factoryOrder) {
+    await y.event({type:'item_completed',turn_id:(await y.read()).turn,item:{type:'McpToolCall',server:'deck-sidebar-probe',
       status:'completed',tool:'deck_handoff_claim',arguments:{sha256},result:{structuredContent:verify}}})
+  }
+  if(!interrupted && order===factoryOrder) {
     y.turn_id=await retryTurn(y,{trigger:null,error:null,text:'补查原交接状态，按原范围核验并认领。SHA-256 '+sha256})
-    assert.equal((await serverClaim(y.root,y.id,{sha256},y.opt)).status,'verified')
+    const repeat=await serverClaim(y.root,y.id,{sha256},y.opt)
+    assert.equal(repeat.status,'verified')
+    await y.event({type:'item_completed',turn_id:y.turn_id,item:{type:'McpToolCall',server:'deck-sidebar-probe',
+      status:'completed',tool:'deck_handoff_claim',arguments:{sha256},result:{structuredContent:repeat}}})
   }
   if(!interrupted && order!==factoryOrder && order!==ordinaryOrder) {
     await retryTurn(y,{trigger:null,error:null,text:'补查原交接状态，按原范围核验并认领。SHA-256 '+sha256})
@@ -1352,6 +1384,13 @@ test('official app-server transfer is unique, scoped, and requires exact receive
   }
   assert.equal((await y.read()).autonomous,false)
   const args={sha256,verified:'verified source',next:'continue task'}
+  if(order===ordinaryOrder){
+    const item={type:'FileChange',id:'edit-1'}
+    const turn_id=(await x.read()).turn
+    await x.event({type:'item_started',turn_id,item})
+    await assert.rejects(serverClaim(y.root,y.id,args,y.opt),/in flight/)
+    await x.event({type:'item_completed',turn_id,item:{...item,status:'completed'}})
+  }
   await assert.rejects(serverClaim(y.root,y.id,{...args,sha256:'0'.repeat(64)},y.opt))
   const results=await Promise.allSettled([1,2].map(()=>serverClaim(y.root,y.id,args,y.opt)))
   assert.equal(results.filter(r=>r.value?.status==='accepted').length,1)
@@ -1439,7 +1478,7 @@ test('server dispatch never retries unknown delivery or sends after cancellation
       if(method==='thread/start'){
         starts++
         if(cancel) await x.append('response_item',userText('暂停'))
-        return {...meta,thread:{...meta,id:randomUUID()}}
+        return {...meta,thread:{...meta,id:randomUUID()},sandbox:{type:'workspaceWrite',networkAccess:false},approvalPolicy:'on-request'}
       }
       sends++
       throw Error('timeout')
@@ -1449,6 +1488,35 @@ test('server dispatch never retries unknown delivery or sends after cancellation
     await send()
     assert.equal(starts,1)
     assert.equal(sends,cancel?0:1)
+  }
+})
+test('receiver retains approval routing and rejects broader workspace, network or policy before input',async t=>{
+  const {dispatchServer}=await import('./v4/pressure-server.mjs')
+  for(const change of ['root','network','approval','reviewer','temporary','none']){
+    const x=await fixture(t,{composer:true,text:'只读检查报表'})
+    await x.append('turn_context',{turn_id:x.turn_id,model:'test',approval_policy:'on-request',approvals_reviewer:'auto_review',
+      sandbox_policy:{type:'workspace-write',network_access:false,writable_roots:[join(x.root,'data')],exclude_slash_tmp:true}})
+    await x.tokens(8200)
+    const meta={cwd:x.root,model:'sample',modelProvider:'provider'}
+    let sent=0
+    const rpc=async(method,args)=>{
+      if(method==='thread/read')return {thread:{...meta,id:x.id}}
+      if(method==='thread/start'){
+        assert.equal(args.sandbox,'workspace-write')
+        assert.equal(args.approvalPolicy,'on-request')
+        assert.equal(args.approvalsReviewer,'auto_review')
+        return {...meta,thread:{...meta,id:randomUUID()},approvalPolicy:change==='approval'?'never':args.approvalPolicy,
+          approvalsReviewer:change==='reviewer'?'user':args.approvalsReviewer,
+          sandbox:{type:'workspaceWrite',networkAccess:change==='network',excludeSlashTmp:change!=='temporary',
+            writableRoots:[change==='root'?x.home:join(x.root,'data')]}}
+      }
+      sent++
+      return {turn:{id:randomUUID()}}
+    }
+    const send=()=>dispatchServer(x.root,x.id,x.turn_id,rpc,x.opt)
+    if(change==='none') assert.equal(await send(),'queued')
+    else await assert.rejects(send,/scope mismatch/)
+    assert.equal(sent,Number(change==='none'))
   }
 })
 test('native hook ignores excluded chats and runs the independent launcher at threshold',async t=>{

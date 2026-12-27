@@ -28,12 +28,15 @@ async function firstNotice(options,id,state,channel) {
 // until the matching receiver confirms ownership. Stay below the host's
 // 60-second hook timeout, including any time spent starting the worker.
 async function waitForReceiver(cwd,id,task,deadline) {
+  // Another hook can already own the lock but still be starting its thread.
+  // Observe only that delivery. A failed launch must never be retried here.
+  const startingUntil=Date.now()+5000
   while (Date.now()<deadline) {
     const status=await serverAcceptance(cwd,id,task).catch(()=>undefined)
-    if (status!=='pending') return status
+    if (status!=='pending' && (status || Date.now()>=startingUntil)) return status
     await new Promise(resolve=>setTimeout(resolve,650))
   }
-  return 'unconfirmed'
+  return 'pending'
 }
 
 export async function pressureHook(input,options={}) {
@@ -58,13 +61,18 @@ export async function pressureHook(input,options={}) {
   }
   if (!state.locked || state.intent || (!state.relayEligible && !state.monitoring)) return {}
   if (options.launch || state.monitoring) {
+    if (state.monitoring && event==='PreToolUse' && closeout.has(tool) && tool.endsWith('__deck_context_pressure')) return {}
     let status=state.monitoring ? 'monitoring' : await options.launch(cwd,id,state.turn)
-    if (options.confirm && ['PreToolUse','Stop'].includes(event) && ['queued','monitoring'].includes(status))
+    if (options.confirm && ['PreModelRequest','PreToolUse','Stop'].includes(event))
       status=(await options.confirm(cwd,id,state.task,deadline)) ?? status
     const notice=status==='accepted'
       ? '上下文已锁定。已确认接手，新会话按原范围继续。原会话仅收尾，禁止重派。'
       : '上下文已锁定。自动交接状态 '+status+'。原会话仅收尾，当前拦截只适用于原会话。宿主核查接手回执，禁止重派。排队不代表已接手。'
-    if(event==='Stop') return options.confirm ? {systemMessage:notice} : {}
+    if(event==='Stop') {
+      if (status==='pending' && !input.stop_hook_active)
+        return {decision:'block',reason:'宿主仍在核查原投递。仅等候本次认领，不再派发或启动业务。'}
+      return options.confirm ? {systemMessage:notice} : {}
+    }
     if(event==='PreToolUse') return {hookSpecificOutput:{hookEventName:event,permissionDecision:'deny',permissionDecisionReason:notice}}
     return {systemMessage:notice}
   }

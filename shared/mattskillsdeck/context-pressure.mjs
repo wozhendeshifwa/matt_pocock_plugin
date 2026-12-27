@@ -8,7 +8,11 @@ export function permitsContinuation(text) {
   if (typeof text!=='string') return false
   const s=text.normalize('NFKC').trim()
   if (!s || /^(?:<[^>]+>|MattSkillsDeck 官方接续 |DSH 自主接续·|# AGENTS\.md instructions)/iu.test(s)) return false
-  if (/(?:^|[\s,。!;])(?:请|请你|现在|先|立即|这次|本次|暂时)*(?:暂停|暂缓|停一下|停下|停一停|先停|别继续|停止|终止|中止|取消|不再继续|不要继续|结束任务|到此为止|撤销授权|撤回授权|不用做了)|\b(?:stop|pause|abort|cancel|suspend)\b/i.test(s)) return false
+  // The factory's conditional stop rules describe future gates. Preserve
+  // any actual user instruction appended to, or sent after, the draft.
+  const controls=/\bmode=interactive scope=(stage|workflow) strategy=/.test(s)
+    ? s.replace(/\bStop (?:on change or uncertainty|on doubt or pause|if blocked|at two until human manualProof|on acceptance or when nothing can progress)\./g,'') : s
+  if (/(?:^|[\s,。!;:，]|任务|工作|操作|执行|项目|流程|会话|本轮|这次|这里|把它|还是)(?:请|请你|现在|先|立即|暂时|就|都)*(?:暂停|暂缓|停一下|停下|停一停|先停|别继续|停止|终止|中止|取消|不再继续|不要继续|结束任务|到此为止|撤销授权|撤回授权|不用做了)|\b(?:stop|pause|abort|cancel|suspend)\b/i.test(controls)) return false
   if (/(?:不要|禁止|不允许|不许|不能|拒绝|不用|无需|不得|关闭|禁用|别|勿|取消|暂停|停止)(?:再)?(?:自动|自主)?(?:交接|接续|转交|新开会话|新建会话|创建新会话)|(?:never|do not|don't|disable|no) (?:auto(?:matic)? )?(?:handoff|hand off|transfer)/i.test(s)) return false
   return !/^(?:已完成|任务已完成|已结束|结束|完成了|谢谢|不用了|先这样|done|finished|thanks)[。.!]*$/i.test(s)
 }

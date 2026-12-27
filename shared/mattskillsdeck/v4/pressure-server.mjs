@@ -4,6 +4,7 @@ import {createHash} from 'node:crypto'
 import {mkdir,open,realpath,lstat,readFile} from 'node:fs/promises'
 import {spawn} from 'node:child_process'
 import {createInterface} from 'node:readline'
+import {isDeepStrictEqual} from 'node:util'
 import {pathToFileURL} from 'node:url'
 import {codexPressure,saveCodexHandoff,verifyServerSnapshot,relayPolicy} from './codex-pressure.mjs'
 
@@ -14,10 +15,40 @@ async function deposit(file,value) {
   const f=await open(file,'wx',0o600)
   try {await f.writeFile(JSON.stringify(value));await f.sync()} finally {await f.close()}
 }
+
+// The desktop may impose per-turn limits that differ from CLI defaults.
+// Never request elevated access. Verify the effective policy before sending
+// any user work, including on a fresh worker with a different configuration.
+function receiverOptions(policy) {
+  if (!policy || !['read-only','workspace-write','danger-full-access','external-sandbox'].includes(policy.mode) ||
+      !Array.isArray(policy.roots) ||
+      !(['untrusted','on-request','never'].includes(policy.approval) || policy.approval?.granular))
+    throw Error('Unknown source policy')
+  return {approvalPolicy:policy.approval,
+    ...(policy.reviewer && {approvalsReviewer:policy.reviewer}),
+    ...(policy.mode!=='danger-full-access' && {sandbox:policy.mode==='workspace-write'?'workspace-write':'read-only'})}
+}
+
+function checkReceiver(created,policy,root) {
+  const sandbox=created.sandbox
+  if (!sandbox || !isDeepStrictEqual(created.approvalPolicy,policy.approval) ||
+      (policy.reviewer && created.approvalsReviewer!==policy.reviewer) ||
+      (policy.mode!=='danger-full-access' && (
+        (policy.offline && sandbox.networkAccess!==false) ||
+        (sandbox.type!=='readOnly' && (
+          policy.mode!=='workspace-write' || sandbox.type!=='workspaceWrite' ||
+          (policy.excludeTmpdir && !sandbox.excludeTmpdirEnvVar) ||
+          (policy.excludeSlashTmp && !sandbox.excludeSlashTmp) ||
+          !(sandbox.writableRoots??[]).every(dir=>same(dir,root)||policy.roots.some(r=>same(dir,r)))
+        ))
+      ))) throw Error('Receiver scope mismatch')
+}
 export async function dispatchServer(root,source,turn,rpc,options={}) {
   const state=await codexPressure(root,source,options)
   if (!state.relayEligible || !state.locked || state.monitoring || state.turn!==turn ||
       (state.task!==turn && !state.resumed) || state.intent || state.percent==null) return 'inactive'
+  const policy=state[relayPolicy]
+  const limits=receiverOptions(policy)
   const folder=path.join(options.home||process.env.CODEX_HOME||path.join(homedir(),'.codex'),'deck-relay-v1')
   await mkdir(folder,{recursive:true,mode:0o700})
   if (!(await lstat(folder)).isDirectory() || !same(await realpath(folder),folder)) throw Error('Unsafe relay directory')
@@ -45,16 +76,9 @@ export async function dispatchServer(root,source,turn,rpc,options={}) {
   // dispatch. From the first side-effecting RPC onwards never retry.
   try {await deposit(base+'.lock',{source,turn,at:Date.now()})}
   catch(e){if(e.code==='EEXIST')return 'reserved';throw e}
-  // Keep the user's configured defaults unless the originating turn imposed
-  // a stricter boundary. Never request a more privileged sandbox.
-  const policy=state[relayPolicy]
   const created=await rpc('thread/start',{cwd:root,model:parent.model,modelProvider:parent.modelProvider,ephemeral:false,
-    ...(parent.projectId && {projectId:parent.projectId}),
-    ...(policy?.readOnly && {sandbox:'read-only'}),
-    ...(['untrusted','never'].includes(policy?.approval) && {approvalPolicy:policy.approval})})
-  if ((policy?.readOnly && created.sandbox?.type!=='readOnly') ||
-      (policy?.restricted && !['readOnly','workspaceWrite'].includes(created.sandbox?.type)) ||
-      (policy?.offline && created.sandbox?.networkAccess!==false)) throw Error('Receiver scope mismatch')
+    ...(parent.projectId && {projectId:parent.projectId}),...limits})
+  checkReceiver(created,policy,root)
   const target=created.thread.id
   if(!/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(target) || target===source ||
     !same(created.cwd,root) || !same(created.thread.cwd,root) ||

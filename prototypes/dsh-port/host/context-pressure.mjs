@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { lstat, mkdir, open, realpath } from 'node:fs/promises'
 import path from 'node:path'
-import { currentPressureTask, dispatchPressureCheckpoint, executionSession, nestedSnapshot, hasWorkflowReceipt, isHandoffCandidate, pressureGuardTask, resolvePressureTask, savePressureCheckpoint, validatePressureTask } from './handoff-tool.mjs'
+import { currentPressureTask, dispatchPressureCheckpoint, executionSession, nestedSnapshot, hasWorkflowReceipt, isHandoffCandidate, pressureGuardTask, resolvePressureTask, savePressureCheckpoint, validatePressureTask, waitForPressureReceipt } from './handoff-tool.mjs'
 
 const shared = new URL(import.meta.url.includes('/prototypes/dsh-port/host/')
   ? '../../../shared/mattskillsdeck/' : '../shared/mattskillsdeck/', import.meta.url)
@@ -226,18 +226,23 @@ export function registerContextPressure(ctx, owner = ctx, notify = desktopNotice
         const attempt = async () => {
           const snapshot = await save.execute({summary}, {agent, signal, automatic:automaticSave})
           if (snapshot.status !== 'saved' || signal.aborted || agent.session.seq !== seq ||
-              active(agent)?.key !== task.key) return 'blocked'
+              active(agent)?.key !== task.key) return {delivery:'blocked'}
           const result = await dispatchPressureCheckpoint(owner, agent, signal, task.key, snapshot.file)
-          return result.status + ' ' + snapshot.file
+          const delivery = result.status + ' ' + snapshot.file
+          if (!['queued','unknown'].includes(result.status)) return {delivery}
+          const ack = await waitForPressureReceipt(owner, agent, signal, snapshot.file)
+          return {delivery,ack}
         }
-        s.pending = {key:task.key, result:attempt().catch(() => 'unverified')}
+        s.pending = {key:task.key, result:attempt().catch(() => ({delivery:'unverified'}))}
       }
-      const result = await s.pending.result
+      const {delivery,ack} = await s.pending.result
       if (signal.aborted || s.reported === s.pending || active(agent)?.key !== task.key) return decision
       s.reported = s.pending
       return { ...decision, messages: [...decision.messages, { id: randomUUID(), role:'user',
         source:{kind:'mattskillsdeck-pressure'}, content:[{type:'text',text:
-          '强制交接已触发。' + result + '。停止业务，勿重复保存或投递。仅核验原交接，未确认时报告阻碍。'}] }] }
+          '强制交接已触发。' + delivery + (ack ? '。宿主回读 ' + ack.status + ' ' + ack.sessionId : '') +
+          '。原会话仅收尾，勿重复保存或投递。' +
+          (ack?.status==='accepted' ? '接手已确认，无需再次核验。' : '接手未确认，请报告阻碍。')}] }] }
     }
     const marker = JSON.stringify([task?.key, state.phase, task?.monitoring,
       !task && state.percent!==null && state.percent>=state.limits.force])

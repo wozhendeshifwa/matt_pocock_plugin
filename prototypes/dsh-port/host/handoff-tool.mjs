@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { DATA_NAMESPACE } from './data-store.mjs'
+import { commandDeadline } from './subprocess-runner.mjs'
 import { mkdirSync, readFileSync, realpathSync, writeFileSync, lstatSync } from 'node:fs'
 import { lstat, open, realpath } from 'node:fs/promises'
 import path from 'node:path'
@@ -296,7 +297,8 @@ function submitted(events, draft) {
 // The user input can predate substantial work. Match the first real result
 // to each source call before dispatch. Never include shell arguments, output
 // or model reasoning. Project-local read paths are data, not instructions.
-export function recentSourceActivity(events,{sourceSeq,dispatchSeq,root}) {
+export function recentSourceActivity(events,{sourceSeq,dispatchSeq,root,origin,source,direct}) {
+  if (direct?.firstSeq!=null && origin?.session===source) sourceSeq=direct.firstSeq
   const calls=new Map()
   for(const {seq,type,data} of events) {
     if (!(seq>sourceSeq && seq<=dispatchSeq)) continue
@@ -321,6 +323,26 @@ export function recentSourceActivity(events,{sourceSeq,dispatchSeq,root}) {
   return [...calls.values()].slice(-8)
 }
 
+// Bind the original instruction and later user messages in this turn to the
+// admitted RPCs. A formatting preference must not erase a read-only limit.
+function ordinaryRequest(events,latest) {
+  const start=events.findLast(e=>e.seq<latest && ['turn/start','turn/end'].includes(e.type))?.seq??-1
+  const entries=events.filter(e=>e.seq>start && e.seq<=latest && e.type==='user/message' && e.data.source.kind==='user')
+  requireMatch(entries.at(-1)?.seq===latest)
+  const text=entries.map(entry=>{
+    const msg=entry.data
+    requireMatch(entry.surfaceOp==='append' && msg.role==='user' && msg.source.principal===undefined &&
+      typeof msg.source.rpcId==='string' && msg.source.rpcId && msg.content.length===1 && msg.content[0].type==='text' &&
+      events.some(e=>e.seq<entry.seq && e.type==='agent/inbox/spliced' && e.data.inserted.some(m=>
+        m.role==='user' && m.source.kind==='user' && m.source.principal===undefined && m.id===msg.id &&
+        m.source.rpcId===msg.source.rpcId && JSON.stringify(m.content)===JSON.stringify(msg.content))))
+    const body=msg.content[0].text.replaceAll('\r\n','\n').trim()
+    requireMatch(permitsContinuation(body))
+    return body
+  }).join('\n【同轮补充】')
+  return {text,firstSeq:entries[0].seq}
+}
+
 async function verifyOrigin(ctx, record) {
   const { session, seq, id, hash } = record.origin
   requireMatch(workspace(ctx, session).workspaceId === record.workspaceId)
@@ -330,6 +352,11 @@ async function verifyOrigin(ctx, record) {
     length:record.direct.length,source:session,factory:record.factory})
   requireMatch(original && digest(original.data.content[0].text.replaceAll('\r\n', '\n').trim()) === hash &&
     unchanged(events, seq, record.factory?.map))
+  if (record.ordinary && record.direct?.contextHash) {
+    const request=ordinaryRequest(events,seq)
+    requireMatch(request.firstSeq===record.direct.firstSeq && digest(request.text)===record.direct.contextHash)
+    return request.text
+  }
   return original.data.content[0].text
 }
 
@@ -463,6 +490,12 @@ export async function currentPressureTask(owner, agent) {
     activeAuthorization(events,null,bound,id)
     const persisted=await history(state.ctx,id,bound)
     activeAuthorization(persisted,null,bound,id)
+    if (ordinary) {
+      const request=ordinaryRequest(persisted,entry.seq)
+      const live=ordinaryRequest(events,entry.seq)
+      requireMatch(live.text===request.text && live.firstSeq===request.firstSeq)
+      bound.direct={...bound.direct,firstSeq:request.firstSeq,contextHash:digest(request.text)}
+    }
     if (scope) {
       const {readFactory}=await import(new URL('v4/store.mjs',shared))
       const snapshot=await readFactory(bound.root)
@@ -712,7 +745,8 @@ async function inspect(state, record, caller, signal, verify = false, claim) {
       unclaimed(root, file)
       record.verified = { seq: received.seq, time: Date.now() }
       return { status: 'verified', sessionId: target, source, workspaceId: bound.workspaceId,
-        file, sha256: doc.digest, ...(record.nativeClaim && {request:request.slice(0,6000),
+        file, sha256: doc.digest, ...(record.nativeClaim && {request:request.length<=6000 ? request :
+          request.slice(0,2950)+'\n【原文过长，须只读回查完整要求】\n'+request.slice(-2950),
           ...(record.automatic && {recentActivity:recentSourceActivity(events,record)})}),
         ...(revision !== undefined && { revision }) }
     }
@@ -880,4 +914,22 @@ export async function dispatchPressureCheckpoint(owner, agent, signal, key, file
   requireMatch(state && task?.key === key && !task.monitoring && !task.undelivered &&
     state === runtimes.get(owner) && state.saves.get(key)?.result?.file === file)
   return execute(state.ctx, state, {file}, {agent, signal}, true)
+}
+
+// The source does not need to guess the receiver's verification flags. Wait
+// on this exact delivery and read its durable receipt through the normal path.
+export async function waitForPressureReceipt(owner,agent,signal,file) {
+  const state=runtimes.get(owner)
+  const record=state?.outgoing.get(agent.id)
+  requireMatch(record?.automatic && record.attempted && record.file===file)
+  const until=Date.now()+maxAge
+  while (Date.now()<until) {
+    signal.throwIfAborted()
+    requireMatch(runtimes.get(owner)===state && state.outgoing.get(agent.id)===record && !pending(agent))
+    const observed=await inspect(state,record,agent,signal)
+    if (!['queued','running','unknown'].includes(observed.status)) return observed
+    const timer=commandDeadline(state.ctx.get('timer'),750,signal)
+    try { await timer.promise } finally { await timer.dispose() }
+  }
+  return status('unverified',record.target)
 }
