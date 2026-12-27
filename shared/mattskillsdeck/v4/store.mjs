@@ -1,7 +1,7 @@
 import { checkRegistration, duplicateReport, registration, prepareRegistration, registrations, hasRegistration } from './registration.mjs'
 import {hasObservation,normalizedText} from './observation.mjs'
 import {confirmationGap,preflight,filterDispatch,startsWork} from './preflight.mjs'
-import {automaticObservation,nativeMethod,originalHost,reviewedPlan} from './native-check.mjs'
+import {checkObservationBindings,automaticObservation,nativeMethod,originalHost,reviewedPlan} from './native-check.mjs'
 import {isOccupied,authorizeExecution,executionFacts,verifyExecutionTicket} from './execution.mjs'
 import {verificationSummary,compactPlan,checkRegressions} from './acceptance-plan.mjs'
 import {checkRemoteTarget,checkDispatchTarget} from './issue-identity.mjs'
@@ -542,24 +542,13 @@ async function recoverReceipt(state,run,entry,verify,identify) {
      await integratedCommit(state.root)!==command.integration ||
      await verifyExecutionTicket(state.root,run,command)!==command.ticketNode)
     throw Error('无法补登记，需重新核实原始凭据和当前版本。')
+  if (command.observation) {
+    const live=(await scheduled(state)).runs.find(r=>r.runId===run.runId)
+    checkObservationBindings(live,command)
+  }
   if(verify) await verify()
   if(await identify()!==command.actor) throw Error('Execution session changed')
   await prepareRegistration(folder,run,intent,io)
-}
-
-// A failure may have no original. Reject conflicting bindings on admission
-// only, so historical reports remain replayable.
-function checkFailureBinding({op,kind,result,observation,projectId,map,head,actor}) {
-  if (op!=='evidence' || result!=='fail' || !['codex','dsh'].includes(kind) || !Array.isArray(observation?.checks)) return
-  const conflicts=(value,expected)=>value!==undefined && value!==expected
-  for (const row of observation.checks) {
-    const loaded=row?.loaded
-    if (conflicts(row?.host,kind) || conflicts(row?.head,head) ||
-        conflicts(loaded?.source,kind+':factory-panel') || conflicts(loaded?.projectId,projectId) ||
-        conflicts(loaded?.map,map) || conflicts(loaded?.head,head) ||
-        conflicts(row?.trace?.kind,kind) || conflicts(row?.trace?.head,head) || conflicts(row?.trace?.actor,actor))
-      throw Error('失败观察与当前宿主、项目、地图、版本或执行者不匹配。')
-  }
 }
 
 export async function writeFactory(root, command, verify, identify) {
@@ -580,7 +569,6 @@ export async function writeFactory(root, command, verify, identify) {
     command.actor=await identify()
     if(!checking) command.execution=true
   }
-  checkFailureBinding(command)
   if (state.workerId) {
     if (command.op !== 'progress' || command.workerId || command.inputs || command.task ||
       !['ready','waiting','blocked'].includes(command.state) && !(identify && command.state==='running')) throw new Error('Restricted worktree operation')
@@ -656,6 +644,10 @@ export async function writeFactory(root, command, verify, identify) {
         prior.criteria.find(i=>i.id===command.criterion).status='ready'
     }
     authorizeExecution(runs,prior,command)
+    if (command.op==='evidence' && command.observation) {
+      const live=(await scheduled(state)).runs.find(r=>r.runId===prior.runId)
+      checkObservationBindings(live,command)
+    }
     const accepted=priorAcceptance(state.log,prior,command)
     if (prior.execution?.[command.criterion]?.phase==='stopPending' && command.state==='blocked') command.ticketNode=prior.events.find(e=>e.criterion===command.criterion && e.execution)?.ticketNode
     else command.ticketNode=await verifyExecutionTicket(state.root,prior,command,accepted?.at)
