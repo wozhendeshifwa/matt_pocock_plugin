@@ -925,3 +925,52 @@ test('DSH workflow intake carries the bound project into one unsent new draft', 
   assert.ok(messages[0].prompt.includes('intake '+state.projectId+' autonomous standard dsh zh'))
   assert.deepEqual(changes,[])
 })
+
+for (const host of ['codex','dsh']) test(host+' preflight blocks drafting without breaking the factory panel',async t=>{
+  const {doc,state,until,messages,changes,reads,w}=await client(t,host)
+  const button=text=>[...doc.querySelectorAll('.msd-v4 button')].find(b=>b.textContent===text)
+  const preview=()=>doc.querySelector('[aria-label="接续草稿"]')
+  const blocked=()=>[...doc.querySelectorAll('.msd-v4 [role=status]')].some(el=>el.textContent.includes('开工检查') && el.textContent.includes('下一步'))
+  const checks=()=>reads.filter(r=>r.verifyTarget==='42').length
+  state.revision=1
+  state.runs=runsFrom([{version:state.head,command:{
+    map:'42',requestId:'earlier',revision:0,op:'create',title:'Preview',
+    strategy:'standard',mode:'interactive',scope:'workflow',
+    criteria:[{id:'list',text:'Independent rows visible',needs:['test'],dependsOn:[]}],
+  }}],state.head)
+  const run=state.runs[0]
+  run.preflightBlocked=true
+  run.next=['list · c1.check · environment · 请现场核对方法']
+  await until(()=>doc.querySelector('[data-mattskills-tab="factory"]'))
+  doc.querySelector('[data-mattskills-tab="factory"]').click()
+  await until(()=>button('填入当前聊天'))
+  assert.ok(blocked())
+  assert.equal(checks(),0)
+  assert.equal(preview(),null)
+  assert.ok(button('填入当前聊天').disabled)
+  assert.match(doc.querySelector('.msd-v4 [aria-label="下一步"]').textContent,/c1.check/)
+  delete run.preflightBlocked
+  state.revision++
+  button('刷新').click()
+  await until(()=>preview() && !button('填入当前聊天').disabled)
+  assert.ok(!blocked())
+  const verified=checks()
+  assert.ok(verified>0)
+  run.preflightBlocked=true
+  state.revision++
+  button('刷新').click()
+  await until(blocked)
+  assert.equal(checks(),verified)
+  assert.equal(preview(),null)
+  assert.ok(button('填入当前聊天').disabled)
+  assert.equal(doc.querySelector('.msd-v4 [role=alert]'),null)
+  if (host==='codex') {
+    w.dispatchEvent(new w.MessageEvent('message',{source:w,data:{
+      jsonrpc:'2.0',method:'ui/notifications/host-context-changed',params:{locale:'en'},
+    }}))
+    await until(()=>doc.querySelector('.msd-v4')?.textContent.includes('Open Next steps under Progress'))
+    assert.ok(button('Fill current chat').disabled)
+    assert.equal(checks(),verified)
+  }
+  assert.equal(changes.length+messages.length,0)
+})
