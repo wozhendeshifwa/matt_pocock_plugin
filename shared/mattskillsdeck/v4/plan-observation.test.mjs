@@ -292,6 +292,13 @@ test('factory seals both independent originals before the owner reports either h
   altered.proof=await save('altered',JSON.stringify({actual:tampered.actual,findings:tampered.findings}))
   await assert.rejects(apply(actor,{...altered,stageOnly:true}),/实测|签署|证据/)
   await apply(actor,reports.codex)
+  const reverse=structuredClone(reports.codex)
+  const [copied]=reverse.observation.checks
+  reverse.proof='不同的外层说明'
+  reverse.result=copied.result='fail'
+  copied.actual+=' '
+  copied.proof=copied.trace.location='new.png#frame8'
+  await assert.rejects(apply(actor,reverse),/冲突/)
   assert.notEqual(snapshot.runs[0].status,'accepted')
   await apply(actor,reports.dsh)
   const read=async ()=>(await readFactory(root)).runs[0]

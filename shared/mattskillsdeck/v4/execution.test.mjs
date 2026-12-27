@@ -226,8 +226,17 @@ test('linked worktree starts independently and its candidate must belong to the 
   }
   await assert.rejects(writeFactory(root,{...failedReport,observation:{checks:[row]}},undefined,()=>owner),/宿主/)
   await assert.rejects(writeFactory(root,{...failedReport,observation:{checks:[failedCheck,failedCheck]}},undefined,()=>owner),/宿主/)
-  const reversal={...failedReport,observation:{checks:[{...row,result:'fail'}]}}
-  await assert.rejects(writeFactory(root,reversal,undefined,()=>owner),/冲突/)
+  // A verdict cannot be reversed by editing prose, dropping the trace or
+  // spelling the same Windows file differently.
+  for (const delta of [{},{actual:row.actual+' '},{actual:'改写原观察'},
+      {proof:'DESKTOP.png#frame7',trace:{...row.trace,location:'DESKTOP.png#frame7'}},
+      {actual:'另一个结论',proof:'DESKTOP.png#frame7',trace:null}]) {
+    const reversal={...failedReport,observation:{checks:[{...row,result:'fail',...delta}]}}
+    for (const stageOnly of [false,true])
+      await assert.rejects(writeFactory(root,{...reversal,...(stageOnly && {stageOnly})},undefined,()=>owner),/冲突/)
+  }
+  for (const proof of ['  ./'+folder+'Desktop.md:01 说明',(folder+'desktop.md:1').replaceAll('/','\\'),'DESKTOP.png#frame7'])
+    await assert.rejects(writeFactory(root,{...failedReport,proof},undefined,()=>owner),/冲突/)
   const unchanged=await readFactory(root)
   assert.equal(unchanged.revision,reported.revision)
   assert.deepEqual(unchanged.runs[0].registrations,reported.runs[0].registrations)

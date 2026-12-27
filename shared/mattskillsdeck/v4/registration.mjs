@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readdir, rename, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { join, posix } from 'node:path'
+import { normalizedText } from './observation.mjs'
 import { isDeepStrictEqual } from 'node:util'
 import { verificationSummary } from './acceptance-plan.mjs'
 
@@ -21,9 +22,14 @@ function input({actor,execution,ticketNode,integration,certification,...request}
 
 export function duplicateReport(log, run, command) {
   // A new request ID cannot reverse a verdict on the same sealed line.
-  const line=proof=>typeof proof==='string' && proof.split(/\s/,1)[0].toLowerCase().replace(/:0+(?=\d)/,':')
-  if (command.result==='fail' && run.events.some(e=>e.certification && e.result==='pass' &&
-      line(e.proof)===line(command.proof))) throw Error('登记结论与已封存的凭据冲突，请提供新的实测位置。')
+  if (command.result==='fail') {
+    // Compare references only. Never open a caller-supplied path.
+    const line=proof=>posix.normalize(normalizedText(proof).split(/\s/,1)[0].replaceAll('\\','/')).replace(/:0+(?=\d)/,':')
+    const target=typeof command.proof==='string' && line(command.proof)
+    if (target && run.events.some(e=>e.certification && e.result==='pass' &&
+        (line(e.proof)===target || e.observation?.checks.some(r=>typeof r.proof==='string' && line(r.proof)===target))))
+      throw Error('登记结论与已封存的凭据冲突，请提供新的实测位置。')
+  }
   const last=run.events.findLast(e=>e.criterion===command.criterion &&
     (e.op==='progress' || e.action==='repair' || e.result==='fail' ||
       e.op===command.op && e.kind===command.kind && e.caseId===command.caseId))

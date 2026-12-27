@@ -112,8 +112,13 @@ export function checkObservationBindings(run, command) {
     if (row.result==='fail') {
       if (native && row.proof!==undefined && !locator(row.proof,kind)) reject()
       const prior=request.receipt
-      if (prior?.status==='passed' && prior.proof===row.proof && prior.actual===row.actual)
-        throw Error('逐项结论与已通过的实测冲突，请记录新的观察或证据位置。')
+      // A locator identifies the original even if the reporter changes the
+      // prose. A signed plan also identifies it after a change of location.
+      const signed=prior?.trace?.field==='planReview' && prior.trace.value
+      if (prior?.status==='passed' && (
+          typeof row.proof==='string' && normalizedText(prior.proof)===normalizedText(row.proof) ||
+          signed && (row.observed===signed || trace?.value===signed)))
+        throw Error('逐项结论与已通过的实测冲突，请记录新的证据位置。')
       continue
     }
     if (row.fingerprint!==fingerprint || row.head!==head ||
