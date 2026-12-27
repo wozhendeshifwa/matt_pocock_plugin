@@ -1122,6 +1122,35 @@ test('manual factory continuity needs the native source, explicit release, exclu
   await x.append('response_item',userText('停止所有任务'))
   assert.equal((await y.read({adapter})).autonomous,false)
 })
+test('forced handover can coordinate fresh host verification while the execution gate remains closed',async t=>{
+  const x=await fixture(t,{composer:true,text:factoryOrder})
+  const owner='codex-'+createHash('sha256').update(x.id).digest('hex')
+  const row={owner,phase:'review',revision:1,workspace:'a'.repeat(64),executor:'codex-'+'b'.repeat(64),
+    commit:'c'.repeat(40),integration:'d'.repeat(40),candidate:'e'.repeat(64)}
+  const first={id:'t',text:'#220 原始需求',status:'blocked',blockedBy:[],missing:[],
+    sourceGaps:['codex','dsh'],counters:[{status:'passed',round:0}]}
+  const active={...run,map:'219',target:{kind:'map',number:219,parent:null},status:'rework',preflightBlocked:true,
+    runId:'map-219',head:project.head,nodes:['verified'],events:[],criteria:[first,
+      {...first,id:'later',text:'#221 下游',sourceGaps:undefined,blockedBy:['t']}],
+    execution:{t:row,later:{...row,phase:'rework'}}}
+  const snap={...project,projectId:intakeProject,runs:[active]}
+  let checked=0
+  const adapter={readFactory:async()=>snap,checkDispatchTarget:async()=>{throw Error('blocked by preflight')},
+    checkRemoteTarget:async()=>{checked++}}
+  const save=()=>saveCodexHandoff(x.root,x.id,'仅协调当前版本补证，保留所有门禁、历史凭据及失败记录',{...x.opt,adapter})
+  await x.tokens(8200)
+  for(const patch of [{sourceGaps:[]},{sourceGaps:['test']},{blockedBy:['later']},{counters:[{status:'failed',round:10}]}]){
+    active.criteria[0]={...first,...patch}
+    await assert.rejects(save())
+  }
+  active.criteria[0]=first
+  await assert.rejects(saveCodexHandoff(x.root,x.id,'仅协调当前版本补证，保留所有门禁、历史凭据及失败记录',{...x.opt,adapter,early:true}))
+  const saved=await save()
+  assert.equal(saved.created,true)
+  assert.ok(checked>0)
+  assert.equal(active.preflightBlocked,true)
+  assert.equal(first.status,'blocked')
+})
 test('global pressure: direct map scope verifies the owner, child, and live run before dispatch',async t=>{
   const x=await fixture(t,{composer:true,text:factoryOrder})
   const owner='codex-'+createHash('sha256').update(x.id).digest('hex')

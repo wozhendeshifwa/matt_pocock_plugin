@@ -4,7 +4,7 @@ import {createHash} from 'node:crypto'
 import {factoryPrompt} from './factory-prompt.mjs'
 import {counterDraft} from './counter-view.mjs'
 import {activeExperiment,experimentDraft} from './experiment.mjs'
-import {checkDispatchTarget} from './issue-identity.mjs'
+import {checkDispatchTarget,checkRemoteTarget} from './issue-identity.mjs'
 
 const hash = text=>createHash('sha256').update(text.trim()).digest('hex')
 const fail = ()=>{throw Error('无法核实交接目标、修订或授权，停止派发。')}
@@ -74,6 +74,39 @@ export function ownsRequestedMap(snap,binding) {
   const pending=pendingRows(run)
   return pending.length ? pending.every(([,r])=>r.owner===binding.owner) :
     Object.values(run.execution??{}).some(r=>r.phase==='accepted' && r.owner===binding.owner)
+}
+
+// A new host build invalidates native evidence before its replacement can
+// be commissioned. Only a forced lead transfer may carry that repair queue.
+// Every blocked row must trace to a completed integration needing host proof.
+function hostRecheck(run,owner) {
+  if (run.target?.kind!=='map' || !run.preflightBlocked || !actor(owner) ||
+      run.scope!=='workflow' || run.paused || run.mode!=='autonomous') return
+  const rows=pendingRows(run)
+  const roots=new Set()
+  for (const [id,row] of rows) {
+    const c=run.criteria.find(item=>item.id===id)
+    if (row.owner!==owner || !['review','rework'].includes(row.phase) || c?.status!=='blocked' ||
+        !Array.isArray(c.blockedBy) || !c.counters?.length || !actor(row.executor) || row.executor===owner ||
+        !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(row.commit) || !/^[a-f0-9]{64}$/.test(row.candidate) ||
+        !/^[a-f0-9]{64}$/.test(row.workspace) || c.counters.some(k=>k.status==='failed' &&
+          (!Number.isSafeInteger(k.round) || k.round>=automaticRepairLimit))) return
+    if (c.sourceGaps?.some(g=>!['codex','dsh'].includes(g))) return
+    if (c.blockedBy.length) continue
+    if (row.phase!=='review' || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(row.integration) ||
+        !c.sourceGaps?.length || c.missing?.length!==0 || !c.counters.every(k=>k.status==='passed')) return
+    roots.add(id)
+  }
+  if (!roots.size) return
+  const traced=new Set(roots)
+  for (let before=-1;before!==traced.size;) {
+    before=traced.size
+    for (const [id] of rows) {
+      const deps=run.criteria.find(c=>c.id===id).blockedBy
+      if (deps.length && deps.every(dep=>traced.has(dep))) traced.add(id)
+    }
+  }
+  if (traced.size===rows.length) return {action:'reverify',hostGaps:[...roots].sort()}
 }
 
 function relayReady(run,owner) {
@@ -154,6 +187,7 @@ export function workerAdvance(run,prior,from,to) {
 }
 
 export function coordinationNotice(plan) {
+  if (plan?.hostGaps) return '仅接手复验协调。先核对版本和开工条件，重新安排独立双端取证。保留原执行者、验收门槛与失败记录，不得代签。'
   return ({
     observe:'只读跟踪原工作区。用 CLI wait 等待回报，变更后重新查 deck_context_pressure，按新状态继续。勿重复派工、改派或代签。',
     reverify:'按原范围核实提交和集成，另行独立复验。整图由新主管安排独立执行者重新取证，不重复实施、不沿用旧签字。',
@@ -284,6 +318,8 @@ export async function liveHandoff(root,binding,adapter,continuing=false,sender,o
   const narrow=binding.runId ? binding.narrow : binding.intakeProject ? {} : draftScope(binding,snap,run)
   const current={projectId:snap.projectId,map:run.map,runId:run.runId,scope:run.scope,
     strategy:run.strategy,target:run.target,revision:snap.revision,head:snap.head,narrow}
+  const repair=(binding.continuity?.hostGaps || sender && observation?.forced && binding.directMap) &&
+    hostRecheck(run,binding.owner ?? binding.relayOwner)
   // An observer inherits neither execution nor certification. Keep holding
   // the original identities until the assigned workers report.
   if (freshReview) {
@@ -295,7 +331,7 @@ export async function liveHandoff(root,binding,adapter,continuing=false,sender,o
     const caller=lead && 'codex-'+hash(lead)
     const owners=[original]
     if (continuing && caller) owners.push(caller)
-    const plan=coordination(run,owners,binding.continuity)
+    const plan=repair || coordination(run,owners,binding.continuity)
     const transferring=!continuing || !!sender
     if (transferring || binding.continuity?.action==='observe') {
       const rows=pendingRows(run)
@@ -334,7 +370,11 @@ export async function liveHandoff(root,binding,adapter,continuing=false,sender,o
     if (JSON.stringify(current)!==JSON.stringify(expected)) fail()
     if (narrow.planId && !activeExperiment(snap,run,narrow.planId)) fail()
   }
-  await (adapter?.checkDispatchTarget ?? checkDispatchTarget)(root,run)
+  if (repair) {
+    // This verifies the map identity only. Work itself still requires the
+    // normal checkDispatchTarget and the factory's per-criterion preflight.
+    await (adapter?.checkRemoteTarget ?? checkRemoteTarget)(root,run.target,run.createdAt,run.nodes,run)
+  } else await (adapter?.checkDispatchTarget ?? checkDispatchTarget)(root,run)
   const next=await readFactory(root)
   if (next.workerId || next.projectId!==snap.projectId || next.revision!==snap.revision || next.head!==snap.head || next.draftBlocked) fail()
   const latest=next.runs.find(r=>r.map===run.map)
