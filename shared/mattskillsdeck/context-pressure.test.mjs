@@ -1049,6 +1049,79 @@ test('global pressure: observer notifies the desktop once even without a normal 
   await invoke()
   assert.deepEqual(notices,[['Codex',70],['Codex',80.3]])
 })
+async function resumeInterrupted(x){
+  const turn_id=randomUUID()
+  await x.event({type:'task_started',turn_id,turn_attribution:{turn_trigger:'resume_interrupted_task',
+    root_turn_id:turn_id,parent_turn_id:null,initiating_agent_path:null}})
+  await x.append('turn_context',{turn_id,model:'test'})
+  return turn_id
+}
+test('native interrupted-task recovery keeps the same grant and checkpoint, never a stale sample',async t=>{
+  const x=await fixture(t,{composer:true,text:'继续自主推进，直到验收。'})
+  await x.tokens(7010)
+  assert.equal((await x.read()).autonomous,true)
+  const turn=await resumeInterrupted(x)
+  assert.equal((await x.read()).percent,null)
+  await x.tokens(8000)
+  const state=await x.read()
+  assert.equal(state.autonomous,true)
+  assert.equal(state.locked,true)
+  assert.equal(state.turn,turn)
+  assert.equal(state.task,x.turn_id)
+  await x.append('response_item',userText('停止'))
+  await resumeInterrupted(x)
+  await x.tokens(9100)
+  assert.equal((await x.read()).autonomous,false)
+})
+test('manual factory continuity needs the native source, explicit release, exclusive receipt and current owner',async t=>{
+  const x=await fixture(t,{composer:true,text:factoryOrder})
+  const y=await fixture(t,{existingHome:x.home,delegated:true,parentTurn:x.turn_id})
+  const owner='codex-'+createHash('sha256').update(y.id).digest('hex')
+  const runId='project/run1'
+  const active={...run,runId,map:'219',target:{kind:'map',number:219,parent:null},status:'running',
+    head:project.head,nodes:['verified'],events:[],criteria:[{id:'t',text:'#220 原始需求',status:'running',
+      blockedBy:[],counters:[{status:'passed'}]}],execution:{t:{owner,phase:'running',head:project.head,
+      revision:2,workspace:'b'.repeat(64),executor:'codex-'+'c'.repeat(64)}}}
+  const adapter={readFactory:async()=>({...project,runs:[active]}),checkDispatchTarget:async()=>{}}
+  const note='来源 '+x.id+' 原回合 '+x.turn_id+' #219'
+  const prompt='手动接续 '+note+' .scratch/219-resume-abc.md，SHA-256 '+createHash('sha256').update(note).digest('hex')+
+    ' 独占接手回执 .scratch/219-resume-abc.receipt.json 完全自主、静默输入'
+  await y.append('response_item',{type:'function_call_output',name:'create_thread',namespace:'codex_app',
+    output:'<codex_delegation><source_thread_id>'+x.id+'</source_thread_id><input>'+prompt+'</input></codex_delegation>'})
+  await mkdir(join(x.root,'.scratch'))
+  const base=join(x.root,'.scratch','219-resume-abc')
+  await writeFile(base+'.md',note)
+  const receipt={mode:'manual',threadId:y.id,runId,verified:'已核对最新范围',next:'复验第一项'}
+  await writeFile(base+'.receipt.json',JSON.stringify(receipt))
+  await y.tokens(8010)
+  assert.equal((await y.read({adapter})).autonomous,false)
+  for(const text of ['等一下，为什么没有上下文预警和自动交接','修复自动交接机制','修复后双端验收并交接'])
+    await x.append('response_item',userText(text))
+  await x.event({type:'item_completed',turn_id:x.turn_id,item:{type:'McpToolCall',server:'codex_app',
+    tool:'create_thread',arguments:{prompt,target:{type:'project',projectId:randomUUID(),environment:{type:'local'}}},
+    status:'completed',result:{content:[{type:'text',text:JSON.stringify({threadId:y.id,hostId:'local'})}]}}})
+  assert.equal((await y.read({adapter})).autonomous,false)
+  await x.event({type:'task_complete',turn_id:x.turn_id})
+  for(let i=0;i<3;i++) await resumeInterrupted(y)
+  await y.tokens(7010)
+  assert.equal((await y.read({adapter})).autonomous,true)
+  await y.append('response_item',userText('达到上下文预警，为什么没有交接新会话'))
+  await y.append('response_item',userText('修复这个断点'))
+  await y.append('response_item',userText('hello ?'))
+  await y.tokens(9100)
+  assert.equal((await y.read({adapter})).phase,'handoff')
+  const saved=await saveCodexHandoff(y.root,y.id,'已核对手动回执与同一地图，继续核对当前版本与在途执行者',{...y.opt,adapter})
+  assert.equal(saved.created,true)
+  for(const change of [{paused:true},{runId:'project/other'},{execution:{}}]){
+    assert.equal((await y.read({adapter:{readFactory:async()=>({...project,runs:[{...active,...change}]})}})).autonomous,false)
+  }
+  await writeFile(base+'.md','changed')
+  assert.equal((await y.read({adapter})).autonomous,false)
+  await assert.rejects(requireBusiness(y.root,y.id,{...y.opt,adapter}),/尚未核实/)
+  await writeFile(base+'.md',note)
+  await x.append('response_item',userText('停止所有任务'))
+  assert.equal((await y.read({adapter})).autonomous,false)
+})
 test('global pressure: direct map scope verifies the owner, child, and live run before dispatch',async t=>{
   const x=await fixture(t,{composer:true,text:factoryOrder})
   const owner='codex-'+createHash('sha256').update(x.id).digest('hex')
@@ -1104,7 +1177,8 @@ test('direct autonomous instruction survives task details, stops on withdrawal',
   }
 })
 for(const order of ['继续自主推进，直到验收。',factoryOrder])
-test('official app-server transfer is unique, scoped, and requires exact receiver and claim: '+order,async t=>{
+for(const interrupted of [false,true])
+test('official app-server transfer is unique, scoped, and requires exact receiver and claim: '+order+interrupted,async t=>{
   const {dispatchServer}=await import('./v4/pressure-server.mjs')
   const x=await fixture(t,{composer:true,text:order})
   const owner='codex-'+createHash('sha256').update(x.id).digest('hex')
@@ -1115,6 +1189,7 @@ test('official app-server transfer is unique, scoped, and requires exact receive
   active.events=[]
   const snap={...project,projectId:intakeProject,runs:[active,{...active,map:'300',runId:'map-300',target:{kind:'map',number:300,parent:null}}]}
   if(order===factoryOrder) x.opt.adapter={readFactory:async()=>snap,checkDispatchTarget:async()=>{}}
+  const transport=interrupted ? await resumeInterrupted(x) : x.turn_id
   await x.tokens(8000)
   const serverTurn=randomUUID()
   let target, prompt
@@ -1131,12 +1206,24 @@ test('official app-server transfer is unique, scoped, and requires exact receive
     prompt=args.input[0].text
     return {turn:{id:serverTurn}}
   }
-  const send=()=>dispatchServer(x.root,x.id,x.turn_id,rpc,x.opt)
+  const send=()=>dispatchServer(x.root,x.id,transport,rpc,x.opt)
+  if (order===factoryOrder && interrupted) {
+    let checks=0
+    x.opt.adapter.checkDispatchTarget=async()=>{if(++checks===4)throw Error('offline before dispatch')}
+    await assert.rejects(send(),/offline before dispatch/)
+    assert.equal(calls.includes('thread/start'),false)
+  }
   await Promise.all([send(),send()])
+  if(interrupted) {
+    const nextTurn=await resumeInterrupted(x)
+    await x.tokens(8100)
+    assert.equal(await dispatchServer(x.root,x.id,nextTurn,rpc,x.opt),'inactive')
+  }
   assert.equal(calls.filter(m=>m==='thread/start').length,1)
   assert.equal(calls.filter(m=>m==='turn/start').length,1)
   assert.equal((await x.read(x.opt)).monitoring,true)
   const y=await fixture(t,{existingHome:x.home,text:prompt,sessionId:target,serverTurn})
+  if(interrupted) await resumeInterrupted(y)
   y.opt.adapter=x.opt.adapter
   await y.tokens(100)
   assert.equal((await y.read()).autonomous,false)
@@ -1157,6 +1244,10 @@ test('official app-server transfer is unique, scoped, and requires exact receive
   const results=await Promise.allSettled([1,2].map(()=>serverClaim(y.root,y.id,args,y.opt)))
   assert.equal(results.filter(r=>r.value?.status==='accepted').length,1)
   assert.equal((await y.read(y.opt)).autonomous,true)
+  await y.append('response_item',userText('停止所有任务'))
+  await resumeInterrupted(y)
+  assert.equal((await y.read(y.opt)).autonomous,false)
+  await assert.rejects(serverClaim(y.root,y.id,{sha256},y.opt))
   const z=await fixture(t,{existingHome:x.home,text:prompt})
   assert.equal((await z.read()).autonomous,false)
   await assert.rejects(serverClaim(z.root,z.id,args,z.opt))

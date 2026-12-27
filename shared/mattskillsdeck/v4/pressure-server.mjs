@@ -1,7 +1,7 @@
 import path from 'node:path'
 import {homedir} from 'node:os'
 import {createHash} from 'node:crypto'
-import {mkdir,open,realpath,lstat} from 'node:fs/promises'
+import {mkdir,open,realpath,lstat,readFile} from 'node:fs/promises'
 import {spawn} from 'node:child_process'
 import {createInterface} from 'node:readline'
 import {pathToFileURL} from 'node:url'
@@ -17,31 +17,45 @@ async function deposit(file,value) {
 export async function dispatchServer(root,source,turn,rpc,options={}) {
   const state=await codexPressure(root,source,options)
   if (!state.autonomous || !state.locked || state.monitoring || state.turn!==turn ||
-      state.task!==turn || state.intent || state.percent==null) return 'inactive'
+      (state.task!==turn && !state.resumed) || state.intent || state.percent==null) return 'inactive'
   const folder=path.join(options.home||process.env.CODEX_HOME||path.join(homedir(),'.codex'),'deck-relay-v1')
   await mkdir(folder,{recursive:true,mode:0o700})
   if (!(await lstat(folder)).isDirectory() || !same(await realpath(folder),folder)) throw Error('Unsafe relay directory')
-  const base=path.join(folder,source+'-'+turn)
-  try {await deposit(base+'.lock',{source,turn,at:Date.now()})}
-  catch(e){if(e.code==='EEXIST')return 'reserved';throw e}
+  // A native recovery can rotate the host turn. Reserve once per logical task.
+  const base=path.join(folder,source+'-'+state.task)
+  const prepared=base+'.prepared'
+  options={...options,expectedTask:state.task,expectedTurn:turn,
+    onPrepared:sha=>deposit(prepared,{source,task:state.task,sha})}
   const {thread:parent}=await rpc('thread/read',{threadId:source,includeTurns:false})
   if(parent.id!==source || !same(parent.cwd,root) || !parent.model || !parent.modelProvider) throw Error('Source mismatch')
   const saved=await saveCodexHandoff(root,source,
-    '来源回合 '+turn+'，上下文越线。先只读回查来源会话本轮原始目标、后续变更、授权和暂停，复核最后完成的工具输出、在途写入和验收缺口。结果不明先核查，禁止重复执行。',options)
-  if(!saved.created || !saved.prompt) return 'existing'
+    '来源回合 '+state.task+'，上下文越线。先只读回查来源会话本轮原始目标、后续变更、授权和暂停，复核最后完成的工具输出、在途写入和验收缺口。结果不明先核查，禁止重复执行。',options)
+  if (!saved.created) {
+    // Only this worker's exact, as yet unreserved snapshot is retryable.
+    // An older or externally saved checkpoint remains read-only.
+    try {
+      const info=await lstat(prepared)
+      if (!info.isFile() || info.nlink!==1 || info.size>1024 ||
+          await readFile(prepared,'utf8')!==JSON.stringify({source,task:state.task,sha:saved.sha256})) return 'existing'
+    } catch(e) {if(e.code==='ENOENT')return 'existing';throw e}
+  }
   const check=()=>verifyServerSnapshot(root,source,saved.sha256,options)
   await check()
+  // An unavailable source or blocked preflight must not spend the single
+  // dispatch. From the first side-effecting RPC onwards never retry.
+  try {await deposit(base+'.lock',{source,turn,at:Date.now()})}
+  catch(e){if(e.code==='EEXIST')return 'reserved';throw e}
   const created=await rpc('thread/start',{cwd:root,model:parent.model,modelProvider:parent.modelProvider,ephemeral:false})
   const target=created.thread.id
   if(!/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(target) || target===source ||
     !same(created.cwd,root) || !same(created.thread.cwd,root) || created.model!==parent.model ||
     created.modelProvider!==parent.modelProvider || created.thread.turns?.length) throw Error('Target mismatch')
   await check()
-  const text=['MattSkillsDeck 官方接续 '+source+' '+turn,
+  const text=['MattSkillsDeck 官方接续 '+source+' '+state.task,
     '仅完全自主主代理接续。首步直接调用 deck_handoff_claim({sha256}) 只读核对来源、项目、原始请求、最新变更与快照。无需 shell。存疑、完成、暂停、有未决写入即停。核实后调用同一工具加 verified 和 next 两项具体结论独占认领。只在 accepted 且 deck_context_pressure 返回 autonomous=true 后按原范围推进。不得重派。若来源是隔离压力验收，认领即完成，报告并结束。',
     '.scratch/handoff/'+saved.file,'SHA-256 '+saved.sha256].join('\n')
   // Durable before send. A timeout is ambiguous and never retried.
-  await deposit(base+'.sent',{source,turn,task:turn,target,root,file:saved.file,sha:saved.sha256,prompt:digest(text)})
+  await deposit(base+'.sent',{source,turn,task:state.task,target,root,file:saved.file,sha:saved.sha256,prompt:digest(text)})
   const response=await rpc('turn/start',{threadId:target,input:[{type:'text',text,text_elements:[]}]})
   if (!response.turn?.id) throw Error('Delivery unknown')
   await deposit(base+'.queued',{target,turn:response.turn.id})

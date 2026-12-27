@@ -64,6 +64,7 @@ export function ownsRequestedMap(snap,binding) {
   const matches=snap.runs.filter(r=>r.map===binding.map)
   if (matches.length!==1 || snap.workerId || snap.draftBlocked) return false
   const [run]=matches
+  if (binding.manualRun && binding.manualRun!==run.runId) return false
   if (!Number.isFinite(binding.authorizedAt) || !Array.isArray(run.events) ||
       run.events.some(e=>e.op==='pause' && !(Date.parse(e.at)<binding.authorizedAt))) return false
   if (run.target?.kind!=='map' || String(run.target.number)!==binding.map ||
