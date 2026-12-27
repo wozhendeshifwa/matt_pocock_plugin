@@ -449,9 +449,9 @@ export function createFactoryView(React, extensions = {}) {
     if (run && !acceptance) {
       unavailable = planProblem(run) || (run.head && run.head !== snapshot.head ? t('版本已变化，请重新核对计划。','Version changed. Recheck the plan.') : '')
       if (!verified && !paused && run.status!=='accepted') {
-        if (run.preflightBlocked && !unsure) unavailable ||= t(
+        if (run.preflightBlocked && !unsure) unavailable = [unavailable,t(
           '开工检查尚未完成，暂不能生成接续草稿。请展开“运行进度”中的“下一步”，逐项核对并登记后刷新。',
-          'Preflight checks are incomplete. Open Next steps under Progress, verify and record each check, then refresh to enable the continuation draft.')
+          'Preflight checks are incomplete. Open Next steps under Progress, verify and record each check, then refresh to enable the continuation draft.')].filter(Boolean).join(' ')
         else if (!run.preflightBlocked) unavailable = checked?.run===run && checked.error || t('正在核对工单及计划…','Checking issue and plan…')
       }
       try { if (verified) prompt = factoryPrompt(snapshot, run, { host, language }) }

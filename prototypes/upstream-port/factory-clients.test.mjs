@@ -957,9 +957,11 @@ for (const host of ['codex','dsh']) test(host+' preflight blocks drafting withou
   const verified=checks()
   assert.ok(verified>0)
   run.preflightBlocked=true
+  run.head='f'.repeat(64)
   state.revision++
   button('刷新').click()
   await until(blocked)
+  assert.match(doc.querySelector('.msd-v4').textContent,/版本已变化，请重新核对计划/)
   assert.equal(checks(),verified)
   assert.equal(preview(),null)
   assert.ok(button('填入当前聊天').disabled)
