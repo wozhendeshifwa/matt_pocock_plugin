@@ -90,11 +90,26 @@ test('one missing condition blocks the entire single ticket even when the select
   await apply(confirm('draft',{condition:'preserve'}),owner)
   assert.deepEqual((await read()).available,['c1','draft'])
 })
+const unmetEnvironment=['测试环境尚未满足','执行环境尚未搭建','环境尚未配置','环境尚未安装']
 test('negative scenarios in the expected behavior are not availability declarations',async t=>{
-  const item=ticket(50,'Restore focus',{expected:'环境不可用时应阻止开工',procedure:'模拟未指定执行者、未核实复核人资格和 missing evidence'})
+  const item=ticket(50,'Restore focus',{
+    expected:'环境不可用时应阻止开工，提示测试环境尚未满足、执行环境尚未搭建或复核人尚未到位',
+    procedure:'模拟环境尚未配置、环境尚未安装、环境未启用或未启动、未指定执行者、未核实复核人资格和 missing evidence',
+  })
   const {apply,read}=await factory(t,standalone,[item])
   await apply(confirm(),owner)
   assert.deepEqual((await read()).available,['c1'])
+})
+for(const [field,confirmation,value] of [
+  ['role','qualification','复核人尚未到位'],
+  ['environment','proof','环境未启用'],
+  ['environment','proof','环境未启动'],
+]) test('dispatch requires ready resources: '+value,async t=>{
+  const {apply,read}=await factory(t,standalone,[ticket(50,'Restore focus',{[field]:value})])
+  await assert.rejects(apply(confirm('c1',{[confirmation]:value}),owner),new RegExp(confirmation))
+  await apply(confirm(),owner)
+  assert.deepEqual((await read()).available,[])
+  await assert.rejects(apply(start,owner),new RegExp('focus.inspect.*'+field))
 })
 test('confirmation does not replace a missing role, environment or evidence plan',async t=>{
   const {apply,read}=await factory(t,standalone,[ticket(50,'Restore focus')])
@@ -104,7 +119,7 @@ test('confirmation does not replace a missing role, environment or evidence plan
   const plan=item.plan.conditions[0].checks[0]
   const cases={
     role:['未指定执行者','缺少执行者','未确认执行角色','无复核人','缺执行角色','role: none','unassigned reviewer','no executor'],
-    environment:['Codex 和 DSH 环境不可用。','未核实测试环境','环境：无','environment unspecified','Windows: not available'],
+    environment:[...unmetEnvironment,'Codex 和 DSH 环境不可用。','未核实测试环境','环境：无','environment unspecified','Windows: not available'],
     evidence:['未指定证据','未提供凭据','证据要求未明确','无证据','证据待补','evidence not specified','proof: N/A','no evidence'],
   }
   for(const [field,values] of Object.entries(cases)){
@@ -187,7 +202,7 @@ test('an available flag cannot override unconfirmed qualifications or missing re
       '资格：无，待恢复','复核人资格无效','复核人资格未通过核验','复核人不满足资格要求',
       'reviewer qualifications not yet confirmed','unverified reviewer credentials','reviewer: TBD',
       'reviewer has not been verified','no qualified reviewer','reviewer is not eligible'],
-    proof:['现场核对，环境不可用，请恢复后重试','Codex 和 DSH 环境不可用。','无可用执行者','登录凭据未核实',
+    proof:[...unmetEnvironment,'现场核对，环境不可用，请恢复后重试','Codex 和 DSH 环境不可用。','无可用执行者','登录凭据未核实',
       'VM-17 is offline, retry later','environment not confirmed','no credentials','missing evidence','environment: undefined'],
   })){
     for(const value of values)
