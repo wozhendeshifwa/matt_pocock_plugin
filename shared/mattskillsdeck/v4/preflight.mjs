@@ -11,10 +11,37 @@ const recovery={
   version:'请明确适用版本',
 }
 
+// Only reject a whole declaration. A procedure can legitimately ask the
+// reviewer to simulate a missing step and verify the resulting message.
+const cannotReview=[
+  /(?:(?:独立)?(?:复核|执行|审查)(?:人员?|者|员))?(?:尚|暂)?(?:无法|不能)(?:执行复核|执行|操作|复核|验证)/u,
+  /(?:无|没有|缺少|不具备)(?:复核|执行|操作|验证)能力/u,
+  /(?:reviewer|executor)?(?:cannot|cant|unableto)(?:performreview|execute|review|verify)/u,
+]
+const reviewGap=new RegExp('^(?:'+cannotReview.map(pattern=>pattern.source).join('|')+')$','u')
+
+function missingDeclaration(label,extra=[]){
+  const name='(?:'+label.source+')'
+  const status=[
+    /(?:目前|暂时|尚|仍|还|暂)?(?:(?:无|没有|缺少?|缺失)(?:可用的?|具体的?)?|未知|待定|不可用|不支持|不明确|未定)/u,
+    /(?:尚|仍|暂|还)?(?:未|待|没有|无法)(?:指定|明确|提供|补充?|确认|确定|填写|给出|定义|说明|分配)/u,
+    /no|none|missing|unspecified|undefined|unavailable|unsupported|tbd|todo|na|pending|unknown|null/u,
+    /(?:is|are|has|have)?not(?:yet)?(?:been)?(?:specified|provided|defined|available|supported|executable)/u,
+    ...extra,
+  ].map(pattern=>pattern.source).join('|')
+  return new RegExp(`^(?:${name}|${name}?(?:${status})${name}?|no${name}(?:provided|specified|available|defined))$`,'u')
+}
+const planGaps={
+  procedure:missingDeclaration(/(?:独立|人工)?(?:复核|审查|验证|测试|执行)?(?:操作(?:步骤|流程)?|步骤|流程|方法)|(?:review|test|verification)?(?:procedures?|steps?|actions?|instructions?)/u,cannotReview),
+  expected:missingDeclaration(/(?:预期|期望|预期可观察|可观察)(?:的?(?:结果|行为|效果|现象|输出|状态))?|结果|expected|(?:expected|observable)?(?:results?|outcomes?|behaviou?r|output)/u),
+  version:missingDeclaration(/(?:适用的?|目标|构建|测试)?版本号?|构建|(?:applicable|target)?(?:versions?|builds?)/u),
+}
+
 function specified(value,field){
   if(!hasObservation(value,2000,2)) return false
   if(/^(?:不可用|待补充|缺失|待分配|未指定|缺少|unavailable|offline|missing)$/i.test(value.trim())) return false
-  return !['environment','role','evidence'].includes(field) || !resourceGap(value)
+  if(planGaps[field]) return !planGaps[field].test(normalizedText(value).replace(/[\p{P}\p{S}\s]+/gu,''))
+  return !resourceGap(value)
 }
 
 export function startsWork(event){
@@ -33,6 +60,7 @@ function resourceGap(value){
   const text=normalizedText(value).replace(/\b(is|are|has|have|was|were)n['’]t\b/gu,'$1 not')
     .replace(/[\p{P}\p{S}\s]+/gu,' ').trim()
   const compact=text.replace(/ /g,'')
+  if(reviewGap.test(compact)) return true
   const unconfirmed=/(?:未|待|没有|没能|无法)(?:明确|指定|分配|安排|提供|补充?|确认|核实|核验|验证|落实|就绪|准备好|通过|具备)/u
   const missing=/(?:缺|无|没有|未找到|未配备|不符合|不满足)(?:可用的?)?(?:独立)?(?:复核|审查|审核|执行|测试|验证)?(?:人员?|者|员)?的?(?:资格|资质|凭据|证据|证明|环境|角色|权限)/u
   const absent=/(?:缺|无|没有|未找到|未配备)(?:可用的?|合格的?)?(?:独立)?(?:复核|审查|审核|执行|测试|验证)(?:人员?|者|员)/u
