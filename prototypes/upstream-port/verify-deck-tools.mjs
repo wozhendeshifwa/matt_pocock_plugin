@@ -63,8 +63,8 @@ try {
   const issueGet = listed.tools.find(tool => tool.name === "deck_issue_get");
   const draft = await tool("deck_prompt_get", { skill: "implement", mode: "interactive" });
   assert.equal(draft.structuredContent?.version, 3);
-  assert.match(draft.structuredContent.text, /^\$implement\b[\s\S]*仅处理本票/);
-  assert.doesNotMatch(draft.structuredContent.text, /\$implement-spec/);
+  assert.match(draft.structuredContent.text, /软件工厂.*没有运行时仅准备计划，不建票、不认领、不实施/);
+  assert.doesNotMatch(draft.structuredContent.text, /\$implement\b/);
   assert.ok(issueGet.inputSchema.properties?.key, "deck_issue_get must expose key");
   console.log(`PASS MCP tools/list exposes all ${expected.length} deck_* tools with JSON schemas`);
 
@@ -87,4 +87,3 @@ try {
   await new Promise(resolve => setTimeout(resolve, 500));
   await rm(codexHome, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});
 }
-
