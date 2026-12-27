@@ -18,21 +18,22 @@ const cannotReview=[
   /(?:无|没有|缺少|不具备)(?:复核|执行|操作|验证)能力/u,
   /(?:reviewer|executor)?(?:cannot|cant|unableto)(?:performreview|execute|review|verify)/u,
 ]
-const reviewGap=new RegExp('^(?:'+cannotReview.map(pattern=>pattern.source).join('|')+')$','u')
 
-function missingDeclaration(label,extra=[]){
-  const name='(?:'+label.source+')'
+function missingDeclaration(label,{extra=[],rejectLabel=true}={}){
+  const name='(?:'+[label].flat().map(pattern=>pattern.source).join('|')+')'
   const status=[
-    /(?:目前|暂时|尚|仍|还|暂)?(?:(?:无|没有|缺少?|缺失)(?:可用的?|具体的?)?|未知|待定|不可用|不支持|不明确|未定)/u,
+    /(?:目前|暂时|尚|仍|还|暂)?(?:(?:无|没有|缺少?|缺失)(?:可用的?|具体的?)?|未知|待定|不可用|不明确|未定|不足|(?:未|不)(?:支持|齐全|完整|全|完备|充分))/u,
     /(?:尚|仍|暂|还)?(?:未|待|没有|无法)(?:指定|明确|提供|补充?|确认|确定|填写|给出|定义|说明|分配)/u,
-    /no|none|missing|unspecified|undefined|unavailable|unsupported|tbd|todo|na|pending|unknown|null/u,
-    /(?:is|are|has|have)?not(?:yet)?(?:been)?(?:specified|provided|defined|available|supported|executable)/u,
+    /no|none|missing|unspecified|undefined|unavailable|tbd|todo|na|pending|unknown|null/u,
+    /(?:is|are)?(?:incomplete|insufficient|unsupported)/u,
+    /(?:is|are|has|have)?not(?:yet)?(?:been)?(?:specified|provided|defined|available|supported|executable|complete|sufficient)/u,
     ...extra,
   ].map(pattern=>pattern.source).join('|')
-  return new RegExp(`^(?:${name}|${name}?(?:${status})${name}?|no${name}(?:provided|specified|available|defined))$`,'u')
+  const bare=rejectLabel?name+'|':''
+  return new RegExp(`^(?:${bare}${name}?(?:${status})(?:的?${name})?|no${name}(?:provided|specified|available|defined))$`,'u')
 }
 const planGaps={
-  procedure:missingDeclaration(/(?:独立|人工)?(?:复核|审查|验证|测试|执行)?(?:操作(?:步骤|流程)?|步骤|流程|方法)|(?:review|test|verification)?(?:procedures?|steps?|actions?|instructions?)/u,cannotReview),
+  procedure:missingDeclaration(/(?:独立|人工)?(?:复核|审查|验证|测试|执行)?(?:操作(?:步骤|流程)?|步骤|流程|方法|路径)|(?:review|test|verification)?(?:procedures?|steps?|actions?|instructions?|methods?|paths?)/u,{extra:cannotReview}),
   expected:missingDeclaration(/(?:预期|期望|预期可观察|可观察)(?:的?(?:结果|行为|效果|现象|输出|状态))?|结果|expected|(?:expected|observable)?(?:results?|outcomes?|behaviou?r|output)/u),
   version:missingDeclaration(/(?:适用的?|目标|构建|测试)?版本号?|构建|(?:applicable|target)?(?:versions?|builds?)/u),
 }
@@ -53,14 +54,23 @@ export function startsWork(event){
 const setupResource='(?:(?:测试|执行|验证|运行)?环境(?:条件|要求)?|(?:复核|审查|审核|执行|测试|验证)(?:人员?|者|员)|角色|资格|资质|权限|凭据|证据|codex|dsh)'
 const setupStatus='(?:尚|仍|暂|还)?(?:未|待|没有|没能|无法)(?:满足|搭建|配置|安装|到位|启用|启动)'
 const setupGap=new RegExp(`${setupResource}${setupStatus}|${setupStatus}${setupResource}|^${setupStatus}$`,'u')
+// A role or host alone can be a valid resource. Require an explicit status
+// and match a whole clause so an artifact describing a failure stays valid.
+const unavailableResource=missingDeclaration([
+  /(?:codex|dsh)(?:(?:和|与|and)?(?:codex|dsh))?(?:环境|environment)?/u,
+  /(?:独立)?(?:复核|审查|审核|执行|测试|验证)(?:人员?|者|员)/u,
+  /(?:独立)?(?:复核|审查|审核|执行|测试|验证)?(?:人员?|者|员)?的?(?:角色|资格|资质|凭据|证据|证明|环境|权限|方法|路径)(?:条件|要求)?/u,
+  /(?:independent)?(?:reviewer|review|execution|test|verification)?(?:reviewers?|executors?|qualifications?|credentials?|roles?|environment|evidence|proof|access|methods?|paths?)(?:requirements?)?/u,
+],{rejectLabel:false,extra:cannotReview})
 
 // Only capacity declarations make a claim about resources. A status can come
 // before or after the resource name, or in a clause of a longer confirmation.
 function resourceGap(value){
-  const text=normalizedText(value).replace(/\b(is|are|has|have|was|were)n['’]t\b/gu,'$1 not')
-    .replace(/[\p{P}\p{S}\s]+/gu,' ').trim()
+  const declaration=normalizedText(value).replace(/\b(is|are|has|have|was|were)n['’]t\b/gu,'$1 not')
+  const clauses=declaration.split(/[,;。!?]|\.(?=\s)/u)
+  if(clauses.some(part=>unavailableResource.test(part.replace(/[\p{P}\p{S}\s]+/gu,'')))) return true
+  const text=declaration.replace(/[\p{P}\p{S}\s]+/gu,' ').trim()
   const compact=text.replace(/ /g,'')
-  if(reviewGap.test(compact)) return true
   const unconfirmed=/(?:未|待|没有|没能|无法)(?:明确|指定|分配|安排|提供|补充?|确认|核实|核验|验证|落实|就绪|准备好|通过|具备)/u
   const missing=/(?:缺|无|没有|未找到|未配备|不符合|不满足)(?:可用的?)?(?:独立)?(?:复核|审查|审核|执行|测试|验证)?(?:人员?|者|员)?的?(?:资格|资质|凭据|证据|证明|环境|角色|权限)/u
   const absent=/(?:缺|无|没有|未找到|未配备)(?:可用的?|合格的?)?(?:独立)?(?:复核|审查|审核|执行|测试|验证)(?:人员?|者|员)/u

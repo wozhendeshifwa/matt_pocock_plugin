@@ -62,6 +62,23 @@ test('standalone reports actionable per-check gaps and refuses actual execution'
 const confirm=(criterion='c1',changes={})=>({op:'record',section:'preflight',entry:{
   criterion,condition:'focus',check:'inspect',available:true,proof:'Windows VM-17, focus probe log 32',
   qualification:'keyboard accessibility specialist outside implementation',...changes}})
+for(const [target,dispatch] of [[standalone,start],[map,queue]]){
+  test(target.kind+' cannot start with incomplete evidence requirements despite confirmation',async t=>{
+    const goal=target===map?'#43 Focus':'Restore focus'
+    const item=ticket(target.number,goal,{evidence:'证据要求不全'})
+    const {apply,read}=await factory(t,target,[item])
+    await apply(confirm(),owner)
+    await assert.rejects(apply(dispatch,owner),/focus.inspect · evidence · 请补齐/)
+    const run=await read()
+    assert.deepEqual(run.available,[])
+    assert.ok(run.next.some(line=>line.includes('focus.inspect · evidence · 请补齐')))
+    await apply({op:'revise',confirmed:true,criteria:[ticket(target.number,goal)]})
+    await assert.rejects(apply(dispatch,owner),/qualification/)
+    await apply(confirm(),owner)
+    await apply(dispatch,owner)
+    assert.equal((await read()).execution.c1.phase,target===map?'queued':'running')
+  })
+}
 test('independent path requires verified, version-bound confirmation and can be withdrawn',async t=>{
   const {read,apply,root}=await factory(t,standalone,[ticket(50,'Restore focus')])
   await assert.rejects(apply(start,owner),/qualification/)
@@ -139,11 +156,16 @@ test('confirmation does not replace required plan fields',async t=>{
   const item=run.criteria[0],head=run.records.at(-1).head
   const plan=item.plan.conditions[0].checks[0]
   const cases={
-    role:['未指定执行者','缺少执行者','未确认执行角色','无复核人','缺执行角色','role: none','unassigned reviewer','no executor'],
-    environment:[...unmetEnvironment,'Codex 和 DSH 环境不可用。','未核实测试环境','环境：无','environment unspecified','Windows: not available'],
-    evidence:['未指定证据','未提供凭据','证据要求未明确','无证据','证据待补','evidence not specified','proof: N/A','no evidence'],
+    role:['未指定执行者','缺少执行者','未确认执行角色','无复核人','缺执行角色','role: none','unassigned reviewer','no executor',
+      '执行者：未指定','执行角色不全','reviewer unavailable','executor not supported'],
+    environment:[...unmetEnvironment,'Codex 和 DSH 环境不可用。','未核实测试环境','环境：无','environment unspecified','Windows: not available',
+      '测试环境不支持','Codex 环境尚不完整','environment is not supported','unsupported environment'],
+    evidence:['未指定证据','未提供凭据','证据要求未明确','无证据','证据待补','evidence not specified','proof: N/A','no evidence',
+      '证据要求不全','证据不完整','证据要求未齐全','不完整的证据','证据要求：不足','证据要求缺失','证据要求不支持',
+      'incomplete evidence','evidence requirements incomplete','evidence requirements are not complete','insufficient proof'],
     procedure:['操作步骤','操作：无','复核操作尚未明确','没有可用的操作步骤','无法执行复核','不能复核','无法操作','复核人无法操作',
-      '不具备复核能力','review steps: TBD','no steps provided','procedure unavailable','unable to perform review'],
+      '不具备复核能力','review steps: TBD','no steps provided','procedure unavailable','unable to perform review',
+      '方法不支持','复核步骤不全','验证方法暂不支持','unsupported procedure','review method not supported'],
     expected:['未指定预期','无可观察结果','预期结果尚未提供','预期行为：待补充','expected: not specified','no expected result','expected outcome missing'],
     version:['未指定版本','无适用版本','适用版本未提供','版本：待补充','version: not specified','no applicable version','build: TBD'],
   }
@@ -162,6 +184,14 @@ test('confirmation does not replace required plan fields',async t=>{
   })
   assert.deepEqual(preflight(run,item,head),[])
   Object.assign(plan,{procedure:'Verify that “no steps provided” is shown',expected:'Show “version: not specified”',version:'offline-2026.12'})
+  assert.deepEqual(preflight(run,item,head),[])
+  Object.assign(plan,{
+    procedure:'逐一模拟方法不支持、环境不可用、缺执行角色、证据要求不全',
+    expected:'方法不支持时应阻止执行并告知如何修复',
+    evidence:'记录证据要求不全和方法不支持时的提示截图',
+  })
+  assert.deepEqual(preflight(run,item,head),[])
+  plan.evidence='Screenshots of the incomplete evidence and unsupported method warnings'
   assert.deepEqual(preflight(run,item,head),[])
 })
 test('a structured map cannot omit one ticket plan or confirm an unsupported method into service',async t=>{
@@ -235,7 +265,8 @@ test('an available flag cannot override unconfirmed qualifications or missing re
       'reviewer qualifications not yet confirmed','unverified reviewer credentials','reviewer: TBD',
       'reviewer has not been verified','no qualified reviewer','reviewer is not eligible'],
     proof:[...unmetEnvironment,'现场核对，环境不可用，请恢复后重试','Codex 和 DSH 环境不可用。','无可用执行者','登录凭据未核实',
-      'VM-17 is offline, retry later','environment not confirmed','no credentials','missing evidence','environment: undefined'],
+      'VM-17 is offline, retry later','environment not confirmed','no credentials','missing evidence','environment: undefined',
+      'VM-17 ready. Evidence requirements incomplete.'],
   })){
     for(const value of values)
       assert.equal(confirmationGap({...entry,[field]:value},'independent'),field,value)
@@ -249,7 +280,9 @@ test('a positive preflight requires concrete proof and reviewer eligibility, als
   await apply(confirm(),owner)
   const original=await read()
   for(const field of ['proof','qualification']){
-    for(const value of ['未指定','待分配','不具备资格','没有复核资格','尚未指定复核人','unqualified','资格：无','Windows VM-17 offline','DSH 窗口不可用']){
+    for(const value of ['未指定','待分配','不具备资格','没有复核资格','尚未指定复核人','unqualified','资格：无','Windows VM-17 offline','DSH 窗口不可用',
+      '环境已核实，证据要求不全，请补齐','独立复核人资格不完整','复核路径不支持','VM-17 ready; evidence requirements incomplete',
+      'reviewer qualifications incomplete','review method unsupported']){
       const run=structuredClone(original)
       run.records.at(-1).entry[field]=value
       assert.ok(preflight(run,run.criteria[0],run.records.at(-1).head).some(line=>line.includes(field)),field+' '+value)
