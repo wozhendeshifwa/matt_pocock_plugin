@@ -93,12 +93,23 @@ test('one missing condition blocks the entire single ticket even when the select
 const unmetEnvironment=['测试环境尚未满足','执行环境尚未搭建','环境尚未配置','环境尚未安装']
 test('negative scenarios in the expected behavior are not availability declarations',async t=>{
   const item=ticket(50,'Restore focus',{
-    expected:'环境不可用时应阻止开工，提示测试环境尚未满足或执行环境尚未搭建',
-    procedure:'模拟环境尚未配置、环境尚未安装、未指定执行者、未核实复核人资格和 missing evidence',
+    expected:'环境不可用时应阻止开工，提示测试环境尚未满足、执行环境尚未搭建或复核人尚未到位',
+    procedure:'模拟环境尚未配置、环境尚未安装、环境未启用或未启动、未指定执行者、未核实复核人资格和 missing evidence',
   })
   const {apply,read}=await factory(t,standalone,[item])
   await apply(confirm(),owner)
   assert.deepEqual((await read()).available,['c1'])
+})
+for(const [field,confirmation,value] of [
+  ['role','qualification','复核人尚未到位'],
+  ['environment','proof','环境未启用'],
+  ['environment','proof','环境未启动'],
+]) test('dispatch requires ready resources: '+value,async t=>{
+  const {apply,read}=await factory(t,standalone,[ticket(50,'Restore focus',{[field]:value})])
+  await assert.rejects(apply(confirm('c1',{[confirmation]:value}),owner),new RegExp(confirmation))
+  await apply(confirm(),owner)
+  assert.deepEqual((await read()).available,[])
+  await assert.rejects(apply(start,owner),new RegExp('focus.inspect.*'+field))
 })
 test('confirmation does not replace a missing role, environment or evidence plan',async t=>{
   const {apply,read}=await factory(t,standalone,[ticket(50,'Restore focus')])
