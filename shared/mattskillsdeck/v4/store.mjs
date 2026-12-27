@@ -547,6 +547,21 @@ async function recoverReceipt(state,run,entry,verify,identify) {
   await prepareRegistration(folder,run,intent,io)
 }
 
+// A failure may have no original. Reject conflicting bindings on admission
+// only, so historical reports remain replayable.
+function checkFailureBinding({op,kind,result,observation,projectId,map,head,actor}) {
+  if (op!=='evidence' || result!=='fail' || !['codex','dsh'].includes(kind) || !Array.isArray(observation?.checks)) return
+  const conflicts=(value,expected)=>value!==undefined && value!==expected
+  for (const row of observation.checks) {
+    const loaded=row?.loaded
+    if (conflicts(row?.host,kind) || conflicts(row?.head,head) ||
+        conflicts(loaded?.source,kind+':factory-panel') || conflicts(loaded?.projectId,projectId) ||
+        conflicts(loaded?.map,map) || conflicts(loaded?.head,head) ||
+        conflicts(row?.trace?.kind,kind) || conflicts(row?.trace?.head,head) || conflicts(row?.trace?.actor,actor))
+      throw Error('失败观察与当前宿主、项目、地图、版本或执行者不匹配。')
+  }
+}
+
 export async function writeFactory(root, command, verify, identify) {
   const original = ownCommand(command)
   command = {...original}
@@ -565,6 +580,7 @@ export async function writeFactory(root, command, verify, identify) {
     command.actor=await identify()
     if(!checking) command.execution=true
   }
+  checkFailureBinding(command)
   if (state.workerId) {
     if (command.op !== 'progress' || command.workerId || command.inputs || command.task ||
       !['ready','waiting','blocked'].includes(command.state) && !(identify && command.state==='running')) throw new Error('Restricted worktree operation')
