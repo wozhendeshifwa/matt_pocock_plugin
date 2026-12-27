@@ -5,6 +5,7 @@ import {randomUUID,createHash} from 'node:crypto'
 import {mkdtemp,writeFile,appendFile,mkdir,rm,realpath,readFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
+import {pathToFileURL} from 'node:url'
 import {pressureLimits,pressureState,pressureNotice} from './context-pressure.mjs'
 import {preflightHandoff,delegationRequest,codexPressure,requireBusiness,saveCodexHandoff} from './v4/codex-pressure.mjs'
 import {factoryPrompt} from './v4/factory-prompt.mjs'
@@ -1261,6 +1262,14 @@ test('official app-server transfer is unique, scoped, and requires exact receive
     const replies=[{questionItemId:'q',question:'要停止还是继续？',answer:'核对第二列'}]
     await x.append('response_item',userText('<send_user_message_question_reply>\n'+JSON.stringify(replies)+'\n</send_user_message_question_reply>'))
     await x.append('response_item',userText('输出用中文。'))
+    const action=cmd=>x.event({type:'item_completed',turn_id:x.turn_id,item:{type:'CommandExecution',
+      command:['pwsh','-Command',cmd],cwd:pathToFileURL(x.root).href,source:'unified_exec_startup',
+      status:'completed',exit_code:0,aggregated_output:'private result'}})
+    for(let n=1;n<=8;n++)await action('Get-Content ledger/'+n+'.csv')
+    await action('Get-Content ../private.txt')
+    await action('Get-Content local.txt; echo private')
+    await action("Get-Content -LiteralPath 'ledger/11.csv' -TotalCount 64")
+    await x.event({type:'item_completed',turn_id:randomUUID(),item:{type:'CommandExecution',status:'failed'}})
   }
   const transport=interrupted ? await resumeInterrupted(x) : x.turn_id
   await x.tokens(8000)
@@ -1353,6 +1362,14 @@ test('official app-server transfer is unique, scoped, and requires exact receive
     assert.match(prompt,/原交互/)
     assert.equal(verify.sourceRequest,ordinaryOrder)
     assert.equal(verify.latestUpdate,'核对第二列\n输出用中文。')
+    assert.equal(verify.sourceState.sourceWrites,'locked')
+    assert.equal(verify.sourceState.reason,'context_limit')
+    assert.match(verify.sourceState.instruction,/无需等待来源会话/)
+    assert.equal(verify.recentActivity.length,8)
+    assert.equal(verify.recentActivity[0].file,'ledger/4.csv')
+    assert.deepEqual(verify.recentActivity.at(-1),{type:'CommandExecution',status:'completed',file:'ledger/11.csv'})
+    assert.equal(verify.recentActivity.at(-2).file,undefined)
+    assert.doesNotMatch(JSON.stringify(verify.recentActivity),/private|Get-Content/)
     const accepted=results.find(r=>r.status==='fulfilled').value
     assert.equal(accepted.autonomous,false)
     const observed=await preflightHandoff(y.root,y.id,sha256,y.opt)

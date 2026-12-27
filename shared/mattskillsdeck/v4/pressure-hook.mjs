@@ -63,7 +63,7 @@ export async function pressureHook(input,options={}) {
       status=(await options.confirm(cwd,id,state.task,deadline)) ?? status
     const notice=status==='accepted'
       ? '上下文已锁定。已确认接手，新会话按原范围继续。原会话仅收尾，禁止重派。'
-      : '上下文已锁定。自动交接状态 '+status+'。停止新业务，禁止重派。排队不代表已接手，待核查独占认领。'
+      : '上下文已锁定。自动交接状态 '+status+'。原会话仅收尾，当前拦截只适用于原会话。宿主核查接手回执，禁止重派。排队不代表已接手。'
     if(event==='Stop') return options.confirm ? {systemMessage:notice} : {}
     if(event==='PreToolUse') return {hookSpecificOutput:{hookEventName:event,permissionDecision:'deny',permissionDecisionReason:notice}}
     return {systemMessage:notice}

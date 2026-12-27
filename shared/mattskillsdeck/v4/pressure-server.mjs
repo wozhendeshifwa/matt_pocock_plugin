@@ -29,7 +29,7 @@ export async function dispatchServer(root,source,turn,rpc,options={}) {
   const {thread:parent}=await rpc('thread/read',{threadId:source,includeTurns:false})
   if(parent.id!==source || !same(parent.cwd,root) || !parent.model || !parent.modelProvider) throw Error('Source mismatch')
   const saved=await saveCodexHandoff(root,source,
-    '来源回合 '+state.task+'，上下文越线。先只读回查来源会话本轮原始目标、后续变更、授权和暂停，复核最后完成的工具输出、在途写入和验收缺口。结果不明先核查，禁止重复执行。',options)
+    '来源回合 '+state.task+'，上下文越线。先核对本轮原始目标、后续变更、授权和暂停，复核最近操作、在途写入和验收缺口。核验信息不足才只读回查来源，禁止重复执行。',options)
   if (!saved.created) {
     // Only this worker's exact, as yet unreserved snapshot is retryable.
     // An older or externally saved checkpoint remains read-only.

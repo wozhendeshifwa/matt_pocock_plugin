@@ -493,6 +493,22 @@ function sameTaskTurn(frame,turn) {
   return frame.turn===turn || !!frame.resumedTurns?.includes(turn)
 }
 
+// Activity is a cursor for the receiver, never an authorization receipt.
+// Only expose a plain project-relative read. Never replay shell text or output.
+function recentRead(item,root) {
+  if (item.type!=='CommandExecution' || item.source!=='unified_exec_startup' ||
+      item.exit_code!==0 || item.status!=='completed' || !Array.isArray(item.command)) return
+  const cmd=item.command.at(-1)
+  if (typeof cmd!=='string' || cmd.length>640 || item.command.at(-2)!=='-Command') return
+  const match=/^Get-Content +(?:-(?:Literal)?Path +)?(?:(['"])([\p{L}\p{N}_.\\/ -]+)\1|([\p{L}\p{N}_.\\/-]+))(?: +-(?:TotalCount|Tail) +\d+)?$/iu.exec(cmd)
+  const file=match?.[2]??match?.[3]
+  if (!file || file.startsWith('-') || path.isAbsolute(file) || file.split(/[\\/]/).includes('..')) return
+  try {
+    const rel=path.relative(root,path.resolve(fileURLToPath(item.cwd),file))
+    if (rel && !path.isAbsolute(rel) && rel.split(path.sep)[0]!=='..') return rel.split(path.sep).join('/')
+  } catch { /* Missing or invalid host working directory. */ }
+}
+
 function consume(frame, row) {
   const p = row.payload
   if (row.type === 'session_meta') {
@@ -553,6 +569,7 @@ function consume(frame, row) {
       frame.monitoring = false
       frame.saved=frame.confirmed=frame.intent=frame.binding=frame.dispatch=undefined
       frame.serverPrompt=frame.sourceRequest=frame.latestUpdate=frame.progress=undefined
+      frame.recentActivity=undefined
       frame.manual=frame.release=frame.pressureQuestion=undefined
       frame.task = p.turn_id
       frame.resumed=false
@@ -592,6 +609,12 @@ function consume(frame, row) {
   }
   // Trust only actual tool completions recorded by the native host.
   if (row.type==='event_msg' && p.type==='item_completed' && p.turn_id===frame.turn) {
+    if (['CommandExecution','McpToolCall','FileChange'].includes(p.item?.type)) {
+      const {type,status}=p.item
+      const file=recentRead(p.item,frame.root)
+      const entry={type,status:['completed','failed','declined'].includes(status)?status:'unknown',...(file && {file})}
+      frame.recentActivity=[...(frame.recentActivity??[]).slice(-7),entry]
+    }
     const receipt=p.item?.type==='McpToolCall' && p.item.server==='deck-sidebar-probe' && !p.item.result?.isError
       ? {tool:p.item.tool,args:p.item.arguments,result:p.item.result?.structuredContent}
       : localClientReceipt(frame,p.item)
@@ -872,7 +895,7 @@ async function sampleFile(file, id, root, env, now, dir=home()) {
           if (/^\s*\{/.test(header) && (/"(session_meta|turn_context|task_started|task_complete|turn_aborted|token_count|compacted|context_compacted)"/.test(header) ||
             /"role":\s*"user"/.test(header) || (/"role":\s*"assistant"/.test(header) && (line.includes('"final_answer"') || line.includes('"commentary"'))) ||
             (frame.first && /"name":\s*"create_thread"/.test(header)) ||
-            (/"item_(started|completed)"/.test(header) && /"(create_thread|deck_handoff_save|deck_handoff_claim|deck_context_pressure)"|pressure-tools\.mjs/.test(line.toString('utf8',0,1024))))) {
+            (/"item_(started|completed)"/.test(header) && /"(CommandExecution|McpToolCall|FileChange|create_thread|deck_handoff_save|deck_handoff_claim|deck_context_pressure)"|pressure-tools\.mjs/.test(line.toString('utf8',0,1024))))) {
             consume(frame, JSON.parse(line.toString('utf8')))
           }
         }
@@ -1049,6 +1072,9 @@ export async function serverClaim(root,id,args,options={}) {
     throw Error('Already claimed or cancelled. Do not resend.')
   if (!inspect && probe.handoff?.unresolvedRegistrations?.length) throw Error('Pending factory registration')
   if(inspect) return {status:'verified',source,target:id,turn,sha256,root,file:proof.file,
+    sourceState:{sourceWrites:'locked',reason:'context_limit',active:parent.active,
+      instruction:'来源会话因上下文阈值锁定。系统拦截仅限来源，和用户暂停分开判断。无需等待来源会话结束。按原请求、用户变更与最近操作核对，确认未完成且无暂停或未决写入时立即认领。存疑先只读核实，勿重派。'},
+    recentActivity:parent.recentActivity??[],
     ...(probe.handoff && {handoff:{...probe.handoff,sourceWrites:'locked',sourceTurn:proof.turn,
       instruction:'已复核来源交接锁、实时地图、暂停与在途执行。以本次核验为准，旧快照只作线索。仅在无冲突时独占认领，按协调范围复验，不代签。'}}),
     sourceRequest:probe.originalRequest ?? parent.sourceRequest,latestUpdate:parent.latestUpdate,
