@@ -6,6 +6,7 @@ import {
   DSH_PACKAGE_VERSION,
 } from '../package-identity.mjs'
 import { resolveDataRoot } from './data-store.mjs'
+import { resumeDesktop } from './desktop-resume.mjs'
 import { openPreferredDataStore } from './domain-store.mjs'
 import { createHostService } from './service.mjs'
 import { createSkillCatalog } from './skill-catalog.mjs'
@@ -87,6 +88,7 @@ async function activate(ctx, rawConfig) {
   // Older Desktop profiles can still use the ordinary board and drafts.
   ctx.inject?.(['tools', 'agents', 'sessions', 'sessionController', 'sessionQuery', 'agentPresets'], injected => {
     const dispose = registerHandoffTool(injected, ctx)
+    injected.effect(() => resumeDesktop(injected, dataRoot))
     injected.effect(() => dispose)
     injected.inject(['sessionProjections'], scoped => {
       const stop = registerContextPressure(scoped, ctx)
