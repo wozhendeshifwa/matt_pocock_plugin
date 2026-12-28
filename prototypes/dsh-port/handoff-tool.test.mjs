@@ -964,3 +964,72 @@ test('native claim never writes after user stop or over a competing receipt',asy
     else await assert.rejects(readFile(pathName),{code:'ENOENT'})
   }
 })
+test('ordinary native relay survives backend reload before and after acceptance without another input',async t=>{
+  const x=await setup(t,true)
+  x.services.profileContext.home=path.join(path.dirname(x.root),'desktop-profile')
+  x.submit('只读检查项目，核对剩余清单。')
+  x.add(x.source,'tool/call',{name:'shell',callId:'pending-a'})
+  const task=await currentPressureTask(x.ctx,x.source)
+  const target=await x.document()
+  await savePressureCheckpoint(x.ctx,task,'fixture',async()=>({file,sha256:createHash('sha256').update(await readFile(target)).digest('hex')}))
+  await dispatchPressureCheckpoint(x.ctx,x.source,new AbortController().signal,task.key,file)
+  const [{agent,message}]=x.sent
+  x.add(agent,'user/message',message)
+  let stop=x.stop
+  const reload=()=>{
+    stop()
+    stop=registerHandoffTool({get:x.ctx.get},x.ctx)
+    t.after(stop)
+  }
+  reload()
+  assert.equal((await currentPressureTask(x.ctx,x.source))?.monitoring,true)
+  assert.equal(isHandoffCandidate(x.ctx,agent),true)
+  const waiting=await x.run({...check,verify:true},agent)
+  assert.equal(waiting.status,'waiting')
+  assert.equal(waiting.inFlight,1)
+  x.add(x.source,'tool/result',{message:{toolCallId:'pending-a',isError:false}})
+  assert.equal((await x.executeCheck(agent)).recentActivity.at(-1).status,'succeeded')
+  const args={...check,verified:'Verified the matching project, source and current document',next:'Read the remaining checklist'}
+  reload()
+  assert.equal((await x.run(args,agent)).status,'accepted')
+  reload()
+  assert.equal((await validatePressureTask(x.ctx,agent))?.ordinary,true)
+  assert.equal((await currentPressureTask(x.ctx,x.source)).monitoring,true)
+  assert.equal((await x.run(check)).status,'accepted')
+  assert.equal((await x.run(args,agent)).status,'unverified')
+  assert.equal(x.sent.length,1)
+  const onward=await x.document(agent,nextFile)
+  const follow=await validatePressureTask(x.ctx,agent)
+  await savePressureCheckpoint(x.ctx,follow,'fixture',async()=>({file:nextFile,sha256:createHash('sha256').update(await readFile(onward)).digest('hex')}))
+  assert.equal((await dispatchPressureCheckpoint(x.ctx,agent,new AbortController().signal,follow.key,nextFile)).status,'queued')
+  reload()
+  assert.equal((await currentPressureTask(x.ctx,agent))?.monitoring,true)
+  assert.equal((await x.run({file:nextFile,check:true},agent)).sessionId,x.sent[1].agent.id)
+  x.add(agent,'turn/end',{reason:{kind:'completed'}})
+  reload()
+  assert.equal(await validatePressureTask(x.ctx,agent),null)
+  assert.equal(x.created.length,2)
+})
+for(const attempted of [false,true]) test('reload distinguishes undelivered from unknown '+attempted,async t=>{
+  const x=await setup(t,true)
+  x.services.profileContext.home=path.join(path.dirname(x.root),'desktop-profile')
+  x.submit('请只读核查目录文件。')
+  const task=await currentPressureTask(x.ctx,x.source)
+  const target=await x.document()
+  await savePressureCheckpoint(x.ctx,task,'fixture',async()=>({file,sha256:createHash('sha256').update(await readFile(target)).digest('hex')}))
+  const create=x.services.sessionController.create
+  x.services.sessionController.create=async options=>{
+    if (!attempted) throw Error('offline')
+    const result=await create(options)
+    x.services.agents.get(result.sessionId).followup=()=>{throw Error('unknown')}
+    return result
+  }
+  const res=await dispatchPressureCheckpoint(x.ctx,x.source,new AbortController().signal,task.key,file)
+  assert.equal(res.status,attempted?'unknown':'not_sent')
+  x.stop()
+  t.after(registerHandoffTool({get:x.ctx.get},x.ctx))
+  const restored=await currentPressureTask(x.ctx,x.source)
+  assert.equal(restored.monitoring,attempted)
+  assert.equal(!!restored.undelivered,!attempted)
+  assert.equal(x.sent.length,0)
+})

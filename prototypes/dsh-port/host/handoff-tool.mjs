@@ -297,11 +297,14 @@ function submitted(events, draft) {
 // The user input can predate substantial work. Match the first real result
 // to each source call before dispatch. Never include shell arguments, output
 // or model reasoning. Project-local read paths are data, not instructions.
-export function recentSourceActivity(events,{sourceSeq,dispatchSeq,root,origin,source,direct}) {
+export function recentSourceActivity(events,record) {
+  return sourceCalls(events,record).slice(-8)
+}
+function sourceCalls(events,{sourceSeq,dispatchSeq,root,origin,source,direct}) {
   if (direct?.firstSeq!=null && origin?.session===source) sourceSeq=direct.firstSeq
   const calls=new Map()
   for(const {seq,type,data} of events) {
-    if (!(seq>sourceSeq && seq<=dispatchSeq)) continue
+    if (!(seq>sourceSeq && (seq<=dispatchSeq || type==='tool/result'))) continue
     if (type==='tool/call' && typeof data.callId==='string' && !calls.has(data.callId)) {
       const tool=/^[a-zA-Z0-9_.-]{1,80}$/.test(data.name) ? data.name : 'tool'
       const item={seq,tool,status:'pending'}
@@ -320,7 +323,7 @@ export function recentSourceActivity(events,{sourceSeq,dispatchSeq,root,origin,s
         call.status=msg.isError ? 'failed' : 'succeeded'
     }
   }
-  return [...calls.values()].slice(-8)
+  return [...calls.values()]
 }
 
 // Bind the original instruction and later user messages in this turn to the
@@ -372,28 +375,57 @@ function renewable(record) {
   return record?.factory?.scope==='workflow' && record.continuity &&
     !record.factory.caseId && !record.factory.planId && !record.stageOnly
 }
-function persistReceipt(state,record) {
-  if (!renewable(record)) return
-  const file=receiptPath(state,record.target)
-  if (!file) return
-  mkdirSync(path.dirname(file),{recursive:true,mode:0o700})
-  requireMatch(same(path.dirname(file),realpathSync.native(path.dirname(file))))
-  writeFileSync(file,JSON.stringify(record),{flag:'wx',mode:0o600})
+function writePhase(file,data) {
+  const dir=path.dirname(file)
+  const missing=[]
+  let current=dir
+  while (!lstatSync(current,{throwIfNoEntry:false})) {
+    missing.push(current)
+    current=path.dirname(current)
+  }
+  requireMatch(same(current,realpathSync.native(current)))
+  for (const next of missing.reverse()) mkdirSync(next,{mode:0o700})
+  requireMatch(same(dir,realpathSync.native(dir)) && Buffer.byteLength(data)<=131072)
+  writeFileSync(file,data,{flag:'wx',mode:0o600})
+}
+function readPhase(entry) {
+  const info=lstatSync(entry)
+  requireMatch(info.isFile() && info.nlink===1 && info.size<=131072 && same(entry,realpathSync.native(entry)))
+  return readFileSync(entry,'utf8')
+}
+// Immutable phases. Never infer acceptance from delivery or from a claim alone.
+function persistReceipt(state,record,suffix='') {
+  if (!record.automatic && !renewable(record)) return
+  const base=receiptPath(state,record.target)
+  if (base) writePhase(base+suffix,JSON.stringify(record))
+}
+function storedReceiver(file) {
+  const phase=['','.verified','.delivered'].find(s=>lstatSync(file+s,{throwIfNoEntry:false}))
+  if (phase===undefined) return
+  const record=JSON.parse(readPhase(file+phase))
+  requireMatch((record.automatic || renewable(record)) && record.attempted &&
+    namePattern.test(record.file) && (phase ? !record.accepted : !!record.accepted?.hash))
+  return {phase,record}
 }
 function restoreReceiver(state,agent) {
   if (!state || !agent || state.incoming.has(agent.id) || state.drafts.has(agent.id) ||
       state.outgoing.has(agent.id)) return
   try {
     const file=receiptPath(state,agent.id)
-    if (!file || lstatSync(file+'.forwarded',{throwIfNoEntry:false})) return
-    const info=lstatSync(file,{throwIfNoEntry:false})
-    if (!info?.isFile() || info.nlink!==1 || info.size>131072 || !same(file,realpathSync.native(file))) return
-    const record=JSON.parse(readFileSync(file,'utf8'))
-    requireMatch(renewable(record) && record.target===agent.id && record.attempted &&
-      record.accepted?.hash && record.verified && namePattern.test(record.file))
+    if (!file) return
+    const saved=storedReceiver(file)
+    if (!saved) return
+    const {phase,record}=saved
+    requireMatch(record.target===agent.id)
     verifyRoot(state.ctx,agent,record)
-    const received=receiptEvent(record,agent.session.ownEvents())
-    requireMatch(received && received.seq===record.accepted.seq && received.seq===record.verified.seq)
+    const events=agent.session.ownEvents()
+    const received=receiptEvent(record,events)
+    requireMatch(received && !record.closed && !pending(agent))
+    if (phase!=='.delivered') requireMatch(received.seq===record.verified?.seq)
+    if (!phase) {
+      requireMatch(received.seq===record.accepted.seq)
+      if (!renewable(record)) activeAuthorization(events,record,record,agent.id)
+    }
     state.incoming.set(agent.id,record)
   } catch { /* A missing or invalid receipt cannot authorize execution. */ }
 }
@@ -450,6 +482,13 @@ export function isHandoffCandidate(owner, agent) {
 }
 
 const taskKey = (bound, session, origin) => JSON.stringify([bound.workspaceId, session, origin.id])
+
+// Reserve by admitted task, not by the snapshot filename. After a reload an
+// ambiguous sender can only monitor. A later owner input gets a different key.
+function reservation(state,key) {
+  const base=receiptPath(state,key)
+  return base && base+'.sent'
+}
 
 // A candidate filled into the composer has no effect on work in progress.
 // It can become the active binding only after a new user input, and that
@@ -541,6 +580,15 @@ export function pressureGuardTask(owner, agent) {
     }
     const undelivered = active?.closed === 'ended' || active?.stage === 'not_sent'
     const key=taskKey(bound, agent.id, origin)
+    const marker=!active && reservation(state,key)
+    const sent=marker && lstatSync(marker,{throwIfNoEntry:false})
+    const archived=prior && receiptPath(state,agent.id)
+    const forwarded=archived && lstatSync(archived+'.forwarded',{throwIfNoEntry:false})
+    if (!active && (sent || forwarded)) {
+      let failed=false
+      try { failed=!!sent && readPhase(marker+'.not-sent')===readPhase(marker) } catch {}
+      return {key,workspaceRoot:bound.root,monitoring:!failed,...(failed && {undelivered:true})}
+    }
     if (bound.nextRevision && !active) {
       try {
         if (lstatSync(bound.nextRevision,{throwIfNoEntry:false})) return {key,needsRecheck:true}
@@ -741,14 +789,25 @@ async function inspect(state, record, caller, signal, verify = false, claim) {
     if (record.closed) return status(record.closed, target)
     requireMatch(sourceStable() && targetStable() && doc.current() &&
       workspace(ctx, source).workspaceId === record.workspaceId && workspace(ctx, record.origin.session).workspaceId === record.workspaceId)
+    const activity=record.automatic ? sourceCalls(events,record) : []
+    const inFlight=activity.filter(item=>item.status==='pending').length
+    if (inFlight) {
+      requireMatch(verify && !record.accepted)
+      return {status:'waiting',file,source,sessionId:target,inFlight,recentActivity:activity.slice(-8)}
+    }
     if (verify) {
       requireMatch(!record.accepted)
       unclaimed(root, file)
-      record.verified = { seq: received.seq, time: Date.now() }
+      if (!record.verified) {
+        const verified={seq:received.seq,time:Date.now()}
+        persistReceipt(state,{...record,verified},'.verified')
+        record.verified=verified
+      }
+      requireMatch(record.verified.seq===received.seq)
       return { status: 'verified', sessionId: target, source, workspaceId: bound.workspaceId,
         file, sha256: doc.digest, ...(record.nativeClaim && {request:request.length<=6000 ? request :
           request.slice(0,2950)+'\n【原文过长，须只读回查完整要求】\n'+request.slice(-2950),
-          ...(record.automatic && {recentActivity:recentSourceActivity(events,record)})}),
+          ...(record.automatic && {recentActivity:activity.slice(-8)})}),
         ...(revision !== undefined && { revision }) }
     }
     if (claim) {
@@ -771,6 +830,20 @@ async function inspect(state, record, caller, signal, verify = false, claim) {
   return status('accepted', target)
 }
 
+// Only used by the sender to check the recipient. Do not cache an early
+// delivery phase because the receiver may still be writing its acceptance.
+function restoredDelivery(state,caller,file) {
+  const task=pressureGuardTask(state.owner,caller)
+  if (!task?.monitoring) return
+  const marker=reservation(state,task.key)
+  const target=readPhase(marker+'.target')
+  const {record}=storedReceiver(receiptPath(state,target))
+  requireMatch(record.source===caller.id && record.target===target && record.file===file &&
+    record.digest===readPhase(marker) && taskKey(record,caller.id,record.origin)===task.key)
+  verifyRoot(state.ctx,caller,record)
+  return record
+}
+
 async function execute(ctx, state, args, exec, automatic = false) {
   const caller = exec.agent
   requireMatch(caller && args && typeof args.file === 'string' && namePattern.test(args.file) &&
@@ -789,7 +862,7 @@ async function execute(ctx, state, args, exec, automatic = false) {
   const preset = verifyRoot(ctx, caller, bound)
   exec.signal.throwIfAborted()
   if (args.check) {
-    const record = prior?.file === file ? prior : active
+    const record = prior?.file === file ? prior : active ?? restoredDelivery(state,caller,file)
     requireMatch(record?.file === file)
     if (record===prior && record.accepted && renewable(record)) {
       requireMatch(await validatePressureTask(state.owner,caller))
@@ -823,9 +896,11 @@ async function execute(ctx, state, args, exec, automatic = false) {
   if (bound.factory) requireMatch(!!saved && JSON.stringify(saved.checkpoint)===JSON.stringify(checkpoint))
   requireMatch(doc.current() && (!saved || (saved.result?.file === file && saved.result.sha256 === fingerprint)))
   unclaimed(bound.root, file)
-  const archive=prior && renewable(prior) && receiptPath(state,source)
+  const marker=reservation(state,taskKey(bound,source,record.origin))
+  if (marker) writePhase(marker,fingerprint)
+  const archive=prior && (prior.automatic || renewable(prior)) && receiptPath(state,source)
   // Fence an ambiguous onward delivery before creating the next chat.
-  if (archive) writeFileSync(archive+'.forwarded',fingerprint,{flag:'wx',mode:0o600})
+  if (archive) writePhase(archive+'.forwarded',fingerprint)
   state.outgoing.set(source, record)
   state.reserved.add(fingerprint)
   try {
@@ -853,6 +928,10 @@ async function execute(ctx, state, args, exec, automatic = false) {
     requireMatch(dispatchStable() && !recipient.inbox.nextTurn.length && !recipient.inbox.nextStep.length)
     state.incoming.set(target, record)
     record.dispatchSeq=caller.session.seq
+    if (automatic) {
+      persistReceipt(state,{...record,attempted:true,stage:'unknown'},'.delivered')
+      if (marker) writePhase(marker+'.target',target)
+    }
     record.attempted = true
     record.stage = 'unknown'
     // Identified user-role input with a plugin source, never a user RPC.
@@ -860,7 +939,10 @@ async function execute(ctx, state, args, exec, automatic = false) {
       content: [{ type: 'text', text: continuation(record) }] })
     if (await ctx.get('sessions').flush(recipient.session)) record.stage = 'queued'
   } catch {
-    if (!record.attempted) record.stage = 'not_sent'
+    if (!record.attempted) {
+      record.stage = 'not_sent'
+      if (marker) writePhase(marker+'.not-sent',fingerprint)
+    }
   }
   return status(record.stage, record.target)
 }
@@ -873,14 +955,14 @@ export function registerHandoffTool(ctx, owner = ctx) {
   const state = { ctx, owner, drafts: new Map(), outgoing: new Map(), incoming: new Map(), reserved: new Set(), saves: new Map() }
   const dispose = tools.register({
     name: 'deck_handoff_start',
-    description: 'Receiver checks with file, check:true, verify:true. After verified, send file, check:true, verified and next (two concrete findings) to claim exclusively. No shell or manual file writes. Poll with file and check:true. Never resend.',
+    description: 'Receiver checks with file, check:true, verify:true. On waiting, wait read-only and repeat verification. After verified, send file, check:true, verified and next (two concrete findings) to claim exclusively. No shell or manual file writes. Poll with file and check:true. Never resend.',
     parameters: { type: 'object', additionalProperties: false, required: ['file'],
       properties: { file: { type: 'string' }, check: { type: 'boolean' }, verify: { type: 'boolean' },
         verified:{type:'string',maxLength:500}, next:{type:'string',maxLength:500} } },
     output: {
       schema: { type: 'object', additionalProperties: false, required: ['status'],
         properties: { status: { type: 'string' }, sessionId: { type: 'string' }, source: { type: 'string' },
-          workspaceId: { type: 'string' }, file: { type: 'string' }, sha256: { type: 'string' }, revision: { type: 'integer' }, request:{type:'string'},
+          workspaceId: { type: 'string' }, file: { type: 'string' }, sha256: { type: 'string' }, revision: { type: 'integer' }, inFlight:{type:'integer'}, request:{type:'string'},
           recentActivity: { type: 'array', items: { type: 'object', additionalProperties: false,
             required: ['seq','tool','status'], properties: { seq: { type: 'integer' }, tool: { type: 'string' },
               status: { type: 'string' }, file: { type: 'string' } } } } } },

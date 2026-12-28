@@ -7,6 +7,7 @@ import * as fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import originalHost from "./upstream-host.mjs";
+import { parseRateLimit } from "../../vendor/mattskills-1.8.0-rc.7/lib/platform/deckQuotaSync.js";
 import { createPlatform } from "../../vendor/mattskills-1.8.0-rc.7/lib/platform/index.js";
 import { resolveExecutable } from "./executables.mjs";
 import { classifyEndpoint } from "./rpc-endpoints.mjs";
@@ -61,6 +62,7 @@ export async function createOriginalHost({ dataRoot, workspaceRoot, skillHost, c
   let resolveRoute;
   const routeReady = new Promise(resolve => { resolveRoute = resolve; });
   const processes = new Set();
+  let quotaUnavailable = false;
   const operation = new AsyncLocalStorage();
   let writeQueue = Promise.resolve();
   function terminate(child) {
@@ -239,6 +241,8 @@ export async function createOriginalHost({ dataRoot, workspaceRoot, skillHost, c
         }
       }
       const [program, ...args] = options.argv;
+      const quotaRead = read && args.length === 2 && args[0] === 'api' && args[1] === 'rate_limit';
+      if (quotaRead) quotaUnavailable = true;
       const child = spawn(program, args, {
         cwd: options.cwd ?? workspaceRoot, windowsHide: true,
         env: environment,
@@ -267,6 +271,7 @@ export async function createOriginalHost({ dataRoot, workspaceRoot, skillHost, c
         child.once("close", (exitCode, signal) => {
           processes.delete(child);
           if (read && exitCode === 0 && !collected.stdout.lossy) {
+            if (quotaRead) quotaUnavailable = !parseRateLimit(collected.stdout.finalize().text);
             observeGraphIssueId(options.argv, collected.stdout.finalize().text, active);
           }
           if (write) {
@@ -510,6 +515,9 @@ export async function createOriginalHost({ dataRoot, workspaceRoot, skillHost, c
       const resultPromise = writing ? writeQueue.then(execute, execute) : execute();
       if (writing) writeQueue = resultPromise.catch(() => {});
       const result = await resultPromise;
+      if (quotaUnavailable && result?.reason === 'gate-defer') {
+        return {...result, text:'暂时无法核实 GitHub 剩余额度。请检查网络或登录状态，稍后重新读取。'};
+      }
       if (name === "deck_issue_create" && context.sessionId) {
         try {
           const parsed = typeof result === "string" ? JSON.parse(result) : result;
