@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { existsSync } from 'node:fs'
 import { readFile, readdir } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 
@@ -12,6 +13,16 @@ export async function factoryBuildId() {
   const files = (await readdir(root)).filter(name =>
     name.endsWith('.mjs') && !/\.(test|spec|fixture)\.mjs$/.test(name) && !name.startsWith('verify-'))
   const digest = createHash('sha256')
+  // Source checkout, combined installation, and standalone DSH package
+  // expose the same host sources under different paths.
+  const host = ['prototypes/dsh-port/host/', 'dsh/host/', 'host/']
+    .map(dir => new URL('../../../' + dir, root))
+    .find(dir => existsSync(new URL('desktop-resume.mjs', dir)))
+  if (!host) throw new Error('Missing DSH restart implementation')
+  for (const name of ['index.mjs', 'desktop-resume.mjs']) {
+    const source = await readFile(new URL(name, host), 'utf8')
+    digest.update('dsh/host/' + name + '\0' + source.replace(/\r\n/g, '\n') + '\0')
+  }
   for (const file of [
     ...files, '../factory.mjs', '../context-pressure.mjs', '../map-execution-prompt.mjs', '../panel-shell.mjs',
     // These shared inputs identify which history and comment handlers are on screen.
