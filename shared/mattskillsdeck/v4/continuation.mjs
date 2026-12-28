@@ -20,6 +20,19 @@ export function failureBudget(run,id) {
   return {outstanding,exhausted:outstanding.some(f=>f.count>automaticRepairLimit)}
 }
 
+// Missing reviews are routed from item.missing. A recorded generic review
+// cannot endorse a host observation, even if the review itself passed.
+function invalidEndorsement(item,head,ready) {
+  const test=item.evidence.find(e=>e.kind==='test')
+  const signs=item.evidence.filter(e=>['spec','quality'].includes(e.kind))
+  const hosts=item.needs.filter(k=>['codex','dsh'].includes(k))
+  return item.sourceGaps?.length || signs.some(e=>
+    !test || test.head!==head || test.revision<=ready || e.revision<=test.revision ||
+    e.head!==head || e.integration!==test.integration || e.unverified || e.result!=='pass' ||
+    hosts.some(h=>!e.certification?.planHosts?.[h] ||
+      e.certification.planHosts[h]!==signs[0].certification?.planHosts?.[h]))
+}
+
 function stepFor(run,item,head) {
   const id=item.id
   const step=(action,reason,next,details={})=>({criterion:id,action,reason,next,...details})
@@ -64,19 +77,26 @@ function stepFor(run,item,head) {
   if(failed) return step('repair','counter','诊断返工，登记 repair 后按原输入复测',{caseId:failed.caseId})
   const retest=item.counters.find(c=>c.status==='retest')
   if(retest) return step('retest','counter','按原输入复测反例',{caseId:retest.caseId})
-  const failure=budget.outstanding[0]
-  const reviews=item.missing.filter(k=>['spec','quality'].includes(k))
   const independent=nativeMethod(item)==='independent'
+  const hosts=['codex','dsh']
+  const reviews=['spec','quality'].filter(k=>item.missing.includes(k))
+  const ready=run.events.findLast(e=>e.criterion===id && e.op==='progress' && e.state==='ready')?.revision ?? 0
+  // A repeatedly failing host must not outrank a newer defect or its own prerequisites.
+  const failure=budget.outstanding.find(f=>f.revision>ready) ??
+    (independent ? budget.outstanding.find(f=>!hosts.includes(f.kind)) : undefined) ?? budget.outstanding[0]
   const review=()=>step('review','independent','由对应的独立审查者分别复核',
     {kinds:independent ? reviews.slice(0,1) : reviews})
   const prerequisite=k=>k==='test' || k.startsWith('counter:')
   if(failure) {
-    const repaired=run.events.some(e=>e.criterion===id && e.op==='progress' && e.state==='ready' && e.revision>failure.revision)
-    if(repaired && reviews.includes(failure.kind)) {
+    const repaired=ready>failure.revision
+    const hostRetry=independent && hosts.includes(failure.kind)
+    if(repaired && (reviews.includes(failure.kind) || hostRetry)) {
       if(item.missing.some(prerequisite)) return step('verify','review-prerequisites','先复测反例和测试，再独立复审',
         {redo:redo.filter(p=>prerequisite(p.method))})
-      if(independent || reviews.length===item.missing.length) return review()
-      return step('verify','missing','先补齐实测结果再独立复审',{redo:redo.filter(p=>!reviews.includes(p.method))})
+      if(reviews.length && (independent || reviews.length===item.missing.length)) return review()
+      if(!hostRetry) return step('verify','missing','先补齐实测结果再独立复审',{redo:redo.filter(p=>!reviews.includes(p.method))})
+      if(invalidEndorsement(item,head,ready))
+        return step('blocked','endorsements','核对当前版本的两份独立签署和双端实测摘要')
     }
     return repaired ? step('retest','repaired','按失败时的方法复测',failure)
       : step('repair','behavior','诊断返工后按原方法复测',failure)
