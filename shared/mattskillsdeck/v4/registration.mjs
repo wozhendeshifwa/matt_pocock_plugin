@@ -64,13 +64,14 @@ async function readIntent(folder,name,{directory,readLocal}) {
   return intent
 }
 
-// Only unrelated writes may advance the append cursor. Never rebase across
-// pauses, changes to this criterion, or reassignment. A passing review
+// A pause suspends retry until explicit resume. It grants no new actor
+// or assignment. Changes to this criterion invalidate the intent. A passing review
 // from the other signer is independent. Admission rechecks both sources.
 function canRetry(run,{request,actor},revision) {
   const partner=request.kind==='spec'?'quality':request.kind==='quality'?'spec':null
   return revision>=request.revision && !run.events.some(e=>{
     if(e.revision<=request.revision || e.revision>revision || e.op==='record') return false
+    if(e.op==='pause' || e.op==='resume') return false
     if(e.op==='revise') return e.affected.includes(request.criterion)
     if(e.criterion && e.criterion!==request.criterion) return false
     return !(partner && e.op==='evidence' && e.kind===partner && e.result==='pass' &&
@@ -132,7 +133,8 @@ export async function registrations(folder, run, log, io) {
     const entry=byRequest.get(intent.requestId)
     if (!entry) {
       const live=canRetry(run,intent,log.length)
-      rows.push(live ? {...summary,status:'pending',retry:{...request,revision:log.length,registration:scope(intent)}}
+      rows.push(live && run.paused ? {...summary,status:'suspended'} :
+        live ? {...summary,status:'pending',retry:{...request,revision:log.length,registration:scope(intent)}}
         : {...summary,status:'invalidated'})
       continue
     }

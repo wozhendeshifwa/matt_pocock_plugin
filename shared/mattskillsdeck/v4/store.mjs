@@ -17,6 +17,7 @@ import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { applicationRecords, applicationReport } from './application.mjs'
 import { schedule, expectedHosts } from './schedule.mjs'
+import { routeWork, failureBudget, pendingFor } from './continuation.mjs'
 import { isDeepStrictEqual } from 'node:util'
 
 const cliPath = fileURLToPath(new URL('./cli.mjs', import.meta.url))
@@ -435,11 +436,17 @@ async function scheduled(state, command) {
     const original = await inspect(baseline) ? JSON.parse(await readLocal(baseline, 64 * 1024 ** 2)) : null
     const selected = command?.map === run.map ? command : null
     const entry = selected && state.log.at(-1)
-    let skip
+    const receipts=await registrations(folder,run,state.log,{directory,readLocal})
+    if (receipts.length) run.registrations=receipts
+    const skip=new Set()
     if (selected?.op==='resume') {
       run.schedule=await schedule(result,run,{root:state.root,folder,hosts,original,inventory:state.inventory,current})
       applyGate(run,await applicationRecords(folder))
-      skip=new Set(run.criteria.filter(i=>i.blockedBy.length).map(i=>i.id))
+      for(const item of run.criteria) {
+        if(item.blockedBy.length || pendingFor(run,item.id,state.head).length ||
+          preflight(run,item,state.head).length || failureBudget(run,item.id).exhausted ||
+          isOccupied(run.execution?.[item.id] ?? {})) skip.add(item.id)
+      }
       const fresh=snapshot(state).runs.find(r=>r.map===run.map)
       Object.assign(run,fresh)
     }
@@ -497,8 +504,7 @@ async function scheduled(state, command) {
         checks:run.schedule.requests.filter(r=>r.check.criteria.includes(item.id)).map(r=>r.check.id),
       }
     }
-    const receipts=await registrations(folder,run,state.log,{directory,readLocal})
-    if (receipts.length) run.registrations=receipts
+    routeWork(run,state.head,result.revision)
     attempts.push(...records)
   }
   result.applications = applicationReport(result,attempts,state.log)
@@ -619,6 +625,10 @@ export async function writeFactory(root, command, verify, identify) {
   const runs=snapshot(state).runs
   const prior=runs.find(r=>r.map===command.map)
   if(prior && startsWork(command)){
+    const folder=join(state.dir,revisionName(prior.events[0].revision))
+    prior.registrations=await registrations(folder,prior,state.log,{directory,readLocal})
+    if(pendingFor(prior,command.criterion,state.head).length) throw Error('实测待登记，仅原会话重试登记，禁止重新派发。')
+    if(failureBudget(prior,command.criterion).exhausted) throw Error('连续失败，自动返工预算耗尽，请人工核查并提交复测结果。')
     const gaps=preflight(prior,prior.criteria.find(item=>item.id===command.criterion),state.head)
     if(gaps.length) throw Error(gaps.join('\n'))
   }

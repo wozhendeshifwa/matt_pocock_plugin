@@ -69,6 +69,6 @@ export function factoryPrompt(snapshot, run, { host, language = 'zh' }) {
     t('help/apply，', 'See help. Pipe one UTF-8 JSON to apply. ') + actions +
       t('记结果阻碍后续，疑回读，确认preview再revise。',
         ' log results, blockers, next steps. Recheck uncertain writes. Confirm preview before revise.'),
-    !planning && t('验收完成或无可推进项即停。', 'Stop on acceptance or when nothing can progress.'),
+    !planning && t('按schedule.steps接续，验收完成或无可推进项即停。', 'Follow schedule.steps. Stop on acceptance or when nothing can progress.'),
   ].filter(Boolean).join('\n')
 }
