@@ -126,12 +126,15 @@ for(const [scenario,recheck] of [
           ...(scenario==='unmapped'&&id==='free'?{}:{inputs})})
       }
       const read=async name=>Number(await readFile(join(root,name+'.txt'),'utf8'))
-      const value=await read(id)*(id==='consumer'?await read('shared'):2)
+      const operands=[await read(id),id==='consumer'?await read('shared'):2]
+      const value=operands[0]*operands[1]
       const result=value===4?'pass':'fail'
       const path='.scratch/mattskillsdeck-v6/'+String(run(map).events[0].revision).padStart(10,'0')+'.rev/'+id+state.revision+'.md'
       const actual='计算结果 '+value
       executions.push(id)
-      await writeFile(join(root,path),actual)
+      // Rechecking a changed head can legitimately give the same product.
+      // Record what was measured so this isn't a renamed copy of the old proof.
+      await writeFile(join(root,path),actual+'\n'+JSON.stringify({head:state.head,criterion:id,operands}))
       const proof=path+':1'
       await add(map,{...command,action:'verify',actor:'tester',actual,result,proof})
       if(result==='fail')continue

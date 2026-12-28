@@ -50,10 +50,13 @@ if (!factoryTests.length) throw new Error('工厂测试清单为空。');
 // so it overlaps the other factory checks. Windows workers spend much of this suite waiting on Git.
 const factoryWorkers = process.platform === 'win32'
   ? ['--test-concurrency=' + Math.min(4, availableParallelism())] : [];
+// On Windows the Git worktree and fresh-process checks were still progressing
+// at five minutes. Keep the entire matrix job bounded by the CI deadline.
+const factoryTimeout = process.platform === 'win32' ? 480000 : 300000;
 run('V4 runs, reporting CLI and both factory clients', root, ['--test', ...factoryWorkers,
   'prototypes/upstream-port/factory-navigation.test.mjs', 'prototypes/upstream-port/factory-routing.test.mjs', 'prototypes/upstream-port/factory-clients.test.mjs', 'prototypes/upstream-port/factory-host.test.mjs',
   ...factoryTests.map(name => path.join(v4, name)),
-], false, 300000);
+], false, factoryTimeout);
 // Two sequential browser runs, including shutdown of each temporary profile.
 run('V4 narrow factory panels', sidebar, ['verify-factory-layout.mjs'], false, 240000);
 run('DSH package build and deterministic artifact', root, ['prototypes/dsh-port/verify-package.mjs']);
