@@ -743,7 +743,9 @@ async function inspect(state, record, caller, signal, verify = false, claim) {
   if (claim) {
     requireMatch(record.nativeClaim && caller.id===target && !verify && !record.accepted && record.verified)
     const {hasObservation}=await import(new URL('v4/observation.mjs',shared))
-    requireMatch([claim.verified,claim.next].every(v=>typeof v==='string' && v.length<=500 && hasObservation(v)))
+    // Apply the same observation limits as readReceipt. The serialized
+    // receipt must still fit the 4096-byte read limit before exclusive write.
+    requireMatch([claim.verified,claim.next].every(v=>hasObservation(v)))
   }
   if (!target || !record.attempted) return status(record.stage, target)
   const bound = workspace(ctx, target)
@@ -958,7 +960,7 @@ export function registerHandoffTool(ctx, owner = ctx) {
     description: 'Receiver checks with file, check:true, verify:true. On waiting, wait read-only and repeat verification. After verified, send file, check:true, verified and next (two concrete findings) to claim exclusively. No shell or manual file writes. Poll with file and check:true. Never resend.',
     parameters: { type: 'object', additionalProperties: false, required: ['file'],
       properties: { file: { type: 'string' }, check: { type: 'boolean' }, verify: { type: 'boolean' },
-        verified:{type:'string',maxLength:500}, next:{type:'string',maxLength:500} } },
+        verified:{type:'string',maxLength:2048}, next:{type:'string',maxLength:2048} } },
     output: {
       schema: { type: 'object', additionalProperties: false, required: ['status'],
         properties: { status: { type: 'string' }, sessionId: { type: 'string' }, source: { type: 'string' },

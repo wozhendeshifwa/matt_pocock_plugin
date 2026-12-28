@@ -924,6 +924,24 @@ test('desktop workflow: observe the existing queue without sending another assig
   assert.equal(await validatePressureTask(x.ctx,agent),null)
 })
 
+test('native receiver accepts a 534-character finding but rejects oversized receipt bytes', async t=>{
+  const x=await setup(t)
+  await x.prepare(prompt())
+  assert.equal((await x.run()).status,'queued')
+  const [{agent,message}]=x.sent
+  x.add(agent,'user/message',message)
+  await x.executeCheck(agent)
+  const verified='已核对来源、项目、文档摘要与台账读取记录。'.padEnd(534,'页')
+  const args={...check,verified,next:'读取 receipt-check.txt 并报告末行摘要'}
+  for(const excess of ['页'.repeat(1500),'x'.repeat(2049)])
+    assert.equal((await x.run({...args,verified:excess},agent)).status,'unverified')
+  const receipt=path.join(x.directory,file+'.claim')
+  await assert.rejects(readFile(receipt),{code:'ENOENT'})
+  assert.equal((await x.run(args,agent)).status,'accepted')
+  assert.equal(JSON.parse(await readFile(receipt,'utf8')).verified,verified)
+  assert.equal((await x.run(check)).status,'accepted')
+})
+
 test('the verified receiver can claim without choosing the filename or using a shell', async t=>{
   const x=await setup(t)
   await x.prepare(prompt())
