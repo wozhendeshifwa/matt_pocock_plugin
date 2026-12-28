@@ -14,10 +14,10 @@ async function fixture(t,target,scope='workflow') {
   const root=join(temp,'child-routing')
   await mkdir(root)
   const read=()=>readFactory(root)
-  const send=async action=>{
+  const send=async (action,who)=>{
     const {projectId,revision,head}=await read()
     const command={projectId,revision,head,map:String(target.number),requestId:'route-'+revision,...action}
-    const {runs}=await writeFactory(root,command)
+    const {runs}=await writeFactory(root,command,undefined,who && (()=>who))
     assert.equal(runs.length,1)
     return runs[0]
   }
@@ -29,6 +29,70 @@ async function fixture(t,target,scope='workflow') {
   return {act,progress,read,send,root}
 }
 const step=run=>run.schedule.steps[0]
+test('failed review must restore counter and test before another review',async t=>{
+  const {progress,act}=await fixture(t,targets[0])
+  const report=(kind,result)=>act({op:'evidence',kind,actor:kind+'-tester',result,proof:kind+' observed scenario in log line 5'})
+  const verify=()=>act({op:'counter',caseId:'resume',action:'verify',result:'pass',actual:'回读日志仅一条登记',proof:'日志第九行记录'})
+  await progress('running')
+  await progress('ready')
+  await verify()
+  await report('test','pass')
+  assert.equal(step(await report('spec','fail')).action,'repair')
+  await progress('running')
+  const ready=await progress('ready')
+  const restored=await verify()
+  const tested=await report('test','pass')
+  assert.deepEqual([ready,restored,tested].map(r=>step(r).action),['verify','verify','review'])
+  assert.deepEqual(step(ready).redo.map(x=>x.method).sort(),['counter:resume','test'])
+  assert.deepEqual(step(restored).redo.map(x=>x.method),['test'])
+  assert.equal((await report('spec','pass')).status,'ready')
+})
+
+test('resume exposes an unstarted revoked queue only for explicit reassignment',async t=>{
+  const {send,read}=await fixture(t,targets[0])
+  const queue=()=>send({op:'progress',criterion:'one',state:'waiting',note:'waiting for worker',workerId:'2'.repeat(64)},'codex-'+'1'.repeat(64))
+  await queue()
+  await send({op:'pause'})
+  await send({op:'resume'})
+  const [run]=(await read()).runs
+  assert.equal(run.execution.one.phase,'revoked')
+  assert.deepEqual(run.available,['one'])
+  assert.equal(step(run).action,'requeue')
+  assert.equal(run.events.filter(e=>e.workerId).length,1)
+  assert.equal((await queue()).execution.one.phase,'queued')
+})
+
+test('started work still needs a stop receipt after resume',async t=>{
+  const {send}=await fixture(t,targets[2])
+  const start=()=>send({op:'progress',criterion:'one',state:'running',note:'开始核对回执'},'codex-'+'1'.repeat(64))
+  await start()
+  await send({op:'pause'})
+  const run=await send({op:'resume'})
+  assert.equal(step(run).reason,'stopPending')
+  assert.deepEqual(run.available,[])
+  await assert.rejects(start(),/停止/)
+})
+
+test('all exhausted cases take precedence over the first repairable failure',async t=>{
+  const {act,read}=await fixture(t,targets[0])
+  const counter=(caseId,action,extra)=>act({op:'counter',caseId,action,...extra})
+  const fail=id=>counter(id,'verify',{result:'fail',actual:'重复登记两次',proof:'日志第九行记录'})
+  for(const id of ['second','third']) await counter(id,'define',{input:id+' 中断',expected:'不重复执行'})
+  await fail('resume')
+  for(const id of ['second','third']){
+    await fail(id)
+    for(let round=0;round<2;round++){
+      await counter(id,'repair',{diagnosis:'缺少回执校验',fix:'写入前检查回执编号'})
+      await fail(id)
+    }
+  }
+  const [run]=(await read()).runs
+  assert.equal(step(run).caseId,'second')
+  assert.deepEqual(step(run).caseIds,['second','third'])
+  assert.match(step(run).next,/manualProof/)
+  for(const id of step(run).caseIds) assert.ok(run.next.some(line=>line.includes(id)&&line.includes('manualProof')))
+  assert.deepEqual(run.available,[])
+})
 for(const target of targets) {
   test(target.kind+' stage stops even after explicit resume',async t=>{
     const {progress,send,act}=await fixture(t,target,'stage')

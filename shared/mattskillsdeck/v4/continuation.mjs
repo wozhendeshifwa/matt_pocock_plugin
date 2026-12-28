@@ -1,5 +1,6 @@
 import { automaticRepairLimit } from './run.mjs'
 import { preflight } from './preflight.mjs'
+import { nativeMethod } from './native-check.mjs'
 
 export function pendingFor(run,id,head) {
   return (run.registrations ?? []).filter(r=>r.criterion===id && r.head===head && r.status==='pending')
@@ -42,22 +43,41 @@ function stepFor(run,item,head) {
     return step('stop','accepted','本项验收完成')
   }
   const phase=run.execution?.[id]?.phase
-  if(['queued','running','stopPending','waiting'].includes(phase) || ['running','waiting'].includes(item.status))
+  const revoked=phase==='revoked' && item.status==='waiting'
+  if(['queued','running','stopPending','waiting'].includes(phase) || (!revoked && ['running','waiting'].includes(item.status)))
     return step('stop',phase ?? item.status,'核实原执行者进展与停止回执，不重复派发')
+  const failures=item.counters.filter(c=>c.status==='failed')
+  const caseIds=failures.filter(c=>c.round>=automaticRepairLimit).map(c=>c.caseId)
+  if(caseIds.length) return step('blocked','repair-limit',
+    '反例 '+caseIds.join(', ')+' 已耗尽预算，人工处置后逐项登记 manualProof',{caseId:caseIds[0],caseIds})
   const budget=failureBudget(run,id)
   if(budget.exhausted) return step('blocked','repair-limit','连续失败，停止自动返工，人工核查后复测',budget)
-  const failed=item.counters.find(c=>c.status==='failed')
-  if(failed?.round>=automaticRepairLimit) return step('blocked','repair-limit','人工处置后登记 manualProof',{caseId:failed.caseId})
+  const [failed]=failures
   const gaps=preflight(run,item,head)
   if(gaps.length) return step('blocked','preflight',gaps[0],{gaps})
   if(item.status==='blocked') return step('blocked','checkpoint',item.note ?? '核查解除条件')
   if(!item.counters.length) return step('define','counter','先定义反例')
+  if(revoked) {
+    if(run.head!==head) return step('blocked','version','版本已变化，核实当前计划和工作区后再排队')
+    return step('requeue','revoked','未启动的排队已撤销，主管核实工单和工作区后重新排队')
+  }
   if(failed) return step('repair','counter','诊断返工，登记 repair 后按原输入复测',{caseId:failed.caseId})
   const retest=item.counters.find(c=>c.status==='retest')
   if(retest) return step('retest','counter','按原输入复测反例',{caseId:retest.caseId})
   const failure=budget.outstanding[0]
+  const reviews=item.missing.filter(k=>['spec','quality'].includes(k))
+  const independent=nativeMethod(item)==='independent'
+  const review=()=>step('review','independent','由对应的独立审查者分别复核',
+    {kinds:independent ? reviews.slice(0,1) : reviews})
+  const prerequisite=k=>k==='test' || k.startsWith('counter:')
   if(failure) {
     const repaired=run.events.some(e=>e.criterion===id && e.op==='progress' && e.state==='ready' && e.revision>failure.revision)
+    if(repaired && reviews.includes(failure.kind)) {
+      if(item.missing.some(prerequisite)) return step('verify','review-prerequisites','先复测反例和测试，再独立复审',
+        {redo:redo.filter(p=>prerequisite(p.method))})
+      if(independent || reviews.length===item.missing.length) return review()
+      return step('verify','missing','先补齐实测结果再独立复审',{redo:redo.filter(p=>!reviews.includes(p.method))})
+    }
     return repaired ? step('retest','repaired','按失败时的方法复测',failure)
       : step('repair','behavior','诊断返工后按原方法复测',failure)
   }
@@ -67,9 +87,8 @@ function stepFor(run,item,head) {
   const blocked=row.issues.find(i=>i.status==='blocked')
   if(blocked) return step('blocked','check',blocked.reason)
   if(item.status==='prepared') return step('implement','prepared','按当前目标和授权实施')
-  const reviews=item.missing.filter(k=>['spec','quality'].includes(k))
-  if(reviews.length && reviews.length===item.missing.length)
-    return step('review','independent','由对应的独立审查者分别复核',{kinds:reviews})
+  if(reviews.length && (reviews.length===item.missing.length || independent && !item.missing.some(prerequisite)))
+    return review()
   return step('verify','missing','逐项实测并登记缺失结果',{redo})
 }
 
@@ -80,9 +99,17 @@ export function routeWork(run,head,revision) {
   run.schedule.steps=steps
   run.schedule.checkpoint={runId:run.runId,head,revision}
   for(const step of steps) {
-    if(!['register','blocked'].includes(step.action)) continue
-    run.available=run.available.filter(id=>id!==step.criterion)
-    if(!['pending','repair-limit','registration-limit'].includes(step.reason)) continue
+    if(step.action==='requeue') {
+      // Only the live projection is eligible for a fresh child prompt.
+      // Keep the revoked execution fact until a new explicit assignment.
+      run.criteria.find(i=>i.id===step.criterion).status='prepared'
+      run.progressSummary.rows.find(i=>i.id===step.criterion).status='prepared'
+      if(run.status==='waiting') run.status='ready'
+      if(!run.available.includes(step.criterion)) run.available.push(step.criterion)
+    } else if(['register','blocked'].includes(step.action)) {
+      run.available=run.available.filter(id=>id!==step.criterion)
+    }
+    if(!['pending','repair-limit','registration-limit','revoked'].includes(step.reason)) continue
     const prefix=step.criterion+' · '
     run.next=[...run.next.filter(s=>!s.startsWith(prefix)),prefix+step.next]
     run.nextEn=[...run.nextEn.filter(s=>!s.startsWith(prefix)),prefix+step.reason+' · '+step.action]

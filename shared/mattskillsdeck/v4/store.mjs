@@ -445,7 +445,7 @@ async function scheduled(state, command) {
       for(const item of run.criteria) {
         if(item.blockedBy.length || pendingFor(run,item.id,state.head).length ||
           preflight(run,item,state.head).length || failureBudget(run,item.id).exhausted ||
-          isOccupied(run.execution?.[item.id] ?? {})) skip.add(item.id)
+          run.execution?.[item.id]?.phase==='revoked' || isOccupied(run.execution?.[item.id] ?? {})) skip.add(item.id)
       }
       const fresh=snapshot(state).runs.find(r=>r.map===run.map)
       Object.assign(run,fresh)

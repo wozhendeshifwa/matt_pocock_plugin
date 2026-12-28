@@ -240,6 +240,15 @@ test('factory seals both independent originals before the owner reports either h
     qualification:'独立窗口行为规格和质量审查人员',proof:available?'Codex 与 DSH 窗口录屏路径已核对':'DSH 窗口不可用'}})
   for(const condition of plan.conditions) for(const check of condition.checks) await confirm(condition,check,true)
   await apply(actor,{...step,state:'waiting',workerId:(await readFactory(work)).workerId})
+  await apply(null,{op:'pause'})
+  await apply(null,{op:'resume'})
+  assert.equal(snapshot.runs[0].schedule.steps[0].reason,'preflight')
+  assert.deepEqual(snapshot.runs[0].available,[])
+  for(const condition of plan.conditions) for(const check of condition.checks) await confirm(condition,check,true)
+  assert.equal(snapshot.runs[0].schedule.steps[0].action,'requeue')
+  assert.deepEqual(snapshot.runs[0].available,['c'])
+  assert.equal(snapshot.runs[0].criteria[0].status,'prepared')
+  await apply(actor,{...step,state:'waiting',workerId:(await readFactory(work)).workerId})
   const last=plan.conditions.at(-1)
   await confirm(last,last.checks[0],false)
   await assert.rejects(apply('codex-'+'4'.repeat(64),{...step,state:'running'},work),/environment/)
@@ -255,6 +264,7 @@ test('factory seals both independent originals before the owner reports either h
   const evidence={op:'evidence',criterion:'c',result:'pass'}
   await apply(actor,{...evidence,kind:'test',proof:await save('tests','窗口切换 12 轮无焦点偏移')})
   const [run]=snapshot.runs
+  const routes=[run.schedule.steps[0]]
   const builds=await native.expectedHosts()
   const reports={},hosts={}
   for (const kind of ['codex','dsh']) {
@@ -278,8 +288,11 @@ test('factory seals both independent originals before the owner reports either h
     await apply('codex-'+String(n).repeat(64),{...evidence,kind,proof})
   }
   await sign('spec',2,'核实多次点击、焦点落点和设计预期相符')
+  routes.push(snapshot.runs[0].schedule.steps[0])
   await assert.rejects(apply(actor,reports.codex),/签署/)
   await sign('quality',3,'审阅窗口打开的重入保护和焦点回归')
+  routes.push(snapshot.runs[0].schedule.steps[0])
+  assert.deepEqual(routes.map(s=>[s.action,s.kinds]),[['review',['spec']],['review',['quality']],['verify',undefined]])
   for (const conflict of [{condition:'foreign'},{check:'unknown'},{location:'../wrong.md#L2'}]) {
     const failure=structuredClone(reports.dsh)
     failure.result=failure.observation.checks[0].result='fail'
