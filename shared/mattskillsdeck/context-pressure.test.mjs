@@ -1410,6 +1410,10 @@ test('official app-server transfer is unique, scoped, and requires exact receive
       status:'completed',tool:'deck_handoff_claim',arguments:{sha256},result:{structuredContent:refreshed}}})
   }
   await assert.rejects(serverClaim(y.root,y.id,{...args,sha256:'0'.repeat(64)},y.opt))
+  if(order===ordinaryOrder){
+    args.verified='已核对来源及任务。'.repeat(700)
+    await assert.rejects(serverClaim(y.root,y.id,{...args,next:'查'.repeat(20000)},y.opt),/receipt too large/)
+  }
   const results=await Promise.allSettled([1,2].map(()=>serverClaim(y.root,y.id,args,y.opt)))
   assert.equal(results.filter(r=>r.value?.status==='accepted').length,1)
   await assert.rejects(serverClaim(y.root,y.id,{sha256},y.opt),/Already claimed/)

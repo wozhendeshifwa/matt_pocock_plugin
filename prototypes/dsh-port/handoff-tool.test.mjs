@@ -932,8 +932,8 @@ test('native receiver accepts a 534-character finding but rejects oversized rece
   x.add(agent,'user/message',message)
   await x.executeCheck(agent)
   const verified='已核对来源、项目、文档摘要与台账读取记录。'.padEnd(534,'页')
-  const args={...check,verified,next:'读取 receipt-check.txt 并报告末行摘要'}
-  for(const excess of ['页'.repeat(1500),'x'.repeat(2049)])
+  const args={...check,verified,next:'读取 receipt-check.txt 并报告末行摘要'.repeat(110)}
+  for(const excess of ['页'.repeat(21000),'x'.repeat(65537)])
     assert.equal((await x.run({...args,verified:excess},agent)).status,'unverified')
   const receipt=path.join(x.directory,file+'.claim')
   await assert.rejects(readFile(receipt),{code:'ENOENT'})

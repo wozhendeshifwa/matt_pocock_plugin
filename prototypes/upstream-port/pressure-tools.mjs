@@ -7,7 +7,7 @@ const schema = (properties,required=[]) => ({type:'object',additionalProperties:
 const claim='deck_handoff_claim'
 export const pressureTools = [
   {name:claim,description:'仅限官方 app-server 接手方。先仅传 sha256 只读核验来源、目标、用户指令和快照。确认后加 verified 与 next 独占认领，冲突即停。不得重派。',
-    inputSchema:schema({sha256:{type:'string',pattern:'^[0-9a-f]{64}$'},verified:{type:'string',maxLength:500},next:{type:'string',maxLength:500}},['sha256'])},
+    inputSchema:schema({sha256:{type:'string',pattern:'^[0-9a-f]{64}$'},verified:{type:'string'},next:{type:'string'}},['sha256'])},
   {name:read,description:'查看本项目当前会话上下文占用与预警，predicted 是下一批预计新增 token 数。只读，不创建或发送任务。派发前传 handoffSha256 核实当前授权及版本。',
     inputSchema:schema({handoffSha256:{type:'string',pattern:'^[0-9a-f]{64}$'},predicted:{type:'integer',minimum:0},language:{enum:['zh','en'],type:'string'}})},
   {name:save,description:'完全自主主会话交接唯一入口。提前交接传 early:true。summary 只写当下目标、授权和暂停、在途操作、证据指针及下一步，建议 2000 字符，保留关键限制。仅首次返回可供宿主原样发送的 prompt，不派发。',

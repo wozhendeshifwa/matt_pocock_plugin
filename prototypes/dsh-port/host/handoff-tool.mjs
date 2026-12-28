@@ -10,6 +10,7 @@ import { VENDOR_SKILL_NAMES, SUPPLEMENTAL_SKILL_NAMES } from './skill-catalog.mj
 // Desktop 0.2.2 session controller, session query and tools contracts. A draft
 // alone never grants permission. Only verified receipt identities survive disposal.
 const runtimes = new WeakMap()
+const receiptBytes = 64 * 1024
 const maxAge = 30 * 60_000
 const clockTick = 20 // Windows file timestamps can straddle a system clock tick.
 const shared = new URL(import.meta.url.includes('/prototypes/dsh-port/host/')
@@ -728,11 +729,11 @@ async function readReceipt(record, received) {
   // A successful unrelated tool call, or a claim alone, is not a check.
   requireMatch(record.verified?.seq === received.seq)
   const { hasObservation } = await import(new URL('v4/observation.mjs', shared))
-  const receipt = await readLocal(record.root, record.file + '.claim', 4096)
+  const receipt = await readLocal(record.root, record.file + '.claim', receiptBytes)
   const claim = JSON.parse(receipt.text)
   requireMatch(receipt.time >= Math.max(received.time, record.verified.time) - clockTick &&
     Object.keys(claim).length === 4 && claim.id === record.file.slice(0, -3) && claim.sessionId === record.target &&
-    [claim.verified, claim.next].every(value => hasObservation(value)))
+    [claim.verified, claim.next].every(value => hasObservation(value,Infinity)))
   return receipt
 }
 
@@ -744,8 +745,8 @@ async function inspect(state, record, caller, signal, verify = false, claim) {
     requireMatch(record.nativeClaim && caller.id===target && !verify && !record.accepted && record.verified)
     const {hasObservation}=await import(new URL('v4/observation.mjs',shared))
     // Apply the same observation limits as readReceipt. The serialized
-    // receipt must still fit the 4096-byte read limit before exclusive write.
-    requireMatch([claim.verified,claim.next].every(v=>hasObservation(v)))
+    // receipt must still fit the read limit before exclusive write.
+    requireMatch([claim.verified,claim.next].every(v=>typeof v==="string" && Buffer.byteLength(v)<=receiptBytes && hasObservation(v,Infinity)))
   }
   if (!target || !record.attempted) return status(record.stage, target)
   const bound = workspace(ctx, target)
@@ -816,7 +817,7 @@ async function inspect(state, record, caller, signal, verify = false, claim) {
       requireMatch(!record.accepted && record.verified?.seq===received.seq)
       unclaimed(root,file)
       const data=JSON.stringify({id:file.slice(0,-3),sessionId:target,verified:claim.verified,next:claim.next})
-      requireMatch(Buffer.byteLength(data)<=4096)
+      requireMatch(Buffer.byteLength(data)<=receiptBytes)
       writeFileSync(path.join(root,'.scratch','handoff',file+'.claim'),data,{flag:'wx',mode:0o600})
       // Creation is not acceptance. Re-read both histories and the exact file.
       return inspect(state,record,caller,signal)
@@ -960,7 +961,7 @@ export function registerHandoffTool(ctx, owner = ctx) {
     description: 'Receiver checks with file, check:true, verify:true. On waiting, wait read-only and repeat verification. After verified, send file, check:true, verified and next (two concrete findings) to claim exclusively. No shell or manual file writes. Poll with file and check:true. Never resend.',
     parameters: { type: 'object', additionalProperties: false, required: ['file'],
       properties: { file: { type: 'string' }, check: { type: 'boolean' }, verify: { type: 'boolean' },
-        verified:{type:'string',maxLength:2048}, next:{type:'string',maxLength:2048} } },
+        verified:{type:'string'}, next:{type:'string'} } },
     output: {
       schema: { type: 'object', additionalProperties: false, required: ['status'],
         properties: { status: { type: 'string' }, sessionId: { type: 'string' }, source: { type: 'string' },

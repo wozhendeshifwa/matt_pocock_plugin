@@ -1,3 +1,4 @@
+const receiptBytes = 64 * 1024
 import {draftBinding,liveHandoff,coordinationNotice,ownsRequestedMap} from './handoff-binding.mjs'
 const savedKey=Symbol('saved')
 const unverifiedRelay=Symbol('unverifiedRelay')
@@ -330,7 +331,7 @@ async function claimed(frame, dir, adapter, prospective, visited=new Set()) {
       return true
     }
     const file = path.join(frame.root,'.scratch','handoff',id+'.md')
-    const receipt = prospective ?? JSON.parse(await readRecord(file+'.claim',16384))
+    const receipt = prospective ?? JSON.parse(await readRecord(file+'.claim',receiptBytes))
     if (receipt.cancelled || receipt.id !== id || receipt.sessionId !== frame.id ||
         ![receipt.verified,receipt.next].every(s => typeof s === 'string' && /[\p{L}\p{N}].+[\p{L}\p{N}]/u.test(s))) return false
     const note = await readRecord(file,128*1024)
@@ -1064,7 +1065,7 @@ export async function serverClaim(root,id,args,options={}) {
   if (!uuid.test(id) || !/^[0-9a-f]{64}$/.test(sha256) ||
       Object.keys(args).some(k=>!['sha256','verified','next'].includes(k))) throw Error('Invalid claim')
   const inspect=verified===undefined && next===undefined
-  if (!inspect && ![verified,next].every(s=>typeof s==='string' && s.length<=500 &&
+  if (!inspect && ![verified,next].every(s=>typeof s==='string' && Buffer.byteLength(s)<=receiptBytes &&
       /[\p{L}\p{N}].+[\p{L}\p{N}]/u.test(s))) throw Error('Describe verification and next step')
   const dir=options.home??home(),now=options.now??Date.now()
   const load=async key=>sampleFile(await indexedFile(key,root,dir),key,root,options.env??process.env,now,dir)
@@ -1102,8 +1103,10 @@ export async function serverClaim(root,id,args,options={}) {
       instruction:'已复核来源交接锁、实时地图、暂停与在途执行。以本次核验为准，旧快照只作线索。仅在无冲突时独占认领，按协调范围复验，不代签。'}}),
     sourceRequest:probe.originalRequest ?? parent.sourceRequest,latestUpdate:probe.originalUpdates,
     snapshot:body.toString().split('\n').slice(6).join('\n')}
+  const serialized=JSON.stringify(receipt)
+  if(Buffer.byteLength(serialized)>receiptBytes) throw Error('Claim receipt too large')
   const h=await open(file+'.claim','wx',0o600)
-  try{await h.writeFile(JSON.stringify(receipt));await h.sync()}finally{await h.close()}
+  try{await h.writeFile(serialized);await h.sync()}finally{await h.close()}
   const current=await codexPressure(root,id,options)
   if(!current.relayEligible || current.monitoring || current.turn!==frame.turn) throw Error('Claim uncertain, do not resend')
   return {status:'accepted',source,target:id,sha256,autonomous:current.autonomous,
