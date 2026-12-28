@@ -1,3 +1,4 @@
+import {criterionDisclosure} from './criterion-detail.mjs'
 import {qualityView,overviewRows,qualityState,qualityLabel} from './quality.mjs'
 import {goals,seed,editPlan,describe,planProblem} from './acceptance-plan.mjs'
 import {progressView} from './progress-view.mjs'
@@ -274,11 +275,17 @@ export function createFactoryView(React, extensions = {}) {
         h('pre', null, JSON.stringify(entry, null, 2))))
   }
   function Evidence({ t, run, snapshot, stale, criterion }) {
-    const projected=overviewRows(snapshot).find(r=>r.number===Number(run.map))
+    const overview=overviewRows(snapshot)
+    const projected=overview.find(r=>r.number===Number(run.map))
+    const focused=criterion&&overview.find(r=>r.parent===Number(run.map)&&r.details.some(d=>d.id===criterion))?.counts
     const unsafe=stale||run.paused||run.head!==snapshot.head||projected?.counts.current==null
     return h('div', { className: 'v4-stack' },
       h('strong', null, t('验收中心', 'Acceptance center')),
       run.paused && h('div',null,t('运行已暂停','Paused')),
+      focused&&!stale&&h('div',null,t('已实现 ','Built '),focused.implemented??'—','/',focused.tasks??'—',
+        t(' · 历史验收 ',' · Past '),focused.historical??'—','/',focused.total??'—',
+        t(' · 当前验收 ',' · Current '),focused.current??'—','/',focused.total??'—'),
+      !stale&&projected?.details.filter(d=>!criterion||d.id===criterion).map(d=>criterionDisclosure(h,t,d)),
       !criterion && !stale && progressView(h,t,run,unsafe),
       h('details', { className: 'v4-meta' },
         h('summary', null, t('基线与版本', 'Baseline and version'), ' · r', snapshot.revision),

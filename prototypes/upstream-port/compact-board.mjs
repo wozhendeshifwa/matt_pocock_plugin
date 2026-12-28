@@ -1,3 +1,5 @@
+import {criterionDisclosure} from '../../shared/mattskillsdeck/v4/criterion-detail.mjs'
+
 // Injected into the same renderer for both hosts. Reuse the read-only detail
 // routes and the upstream filter, paging and sorting state.
 function CompactBoard({st,h,rows,render,fold,sort,include}){
@@ -162,6 +164,9 @@ function CompactBoard({st,h,rows,render,fold,sort,include}){
         label&&warning&&!warning.includes(label)&&h('strong',null,label),warning&&h('strong',null,label&&warning.startsWith(label)?t('验收 · ','Checks · '):'',warning),
         nested.length>0&&h('button',{type:'button','aria-expanded':open,disabled:!!auto,className:'dsws-btn',
           onClick:()=>toggle(id)},(open?t('收起','Collapse'):t('展开','Expand'))+' · '+nested.length)),
+      run?.details?.length>0&&h('details',{'data-board-checks':row.number},
+        h('summary',null,t('验收详情','Check details'),' · ',run.details.length,' · r',overview.revision),
+        ...run.details.map(d=>criterionDisclosure(h,t,d))),
       (row.childrenRead&&row.childrenRead.state!=='complete'||map&&stats?.total>all.length)&&
         h('small',null,t('子票读取不全','Partial child list')),
       open&&h('div',{style:{borderInlineStart:'2px solid var(--dsw-alias-border-l1)',paddingInlineStart:depth<2?10:0}},
@@ -204,7 +209,7 @@ export function adaptCompactBoard(source){
     .replace("return l.name === 'wayfinder:map'", "return (l.name||l) === 'wayfinder:map'")
     .replace("return ls.indexOf(l.name) >= 0","return ls.indexOf(l.name||l) >= 0")
     .replace("placeholder: '搜索任务（含规格子票）'", "placeholder: tr('nav.handoff')==='Handoff'?'Search maps and issues':'搜索地图和工单'")
-    .replace('const ListTab =',()=>CompactBoard.toString()+'\nconst ListTab =')
+    .replace('const ListTab =',()=>criterionDisclosure.toString()+'\n'+CompactBoard.toString()+'\nconst ListTab =')
     .replace('isOpen && !blocked ? h(\'div\', { style: { minWidth: 0 } }, mkRowAction(st,x,narrow,colorOf)) : null','mkRowAction(st,x,narrow,colorOf)')
     .replace('(isMap && mapObj && mapObj.stats && !mapClosed) ? ringOf(mapObj.stats) : null','null')
 }

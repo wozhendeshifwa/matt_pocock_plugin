@@ -1,3 +1,4 @@
+import {overviewRows} from '../../shared/mattskillsdeck/v4/quality.mjs'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -63,6 +64,7 @@ async function client(t, host, draftsAvailable = true, delayedSnapshots, extra =
   const dom = new JSDOM('<main id="root"></main>', { url: 'https://local.invalid', runScripts: 'outside-only', pretendToBeVisual: true })
   const w = dom.window
   if (reload) Object.assign(w.localStorage, reload.storage)
+  if(reload?.english)w.document.documentElement.lang='en'
   w.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} }
   const doc = w.document
   const route = { repo: 'fixture-binding', threadId: 'thread-A', projectId: 'desktop-A', projectRoot: 'C:/Project/Repo', cwd: 'C:/Project/Repo' }
@@ -73,6 +75,7 @@ async function client(t, host, draftsAvailable = true, delayedSnapshots, extra =
     selection: { backendId: 'github' }, backendModules: [{ id: 'github' }],
   }
   const state = { projectId: 'project-A', head: 'abc', revision: 0, runs: [], cliPath: 'C:\\Deck\\cli.mjs' }
+  if(reload?.runs)state.runs=reload.runs
   const messages = [], changes = [], reads = [], boardRequests = []
   function snapshot(payload, write) {
     if (host === 'codex') assert.equal(payload.expectedThreadId, route.threadId)
@@ -91,10 +94,12 @@ async function client(t, host, draftsAvailable = true, delayedSnapshots, extra =
     if(payload.verifyTarget==='overview:fixture/repo'){
       boardRequests.push('overview')
       if(offline)throw Error('offline')
+      if(reload?.runs)return {binding:'test-project',overview:{repo:'fixture/repo',at:'2026-12-21',
+        revision:state.revision,rows:overviewRows(state)}}
       return {binding:'test-project',overview:{repo:'fixture/repo',at:'2026-12-21',rows:[{number:42,parent:null,
         counts:{tasks:2,implemented:2,total:2,historical:2,current:1},blocked:1}]}}
     }
-    if (payload.verifyTarget?.startsWith('board:fixture/repo:') && extra.length) {
+    if (payload.verifyTarget?.startsWith('board:fixture/repo:') && extra.length && !(reload?.runs && payload.verifyTarget==='board:fixture/repo:42')) {
       const number = Number(payload.verifyTarget.split(':').at(-1))
       const row = extra.find(item=>item.number===number)
       if(row?.focus)return {binding:'test-project',lookup:{target:{number,parent:42,kind:'child'},title:row.title,
@@ -122,7 +127,7 @@ async function client(t, host, draftsAvailable = true, delayedSnapshots, extra =
   const upstream = ({ method, payload }) => ['handoffLatest', 'handoffResolve'].includes(method)
     ? readHandoff(method, payload)
     : setup && ['chain','initPublish'].includes(method) ? setup(method,payload) : ({
-    ok: true, value: ['snapshot', 'refresh'].includes(method) ? board
+    ok: true, value: method==='refresh' ? {...board} : method==='snapshot' ? board
       : method === 'issueDetail' ? { ok: true, issue: { ...issue, body: 'Map body', comments: { nodes: [] } } }
       : { ok: true, cwd: route.cwd, workspaceRoot: route.projectRoot },
   })
@@ -160,6 +165,10 @@ async function client(t, host, draftsAvailable = true, delayedSnapshots, extra =
     t.after(() => w.dispatchEvent(new w.Event('pagehide')))
   } else {
     const f = fixtureContext()
+    if(reload?.english){
+      f.services.locale.getSnapshot=()=>({active:'en',locales:[],revision:0})
+      f.services.locale.bind=ns=>key=>f.localeRegistrations.find(l=>l.namespace===ns)?.dictionaries.en?.[key]||key
+    }
     const listeners = new Set()
     f.services.sessions.list.subscribe = fn => { listeners.add(fn); return () => listeners.delete(fn) }
     roundTrip = () => {
@@ -975,4 +984,77 @@ for (const host of ['codex','dsh']) test(host+' preflight blocks drafting withou
     assert.equal(checks(),verified)
   }
   assert.equal(changes.length+messages.length,0)
+})
+
+for(const host of ['codex','dsh'])for(const english of [false,true])
+test(host+' gapHistory narrow '+(english?'en':'zh')+' board and center read the same checks',async t=>{
+  const states=['prepared','running','waiting','blocked','ready','rework','stale','accepted']
+  const criteria=states.map((status,i)=>({
+    id:'i'+i,text:'#'+(51+i)+' task',status,counters:[],dependsOn:[],needs:['quality'],evidence:[],
+    missing:i===6?['quality','spec','test']:i===4?['quality']:[],
+    plan:{conditions:[{id:'v'+i,requirement:'condition '+i,checks:[{id:'sample',method:i===3?'unsupported':'independent'}]}]}
+  }))
+  const rows=criteria.map(({id,status},i)=>({id,status,issues:[],triggers:[],blocked:[],
+    prior:i>=6?{head:'prior-build',revision:9,proofs:[{kind:'test',proof:'old.log'}]}:undefined}))
+  const tasks=criteria.map(({id},i)=>({id,criteria:[id],proof:i>=4?'done':undefined}))
+  const run={runId:'local',nodes:['map'],map:'42',target:{kind:'map',number:42,parent:null},strategy:'standard',
+    mode:'autonomous',scope:'workflow',head:'abc',title:'Parent',status:'waiting',
+    events:criteria.map(({id},i)=>({criterion:id,ticketNode:'ticket'+i,revision:i})),
+    registrations:[2,6].map(i=>({criterion:'i'+i,status:'pending',head:'abc',kind:'test',proof:'pending'+i+'.log',retry:{secret:'private'}})),
+    records:[],schedule:{requests:[],steps:[{criterion:'i6',action:'register',reason:'pending',next:'original session only'}]},
+    progressSummary:{rows,tasks,removed:[],plan:[],counts:{tasks:8,implemented:4,historical:2,total:8,current:1}},
+    criteria,next:[]}
+  const standalone={...run,map:'70',runId:'solo',target:{kind:'standalone',number:70,parent:null},nodes:['solo'],
+    criteria:[{...criteria[0],text:'standalone'}],events:[],registrations:[],schedule:{requests:[]},
+    progressSummary:{rows:rows.slice(0,1),tasks:tasks.slice(0,1),removed:[],plan:[],
+      counts:{tasks:1,implemented:0,historical:0,total:1,current:0}}}
+  const extra=[{number:70,key:'70',title:'Solo',state:'OPEN',type:'issue',labels:[],blockedBy:[]}]
+  const {doc,until,state,messages,changes}=await boardClient(t,host,true,undefined,extra,false,undefined,{runs:[run,standalone],english})
+  doc.getElementById('root').style.width='280px'
+  const board=()=>doc.querySelector('[data-board-checks="42"]')
+  await until(board)
+  board().open=true
+  const details=el=>Array.from(el.querySelectorAll('[data-check-detail]'),x=>{
+    x.open=true
+    assert.equal(x.style.overflowWrap,'anywhere')
+    assert.equal(x.style.whiteSpace,'normal')
+    return x.textContent
+  })
+  const solo=doc.querySelector('[data-board-checks="70"]')
+  assert.match(solo.parentElement.textContent,/0\/1.*0\/1.*0\/1/s)
+  const independent=details(solo)
+  const first=details(board())
+  assert.equal(first.length,8)
+  const labels=english?['Not started','In progress','Measured, pending registration','Unsupported method',
+    'Missing review','Failed','Recheck required','Locally passed']:
+    ['未开始','进行中','实测待登记','方法不支持','缺审查','失败','待复验','本地通过']
+  labels.forEach((label,i)=>assert.ok(first[i].includes(label),first[i]))
+  for(const part of ['quality','spec','test','prior-build','old.log','pending6.log','v6.sample','original session only'])
+    assert.ok(first[6].includes(part),part)
+  assert.doesNotMatch(board().textContent,/private/)
+  assert.match(board().parentElement.textContent,/4\/8.*2\/8.*—\/8/s)
+  const other=await boardClient(t,host,true,undefined,[],false,undefined,{runs:[structuredClone(run)],english})
+  other.doc.getElementById('root').style.width='280px'
+  await other.until(()=>other.doc.querySelector('[data-board-item="42"] [data-open-acceptance]'))
+  other.doc.querySelector('[data-board-item="42"] [data-open-acceptance]').click()
+  const previous=()=>other.doc.querySelector('[data-quality-center]')
+  await other.until(()=>previous()?.querySelector('[data-check-detail]'))
+  assert.deepEqual(details(previous()),first)
+  assert.deepEqual([other.messages,other.changes],[[],[]])
+  run.registrations=[]
+  run.schedule.steps=[]
+  criteria[6].status=rows[6].status='ready'
+  criteria[6].evidence=[{kind:'test',result:'pass',proof:'fresh.log'}]
+  state.revision++
+  doc.querySelector('[data-head-refresh]').click()
+  await until(()=>board()?.textContent.includes('fresh.log'))
+  const updated=details(board())
+  assert.doesNotMatch(updated.join(''),/pending6.log|original session only/)
+  assert.match(board().parentElement.textContent,/4\/8.*2\/8.*1\/8/s)
+  doc.querySelector('[data-board-item="42"] [data-open-acceptance]').click()
+  const center=()=>doc.querySelector('[data-quality-center]')
+  await until(()=>center()?.querySelector('[data-check-detail]'))
+  assert.deepEqual(details(center()),[...updated,...independent])
+  assert.match(center().textContent,/standalone.*0\/1.*0\/1.*0\/1/s)
+  assert.deepEqual([messages,changes],[[],[]])
 })
