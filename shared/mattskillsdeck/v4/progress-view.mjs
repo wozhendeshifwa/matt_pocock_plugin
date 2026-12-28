@@ -8,9 +8,9 @@ export function progressView(h,t,run,stale){
     line(prior.text),line(prior.head),
     ...prior.proofs.map(p=>line(t.term(p.kind),' · ',p.actor,' · ',p.proof)))
   return h('section',{className:'v4-card',style:{overflowWrap:'anywhere',minWidth:0}},
-    line(t('已实现','Implemented'),' ',c.implemented,' / ',c.tasks),
-    line(t('历史已验收','Previously accepted'),' ',c.historical,' / ',c.total),
-    line(t('当前已验收','Currently accepted'),' ',stale?'—':c.current,' / ',c.total),
+    line(t('已实现','Implemented'),' ',c.implemented??'—',' / ',c.tasks??'—'),
+    line(t('历史已验收','Previously accepted'),' ',c.historical??'—',' / ',c.total??'—'),
+    line(t('当前已验收','Currently accepted'),' ',stale?'—':c.current??'—',' / ',c.total??'—'),
     h('details',null,h('summary',null,t('实现任务与验收项','Task and criterion mapping')),
       ...tasks.map(task=>line(task.id,' → ',task.criteria.join(', '),' · ',task.proof||t('未知','Unknown')))),
     h('details',null,h('summary',null,t('复验计划','Recheck plan'),' · ',plan.length),

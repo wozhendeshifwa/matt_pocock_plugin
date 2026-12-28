@@ -131,3 +131,41 @@ test('execution and acceptance stay distinct after a worker commit on map 6',asy
   run.paused=true
   assert.ok(overviewRows(snapshot).every(r=>r.execution==='paused'))
 })
+
+test('standalone and child gaps use the same snapshot without counting a parent twice or exporting retries',async()=>{
+  const {qualityIndex,overviewRows}=await import('./quality.mjs')
+  const {snapshot,run}=fixture()
+  const item=run.criteria[0]
+  Object.assign(item,{status:'ready',missing:['spec','quality'],sourceGaps:[]})
+  run.progressSummary.rows[0].status='ready'
+  run.progressSummary.counts.current=0
+  run.schedule={steps:[{criterion:'i2',action:'register',reason:'pending',next:'read back once'}]}
+  run.registrations=['h','old'].map(head=>({criterion:'i2',head,status:'pending',proof:head+'.log',retry:{secret:'do not export'}}))
+  const standalone=structuredClone(run)
+  Object.assign(standalone,{map:'3',runId:'solo',target:{kind:'standalone',number:3,parent:null},nodes:['C']})
+  standalone.criteria[0].text='standalone'
+  standalone.progressSummary.counts.implemented=null
+  snapshot.runs.push(standalone)
+  const before=structuredClone(snapshot)
+  const [map,child,solo]=overviewRows(snapshot)
+  assert.deepEqual(qualityIndex(snapshot).map(e=>e.number),[2,3])
+  assert.deepEqual(map.details,child.details)
+  assert.equal(map.counts.total,1)
+  assert.equal(solo.counts.implemented,null)
+  for(const row of [map,child,solo]){
+    assert.equal(row.counts.current,0)
+    assert.equal(row.counts.historical,1)
+    assert.deepEqual(row.details[0].missing,['spec','quality'])
+    assert.equal(row.details[0].pending.length,1)
+    assert.match(JSON.stringify(row),/h\.log/)
+    assert.doesNotMatch(JSON.stringify(row),/old\.log|secret|retry/)
+  }
+  assert.deepEqual(snapshot,before)
+  snapshot.head='changed'
+  for(const row of overviewRows(snapshot)){
+    assert.equal(row.counts.current,null)
+    assert.equal(row.counts.historical,1)
+    assert.equal(row.details[0].pending.length,0)
+    assert.equal(row.details[0].recheck,true)
+  }
+})

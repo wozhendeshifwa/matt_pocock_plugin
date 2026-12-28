@@ -1,3 +1,5 @@
+import {criterionDisclosure,remoteRecheck} from '../../shared/mattskillsdeck/v4/criterion-detail.mjs'
+
 // Injected into the same renderer for both hosts. Reuse the read-only detail
 // routes and the upstream filter, paging and sorting state.
 function CompactBoard({st,h,rows,render,fold,sort,include}){
@@ -29,6 +31,21 @@ function CompactBoard({st,h,rows,render,fold,sort,include}){
   const parents=new Map(),children=new Map()
   const key=specIdentity
   const board=React.useRef(null)
+  const [checks,saveChecks]=React.useState(null)
+  React.useEffect(()=>{
+    const el=board.current
+    function receive({detail}){
+      if(!detail||detail.revision!==overview?.revision)return
+      saveChecks(previous=>{
+        const invalid=new Set(previous?.overview===overview?previous.invalid:[])
+        if(detail.current===false)invalid.add(detail.number)
+        else if(detail.current===true)invalid.delete(detail.number)
+        return {overview,invalid}
+      })
+    }
+    el.addEventListener('msd-remote-check',receive)
+    return ()=>el.removeEventListener('msd-remote-check',receive)
+  },[overview])
   const returning=React.useRef(null)
   function remember(e,id){
     const frame=st.navStack?.[0]
@@ -123,7 +140,15 @@ function CompactBoard({st,h,rows,render,fold,sort,include}){
     const nested=sort(all.filter(child=>!filtering||visible.has(key(child))||paths.has(key(child))))
     const match=overview?.rows.filter(r=>r.number===Number(row.number)&&
       (r.parent??null)===(parents.has(id)?Number(index.byId.get(parents.get(id))?.number):null))
-    const run=match?.length===1&&!row.effortId?match[0]:null
+    let run=match?.length===1&&!row.effortId?match[0]:null
+    if(run&&checks?.overview===overview&&checks?.invalid.size){
+      const invalid=checks.invalid
+      const all=invalid.has(run.number)||invalid.has(run.parent)
+      if(all||run.details?.some(d=>invalid.has(d.number))){
+        run={...run,state:run.state==='passed'?'stale':run.state,counts:{...run.counts,current:null},
+          details:run.details?.map(d=>d.state==='passed'&&(all||invalid.has(d.number))?remoteRecheck(d):d)}
+      }
+    }
     const c=run?.counts
     const map=isMap(row)
     const stats=map&&findMapByIdentity(snapshot?.maps,row.number,effortOf(row))?.stats
@@ -162,6 +187,9 @@ function CompactBoard({st,h,rows,render,fold,sort,include}){
         label&&warning&&!warning.includes(label)&&h('strong',null,label),warning&&h('strong',null,label&&warning.startsWith(label)?t('验收 · ','Checks · '):'',warning),
         nested.length>0&&h('button',{type:'button','aria-expanded':open,disabled:!!auto,className:'dsws-btn',
           onClick:()=>toggle(id)},(open?t('收起','Collapse'):t('展开','Expand'))+' · '+nested.length)),
+      run?.details?.length>0&&h('details',{'data-board-checks':row.number},
+        h('summary',null,t('验收详情','Check details'),' · ',run.details.length,' · r',overview.revision),
+        ...run.details.map(d=>criterionDisclosure(h,t,d))),
       (row.childrenRead&&row.childrenRead.state!=='complete'||map&&stats?.total>all.length)&&
         h('small',null,t('子票读取不全','Partial child list')),
       open&&h('div',{style:{borderInlineStart:'2px solid var(--dsw-alias-border-l1)',paddingInlineStart:depth<2?10:0}},
@@ -204,7 +232,7 @@ export function adaptCompactBoard(source){
     .replace("return l.name === 'wayfinder:map'", "return (l.name||l) === 'wayfinder:map'")
     .replace("return ls.indexOf(l.name) >= 0","return ls.indexOf(l.name||l) >= 0")
     .replace("placeholder: '搜索任务（含规格子票）'", "placeholder: tr('nav.handoff')==='Handoff'?'Search maps and issues':'搜索地图和工单'")
-    .replace('const ListTab =',()=>CompactBoard.toString()+'\nconst ListTab =')
+    .replace('const ListTab =',()=>remoteRecheck.toString()+'\n'+criterionDisclosure.toString()+'\n'+CompactBoard.toString()+'\nconst ListTab =')
     .replace('isOpen && !blocked ? h(\'div\', { style: { minWidth: 0 } }, mkRowAction(st,x,narrow,colorOf)) : null','mkRowAction(st,x,narrow,colorOf)')
     .replace('(isMap && mapObj && mapObj.stats && !mapClosed) ? ringOf(mapObj.stats) : null','null')
 }
