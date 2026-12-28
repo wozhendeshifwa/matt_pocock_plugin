@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { availableParallelism } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
@@ -45,7 +46,11 @@ const v4 = path.join(shared, 'mattskillsdeck', 'v4');
 const factoryTests = fs.readdirSync(v4).filter(name => name.endsWith('.test.mjs')).sort();
 if (!factoryTests.length) throw new Error('工厂测试清单为空。');
 // Cross-map recovery and paired full/incremental runs persist isolated revision histories.
-run('V4 runs, reporting CLI and both factory clients', root, ['--test',
+// Node schedules files by path. Keep the long CLI restart case in factory-workflow.test.mjs
+// so it overlaps the other factory checks. Windows workers spend much of this suite waiting on Git.
+const factoryWorkers = process.platform === 'win32'
+  ? ['--test-concurrency=' + Math.min(4, availableParallelism())] : [];
+run('V4 runs, reporting CLI and both factory clients', root, ['--test', ...factoryWorkers,
   'prototypes/upstream-port/factory-navigation.test.mjs', 'prototypes/upstream-port/factory-routing.test.mjs', 'prototypes/upstream-port/factory-clients.test.mjs', 'prototypes/upstream-port/factory-host.test.mjs',
   ...factoryTests.map(name => path.join(v4, name)),
 ], false, 300000);

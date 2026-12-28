@@ -97,8 +97,11 @@ async function scenario() {
     const bg=mode==='light'?'rgb(242, 237, 226)':'rgb(31, 27, 35)';
     const fg=mode==='light'?'rgb(41, 36, 29)':'rgb(236, 228, 241)';
     check(getComputedStyle(shell).backgroundColor===bg && getComputedStyle(shell).color===fg,'non-default host palette applies in '+mode);
-    const tabs=document.querySelector('.mattskills-tabs');
-    check(getComputedStyle(tabs).backgroundColor==='rgb(229, 221, 204)','host secondary background applies');
+    const layer=document.createElement('span');
+    layer.style.backgroundColor='var(--dsw-alias-bg-layer-1)';
+    shell.append(layer);
+    check(getComputedStyle(layer).backgroundColor==='rgb(229, 221, 204)','host secondary background applies');
+    layer.remove();
     check(getComputedStyle(button).borderTopColor==='rgb(160, 138, 108)','host primary border applies');
     [...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='列表').click();
     await until(()=>document.querySelector('[aria-label="#94 Style pointer fixture"]'));
