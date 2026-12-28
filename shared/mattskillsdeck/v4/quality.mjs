@@ -1,4 +1,4 @@
-import {criterionDetail,criterionDisclosure} from './criterion-detail.mjs'
+import {criterionDetail,criterionDisclosure,remoteRecheck} from './criterion-detail.mjs'
 const ticket=c=>Number(/^#([1-9]\d*)(?:\s|$)/.exec(c.text.trim())?.[1])||null
 const priority=['conflict','failed','paused','blocked','stale','unknown','pending','passed']
 export function qualityState(snapshot,run,c){
@@ -103,8 +103,11 @@ export function qualityView(React){
     const entries=qualityIndex(snapshot)
     const overview=overviewRows(snapshot)
     const target=selection?.target
-    for(const e of entries)if(e.state==='passed'&&remote===false&&
-      (e.number===target?.number||e.run.map===selection?.map))e.state='stale'
+    const invalid=new Set()
+    for(const e of entries)if(remote===false&&(e.number===target?.number||e.run.map===selection?.map)){
+      invalid.add(e.run)
+      if(e.state==='passed')e.state='stale'
+    }
     if(target&&!entries.some(e=>e.number===target.number||e.run?.target?.number===target.number))
       entries.push({number:target.number,parent:target.parent,state:'absent'})
     const line=(...args)=>h('div',null,...args)
@@ -131,7 +134,8 @@ export function qualityView(React){
         const projected=overview.find(r=>r.number===number&&(r.parent??null)===(parent??null))
         const counts=projected?.counts
         const local=projected?.details.find(d=>d.id===c?.id)
-        const detail=!unavailable&&(local?.state===state?local:criterionDetail(snapshot,{run,c,state}))
+        const detail=!unavailable&&(local?.state==='passed'&&state==='stale'?remoteRecheck(local):
+          local??criterionDetail(snapshot,{run,c,state,number}))
         const fraction=(n,total)=>(n??'—')+'/'+(total??'—')
         return h('details',{key:JSON.stringify([run?.runId,c?.id,number,i]),'data-quality-state':status},
           h('summary',null,'#',number,' · ',qualityLabel(t,status),' · ',c?.text||run?.title||selection?.title),
@@ -141,7 +145,7 @@ export function qualityView(React){
           h('div',null,
             line(t('已实现 ','Built '),fraction(counts?.implemented,counts?.tasks),' · ',
               t('历史验收 ','Past '),fraction(counts?.historical,counts?.total),' · ',
-              t('当前验收 ','Current '),fraction(state==='stale'?null:counts?.current,counts?.total)),
+              t('当前验收 ','Current '),fraction(state==='stale'||invalid.has(run)&&number===run?.target?.number?null:counts?.current,counts?.total)),
             criterionDisclosure(h,t,detail),
             status!=='passed'&&h('button',{type:'button',onClick:()=>onPlan(run,c)},
               t('定位工厂复验计划','Locate factory recheck plan'))))

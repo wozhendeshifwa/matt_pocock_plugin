@@ -415,6 +415,14 @@ export function createFactoryView(React, extensions = {}) {
     const [dismissed, setDismissed] = React.useState(null)
     const [updatedBoard,updateBoard]=React.useState(null)
     const original=updatedBoard?.selection===selection?updatedBoard?.value:selection?.status
+    const remote=original?.current===false||original?.focus?.current===false?false:original?.current
+    // Inform only the originating mounted board. Never issue a second remote read.
+    React.useEffect(()=>{
+      const origin=selection?.origin
+      if(!origin?.isConnected||remote===undefined||!selection.target)return
+      origin.dispatchEvent(new CustomEvent('msd-remote-check',{bubbles:true,
+        detail:{number:selection.target.number,current:remote,revision:original.revision}}))
+    },[selection,original,remote])
     const board=selection?.map===map?original:null
     const outdated=board&&(stale||error||busy||board.projectId!==snapshot?.projectId||
       board.head!==snapshot?.head||board.revision!==snapshot?.revision)
@@ -674,7 +682,7 @@ export function createFactoryView(React, extensions = {}) {
       error && h('div', { role: 'alert' }, error),
       busy && h('div', { role: 'status' }, t('正在核对项目记录…', 'Checking project records…')),
       notice && h('div', { role: 'status' }, notice),
-      snapshot && (acceptance||run) && h(Quality,{t,snapshot,selection,remote:original?.current??original?.focus?.current,unavailable:!!(locked||stale||busy||error||outdated),
+      snapshot && (acceptance||run) && h(Quality,{t,snapshot,selection,remote,unavailable:!!(locked||stale||busy||error||outdated),
         key:snapshot.projectId,onPlan:(selected,item)=>{
           closeSection(sectionRequest)
           setPlan({id:selected.runId,map:selected.map,criterion:item.id})

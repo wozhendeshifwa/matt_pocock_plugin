@@ -26,6 +26,7 @@ export async function factoryBuildId() {
   for (const file of [
     ...files, '../factory.mjs', '../context-pressure.mjs', '../map-execution-prompt.mjs', '../panel-shell.mjs',
     // These shared inputs identify which history and comment handlers are on screen.
+    '../../../prototypes/upstream-port/compact-board.mjs',
     '../../../prototypes/upstream-port/aurora-board.mjs', '../issue-page-queries.mjs', '../../../prototypes/upstream-port/spec-list-client.mjs',
     '../../../prototypes/upstream-port/comment-pagination-client.mjs',
     '../../../prototypes/upstream-port/theme.css', '../../../prototypes/upstream-port/bootstrap-client.mjs',

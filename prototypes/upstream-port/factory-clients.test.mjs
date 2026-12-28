@@ -110,7 +110,7 @@ async function client(t, host, draftsAvailable = true, delayedSnapshots, extra =
       return {binding:'test-project',lookup:{target:{number,parent,kind:parent===null?'standalone':'child'},title:row.title}}
     }
     if (payload.verifyTarget === 'board:fixture/repo:42') return {binding:'test-project',
-      lookup:{status:{projectId:state.projectId,revision:state.revision,head:state.head,repo:'fixture/repo',at:'2026-12-20',lines:['关闭 2/2 · 本地验收 0/2']},target:{number:42,kind:'map',parent:null},title:issue.title,specification:'Map body'}}
+      lookup:{status:{current:reload?.remote,projectId:state.projectId,revision:state.revision,head:state.head,repo:'fixture/repo',at:'2026-12-20',lines:['关闭 2/2 · 本地验收 0/2']},target:{number:42,kind:'map',parent:null},title:issue.title,specification:'Map body'}}
     if (write) {
       changes.push(payload.command)
       state.revision++
@@ -1004,6 +1004,16 @@ test(host+' gapHistory narrow '+(english?'en':'zh')+' board and center read the 
     records:[],schedule:{requests:[],steps:[{criterion:'i6',action:'register',reason:'pending',next:'original session only'}]},
     progressSummary:{rows,tasks,removed:[],plan:[],counts:{tasks:8,implemented:4,historical:2,total:8,current:1}},
     criteria,next:[]}
+  const finding=(n,actual)=>({condition:'v'+n,check:'review',actual,location:'dsh-plan.md#L'+n})
+  criteria[4].missing=['spec','quality']
+  criteria[4].evidence=[{kind:'test',proof:'test.log',observation:{checks:[{id:'host',result:'pass',
+    findings:[finding(4,'found A'),finding(5,'found B')]}]}}]
+  run.registrations[0].findings=[finding(2,'pending detail')]
+  run.schedule.steps=[
+    {criterion:'i6',action:'register',reason:'pending',next:'仅原会话重试登记并回读，禁止重复派发',kind:'test'},
+    {criterion:'i4',action:'review',reason:'independent',next:'由对应的独立审查者分别复核',kinds:['spec']},
+    {criterion:'i5',action:'blocked',reason:'repair-limit',next:'反例 a, b 已耗尽预算，人工处置后逐项登记 manualProof',caseIds:['a','b']},
+    {criterion:'i7',action:'stop',reason:'accepted',next:'本项验收完成'}]
   const standalone={...run,map:'70',runId:'solo',target:{kind:'standalone',number:70,parent:null},nodes:['solo'],
     criteria:[{...criteria[0],text:'standalone'}],events:[],registrations:[],schedule:{requests:[]},
     progressSummary:{rows:rows.slice(0,1),tasks:tasks.slice(0,1),removed:[],plan:[],
@@ -1029,9 +1039,14 @@ test(host+' gapHistory narrow '+(english?'en':'zh')+' board and center read the 
     'Missing review','Failed','Recheck required','Locally passed']:
     ['未开始','进行中','实测待登记','方法不支持','缺审查','失败','待复验','本地通过']
   labels.forEach((label,i)=>assert.ok(first[i].includes(label),first[i]))
-  for(const part of ['quality','spec','test','prior-build','old.log','pending6.log','v6.sample','original session only'])
+  for(const part of ['quality','spec','test','prior-build','old.log','pending6.log','v6.sample',english?'Original session':'原会话'])
     assert.ok(first[6].includes(part),part)
   assert.doesNotMatch(board().textContent,/private/)
+  assert.match(first[4],/v4.*review.*found A.*dsh-plan.md#L4.*v5.*review.*found B.*dsh-plan.md#L5/)
+  assert.match(first[2],/v2.*review.*pending detail.*dsh-plan.md#L2/)
+  assert.match(first[4],english?/Review target · spec/:/本轮审查 · spec/)
+  assert.match(first[5],/manualProof/)
+  if(english)assert.doesNotMatch(first.join(''),/[一-龥]/)
   assert.match(board().parentElement.textContent,/4\/8.*2\/8.*—\/8/s)
   const other=await boardClient(t,host,true,undefined,[],false,undefined,{runs:[structuredClone(run)],english})
   other.doc.getElementById('root').style.width='280px'
@@ -1049,7 +1064,7 @@ test(host+' gapHistory narrow '+(english?'en':'zh')+' board and center read the 
   doc.querySelector('[data-head-refresh]').click()
   await until(()=>board()?.textContent.includes('fresh.log'))
   const updated=details(board())
-  assert.doesNotMatch(updated.join(''),/pending6.log|original session only/)
+  assert.doesNotMatch(updated.join(''),/pending6.log|Original session|原会话/)
   assert.match(board().parentElement.textContent,/4\/8.*2\/8.*1\/8/s)
   doc.querySelector('[data-board-item="42"] [data-open-acceptance]').click()
   const center=()=>doc.querySelector('[data-quality-center]')
@@ -1057,4 +1072,70 @@ test(host+' gapHistory narrow '+(english?'en':'zh')+' board and center read the 
   assert.deepEqual(details(center()),[...updated,...independent])
   assert.match(center().textContent,/standalone.*0\/1.*0\/1.*0\/1/s)
   assert.deepEqual([messages,changes],[[],[]])
+})
+
+import {criterionDetail,criterionDisclosure} from '../../shared/mattskillsdeck/v4/criterion-detail.mjs'
+function englishStep(step){
+  const c={id:'i',status:'ready',missing:['spec','quality']}
+  const run={schedule:{steps:[{criterion:'i',...step}]}}
+  const d=criterionDetail({head:'abc'},{run,c,state:'pending'})
+  return criterionDisclosure((tag,p,...kids)=>kids.join(' '),(_,en)=>en,d)
+}
+test('review targets distinguish the next independent role from all missing checks',()=>{
+  for(const role of ['spec','quality']){
+    const text=englishStep({action:'review',reason:'independent',kinds:[role],next:'由对应的独立审查者分别复核'})
+    assert.match(text,new RegExp('Review target · '+role+' '))
+    assert.doesNotMatch(text,/[一-龥]/)
+  }
+})
+test('failure budget preserves manualProof and repeated failure details in English',()=>{
+  const step={action:'blocked',reason:'repair-limit',next:'停止自动返工'}
+  assert.match(englishStep({...step,caseIds:['a','b']}),/manualProof.*a.*b/)
+  assert.match(englishStep({...step,exhausted:true,outstanding:[{kind:'test',count:3,proof:'failed.log'}]}),/test.*3.*failed.log/)
+})
+
+for(const english of [false,true])test('remote conflict masks accepted child and parent on both surfaces '+english,async t=>{
+  const c={id:'i',text:'#51 child',status:'accepted',missing:[],evidence:[],counters:[],dependsOn:[],needs:['spec']}
+  const run={runId:'local',nodes:['map'],map:'42',target:{kind:'map',number:42,parent:null},strategy:'standard',
+    mode:'autonomous',scope:'workflow',head:'abc',title:'Parent',status:'accepted',criteria:[c],next:[],records:[],
+    events:[{criterion:'i',ticketNode:'child',revision:1}],schedule:{requests:[],steps:[
+      {criterion:'i',action:'stop',reason:'accepted',next:'本项验收完成'}]},
+    progressSummary:{rows:[{id:'i',status:'accepted',prior:{revision:1,head:'abc',proofs:[]},issues:[],triggers:[],blocked:[]}],
+      tasks:[{criteria:['i'],proof:'done'}],removed:[],plan:[],counts:{tasks:1,implemented:1,total:1,historical:1,current:1}}}
+  const extra=[{number:51,key:'51',title:'Child',state:'OPEN',type:'issue',parentKey:'42',labels:[],blockedBy:[]}]
+  const {doc,until,messages,changes}=await boardClient(t,'codex',true,undefined,extra,false,undefined,{runs:[run],english,remote:false})
+  const parent=()=>doc.querySelector('[data-board-item="42"]')
+  await until(()=>parent()?.querySelector('[data-check-detail]'))
+  parent().querySelector('button[aria-expanded]').click()
+  await until(()=>doc.querySelector('[data-board-item="51"] [data-check-detail]'))
+  parent().querySelector('[data-open-acceptance]').click()
+  await until(()=>doc.querySelector('[data-quality-center] [data-check-detail]'))
+  for(const selector of ['[data-quality-center]','[data-board-checks="42"]','[data-board-checks="51"]']){
+    const text=doc.querySelector(selector+' [data-check-detail]').textContent
+    assert.match(text,english?/Verify remote status/:/核查远端状态/)
+    assert.doesNotMatch(text,/本项验收完成|Check delivery|Locally passed|核对交付记录|本地通过|accepted/)
+  }
+  assert.match(parent().textContent,/—\/1/)
+  assert.deepEqual([messages,changes],[[],[]])
+})
+
+test('compact input changes the shared id and ships in the DSH package',async t=>{
+  const {cp,appendFile}=await import('node:fs/promises')
+  const {pathToFileURL}=await import('node:url')
+  const {factoryBuildId}=await import('./build-factory.mjs')
+  const {buildDshPackage}=await import('../dsh-port/build.mjs')
+  const dir=await mkdtemp(join(tmpdir(),'msd-id-'))
+  t.after(()=>rm(dir,{recursive:true,force:true}))
+  for(const name of ['shared/mattskillsdeck','vendor','prototypes/dsh-port','prototypes/upstream-port']){
+    await cp(new URL('../../'+name,import.meta.url),join(dir,name),{recursive:true,
+      filter:file=>!/[\\/](node_modules|dist|\.scratch)$/.test(file)})
+  }
+  const {staging,build}=await buildDshPackage({root:dir})
+  const path='prototypes/upstream-port/compact-board.mjs'
+  const id=await factoryBuildId()
+  const getId=async root=>(await import(pathToFileURL(join(root,'prototypes/upstream-port/build-factory.mjs')))).factoryBuildId()
+  assert.equal(await getId(staging),id)
+  await appendFile(join(dir,path),'\n// board only\n')
+  assert.notEqual(await getId(dir),id)
+  assert.ok(build.artifact.packedFiles.includes(path))
 })
