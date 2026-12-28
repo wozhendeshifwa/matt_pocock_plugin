@@ -580,6 +580,7 @@ export function pressureGuardTask(owner, agent) {
     }
     const undelivered = active?.closed === 'ended' || active?.stage === 'not_sent'
     const key=taskKey(bound, agent.id, origin)
+    const task={key,workspaceRoot:bound.root,...(prior?.continuity && {followFactory:true}),...(bound.ordinary && {ordinary:true})}
     const marker=!active && reservation(state,key)
     const sent=marker && lstatSync(marker,{throwIfNoEntry:false})
     const archived=prior && receiptPath(state,agent.id)
@@ -587,15 +588,14 @@ export function pressureGuardTask(owner, agent) {
     if (!active && (sent || forwarded)) {
       let failed=false
       try { failed=!!sent && readPhase(marker+'.not-sent')===readPhase(marker) } catch {}
-      return {key,workspaceRoot:bound.root,monitoring:!failed,...(failed && {undelivered:true})}
+      return {...task,monitoring:!failed,...(failed ? {undelivered:true} : {restoreMonitor:true})}
     }
     if (bound.nextRevision && !active) {
       try {
         if (lstatSync(bound.nextRevision,{throwIfNoEntry:false})) return {key,needsRecheck:true}
       } catch { return {key,needsRecheck:true} }
     }
-    return { ...(prior?.continuity && {followFactory:true}), ...(bound.ordinary && {ordinary:true}), key, monitoring: !!active && !undelivered,
-      workspaceRoot: bound.root, ...(undelivered && { undelivered: true }) }
+    return { ...task, monitoring: !!active && !undelivered, ...(undelivered && { undelivered: true }) }
   } catch { return null }
 }
 
@@ -838,7 +838,7 @@ function restoredDelivery(state,caller,file) {
   const marker=reservation(state,task.key)
   const target=readPhase(marker+'.target')
   const {record}=storedReceiver(receiptPath(state,target))
-  requireMatch(record.source===caller.id && record.target===target && record.file===file &&
+  requireMatch(record.source===caller.id && record.target===target && (file===undefined || record.file===file) &&
     record.digest===readPhase(marker) && taskKey(record,caller.id,record.origin)===task.key)
   verifyRoot(state.ctx,caller,record)
   return record
@@ -1003,13 +1003,16 @@ export async function dispatchPressureCheckpoint(owner, agent, signal, key, file
 // on this exact delivery and read its durable receipt through the normal path.
 export async function waitForPressureReceipt(owner,agent,signal,file) {
   const state=runtimes.get(owner)
-  const record=state?.outgoing.get(agent.id)
-  requireMatch(record?.automatic && record.attempted && record.file===file)
+  const live=state?.outgoing.get(agent.id)
+  const record=live ?? restoredDelivery(state,agent,file)
+  requireMatch(record?.automatic && record.attempted && (file===undefined || record.file===file))
   const until=Date.now()+maxAge
   while (Date.now()<until) {
     signal.throwIfAborted()
-    requireMatch(runtimes.get(owner)===state && state.outgoing.get(agent.id)===record && !pending(agent))
-    const observed=await inspect(state,record,agent,signal)
+    requireMatch(runtimes.get(owner)===state && state.outgoing.get(agent.id)===live && !pending(agent))
+    const current=live ?? restoredDelivery(state,agent,record.file)
+    requireMatch(current?.target===record.target && current.messageId===record.messageId)
+    const observed=await inspect(state,current,agent,signal)
     if (!['queued','running','unknown'].includes(observed.status)) return observed
     const timer=commandDeadline(state.ctx.get('timer'),750,signal)
     try { await timer.promise } finally { await timer.dispose() }

@@ -218,12 +218,16 @@ export function registerContextPressure(ctx, owner = ctx, notify = desktopNotice
         notify('DSH',state)
       }
     }
-    if (state.locked && !task.monitoring && !task.undelivered) {
+    if (task?.restoreMonitor || (state.locked && !task.monitoring && !task.undelivered)) {
       if (s.pending?.key !== task.key) {
         const seq = agent.session.seq
         const summary = '上下文触线，已停止新业务。回查来源会话至事件序号 ' + seq +
           ' 前的原始目标、最新授权与暂停、最后工具结果及未决写入。先核实进度和在途结果，勿重复执行。无法确认则停止。'
         const attempt = async () => {
+          if (task.restoreMonitor) {
+            const ack=await waitForPressureReceipt(owner,agent,signal)
+            return {delivery:'已恢复监看',ack}
+          }
           const snapshot = await save.execute({summary}, {agent, signal, automatic:automaticSave})
           if (snapshot.status !== 'saved' || signal.aborted || agent.session.seq !== seq ||
               active(agent)?.key !== task.key) return {delivery:'blocked'}
