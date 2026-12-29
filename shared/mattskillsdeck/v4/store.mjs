@@ -422,6 +422,11 @@ async function append(dir, entry, inventory, historySize, verify) {
   }
 }
 
+function readRegistrations(state,run,folder){
+  return registrations(folder,run,state.log,{directory,readLocal,
+    digest:proof=>proofDigest(state.dir,run.events[0].revision,proof)})
+}
+
 async function scheduled(state, command) {
   const result = snapshot(state,command)
   const current = async () => (await revisionsIn(state.dir)).length === result.revision &&
@@ -436,7 +441,7 @@ async function scheduled(state, command) {
     const original = await inspect(baseline) ? JSON.parse(await readLocal(baseline, 64 * 1024 ** 2)) : null
     const selected = command?.map === run.map ? command : null
     const entry = selected && state.log.at(-1)
-    const receipts=await registrations(folder,run,state.log,{directory,readLocal})
+    const receipts=await readRegistrations(state,run,folder)
     if (receipts.length) run.registrations=receipts
     const skip=new Set()
     if (selected?.op==='resume') {
@@ -626,7 +631,7 @@ export async function writeFactory(root, command, verify, identify) {
   const prior=runs.find(r=>r.map===command.map)
   if(prior && startsWork(command)){
     const folder=join(state.dir,revisionName(prior.events[0].revision))
-    prior.registrations=await registrations(folder,prior,state.log,{directory,readLocal})
+    prior.registrations=await readRegistrations(state,prior,folder)
     if(pendingFor(prior,command.criterion,state.head).length) throw Error('实测待登记，仅原会话重试登记，禁止重新派发。')
     if(failureBudget(prior,command.criterion).exhausted) throw Error('连续失败，自动返工预算耗尽，请人工核查并提交复测结果。')
     const gaps=preflight(prior,prior.criteria.find(item=>item.id===command.criterion),state.head)

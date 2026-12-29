@@ -49,7 +49,13 @@ async function accepted(t){
     await writeFile(join(root,file),'观察结果 '+criterion+' '+round)
     const proof=file+':1'
     await add({op:'counter',criterion,caseId:'boundary',action:'verify',actor:'tester',result:'pass',actual:'观察到返回零',proof})
-    for(const kind of ['test','spec','quality'])await add({op:'evidence',criterion,kind,actor:'fixture-'+kind,result:'pass',proof})
+    for(const kind of ['test','spec','quality']){
+      const run=await add({op:'evidence',criterion,kind,actor:'fixture-'+kind,result:'pass',proof})
+      if(kind==='spec' && round>1){
+        const step=run.schedule.steps.find(s=>s.criterion===criterion)
+        assert.deepEqual([step.action,step.kinds],['review',['quality']])
+      }
+    }
   }
   for(const criterion of ids){
     await add({op:'progress',criterion,state:'ready',actor:'author',note:'实现 '+criterion,

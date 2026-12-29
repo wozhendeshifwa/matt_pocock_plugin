@@ -1,6 +1,7 @@
 import { automaticRepairLimit } from './run.mjs'
 import { preflight } from './preflight.mjs'
-import { nativeMethod } from './native-check.mjs'
+import {missingIntegrationReviews} from './acceptance-gate.mjs'
+import { nativeMethod, endorsementGaps } from './native-check.mjs'
 
 export function pendingFor(run,id,head) {
   return (run.registrations ?? []).filter(r=>r.criterion===id && r.head===head && r.status==='pending')
@@ -20,19 +21,6 @@ export function failureBudget(run,id) {
   return {outstanding,exhausted:outstanding.some(f=>f.count>automaticRepairLimit)}
 }
 
-// Missing reviews are routed from item.missing. A recorded generic review
-// cannot endorse a host observation, even if the review itself passed.
-function invalidEndorsement(item,head,ready) {
-  const test=item.evidence.find(e=>e.kind==='test')
-  const signs=item.evidence.filter(e=>['spec','quality'].includes(e.kind))
-  const hosts=item.needs.filter(k=>['codex','dsh'].includes(k))
-  return item.sourceGaps?.length || signs.some(e=>
-    !test || test.head!==head || test.revision<=ready || e.revision<=test.revision ||
-    e.head!==head || e.integration!==test.integration || e.unverified || e.result!=='pass' ||
-    hosts.some(h=>!e.certification?.planHosts?.[h] ||
-      e.certification.planHosts[h]!==signs[0].certification?.planHosts?.[h]))
-}
-
 function stepFor(run,item,head) {
   const id=item.id
   const step=(action,reason,next,details={})=>({criterion:id,action,reason,next,...details})
@@ -50,8 +38,7 @@ function stepFor(run,item,head) {
   const row=run.progressSummary.rows.find(r=>r.id===id)
   const {redo,state,reasons}=row.revalidation
   if(item.status==='accepted') {
-    const missing=['spec','quality'].filter(kind=>!run.criteria.some(c=>c.dependsOn.includes(id)) &&
-      !item.evidence.some(e=>e.kind===kind && e.head===head && e.result==='pass' && !e.unverified))
+    const missing=run.criteria.some(c=>c.dependsOn.includes(id))?[]:missingIntegrationReviews(item,head)
     if(missing.length && run.status!=='accepted') return step('review','integration','独立复核当前集成版本',{kinds:missing})
     return step('stop','accepted','本项验收完成')
   }
@@ -69,6 +56,10 @@ function stepFor(run,item,head) {
   const gaps=preflight(run,item,head)
   if(gaps.length) return step('blocked','preflight',gaps[0],{gaps})
   if(item.status==='blocked') return step('blocked','checkpoint',item.note ?? '核查解除条件')
+  const lost=run.registrations?.find(r=>r.criterion===id && r.head===head && r.status==='invalidated' &&
+    !r.revision && r.proofState==='missing-or-changed')
+  if(lost)return step('verify','registration-source','暂存原件缺失或已变化，请重新取证并使用新请求登记',
+    {kind:lost.kind,actor:lost.actor,requestId:lost.requestId})
   if(!item.counters.length) return step('define','counter','先定义反例')
   if(revoked) {
     if(run.head!==head) return step('blocked','version','版本已变化，核实当前计划和工作区后再排队')
@@ -87,28 +78,42 @@ function stepFor(run,item,head) {
   const review=()=>step('review','independent','由对应的独立审查者分别复核',
     {kinds:independent ? reviews.slice(0,1) : reviews})
   const prerequisite=k=>k==='test' || k.startsWith('counter:')
+  const prerequisites=()=>redo.filter(p=>p.requestId ?
+    run.schedule.requests.find(r=>r.id===p.requestId)?.check.originals.some(o=>o.criterion===id && prerequisite(o.method)):
+    prerequisite(p.method))
+  const checkSigns=()=>{
+    const test=item.evidence.find(e=>e.kind==='test')
+    const binding=test?.certification?.binding
+    const kinds=(!binding || test.head!==head || test.revision<=ready || item.sourceGaps?.length) ?
+      ['spec','quality'] : endorsementGaps(item,binding)
+    if(kinds.length)return step('blocked','endorsements','核对当前版本的两份独立签署和计划指定宿主的实测摘要',{kinds})
+  }
   if(failure) {
     const repaired=ready>failure.revision
     const hostRetry=independent && hosts.includes(failure.kind)
     if(repaired && (reviews.includes(failure.kind) || hostRetry)) {
       if(item.missing.some(prerequisite)) return step('verify','review-prerequisites','先复测反例和测试，再独立复审',
-        {redo:redo.filter(p=>prerequisite(p.method))})
+        {redo:prerequisites()})
       if(reviews.length && (independent || reviews.length===item.missing.length)) return review()
       if(!hostRetry) return step('verify','missing','先补齐实测结果再独立复审',{redo:redo.filter(p=>!reviews.includes(p.method))})
-      if(invalidEndorsement(item,head,ready))
-        return step('blocked','endorsements','核对当前版本的两份独立签署和双端实测摘要')
+      const gap=checkSigns()
+      if(gap)return gap
     }
     return repaired ? step('retest','repaired','按失败时的方法复测',failure)
       : step('repair','behavior','诊断返工后按原方法复测',failure)
   }
   if(item.status==='rework') return step('repair','check','修复并复测失败场景',{redo})
-  if(['unknown','recheck'].includes(state) || item.status==='stale')
-    return step('revalidate',state,'按影响范围复验，依据不足时完整复测',{reasons,redo})
   const blocked=row.issues.find(i=>i.status==='blocked')
   if(blocked) return step('blocked','check',blocked.reason)
   if(item.status==='prepared') return step('implement','prepared','按当前目标和授权实施')
   if(reviews.length && (reviews.length===item.missing.length || independent && !item.missing.some(prerequisite)))
     return review()
+  if(independent && item.missing.some(k=>hosts.includes(k)) && !item.missing.some(prerequisite)){
+    const gap=checkSigns()
+    if(gap)return gap
+  }
+  if(['unknown','recheck'].includes(state) || item.status==='stale')
+    return step('revalidate',state,'按影响范围复验，依据不足时完整复测',{reasons,redo})
   return step('verify','missing','逐项实测并登记缺失结果',{redo})
 }
 
@@ -129,7 +134,7 @@ export function routeWork(run,head,revision) {
     } else if(['register','blocked'].includes(step.action)) {
       run.available=run.available.filter(id=>id!==step.criterion)
     }
-    if(!['pending','repair-limit','registration-limit','revoked'].includes(step.reason)) continue
+    if(!['pending','registration-source','repair-limit','registration-limit','revoked'].includes(step.reason)) continue
     const prefix=step.criterion+' · '
     run.next=[...run.next.filter(s=>!s.startsWith(prefix)),prefix+step.next]
     run.nextEn=[...run.nextEn.filter(s=>!s.startsWith(prefix)),prefix+step.reason+' · '+step.action]

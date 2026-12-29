@@ -123,7 +123,14 @@ test('resume a paused rehearsal, repair a counterexample and verify a correction
   const suspended=await factoryOperation(cwd,true,command({op:'pause',requestId:'pause-registration'}))
   assert.equal(route(suspended.runs[0]).reason,'paused')
   assert.ok(!suspended.runs[0].registrations.find(r=>r.requestId===submission.requestId).retry)
-  const resumedRun=(await factoryOperation(cwd,true,command({op:'resume'}))).runs[0]
+  const file=join(cwd,submission.proof.slice(0,-2))
+  await writeFile(file,'changed after staging')
+  const invalid=(await factoryOperation(cwd,true,command({op:'resume'}))).runs[0]
+  const lost=invalid.registrations.find(r=>r.requestId===submission.requestId)
+  assert.deepEqual([lost.status,lost.proofState,lost.retry],['invalidated','missing-or-changed',undefined])
+  assert.equal(route(invalid).reason,'registration-source')
+  await writeFile(file,submission.actual)
+  const resumedRun=(await factoryOperation(cwd,false)).runs[0]
   assert.deepEqual(route(resumedRun),route(before))
   const pending=resumedRun.registrations.find(r=>r.status==='pending')
   assert.equal(pending.kind,'counter:without-parent')

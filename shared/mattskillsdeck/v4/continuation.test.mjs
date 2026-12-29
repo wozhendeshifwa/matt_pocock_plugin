@@ -44,6 +44,13 @@ test('failed review must restore counter and test before another review',async t
   const tested=await report('test','pass')
   assert.deepEqual([ready,restored,tested].map(r=>step(r).action),['verify','verify','review'])
   assert.deepEqual(step(ready).redo.map(x=>x.method).sort(),['counter:resume','test'])
+  const {routeWork}=await import('./continuation.mjs')
+  const request={id:'adopted',check:{originals:[{criterion:'one',method:'counter:resume'}]}}
+  ready.schedule.requests.push(request)
+  const redo={method:'counter',requestId:request.id,criteria:['one']}
+  ready.progressSummary.rows[0].revalidation.redo=[redo]
+  routeWork(ready,ready.head,1)
+  assert.deepEqual(step(ready).redo,[redo])
   assert.deepEqual(step(restored).redo.map(x=>x.method),['test'])
   assert.equal((await report('spec','pass')).status,'ready')
 })
