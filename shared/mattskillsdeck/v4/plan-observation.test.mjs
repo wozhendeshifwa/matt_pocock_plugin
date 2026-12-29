@@ -243,6 +243,12 @@ async function preparedFactory(t) {
   await apply(null,{op:'pause'})
   await apply(null,{op:'resume'})
   assert.equal(snapshot.runs[0].schedule.steps[0].reason,'preflight')
+  const {routeWork}=await import('./continuation.mjs')
+  const blocked=structuredClone(snapshot.runs[0])
+  blocked.registrations=[{criterion:'c',head:snapshot.head,status:'invalidated',proofState:'missing-or-changed'}]
+  routeWork(blocked,snapshot.head,snapshot.revision)
+  assert.equal(blocked.schedule.steps[0].reason,'preflight')
+  assert.match(blocked.next.join(' '),/environment/)
   assert.deepEqual(snapshot.runs[0].available,[])
   for(const condition of plan.conditions) for(const check of condition.checks) await confirm(condition,check,true)
   assert.equal(snapshot.runs[0].schedule.steps[0].action,'requeue')
@@ -347,6 +353,11 @@ test('factory seals both independent originals before the owner reports either h
   await sign('spec',2,'核实多次点击、焦点落点和设计预期相符')
   routes.push(snapshot.runs[0].schedule.steps[0])
   await assert.rejects(apply(actor,reports.codex),/签署/)
+  const generic=await save('initial-generic','首次仅审阅窗口重入保护，未核实双端观测')
+  await apply('codex-'+'5'.repeat(64),{...evidence,kind:'quality',proof:generic})
+  const gap=snapshot.runs[0].schedule.steps[0]
+  assert.deepEqual([gap.reason,gap.kinds],['endorsements',['quality']])
+  await assert.rejects(apply(actor,reports.codex),/签署/)
   await sign('quality',3,'审阅窗口打开的重入保护和焦点回归')
   routes.push(snapshot.runs[0].schedule.steps[0])
   assert.deepEqual(routes.map(s=>[s.action,s.kinds]),[['review',['spec']],['review',['quality']],['verify',undefined]])
@@ -374,7 +385,7 @@ test('factory seals both independent originals before the owner reports either h
   const read=async ()=>(await readFactory(root)).runs[0]
   assert.equal((await read()).status,'accepted',JSON.stringify(snapshot.runs[0].schedule.gate))
   const {registrations}=await read()
-  assert.equal(registrations.length,6)
+  assert.equal(registrations.length,7)
   for (const receipt of registrations) {
     assert.equal(receipt.status,'registered')
     assert.deepEqual(receipt.conditions,['window','focus'])

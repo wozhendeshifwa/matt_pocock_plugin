@@ -110,7 +110,7 @@ async function client(t, host, draftsAvailable = true, delayedSnapshots, extra =
       return {binding:'test-project',lookup:{target:{number,parent,kind:parent===null?'standalone':'child'},title:row.title}}
     }
     if (payload.verifyTarget === 'board:fixture/repo:42') return {binding:'test-project',
-      lookup:{status:{current:reload?.remote,projectId:state.projectId,revision:state.revision,head:state.head,repo:'fixture/repo',at:'2026-12-20',lines:['关闭 2/2 · 本地验收 0/2']},target:{number:42,kind:'map',parent:null},title:issue.title,specification:'Map body'}}
+      lookup:{status:{current:reload?.remote,children:reload?.children,projectId:state.projectId,revision:state.revision,head:state.head,repo:'fixture/repo',at:'2026-12-20',lines:['关闭 2/2 · 本地验收 0/2']},target:{number:42,kind:'map',parent:null},title:issue.title,specification:'Map body'}}
     if (write) {
       changes.push(payload.command)
       state.revision++
@@ -806,6 +806,7 @@ for(const host of ['codex','dsh'])test(host+' quality filters survive refresh an
   assert.equal(center().querySelector('[aria-label="全部票据"]').value,'51')
   Object.assign(item,{missing:[],status:'accepted'})
   summary.rows[0].status='accepted'
+  summary.rows[0].revalidation={state:'current'}
   summary.counts.current=1
   state.revision++
   const refresh=()=>[...doc.querySelectorAll('.msd-v4 button')].find(b=>b.textContent==='刷新').click()
@@ -1058,7 +1059,7 @@ test(host+' gapHistory narrow '+(english?'en':'zh')+' board and center read the 
     missing:i===6?['quality','spec','test']:i===4?['quality']:[],
     plan:{conditions:[{id:'v'+i,requirement:'condition '+i,checks:[{id:'sample',method:i===3?'unsupported':'independent'}]}]}
   }))
-  const rows=criteria.map(({id,status},i)=>({id,status,issues:[],triggers:[],blocked:[],
+  const rows=criteria.map(({id,status},i)=>({id,status,revalidation:{state:i===7?'current':i===6?'recheck':'unaccepted'},issues:[],triggers:[],blocked:[],
     prior:i>=6?{head:'prior-build',revision:9,proofs:[{kind:'test',proof:'old.log'}]}:undefined}))
   const tasks=criteria.map(({id},i)=>({id,criteria:[id],proof:i>=4?'done':undefined}))
   const run={runId:'local',nodes:['map'],map:'42',target:{kind:'map',number:42,parent:null},strategy:'standard',
@@ -1158,16 +1159,16 @@ test('failure budget preserves manualProof and repeated failure details in Engli
   assert.match(englishStep({...step,exhausted:true,outstanding:[{kind:'test',count:3,proof:'failed.log'}]}),/test.*3.*failed.log/)
 })
 
-for(const english of [false,true])test('remote conflict masks accepted child and parent on both surfaces '+english,async t=>{
+for(const english of [false,true])for(const remote of [false,true])test('remote conflict masks accepted child and parent on both surfaces '+english+' parent current '+remote,async t=>{
   const c={id:'i',text:'#51 child',status:'accepted',missing:[],evidence:[],counters:[],dependsOn:[],needs:['spec']}
   const run={runId:'local',nodes:['map'],map:'42',target:{kind:'map',number:42,parent:null},strategy:'standard',
     mode:'autonomous',scope:'workflow',head:'abc',title:'Parent',status:'accepted',criteria:[c],next:[],records:[],
     events:[{criterion:'i',ticketNode:'child',revision:1}],schedule:{requests:[],steps:[
       {criterion:'i',action:'stop',reason:'accepted',next:'本项验收完成'}]},
-    progressSummary:{rows:[{id:'i',status:'accepted',prior:{revision:1,head:'abc',proofs:[]},issues:[],triggers:[],blocked:[]}],
+    progressSummary:{rows:[{id:'i',status:'accepted',revalidation:{state:'current'},prior:{revision:1,head:'abc',proofs:[]},issues:[],triggers:[],blocked:[]}],
       tasks:[{criteria:['i'],proof:'done'}],removed:[],plan:[],counts:{tasks:1,implemented:1,total:1,historical:1,current:1}}}
   const extra=[{number:51,key:'51',title:'Child',state:'OPEN',type:'issue',parentKey:'42',labels:[],blockedBy:[]}]
-  const {doc,until,messages,changes}=await boardClient(t,'codex',true,undefined,extra,false,undefined,{runs:[run],english,remote:false})
+  const {doc,until,messages,changes}=await boardClient(t,'codex',true,undefined,extra,false,undefined,{runs:[run],english,remote,children:remote?[{number:51,current:false}]:[]})
   const parent=()=>doc.querySelector('[data-board-item="42"]')
   await until(()=>parent()?.querySelector('[data-check-detail]'))
   parent().querySelector('button[aria-expanded]').click()
@@ -1180,6 +1181,31 @@ for(const english of [false,true])test('remote conflict masks accepted child and
     assert.doesNotMatch(text,/本项验收完成|Check delivery|Locally passed|核对交付记录|本地通过|accepted/)
   }
   assert.match(parent().textContent,/—\/1/)
+  assert.deepEqual([messages,changes],[[],[]])
+})
+
+test('a reopened child run stays unverified after navigating from the map to its recheck plan',async t=>{
+  const run={runId:'local',nodes:['child','map'],map:'51',target:{kind:'child',number:51,parent:42},
+    strategy:'standard',mode:'interactive',scope:'workflow',head:'abc',title:'Child',status:'accepted',
+    criteria:[{id:'i',text:'child',status:'accepted',missing:[],evidence:[],counters:[],dependsOn:[],needs:['spec']}],
+    next:[],records:[],events:[],schedule:{requests:[]},
+    progressSummary:{rows:[{id:'i',status:'accepted',revalidation:{state:'current'},issues:[],triggers:[],blocked:[]}],
+      tasks:[{criteria:['i'],proof:'done'}],removed:[],plan:[],counts:{tasks:1,implemented:1,total:1,historical:1,current:1}}}
+  const extra=[{number:51,key:'51',title:'Child',state:'OPEN',type:'issue',parentKey:'42',labels:[],blockedBy:[]}]
+  const {doc,until,messages,changes}=await boardClient(t,'codex',true,undefined,extra,false,undefined,
+    {runs:[run],english:true,remote:true,children:[{number:51,current:false}]})
+  const open='[data-board-item="42"] [data-open-acceptance]'
+  await until(()=>doc.querySelector(open))
+  doc.querySelector(open).click()
+  const locate='[data-quality-center] [data-quality-state="stale"] button'
+  await until(()=>doc.querySelector(locate))
+  doc.querySelector(locate).click()
+  await until(()=>doc.querySelector('[data-recheck-plan]'))
+  const text=doc.querySelector('.msd-v4').textContent
+  assert.match(text,/Refresh to check current status/)
+  assert.doesNotMatch(text,/Accepted\. Check delivery records/)
+  assert.doesNotMatch(doc.querySelector('[data-recheck-plan]').textContent,/Locally passed|Check delivery/)
+  assert.equal(doc.querySelector('[data-quality-center] [data-quality-state="passed"]'),null)
   assert.deepEqual([messages,changes],[[],[]])
 })
 

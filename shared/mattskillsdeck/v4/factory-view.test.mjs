@@ -300,6 +300,7 @@ function withCurrentSummary(value) {
     progressSummary:{
       counts:{implemented:0,tasks:value.criteria.length,historical:0,total:value.criteria.length,current:value.criteria.filter(c=>c.status==='accepted').length},
       rows:value.criteria.map(({id,status,blockedBy})=>({id,status,head:base.head,
+        revalidation:{state:status==='accepted'?'current':'unaccepted'},
         blocked:blockedBy??[],issues:[],triggers:[]})),
       tasks:value.criteria.map(({id})=>({id,criteria:[id]})),plan:[],removed:[]
     }}
@@ -355,6 +356,11 @@ test('a missing reporter or a failed refresh cannot show an unqualified acceptan
   assert.match(f.doc.body.textContent, /待核对/)
   const accepted = withCurrentSummary({...run,status:'accepted',
     criteria:run.criteria.map(c=>({...c,status:'accepted',missing:[]}))})
+  const legacy=structuredClone(accepted)
+  delete legacy.progressSummary.rows[0].revalidation
+  f.api.snapshot = {...base,runs:[legacy]}
+  await f.click('刷新')
+  assert.doesNotMatch(f.doc.body.textContent,/已验收/)
   f.api.snapshot = {...base,runs:[accepted]}
   await f.click('刷新')
   assert.match(f.doc.body.textContent, /已验收/)

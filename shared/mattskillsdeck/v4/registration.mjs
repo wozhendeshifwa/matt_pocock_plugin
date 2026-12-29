@@ -133,6 +133,10 @@ export async function registrations(folder, run, log, io) {
     const entry=byRequest.get(intent.requestId)
     if (!entry) {
       const live=canRetry(run,intent,log.length)
+      if(live && intent.digest && await io.digest(intent.proof)!==intent.digest){
+        rows.push({...summary,status:'invalidated',proofState:'missing-or-changed'})
+        continue
+      }
       rows.push(live && run.paused ? {...summary,status:'suspended'} :
         live ? {...summary,status:'pending',retry:{...request,revision:log.length,registration:scope(intent)}}
         : {...summary,status:'invalidated'})

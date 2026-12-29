@@ -10,7 +10,9 @@ export function qualityState(snapshot,run,c){
   if(run.target.kind==='map'&&ticket(c)&&!run.events.some(e=>e.criterion===c.id&&e.ticketNode))return 'unknown'
   if(c.status!=='accepted'||c.missing?.length)return 'pending'
   const summary=run.progressSummary
-  return summary.counts.total>0&&summary.rows.find(r=>r.id===c.id)?.status==='accepted'?'passed':'unknown'
+  const row=summary.rows.find(r=>r.id===c.id)
+  if(!(summary.counts.total>0 && row?.status==='accepted' && row.revalidation?.state==='current'))return 'unknown'
+  return run.schedule?.steps?.some(s=>s.criterion===c.id && s.action==='review' && s.reason==='integration')?'pending':'passed'
 }
 
 // Each criterion belongs to exactly one run. A map aggregate is not another ticket.
@@ -97,14 +99,16 @@ export function qualityLabel(t,state){
 
 export function qualityView(React){
   const h=React.createElement
-  return function Quality({t,snapshot,selection,unavailable,onPlan,remote}){
+  return function Quality({t,snapshot,selection,unavailable,onPlan,remote,childrenChecked}){
     const initial={map:'',number:selection?.target?.kind==='child'?selection.map:'',state:''}
     const [filter,set]=React.useState(initial)
     const entries=qualityIndex(snapshot)
     const overview=overviewRows(snapshot)
     const target=selection?.target
     const invalid=new Set()
-    for(const e of entries)if(remote===false&&(e.number===target?.number||e.run.map===selection?.map)){
+    const staleChildren=new Set(childrenChecked?.filter(c=>!c.current).map(c=>c.number))
+    for(const e of entries)if(staleChildren.has(e.number) ||
+      remote===false&&(e.number===target?.number||e.run.map===selection?.map||e.parent===target?.number)){
       invalid.add(e.run)
       if(e.state==='passed')e.state='stale'
     }

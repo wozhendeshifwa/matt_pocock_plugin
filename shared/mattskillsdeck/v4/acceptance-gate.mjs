@@ -77,6 +77,11 @@ export function outstandingRepairs(run,taskId,history,requests,verification) {
   })
 }
 
+export function missingIntegrationReviews(item,head){
+  return ['spec','quality'].filter(kind=>
+    !item.evidence.some(e=>e.kind===kind&&e.head===head&&e.result==='pass'&&!e.unverified))
+}
+
 export function applyGate(run, history) {
   if (run.scope!=='workflow') return
   const {requests,decisions,taskId}=run.schedule
@@ -112,8 +117,7 @@ export function applyGate(run, history) {
     const intermediate=new Set(run.criteria.flatMap(item=>item.dependsOn))
     for (const item of run.criteria) {
       if (intermediate.has(item.id)) continue
-      const missing=['spec','quality'].filter(kind=>
-        !item.evidence.some(e=>e.kind===kind&&e.head===run.head&&e.result==='pass'&&!e.unverified))
+      const missing=missingIntegrationReviews(item,run.head)
       if (!missing.length) continue
       run.status='ready'
       run.next.push(item.id+' · 最新集成版本仍需独立审查 · '+missing.join(', '))

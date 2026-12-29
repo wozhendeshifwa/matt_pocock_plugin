@@ -286,28 +286,40 @@ export function bindPlanObservation(run, request, row, {actor,location,findings}
   return bindObservation(request,{...row,findings},{actor,location,field:'planReview',value})
 }
 
-// Check the active evidence, not a signature from an earlier test or repair.
-// A replacement review also invalidates any earlier native receipt on replay.
-export function reviewedPlan(item, event, row, revision) {
-  const current = event.certification?.binding
-  const hosts = item.needs.filter(kind=>Object.hasOwn(hostNames,kind))
-  const test = item.evidence.find(e=>e.kind==='test')
-  const signs = ['spec','quality'].map(kind=>item.evidence.find(e=>e.kind===kind))
-  const agreed = signs[0]?.certification?.planHosts
-  if (!current || !test || !agreed || agreed[event.kind] !== row.trace.value || !hosts.includes(event.kind)) return false
-  return [test,...signs,event].every(e=>{
-    const bound = e?.certification?.binding
-    if (!bound || !e.execution || e.result!=='pass' || e.unverified ||
-        e.head!==bound.head || e.integration!==bound.integration || e.ticketNode!==bound.ticket ||
-        e.actor!==bound.actor || e.kind!==bound.kind ||
-        !['projectId','runId','ticket','criterion','revision','repairRevision','head','integration']
-          .every(key=>bound[key]===current[key])) return false
-    if (!review(e.kind)) return true
-    const signed = e.certification.planHosts
-    return e.revision > test.revision && e.revision < revision &&
-      independent(item,e.kind,e.actor) && identity(e.actor)!==identity(event.actor) &&
-      hosts.every(host=>/^[a-f0-9]{64}$/.test(agreed[host]) && signed?.[host]===agreed[host])
+function matchesBinding(e,current){
+  const bound=e?.certification?.binding
+  return !!current && !!bound && e.execution && e.result==='pass' && !e.unverified &&
+    e.head===bound.head && e.integration===bound.integration && e.ticketNode===bound.ticket &&
+    e.actor===bound.actor && e.kind===bound.kind &&
+    ['projectId','runId','ticket','criterion','revision','repairRevision','head','integration']
+      .every(key=>bound[key]===current[key])
+}
+
+// Share the active signatures between routing and the final admission check.
+// Only admission can compare them to the actual incoming host observation.
+export function endorsementGaps(item,current,revision=Infinity) {
+  const hosts=item.needs.filter(kind=>Object.hasOwn(hostNames,kind))
+  const test=item.evidence.find(e=>e.kind==='test')
+  const roles=['spec','quality']
+  if(!matchesBinding(test,current)) return roles
+  const signatures=[]
+  const missing=roles.filter(kind=>{
+    const e=item.evidence.find(e=>e.kind===kind)
+    const signed=e?.certification?.planHosts
+    if(!matchesBinding(e,current) || !(e.revision>test.revision && e.revision<revision) ||
+       !independent(item,kind,e.actor) || identity(e.actor)===identity(current.actor) ||
+       !hosts.every(host=>/^[a-f0-9]{64}$/.test(signed?.[host])))return true
+    signatures.push(signed)
+    return false
   })
+  return !missing.length && hosts.some(h=>signatures[0][h]!==signatures[1][h]) ? roles : missing
+}
+
+export function reviewedPlan(item, event, row, revision) {
+  const current=event.certification?.binding
+  if(!matchesBinding(event,current) || !Object.hasOwn(hostNames,event.kind) || !item.needs.includes(event.kind) ||
+     endorsementGaps(item,current,revision).length)return false
+  return item.evidence.find(e=>e.kind==='spec').certification.planHosts[event.kind]===row.trace.value
 }
 
 // Only directly comparable measurements can pass. Unsupported predicates

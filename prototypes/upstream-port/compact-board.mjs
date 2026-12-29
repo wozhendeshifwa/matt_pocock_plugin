@@ -38,8 +38,10 @@ function CompactBoard({st,h,rows,render,fold,sort,include}){
       if(!detail||detail.revision!==overview?.revision)return
       saveChecks(previous=>{
         const invalid=new Set(previous?.overview===overview?previous.invalid:[])
-        if(detail.current===false)invalid.add(detail.number)
-        else if(detail.current===true)invalid.delete(detail.number)
+        for(const check of [detail,...detail.children??[]]){
+          if(check.current===false)invalid.add(check.number)
+          else if(check.current===true)invalid.delete(check.number)
+        }
         return {overview,invalid}
       })
     }
