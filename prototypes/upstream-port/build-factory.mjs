@@ -29,6 +29,9 @@ export async function factoryBuildId() {
     '../../../prototypes/upstream-port/compact-board.mjs',
     '../../../prototypes/upstream-port/aurora-board.mjs', '../issue-page-queries.mjs', '../../../prototypes/upstream-port/spec-list-client.mjs',
     '../../../prototypes/upstream-port/comment-pagination-client.mjs',
+    // A transport change can invalidate an otherwise identical cached panel.
+    '../../../prototypes/upstream-port/sidebar-server.mjs',
+    '../../../prototypes/upstream-port/sidebar-bridge.js',
     '../../../prototypes/upstream-port/theme.css', '../../../prototypes/upstream-port/bootstrap-client.mjs',
   ].sort()) {
     const source = await readFile(new URL(file, root), 'utf8')

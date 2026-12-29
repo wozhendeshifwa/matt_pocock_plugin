@@ -1168,4 +1168,11 @@ test('compact input changes the shared id and ships in the DSH package',async t=
   await appendFile(join(dir,path),'\n// board only\n')
   assert.notEqual(await getId(dir),id)
   assert.ok(build.artifact.packedFiles.includes(path))
+  for (const transport of ['sidebar-server.mjs', 'sidebar-bridge.js']) {
+    const file = 'prototypes/upstream-port/' + transport
+    const before = await getId(dir)
+    await appendFile(join(dir, file), '\n// transport only\n')
+    assert.notEqual(await getId(dir), before, file)
+    assert.ok(build.artifact.packedFiles.includes(file))
+  }
 })
