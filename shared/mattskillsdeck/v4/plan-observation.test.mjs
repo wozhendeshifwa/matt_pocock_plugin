@@ -317,7 +317,7 @@ for(const host of ['codex','dsh']) test(host+' failure restores prerequisites be
   assert.notEqual(current().runs[0].status,'accepted')
 })
 
-test('factory seals both independent originals before the owner reports either host and audits them on reload', async t=>{
+async function signedHostReports(t){
   const factory=await preparedFactory(t)
   const {root,counter,save}=factory
   let snapshot=factory.current()
@@ -372,6 +372,32 @@ test('factory seals both independent originals before the owner reports either h
   tampered.findings[0].location='other.md#L9'
   altered.proof=await save('altered',JSON.stringify({actual:tampered.actual,findings:tampered.findings}))
   await assert.rejects(apply(actor,{...altered,stageOnly:true}),/实测|签署|证据/)
+  return {apply,root,save,reports,builds,get snapshot(){return snapshot}}
+}
+for(const first of ['codex','dsh'])test('paired pending host receipts survive the other append, first '+first,async t=>{
+  const session=await signedHostReports(t)
+  const {apply,root,reports}=session
+  for(const kind of ['codex','dsh']){
+    await apply(actor,{...reports[kind],stageOnly:true,requestId:'host-'+kind})
+  }
+  if(first==='dsh'){
+    await apply(null,{op:'pause'})
+    await apply(null,{op:'resume'})
+  }
+  for(const kind of [first,first==='codex'?'dsh':'codex']){
+    const receipt=session.snapshot.runs[0].registrations.find(r=>r.requestId==='host-'+kind)
+    assert.equal(receipt.status,'pending',kind)
+    assert.equal(receipt.retry.requestId,'host-'+kind)
+    await apply(actor,receipt.retry)
+    if(kind===first)assert.notEqual(session.snapshot.runs[0].status,'accepted')
+  }
+  const confirmed=(await readFactory(root)).runs[0]
+  assert.equal(confirmed.status,'accepted')
+  for(const kind of ['codex','dsh'])assert.equal(confirmed.registrations.filter(r=>r.requestId==='host-'+kind&&r.status==='registered').length,1)
+})
+test('factory seals both independent originals before the owner reports either host and audits them on reload', async t=>{
+  const session=await signedHostReports(t)
+  const {apply,root,save,reports,builds}=session
   await apply(actor,reports.codex)
   const reverse=structuredClone(reports.codex)
   const [copied]=reverse.observation.checks
@@ -380,10 +406,10 @@ test('factory seals both independent originals before the owner reports either h
   copied.actual+=' '
   copied.proof=copied.trace.location='new.png#frame8'
   await assert.rejects(apply(actor,reverse),/冲突/)
-  assert.notEqual(snapshot.runs[0].status,'accepted')
+  assert.notEqual(session.snapshot.runs[0].status,'accepted')
   await apply(actor,reports.dsh)
   const read=async ()=>(await readFactory(root)).runs[0]
-  assert.equal((await read()).status,'accepted',JSON.stringify(snapshot.runs[0].schedule.gate))
+  assert.equal((await read()).status,'accepted',JSON.stringify(session.snapshot.runs[0].schedule.gate))
   const {registrations}=await read()
   assert.equal(registrations.length,7)
   for (const receipt of registrations) {

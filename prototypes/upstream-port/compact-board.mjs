@@ -42,7 +42,7 @@ function CompactBoard({st,h,rows,render,fold,sort,include}){
           if(check.current===false)invalid.add(check.number)
           else if(check.current===true)invalid.delete(check.number)
         }
-        return {overview,invalid}
+        return {overview,invalid,rows:detail.rows??(previous?.overview===overview?previous.rows:undefined)}
       })
     }
     el.addEventListener('msd-remote-check',receive)
@@ -140,7 +140,8 @@ function CompactBoard({st,h,rows,render,fold,sort,include}){
     const id=key(row)
     const all=children.get(id)||[]
     const nested=sort(all.filter(child=>!filtering||visible.has(key(child))||paths.has(key(child))))
-    const match=overview?.rows.filter(r=>r.number===Number(row.number)&&
+    const latest=checks?.overview===overview?checks?.rows:undefined
+    const match=(latest??overview?.rows)?.filter(r=>r.number===Number(row.number)&&
       (r.parent??null)===(parents.has(id)?Number(index.byId.get(parents.get(id))?.number):null))
     let run=match?.length===1&&!row.effortId?match[0]:null
     if(run&&checks?.overview===overview&&checks?.invalid.size){
