@@ -420,9 +420,14 @@ export function createFactoryView(React, extensions = {}) {
     React.useEffect(()=>{
       const origin=selection?.origin
       if(!origin?.isConnected||remote===undefined||!selection.target)return
+      // Proofs can disappear without a new revision. Share the newly read
+      // local projection, including blocked dependants with a known zero.
+      const rows=!stale&&!error&&!busy&&snapshot&&snapshot.projectId===original.projectId&&
+        snapshot.head===original.head&&snapshot.revision===original.revision
+        ?overviewRows(snapshot):undefined
       origin.dispatchEvent(new CustomEvent('msd-remote-check',{bubbles:true,
-        detail:{number:selection.target.number,current:remote,children:original.children,revision:original.revision}}))
-    },[selection,original,remote])
+        detail:{number:selection.target.number,current:remote,children:original.children,revision:original.revision,rows}}))
+    },[selection,original,remote,snapshot,stale,error,busy])
     const board=selection?.map===map?original:null
     const outdated=board&&(stale||error||busy||board.projectId!==snapshot?.projectId||
       board.head!==snapshot?.head||board.revision!==snapshot?.revision)

@@ -218,6 +218,7 @@ test('pending integration review preserves history but does not show complete on
 
 test('a child run stays visible through a map without a local run, unless its parent was reopened',()=>{
   const {map,child,run,snapshot,read}=fixture()
+  child.parent={...map,subIssues:undefined}
   Object.assign(run,{map:'2',target:{kind:'child',number:2,parent:1},nodes:['B','A']})
   assert.match(boardLines(repo,run.target,snapshot,child).join('\n'),/本地验收 1\/1/)
   assert.match(read(),/#2 工厂 #2.*本地验收 1\/1/)
@@ -229,6 +230,21 @@ test('a child run stays visible through a map without a local run, unless its pa
   map.timelineItems=page()
   map.id='wrong'
   assert.match(read(),/#2 工厂 #2.*本地验收 \?\/1/)
+})
+
+for(const own of [true,false])test('direct child and map agree after a parent reopens, child run='+own,()=>{
+  const {map,child,run,snapshot,read}=fixture()
+  const direct={number:2,kind:'child',parent:1}
+  if(own)Object.assign(run,{map:'2',target:direct,nodes:['B','A']})
+  for(const [history,expected] of [[page(),'1/1'],[page({createdAt:'2026-01-01'}),'?/1'],[undefined,'?/1']]){
+    map.timelineItems=history
+    child.parent={...map,subIssues:undefined}
+    assert.ok(read().split('\n').some(l=>l.startsWith('#2 工厂')&&l.includes('本地验收 '+expected)))
+    for(const en of [true,false]){
+      const lines=boardLines(repo,direct,snapshot,child,new Set(),[],en?(_,s)=>s:undefined)
+      assert.ok(lines.some(l=>l.includes((en?'Local acceptance at read time ':'本地验收 ')+expected)),lines.join('\n'))
+    }
+  }
 })
 
 test('a same-revision evidence gap or stale observation invalidates an earlier positive child check',()=>{

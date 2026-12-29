@@ -110,7 +110,8 @@ export function boardLines(repo,target,snapshot,issue,commits=new Set(),checks=t
   const valid=role(issue)===target.kind&&same(issue,repo)&&issue.number===target.number&&
     (target.parent==null?issue.parent===null:same(issue.parent,repo)&&issue.parent.number===target.parent)
   if(!valid) return [t('GitHub 身份或父关系冲突 · 只读，请核对仓库及原生关系','GitHub identity or parent conflict. Read only. Verify the repository and parent')]
-  const parentInvalid=map&&!parentAllowsChildren(snapshot,issue,repo)
+  const parentInvalid=map?!parentAllowsChildren(snapshot,issue,repo):
+    target.kind==='child'&&!parentAllowsChildren(snapshot,issue.parent,repo)
   const overview=overviewRows(snapshot)
   const page=issue.subIssues
   const children=map?page?.nodes??[]:[]
@@ -175,7 +176,9 @@ export async function readBoardStatus(root,repo,target,snapshot){
   const [owner,name]=repo.split('/')
   const query=`query($owner:String!,$name:String!,$n:Int!){repository(owner:$owner,name:$name){
     deployments(first:10){totalCount nodes{commitOid environment latestStatus{state createdAt}}}
-    issue(number:$n){${fields} ${target.kind==='map'?'subIssues(first:30){totalCount nodes{'+fields+'}}':''}}}}`
+    issue(number:$n){${fields}
+      ${target.kind==='child'?'parent{'+identity+'}':''}
+      ${target.kind==='map'?'subIssues(first:30){totalCount nodes{'+fields+'}}':''}}}}`
   const at=new Date().toISOString()
   const {projectId,head,revision}=snapshot
   let lines,linesEn,dependencies,focus,current,children,readOnly=true
@@ -186,9 +189,11 @@ export async function readBoardStatus(root,repo,target,snapshot){
     const issue=data.data.repository.issue
     const match=evidence(snapshot,issue,repo)
     current=target.kind==='map'?parentAllowsChildren(snapshot,issue,repo,match):
-      !!match.fresh&&!match.run?.paused&&overviewRows(snapshot).some(r=>r.number===issue.number&&r.counts?.current!=null)
+      !!match.fresh&&!match.run?.paused&&
+      (target.kind!=='child'||issue.parent?.number===target.parent&&parentAllowsChildren(snapshot,issue.parent,repo))&&
+      overviewRows(snapshot).some(r=>r.number===issue.number&&r.counts?.current!=null)
     if(match.child)focus={runId:match.run.runId,map:match.run.map,criterion:match.criteria[0].id,
-      current:!!match.fresh&&!match.criteria[0].sourceGaps?.length}
+      current:current&&!match.criteria[0].sourceGaps?.length}
     const commits=new Set()
     if(target.kind==='map')children=childChecks(snapshot,issue,repo)
     lines=boardLines(repo,target,snapshot,issue,commits,children)

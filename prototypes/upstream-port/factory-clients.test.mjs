@@ -1184,6 +1184,31 @@ for(const english of [false,true])for(const remote of [false,true])test('remote 
   assert.deepEqual([messages,changes],[[],[]])
 })
 
+test('same revision re-reads the blocked child when upstream evidence disappears',async t=>{
+  const criteria=['a','b'].map((id,i)=>({id,text:'#'+(51+i)+' child',status:'accepted',missing:[],evidence:[],counters:[],dependsOn:i?['a']:[],needs:['test']}))
+  const run={runId:'r',nodes:['map'],map:'42',target:{kind:'map',number:42,parent:null},strategy:'standard',mode:'interactive',
+    scope:'workflow',head:'abc',title:'Parent',status:'accepted',criteria,next:[],records:[],schedule:{requests:[]},
+    events:criteria.map(c=>({criterion:c.id,ticketNode:c.id})),
+    progressSummary:{rows:criteria.map(c=>({id:c.id,status:'accepted',revalidation:{state:'current'},issues:[],triggers:[],blocked:[]})),
+      tasks:criteria.map(c=>({criteria:[c.id],proof:'done'})),removed:[],plan:[],counts:{tasks:2,implemented:2,total:2,historical:2,current:2}}}
+  const extra=[51,52].map(number=>({number,key:String(number),title:'Child',state:'OPEN',type:'issue',parentKey:'42',labels:[],blockedBy:[]}))
+  const {doc,until,changes,messages}=await boardClient(t,'codex',true,undefined,extra,false,undefined,
+    {runs:[run],remote:true,children:[{number:51,current:false},{number:52,current:true}]})
+  const row=()=>doc.querySelector('[data-board-item="42"]')
+  const second=()=>row()?.querySelectorAll('[data-check-detail]')[1]?.textContent
+  await until(()=>second()?.includes('本地通过'))
+  criteria[0].sourceGaps=['test']
+  criteria[1].status='blocked'
+  criteria[1].blockedBy=['a']
+  run.progressSummary.rows[1].status='blocked'
+  run.progressSummary.counts.current=0
+  row().querySelector('[data-open-acceptance]').click()
+  await until(()=>doc.querySelector('[data-quality-center] [data-quality-state="blocked"]'))
+  await until(()=>second()?.includes('阻塞'))
+  assert.doesNotMatch(second(),/本地通过/)
+  assert.deepEqual([messages,changes],[[],[]])
+})
+
 test('a reopened child run stays unverified after navigating from the map to its recheck plan',async t=>{
   const run={runId:'local',nodes:['child','map'],map:'51',target:{kind:'child',number:51,parent:42},
     strategy:'standard',mode:'interactive',scope:'workflow',head:'abc',title:'Child',status:'accepted',
