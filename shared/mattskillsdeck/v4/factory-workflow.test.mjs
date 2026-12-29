@@ -116,12 +116,30 @@ test('resume a paused rehearsal, repair a counterexample and verify a correction
   assert.equal(staged.revision,submission.revision)
   const before=cli('status').runs[0]
   assert.equal(before.registrations.find(r=>r.result==='fail').status,'registered')
-  const pending=before.registrations.find(r=>r.status==='pending')
+  const route=run=>run.schedule.steps.find(s=>s.criterion==='preview')
+  assert.equal(route(before).action,'register')
+  assert.ok(!before.available.includes('preview'))
+  assert.throws(()=>progressFor('preview','running'),/待登记/)
+  const suspended=await factoryOperation(cwd,true,command({op:'pause',requestId:'pause-registration'}))
+  assert.equal(route(suspended.runs[0]).reason,'paused')
+  assert.ok(!suspended.runs[0].registrations.find(r=>r.requestId===submission.requestId).retry)
+  const file=join(cwd,submission.proof.slice(0,-2))
+  await writeFile(file,'changed after staging')
+  const invalid=(await factoryOperation(cwd,true,command({op:'resume'}))).runs[0]
+  const lost=invalid.registrations.find(r=>r.requestId===submission.requestId)
+  assert.deepEqual([lost.status,lost.proofState,lost.retry],['invalidated','missing-or-changed',undefined])
+  assert.equal(route(invalid).reason,'registration-source')
+  await writeFile(file,submission.actual)
+  const resumedRun=(await factoryOperation(cwd,false)).runs[0]
+  assert.deepEqual(route(resumedRun),route(before))
+  const pending=resumedRun.registrations.find(r=>r.status==='pending')
   assert.equal(pending.kind,'counter:without-parent')
   assert.equal(before.criteria[1].counters[0].status,'retest')
   cli('apply',pending.retry)
   const result=cli('apply',pending.retry)
-  assert.equal(result.revision,submission.revision+1)
+  assert.equal(result.revision,pending.retry.revision+1)
+  assert.equal(result.runs[0].events.filter(e=>e.criterion==='preview'&&e.state==='running').length,1)
+  assert.equal(route(result.runs[0]).action,'verify')
   assert.equal(result.runs[0].registrations.filter(r=>r.requestId===submission.requestId).length,1)
   const followed = await record('retro', {
     type: 'verify', suggestion: card.id, decisionId, evidenceId: result.runs[0].records.at(-1).requestId,

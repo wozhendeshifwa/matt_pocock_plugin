@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {boardLines,deploymentLines,unavailable} from './board-status.mjs'
+import {childChecks,boardLines,deploymentLines,unavailable} from './board-status.mjs'
 
 const repo='org/project'
 const repository={nameWithOwner:repo}
@@ -16,7 +16,7 @@ function fixture(){
     evidence:['spec','quality'].map(kind=>({kind,result:'pass',actor:kind}))}
   const run={map:'1',runId:'run',target,nodes:['A'],scope:'workflow',createdAt:'2025-01-01',head:'h',status:'running',
     criteria:[criterion],events:[{criterion:'i2',ticketNode:'B'}],execution:{i2:{phase:'accepted',integration:'sha'}},
-    progressSummary:{rows:[{id:'i2',status:'accepted',prior:{}}],tasks:[{criteria:['i2'],proof:'done'}],
+    progressSummary:{rows:[{id:'i2',status:'accepted',revalidation:{state:'current'},prior:{}}],tasks:[{criteria:['i2'],proof:'done'}],
       counts:{implemented:1,tasks:1,historical:1,current:1,total:1}}}
   const snapshot={projectId:'p',head:'h',revision:3,runs:[run]}
   return {map,child,run,snapshot,read:()=>boardLines(repo,target,snapshot,map).join('\n')}
@@ -37,8 +37,11 @@ test('map criterion history survives stale code and reopening while dependency b
   assert.match(read(),/#2 工厂 #1.*历史验收 1\/1.*本地验收 1\/1/)
   assert.doesNotMatch(read(),/等待/)
   child.timelineItems=page({createdAt:'2026-01-01'})
+  assert.deepEqual(childChecks(snapshot,map,repo),[{number:2,current:false}])
+  assert.match(read(),/#1 工厂 #1.*本地验收 \?\/1/)
   assert.match(read(),/等待 org\/project#2.*重开.*历史验收 1\/1.*本地验收 \?\/1/s)
   child.timelineItems=page()
+  assert.deepEqual(childChecks(snapshot,map,repo),[{number:2,current:true}])
   run.criteria[0].sourceGaps=['review']
   assert.match(read(),/等待.*本地验收 \?\/1.*待复核 accepted review/s)
   snapshot.head='changed'
@@ -130,4 +133,94 @@ test('execution and acceptance stay distinct after a worker commit on map 6',asy
   }
   run.paused=true
   assert.ok(overviewRows(snapshot).every(r=>r.execution==='paused'))
+})
+
+test('standalone and child gaps use the same snapshot without counting a parent twice or exporting retries',async()=>{
+  const {qualityIndex,overviewRows}=await import('./quality.mjs')
+  const {snapshot,run}=fixture()
+  const item=run.criteria[0]
+  Object.assign(item,{status:'ready',missing:['spec','quality'],sourceGaps:[]})
+  run.progressSummary.rows[0].status='ready'
+  run.progressSummary.counts.current=0
+  run.schedule={steps:[{criterion:'i2',action:'register',reason:'pending',next:'read back once'}]}
+  run.registrations=['h','old'].map(head=>({criterion:'i2',head,status:'pending',proof:head+'.log',retry:{secret:'do not export'}}))
+  const standalone=structuredClone(run)
+  Object.assign(standalone,{map:'3',runId:'solo',target:{kind:'standalone',number:3,parent:null},nodes:['C']})
+  standalone.criteria[0].text='standalone'
+  standalone.progressSummary.counts.implemented=null
+  snapshot.runs.push(standalone)
+  const before=structuredClone(snapshot)
+  const [map,child,solo]=overviewRows(snapshot)
+  assert.deepEqual(qualityIndex(snapshot).map(e=>e.number),[2,3])
+  assert.deepEqual(map.details,child.details)
+  assert.equal(map.counts.total,1)
+  assert.equal(solo.counts.implemented,null)
+  for(const row of [map,child,solo]){
+    assert.equal(row.counts.current,0)
+    assert.equal(row.counts.historical,1)
+    assert.deepEqual(row.details[0].missing,['spec','quality'])
+    assert.equal(row.details[0].pending.length,1)
+    assert.match(JSON.stringify(row),/h\.log/)
+    assert.doesNotMatch(JSON.stringify(row),/old\.log|secret|retry/)
+  }
+  assert.deepEqual(snapshot,before)
+  snapshot.head='changed'
+  for(const row of overviewRows(snapshot)){
+    assert.equal(row.counts.current,null)
+    assert.equal(row.counts.historical,1)
+    assert.equal(row.details[0].pending.length,0)
+    assert.equal(row.details[0].recheck,true)
+  }
+})
+
+test('a legacy snapshot preserves history and calls for a refresh before showing current counts',async()=>{
+  const {overviewRows}=await import('./quality.mjs')
+  const {snapshot,run}=fixture()
+  delete run.progressSummary.rows[0].revalidation
+  for(const row of overviewRows(snapshot)){
+    assert.equal(row.state,'unknown')
+    assert.equal(row.counts.current,null)
+    assert.equal(row.counts.historical,1)
+    assert.equal(row.details[0].action,'refresh')
+  }
+})
+
+test('a reopened child invalidates its map while a verified sibling keeps its own count',()=>{
+  const {snapshot,run,map,child,read}=fixture()
+  const sibling={...child,id:'C',number:3}
+  map.subIssues=page(child,sibling)
+  run.criteria.push({...run.criteria[0],id:'i3',text:'#3 sibling'})
+  run.events.push({criterion:'i3',ticketNode:'C'})
+  run.progressSummary.rows.push({...run.progressSummary.rows[0],id:'i3'})
+  run.progressSummary.tasks.push({criteria:['i3'],proof:'done'})
+  run.progressSummary.counts={implemented:2,tasks:2,historical:2,current:2,total:2}
+  child.timelineItems=page({createdAt:'2026-01-01'})
+  assert.deepEqual(childChecks(snapshot,map,repo),[{number:2,current:false},{number:3,current:true}])
+  assert.match(read(),/#1 工厂 #1.*本地验收 \?\/2/)
+  assert.match(read(),/#2 工厂 #1.*本地验收 \?\/1/)
+  assert.match(read(),/#3 工厂 #1.*本地验收 1\/1/)
+  map.subIssues=page(sibling)
+  assert.equal(childChecks(snapshot,map,repo)[0].current,false)
+})
+
+test('pending integration review preserves history but does not show complete on either row',async()=>{
+  const {overviewRows}=await import('./quality.mjs')
+  const {run,snapshot}=fixture()
+  run.schedule={steps:[{criterion:'i2',action:'review',reason:'integration',kinds:['quality']}]}
+  for(const row of overviewRows(snapshot)){
+    assert.equal(row.state,'pending')
+    assert.equal(row.counts.current,null)
+    assert.equal(row.counts.historical,1)
+    assert.equal(row.blocked,1)
+    assert.deepEqual(row.details[0].roles,['quality'])
+  }
+})
+
+test('reopened parent masks the child in the bilingual snapshot as well',()=>{
+  const {map,read,snapshot}=fixture()
+  map.timelineItems=page({createdAt:'2026-01-01'})
+  assert.match(read(),/#2 工厂 #1.*本地验收 \?\/1/)
+  const en=boardLines(repo,target,snapshot,map,new Set(),undefined,(_,english)=>english).join('\n')
+  assert.match(en,/#2 Factory #1.*Local acceptance at read time \?\/1/)
+  assert.doesNotMatch(en,/[\u4e00-\u9fff]/)
 })

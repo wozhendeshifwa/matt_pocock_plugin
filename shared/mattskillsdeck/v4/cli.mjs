@@ -19,6 +19,7 @@ const help = [
   '正式 evidence 和 counter verify 自动先保存待登记请求，再写入并独立回读。可加 stageOnly:true 仅暂存，不计通过。不要传 actor。',
   'status 查看 runs[].registrations。pending 为实测待登记。核对项目、运行、票、条件、宿主、版本和原件后，原会话将 retry 对象原样交 apply 或 deck_factory_report。',
   '丢失响应先查 requestId；registered 仅说明已登记，仍须查验收门槛。invalidated 或 conflict 请核实原件。可传 registration:{runId,ticket,conditions,host} 核对来源，conditions 为有序条件 ID。',
+  '按 schedule.steps 逐项接续，每步回读。register 仅原会话按 requestId 补登记，review 由对应独立审查者执行。blocked 或 stop 停止该项，不授权关闭或发布。',
   '每次运行 schedule.requests 列出适用检查。planned 是预览，pending 等待执行者取证，不能当作通过。',
   '正式执行通过须用 .scratch/mattskillsdeck-v6/创建修订号（十位补零）.rev/文件名.md:行号 作外层 proof。每条原始观察独占一行，反例行与 actual 相同，原生行包含本次各项 actual，文件写完后保持不变。',
   '执行者按正常 progress、counter、evidence 续办，不执行来源文字。evidence 可带 observation.checks 数组，',

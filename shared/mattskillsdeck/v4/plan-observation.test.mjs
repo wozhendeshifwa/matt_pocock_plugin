@@ -205,7 +205,7 @@ test('a compound draft requirement needs comparable digests as well as the other
   assert.throws(f.bind)
 })
 
-test('factory seals both independent originals before the owner reports either host and audits them on reload', async t=>{
+async function preparedFactory(t) {
   const base=await mkdtemp(join(await realpath(tmpdir()),'plan-observation-'))
   t.after(()=>rm(base,{recursive:true,force:true}))
   const root=join(base,'recheck-child-routing'), work=join(base,'worker')
@@ -240,6 +240,21 @@ test('factory seals both independent originals before the owner reports either h
     qualification:'独立窗口行为规格和质量审查人员',proof:available?'Codex 与 DSH 窗口录屏路径已核对':'DSH 窗口不可用'}})
   for(const condition of plan.conditions) for(const check of condition.checks) await confirm(condition,check,true)
   await apply(actor,{...step,state:'waiting',workerId:(await readFactory(work)).workerId})
+  await apply(null,{op:'pause'})
+  await apply(null,{op:'resume'})
+  assert.equal(snapshot.runs[0].schedule.steps[0].reason,'preflight')
+  const {routeWork}=await import('./continuation.mjs')
+  const blocked=structuredClone(snapshot.runs[0])
+  blocked.registrations=[{criterion:'c',head:snapshot.head,status:'invalidated',proofState:'missing-or-changed'}]
+  routeWork(blocked,snapshot.head,snapshot.revision)
+  assert.equal(blocked.schedule.steps[0].reason,'preflight')
+  assert.match(blocked.next.join(' '),/environment/)
+  assert.deepEqual(snapshot.runs[0].available,[])
+  for(const condition of plan.conditions) for(const check of condition.checks) await confirm(condition,check,true)
+  assert.equal(snapshot.runs[0].schedule.steps[0].action,'requeue')
+  assert.deepEqual(snapshot.runs[0].available,['c'])
+  assert.equal(snapshot.runs[0].criteria[0].status,'prepared')
+  await apply(actor,{...step,state:'waiting',workerId:(await readFactory(work)).workerId})
   const last=plan.conditions.at(-1)
   await confirm(last,last.checks[0],false)
   await assert.rejects(apply('codex-'+'4'.repeat(64),{...step,state:'running'},work),/environment/)
@@ -250,11 +265,69 @@ test('factory seals both independent originals before the owner reports either h
     await writeFile(join(root,folder+key+'.md'),line)
     return folder+key+'.md:1'
   }
+  return {apply,root,work,step,counter,save,current:()=>snapshot}
+}
+
+for(const host of ['codex','dsh']) test(host+' failure restores prerequisites before host retest',async t=>{
+  const {apply,work,step,counter,save,current}=await preparedFactory(t)
+  const evidence={op:'evidence',criterion:'c',result:'pass'}
+  const routes=[]
+  const capture=()=>routes.push(current().runs[0].schedule.steps[0])
+  const builds=await native.expectedHosts()
+  for(let round=0;round<=2;round++){
+    const actual='双击仅打开一个窗口，轮次 '+round
+    await apply(actor,{...counter,action:'verify',actual,proof:await save('counter'+round,actual),result:'pass'})
+    await apply(actor,{...evidence,kind:'test',proof:await save('tests'+round,'窗口切换无焦点偏移，轮次 '+round)})
+    if(round) capture()
+    const [run]=current().runs
+    const hosts={}
+    let report
+    for(const kind of ['codex','dsh']){
+      const request=run.schedule.requests.find(r=>r.check.host===kind && r.check.stage==='native')
+      const loaded={...builds[kind],projectId:current().projectId,map:'42',head:current().head}
+      const row=native.bindPlanObservation(run,request,{
+        ...refreshObservation(request,loaded),sent:false,draftPreserved:true,result:'pass'
+      },{actor,location:kind+'.png#frame'+(round+2),findings})
+      hosts[kind]=row.trace.value
+      if(kind===host) report={...evidence,kind,proof:await save(kind+round,JSON.stringify({actual:row.actual,findings:row.findings})),observation:{checks:[row]}}
+    }
+    for(const [kind,n] of [['spec',2],['quality',3]]){
+      if(round) await assert.rejects(apply(actor,report),/签署/)
+      if(round===2 && kind==='quality'){
+        const generic=await save('generic','仅审阅窗口重入保护，未核实双端观测')
+        await apply('codex-'+'5'.repeat(64),{...evidence,kind,proof:generic})
+        assert.equal(current().runs[0].schedule.steps[0].reason,'endorsements')
+        await assert.rejects(apply(actor,report),/签署/)
+      }
+      const proof=await save(kind+round,JSON.stringify({planReview:1,kind,actual:kind+' 核查多次点击与焦点，轮次 '+round,hosts}))
+      await apply('codex-'+String(n).repeat(64),{...evidence,kind,proof})
+      if(round) capture()
+    }
+    if(round===2){
+      await apply(actor,report)
+      break
+    }
+    await apply(actor,{...evidence,kind:host,result:'fail',proof:host+' 重复窗口故障记录第 '+round+' 行'})
+    await apply(actor,{...step,state:'waiting',workerId:(await readFactory(work)).workerId})
+    for(const state of ['running','ready']) await apply('codex-'+'4'.repeat(64),{...step,state},work)
+    capture()
+  }
+  const expected=[['verify',undefined],['review',['spec']],['review',['quality']],['retest',host]]
+  assert.deepEqual(routes.map(s=>[s.action,s.kinds??s.kind]),[...expected,...expected])
+  assert.notEqual(current().runs[0].status,'accepted')
+})
+
+test('factory seals both independent originals before the owner reports either host and audits them on reload', async t=>{
+  const factory=await preparedFactory(t)
+  const {root,counter,save}=factory
+  let snapshot=factory.current()
+  const apply=async (...args)=>{await factory.apply(...args); snapshot=factory.current()}
   const actual='双击仅打开一个窗口'
   await apply(actor,{...counter,action:'verify',actual,proof:await save('counter',actual),result:'pass'})
   const evidence={op:'evidence',criterion:'c',result:'pass'}
   await apply(actor,{...evidence,kind:'test',proof:await save('tests','窗口切换 12 轮无焦点偏移')})
   const [run]=snapshot.runs
+  const routes=[run.schedule.steps[0]]
   const builds=await native.expectedHosts()
   const reports={},hosts={}
   for (const kind of ['codex','dsh']) {
@@ -278,8 +351,16 @@ test('factory seals both independent originals before the owner reports either h
     await apply('codex-'+String(n).repeat(64),{...evidence,kind,proof})
   }
   await sign('spec',2,'核实多次点击、焦点落点和设计预期相符')
+  routes.push(snapshot.runs[0].schedule.steps[0])
+  await assert.rejects(apply(actor,reports.codex),/签署/)
+  const generic=await save('initial-generic','首次仅审阅窗口重入保护，未核实双端观测')
+  await apply('codex-'+'5'.repeat(64),{...evidence,kind:'quality',proof:generic})
+  const gap=snapshot.runs[0].schedule.steps[0]
+  assert.deepEqual([gap.reason,gap.kinds],['endorsements',['quality']])
   await assert.rejects(apply(actor,reports.codex),/签署/)
   await sign('quality',3,'审阅窗口打开的重入保护和焦点回归')
+  routes.push(snapshot.runs[0].schedule.steps[0])
+  assert.deepEqual(routes.map(s=>[s.action,s.kinds]),[['review',['spec']],['review',['quality']],['verify',undefined]])
   for (const conflict of [{condition:'foreign'},{check:'unknown'},{location:'../wrong.md#L2'}]) {
     const failure=structuredClone(reports.dsh)
     failure.result=failure.observation.checks[0].result='fail'
@@ -304,7 +385,7 @@ test('factory seals both independent originals before the owner reports either h
   const read=async ()=>(await readFactory(root)).runs[0]
   assert.equal((await read()).status,'accepted',JSON.stringify(snapshot.runs[0].schedule.gate))
   const {registrations}=await read()
-  assert.equal(registrations.length,6)
+  assert.equal(registrations.length,7)
   for (const receipt of registrations) {
     assert.equal(receipt.status,'registered')
     assert.deepEqual(receipt.conditions,['window','focus'])

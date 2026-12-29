@@ -1,3 +1,4 @@
+import {criterionDetail,criterionDisclosure,remoteRecheck} from './criterion-detail.mjs'
 const ticket=c=>Number(/^#([1-9]\d*)(?:\s|$)/.exec(c.text.trim())?.[1])||null
 const priority=['conflict','failed','paused','blocked','stale','unknown','pending','passed']
 export function qualityState(snapshot,run,c){
@@ -9,7 +10,9 @@ export function qualityState(snapshot,run,c){
   if(run.target.kind==='map'&&ticket(c)&&!run.events.some(e=>e.criterion===c.id&&e.ticketNode))return 'unknown'
   if(c.status!=='accepted'||c.missing?.length)return 'pending'
   const summary=run.progressSummary
-  return summary.counts.total>0&&summary.rows.find(r=>r.id===c.id)?.status==='accepted'?'passed':'unknown'
+  const row=summary.rows.find(r=>r.id===c.id)
+  if(!(summary.counts.total>0 && row?.status==='accepted' && row.revalidation?.state==='current'))return 'unknown'
+  return run.schedule?.steps?.some(s=>s.criterion===c.id && s.action==='review' && s.reason==='integration')?'pending':'passed'
 }
 
 // Each criterion belongs to exactly one run. A map aggregate is not another ticket.
@@ -62,6 +65,7 @@ export function overviewRows(snapshot){
     if(!run.target)continue
     const all=entries.filter(e=>e.run===run)
     if(!all.length)continue
+    const details=new Map(all.map(e=>[e,criterionDetail(snapshot,e)]))
     function append(number,parent,subset,counts){
       const state=priority.find(s=>subset.some(e=>e.state===s))||'unknown'
       const first=subset.find(e=>e.state===state)
@@ -69,6 +73,7 @@ export function overviewRows(snapshot){
         e.c?.status==='accepted'&&e.state!=='passed')
       const passed=subset.filter(e=>e.state==='passed').length
       rows.push({number,parent,paused:run.paused,state,
+        details:state==='conflict'?[]:subset.map(e=>details.get(e)).filter(Boolean),
         counts:{...counts,current:uncertain||!counts.total||counts.current!==passed?null:passed},
         execution:executionPhase(run,subset,state),first:first?.c?.id,blocked:subset.length-passed})
     }
@@ -94,13 +99,19 @@ export function qualityLabel(t,state){
 
 export function qualityView(React){
   const h=React.createElement
-  return function Quality({t,snapshot,selection,unavailable,onPlan,remote}){
+  return function Quality({t,snapshot,selection,unavailable,onPlan,remote,childrenChecked}){
     const initial={map:'',number:selection?.target?.kind==='child'?selection.map:'',state:''}
     const [filter,set]=React.useState(initial)
     const entries=qualityIndex(snapshot)
+    const overview=overviewRows(snapshot)
     const target=selection?.target
-    for(const e of entries)if(e.state==='passed'&&remote===false&&
-      (e.number===target?.number||e.run.map===selection?.map))e.state='stale'
+    const invalid=new Set()
+    const staleChildren=new Set(childrenChecked?.filter(c=>!c.current).map(c=>c.number))
+    for(const e of entries)if(staleChildren.has(e.number) ||
+      remote===false&&(e.number===target?.number||e.run.map===selection?.map||e.parent===target?.number)){
+      invalid.add(e.run)
+      if(e.state==='passed')e.state='stale'
+    }
     if(target&&!entries.some(e=>e.number===target.number||e.run?.target?.number===target.number))
       entries.push({number:target.number,parent:target.parent,state:'absent'})
     const line=(...args)=>h('div',null,...args)
@@ -122,29 +133,25 @@ export function qualityView(React){
       h('div',{className:'v4-row'},options('map',t('全部地图','All maps'),maps),
         options('number',t('全部票据','All issues'),numbers),options('state',t('全部状态','All states'),[...priority,'absent'])),
       !visible.length&&line(t('没有匹配记录','No matching records')),
-      ...visible.map(({run,c,number,state},i)=>{
+      ...visible.map(({run,c,number,parent,state},i)=>{
         const status=unavailable?'unknown':state
-        const summary=run?.progressSummary
-        const row=summary?.rows.find(r=>r.id===c?.id)
-        const missing=[...c?.sourceGaps??[],...c?.missing??[],...c?.blockedBy??[]]
-        const next=status==='absent'?t('从原票前往工厂核对范围','Open the issue in the factory to check scope'):
-          status==='conflict'?t('核对父关系与运行归属','Check parent and run ownership'):
-          status==='paused'?t('先核对暂停原因','Review the pause first'):
-          status==='passed'?t('核对交付记录','Check delivery'):
-          status==='failed'?t('修复失败反例并复验','Repair and retest'):
-          status==='blocked'?t('先核对前置条件','Check prerequisites first'):t('补齐来源并重新验证','Check sources and revalidate')
+        const projected=overview.find(r=>r.number===number&&(r.parent??null)===(parent??null))
+        const counts=projected?.counts
+        const local=projected?.details.find(d=>d.id===c?.id)
+        const detail=!unavailable&&(local?.state==='passed'&&state==='stale'?remoteRecheck(local):
+          local??criterionDetail(snapshot,{run,c,state,number}))
+        const fraction=(n,total)=>(n??'—')+'/'+(total??'—')
         return h('details',{key:JSON.stringify([run?.runId,c?.id,number,i]),'data-quality-state':status},
           h('summary',null,'#',number,' · ',qualityLabel(t,status),' · ',c?.text||run?.title||selection?.title),
-          line(next,' · ',unavailable?'':missing.join(', ')),
           run&&line('r',snapshot.revision,' · ',run.head),
-          !unavailable&&status!=='conflict'&&c&&h('div',null,
-            ...(c.evidence??[]).map(e=>line(t.term(e.kind),' · ',e.result,' · ',e.actor,' · ',e.proof)),
-            ...(c.counters??[]).map(x=>line(x.caseId,' · ',x.status,' · ',x.input,' → ',x.expected)),
-            row?.prior&&line(t('历史验收 ','Past acceptance '),row.prior.head,' · r',row.prior.revision),
-            row?.impact&&line(row.impact.type,' · ',row.impact.gaps.join(', ')),
-            ...(row?.issues??[]).map(x=>line(x.reason)),
-            ...(row?.triggers??[]).map(x=>line(x.join(' · '))),
-            status!=='conflict'&&status!=='passed'&&h('button',{type:'button',onClick:()=>onPlan(run,c)},
+          !detail?line(status==='absent'?t('从原票前往工厂核对范围','Open the issue to check scope'):
+            status==='conflict'?t('核对父关系与运行归属','Check parent and run ownership'):t('请刷新核实','Refresh to verify')):
+          h('div',null,
+            line(t('已实现 ','Built '),fraction(counts?.implemented,counts?.tasks),' · ',
+              t('历史验收 ','Past '),fraction(counts?.historical,counts?.total),' · ',
+              t('当前验收 ','Current '),fraction(state==='stale'||invalid.has(run)&&number===run?.target?.number?null:counts?.current,counts?.total)),
+            criterionDisclosure(h,t,detail),
+            status!=='passed'&&h('button',{type:'button',onClick:()=>onPlan(run,c)},
               t('定位工厂复验计划','Locate factory recheck plan'))))
       }))
   }

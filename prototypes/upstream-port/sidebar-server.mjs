@@ -2,6 +2,7 @@ import { createInterface } from "node:readline";
 import { readFile, writeFile, rename, mkdir, realpath, unlink } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
+import { gzipSync } from "node:zlib";
 import { createProjectHosts } from "./project-hosts.mjs";
 import { summarizeHostContext } from "./host-context.mjs";
 import { resolveSessionProject } from "./session-project.mjs";
@@ -14,6 +15,17 @@ import { promptTool, getPrompt } from './prompt-tool.mjs';
 import { sandboxTools, dispatchSandbox } from '../sandbox-tasks/adapter.mjs';
 import { repositoryBinding, verifyProjectDirectory } from '../../shared/mattskillsdeck/v4/workspace.mjs';
 import { boundFactoryOperation } from '../../shared/mattskillsdeck/v4/host.mjs';
+
+// Leave space for the JSON-RPC envelope under Codex's 16 MiB line limit.
+export function encodeFactory(value) {
+  const json = JSON.stringify(value);
+  if (Buffer.byteLength(json) < 12 * 1024 * 1024) return value;
+  const factoryGzip = gzipSync(json, { level: 1 }).toString('base64');
+  if (factoryGzip.length >= 15 * 1024 * 1024) {
+    throw new Error('工厂记录压缩后仍超过传输限制。请核对当前修订，避免重复提交。');
+  }
+  return { factoryGzip };
+}
 
 const factoryTools = [false, true].map(write => ({
   name: write ? 'deck_factory_write' : 'deck_factory_read',
@@ -179,7 +191,7 @@ async function handle(request) {
           if (factoryTool.name === 'deck_factory_read' && !args.revisionOnly && args.knowledge === undefined) {
             value.contextPressure = await codexPressure(projectKey(project), project.threadId);
           }
-          return { content: [{ type: 'text', text: 'Factory revision ' + value.revision }], structuredContent: value };
+          return { content: [{ type: 'text', text: 'Factory revision ' + value.revision }], structuredContent: encodeFactory(value) };
         } catch (error) { return { isError: true, content: [{ type: 'text', text: error.message }] }; }
       }
       if (sandboxTools.some(tool => tool.name === request.params.name)) {

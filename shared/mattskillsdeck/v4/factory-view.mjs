@@ -1,3 +1,4 @@
+import {criterionDisclosure} from './criterion-detail.mjs'
 import {qualityView,overviewRows,qualityState,qualityLabel} from './quality.mjs'
 import {goals,seed,editPlan,describe,planProblem} from './acceptance-plan.mjs'
 import {progressView} from './progress-view.mjs'
@@ -274,11 +275,17 @@ export function createFactoryView(React, extensions = {}) {
         h('pre', null, JSON.stringify(entry, null, 2))))
   }
   function Evidence({ t, run, snapshot, stale, criterion }) {
-    const projected=overviewRows(snapshot).find(r=>r.number===Number(run.map))
+    const overview=overviewRows(snapshot)
+    const projected=overview.find(r=>r.number===Number(run.map))
+    const focused=criterion&&overview.find(r=>r.parent===Number(run.map)&&r.details.some(d=>d.id===criterion))?.counts
     const unsafe=stale||run.paused||run.head!==snapshot.head||projected?.counts.current==null
     return h('div', { className: 'v4-stack' },
       h('strong', null, t('验收中心', 'Acceptance center')),
       run.paused && h('div',null,t('运行已暂停','Paused')),
+      focused&&!stale&&h('div',null,t('已实现 ','Built '),focused.implemented??'—','/',focused.tasks??'—',
+        t(' · 历史验收 ',' · Past '),focused.historical??'—','/',focused.total??'—',
+        t(' · 当前验收 ',' · Current '),focused.current??'—','/',focused.total??'—'),
+      !stale&&projected?.details.filter(d=>!criterion||d.id===criterion).map(d=>criterionDisclosure(h,t,d)),
       !criterion && !stale && progressView(h,t,run,unsafe),
       h('details', { className: 'v4-meta' },
         h('summary', null, t('基线与版本', 'Baseline and version'), ' · r', snapshot.revision),
@@ -408,6 +415,14 @@ export function createFactoryView(React, extensions = {}) {
     const [dismissed, setDismissed] = React.useState(null)
     const [updatedBoard,updateBoard]=React.useState(null)
     const original=updatedBoard?.selection===selection?updatedBoard?.value:selection?.status
+    const remote=original?.readOnly||original?.current===false||original?.focus?.current===false?false:original?.current
+    // Inform only the originating mounted board. Never issue a second remote read.
+    React.useEffect(()=>{
+      const origin=selection?.origin
+      if(!origin?.isConnected||remote===undefined||!selection.target)return
+      origin.dispatchEvent(new CustomEvent('msd-remote-check',{bubbles:true,
+        detail:{number:selection.target.number,current:remote,children:original.children,revision:original.revision}}))
+    },[selection,original,remote])
     const board=selection?.map===map?original:null
     const outdated=board&&(stale||error||busy||board.projectId!==snapshot?.projectId||
       board.head!==snapshot?.head||board.revision!==snapshot?.revision)
@@ -418,8 +433,10 @@ export function createFactoryView(React, extensions = {}) {
     const [closedSection, closeSection] = React.useState(null)
     const requestedAcceptance = sectionRequest?.id === 'acceptance' && sectionRequest !== closedSection
     const acceptance = locked || requestedAcceptance || selection?.acceptance && selection !== dismissed && selection.map === map
-    const remoteInvalid=original&&(original.current===false||original.focus?.current===false||original.readOnly)&&
-      (selection?.map===map||original.focus?.map===map)
+    const selected=selection?.map===map||original?.focus?.map===map
+    const selectedParent=selection?.target?.kind==='map' && run?.target?.parent===selection.target.number
+    const remoteInvalid=remote===false && (selected||selectedParent) ||
+      original?.children?.some(c=>!c.current && (selected||c.number===run?.target?.number))
     const unsure=!!(stale||remoteInvalid||run?.status==='accepted'&&
       overviewRows(snapshot).find(r=>r.number===Number(map))?.state!=='passed')
     const planned=run&&plan?.id===run.runId&&plan?.map===run.map&&run.criteria.find(c=>c.id===plan.criterion)
@@ -661,13 +678,13 @@ export function createFactoryView(React, extensions = {}) {
           h('summary',null,t('看板只读快照 · 关闭或合并不代表验收','Board snapshot · closure or merge does not establish acceptance')),
           h('div',null,board.repo,' #',map,' · ',board.at),
           h('div',null,t('缓存仅供参考，返回看板重新进入可复查。','Cached for reference. Reopen from the board to recheck.')),
-          ...board.lines.map((line,index)=>h('div',{key:index},line))),
+          ...t(board.lines,board.linesEn??board.lines).map((line,index)=>h('div',{key:index},line))),
       snapshot && h('div',{className:'v4-meta'},t('项目 ','Project '),snapshot.projectId.slice(0,12),
         ' · r',snapshot.revision,' · ',snapshot.head.slice(0,12)),
       error && h('div', { role: 'alert' }, error),
       busy && h('div', { role: 'status' }, t('正在核对项目记录…', 'Checking project records…')),
       notice && h('div', { role: 'status' }, notice),
-      snapshot && (acceptance||run) && h(Quality,{t,snapshot,selection,remote:original?.current??original?.focus?.current,unavailable:!!(locked||stale||busy||error||outdated),
+      snapshot && (acceptance||run) && h(Quality,{t,snapshot,selection,remote,childrenChecked:original?.children,unavailable:!!(locked||stale||busy||error||outdated),
         key:snapshot.projectId,onPlan:(selected,item)=>{
           closeSection(sectionRequest)
           setPlan({id:selected.runId,map:selected.map,criterion:item.id})
@@ -702,7 +719,7 @@ export function createFactoryView(React, extensions = {}) {
         },
       }),
       mismatch && h('div',{role:'alert'},t('工单类型或所属地图已变化，请重新核对。','Issue type or parent changed. Review required.')),
-      run && !mismatch && acceptance && h(Evidence, {t, run, snapshot, stale:!!(stale||locked||outdated||paused||board?.current===false)}),
+      run && !mismatch && acceptance && h(Evidence, {t, run, snapshot, stale:!!(stale||locked||outdated||paused||remoteInvalid)}),
       run && !mismatch && !acceptance && h('section', { className: 'v4-stack' },
         h('strong', null, '#' + run.map + ' · ' + run.title),
         h('div',{className:'v4-meta'},run.target?.kind==='child' ? t('图内单票 · 父图 #','Child of #')+run.target.parent :
