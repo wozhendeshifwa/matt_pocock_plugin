@@ -67,13 +67,21 @@ async function readIntent(folder,name,{directory,readLocal}) {
 // A pause suspends retry until explicit resume. It grants no new actor
 // or assignment. Changes to this criterion invalidate the intent. A passing review
 // from the other signer is independent. Admission rechecks both sources.
-function canRetry(run,{request,actor},revision) {
+function canRetry(run,{request,actor,certification},revision) {
   const partner=request.kind==='spec'?'quality':request.kind==='quality'?'spec':null
+  const otherHost=request.kind==='codex'?'dsh':request.kind==='dsh'?'codex':null
   return revision>=request.revision && !run.events.some(e=>{
     if(e.revision<=request.revision || e.revision>revision || e.op==='record') return false
     if(e.op==='pause' || e.op==='resume') return false
     if(e.op==='revise') return e.affected.includes(request.criterion)
     if(e.criterion && e.criterion!==request.criterion) return false
+    // Both host receipts may be staged before either append. Only commute
+    // certified passes for the same signed work. Admission still checks proof.
+    if(otherHost && request.op==='evidence' && request.result==='pass' &&
+       e.op==='evidence' && e.kind===otherHost && e.result==='pass' && e.execution &&
+       e.actor===actor && e.head===request.head && e.criterion===request.criterion &&
+       certification?.binding && e.certification?.binding &&
+       isDeepStrictEqual({...certification.binding,kind:otherHost},e.certification.binding)) return false
     return !(partner && e.op==='evidence' && e.kind===partner && e.result==='pass' &&
       e.execution && e.actor!==actor && e.head===request.head)
   })
