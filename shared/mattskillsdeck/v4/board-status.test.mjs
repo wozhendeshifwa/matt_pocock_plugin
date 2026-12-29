@@ -216,6 +216,36 @@ test('pending integration review preserves history but does not show complete on
   }
 })
 
+test('a child run stays visible through a map without a local run, unless its parent was reopened',()=>{
+  const {map,child,run,snapshot,read}=fixture()
+  Object.assign(run,{map:'2',target:{kind:'child',number:2,parent:1},nodes:['B','A']})
+  assert.match(boardLines(repo,run.target,snapshot,child).join('\n'),/本地验收 1\/1/)
+  assert.match(read(),/#2 工厂 #2.*本地验收 1\/1/)
+  assert.match(boardLines(repo,target,snapshot,map,new Set(),undefined,(_,en)=>en).join('\n'),/Local acceptance at read time 1\/1/)
+  map.timelineItems=page({createdAt:'2026-01-01'})
+  assert.match(read(),/#2 工厂 #2.*本地验收 \?\/1/)
+  map.timelineItems=undefined
+  assert.match(read(),/#2 工厂 #2.*本地验收 \?\/1/)
+  map.timelineItems=page()
+  map.id='wrong'
+  assert.match(read(),/#2 工厂 #2.*本地验收 \?\/1/)
+})
+
+test('a same-revision evidence gap or stale observation invalidates an earlier positive child check',()=>{
+  const {map,run,snapshot}=fixture()
+  const check=()=>childChecks(snapshot,map,repo)[0].current
+  assert.equal(check(),true)
+  run.criteria[0].sourceGaps=['review']
+  assert.equal(check(),false)
+  run.criteria[0].sourceGaps=[]
+  run.criteria[0].status='stale'
+  assert.equal(check(),false)
+  run.criteria[0].status='ready'
+  run.progressSummary.rows[0].status='ready'
+  run.progressSummary.counts.current=0
+  assert.equal(check(),true)
+})
+
 test('reopened parent masks the child in the bilingual snapshot as well',()=>{
   const {map,read,snapshot}=fixture()
   map.timelineItems=page({createdAt:'2026-01-01'})

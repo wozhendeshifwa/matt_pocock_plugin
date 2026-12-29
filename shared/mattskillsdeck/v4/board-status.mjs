@@ -57,16 +57,26 @@ function evidence(snapshot,item,repo){
   return {...match,fresh,verified}
 }
 
+// A child may have its own run without any local run for its parent.
+// Only a verified, never-reopened parent can be neutral in that case.
+function parentAllowsChildren(snapshot,issue,repo,match=evidence(snapshot,issue,repo)){
+  if(match.run)return !!match.fresh&&!match.run.paused
+  return same(issue,repo)&&role(issue)==='map'&&!!issue.id&&
+    issue.timelineItems?.totalCount===0&&complete(issue.timelineItems)&&
+    !snapshot.runs.some(r=>r.target?.number===issue.number||r.nodes?.[0]===issue.id)
+}
+
 // Compare only children tracked by this map. A missing or ambiguous child
 // cannot prove current acceptance, even when the map itself was never reopened.
 export function childChecks(snapshot,issue,repo){
   const children=issue.subIssues?.nodes??[]
   const tracked=overviewRows(snapshot).filter(r=>r.parent===issue.number)
-  return tracked.map(({number})=>{
+  return tracked.map(({number,counts})=>{
     const matches=children.filter(c=>c?.number===number)
     const child=matches[0]
     const match=matches.length===1 && child.parent?.id===issue.id && evidence(snapshot,child,repo)
-    return {number,current:!!match?.fresh && !match.run.paused}
+    // A missing proof can invalidate a row without changing head or revision.
+    return {number,current:!!match?.fresh && !match.run.paused && counts?.current!=null}
   })
 }
 
@@ -100,7 +110,7 @@ export function boardLines(repo,target,snapshot,issue,commits=new Set(),checks=t
   const valid=role(issue)===target.kind&&same(issue,repo)&&issue.number===target.number&&
     (target.parent==null?issue.parent===null:same(issue.parent,repo)&&issue.parent.number===target.parent)
   if(!valid) return [t('GitHub 身份或父关系冲突 · 只读，请核对仓库及原生关系','GitHub identity or parent conflict. Read only. Verify the repository and parent')]
-  const parentInvalid=map&&!evidence(snapshot,issue,repo).fresh
+  const parentInvalid=map&&!parentAllowsChildren(snapshot,issue,repo)
   const overview=overviewRows(snapshot)
   const page=issue.subIssues
   const children=map?page?.nodes??[]:[]
@@ -175,7 +185,8 @@ export async function readBoardStatus(root,repo,target,snapshot){
     if(!data.data?.repository?.issue) throw Error()
     const issue=data.data.repository.issue
     const match=evidence(snapshot,issue,repo)
-    current=!!match.fresh&&!match.run?.paused
+    current=target.kind==='map'?parentAllowsChildren(snapshot,issue,repo,match):
+      !!match.fresh&&!match.run?.paused&&overviewRows(snapshot).some(r=>r.number===issue.number&&r.counts?.current!=null)
     if(match.child)focus={runId:match.run.runId,map:match.run.map,criterion:match.criteria[0].id,
       current:!!match.fresh&&!match.criteria[0].sourceGaps?.length}
     const commits=new Set()
