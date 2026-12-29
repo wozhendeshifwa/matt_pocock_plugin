@@ -29,6 +29,7 @@ export async function factoryBuildId() {
     '../../../prototypes/upstream-port/compact-board.mjs',
     '../../../prototypes/upstream-port/aurora-board.mjs', '../issue-page-queries.mjs', '../../../prototypes/upstream-port/spec-list-client.mjs',
     '../../../prototypes/upstream-port/comment-pagination-client.mjs',
+    '../../../prototypes/upstream-port/requirement-choice-client.mjs',
     // A transport change can invalidate an otherwise identical cached panel.
     '../../../prototypes/upstream-port/sidebar-server.mjs',
     '../../../prototypes/upstream-port/sidebar-bridge.js',

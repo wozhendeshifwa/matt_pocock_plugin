@@ -124,7 +124,9 @@ async function client(t, host, draftsAvailable = true, delayedSnapshots, extra =
     handoff.queries.push({ method, payload })
     return { ok: true, value: { ok: true, file: handoff.file } }
   }
-  const upstream = ({ method, payload }) => ['handoffLatest', 'handoffResolve'].includes(method)
+  const upstream = ({ method, payload }) => method === 'skill.prepare' && state.skillOffline
+    ? (boardRequests.push(method), {ok:true, value:{status:'attention', bindings:[{status:'install-failed-no-usable-source', usable:false}]}})
+    : ['handoffLatest', 'handoffResolve'].includes(method)
     ? readHandoff(method, payload)
     : setup && ['chain','initPublish'].includes(method) ? setup(method,payload) : ({
     ok: true, value: method==='refresh' ? {...board} : method==='snapshot' ? board
@@ -946,8 +948,9 @@ for (const host of ['codex','dsh']) test(host+' environment creates only after p
   if(host==='codex') assert.ok(boardRequests.includes('deck_upstream_write'))
   assert.deepEqual(messages,[])
 })
-test('DSH workflow intake carries the bound project into one unsent new draft', async t => {
-  const {doc, state, messages, changes, until} = await client(t,'dsh')
+for (const host of ['codex','dsh']) test(host+' offline requirement drafts preserve project, scope and unsent delivery', async t => {
+  const {doc, state, messages, changes, until, handoff, boardRequests} = await client(t,host)
+  state.skillOffline = true
   state.projectId = 'a'.repeat(64)
   const button = label => [...doc.querySelectorAll('button')].find(b=>b.textContent===label)
   await until(()=>button('+ 需求'))
@@ -959,10 +962,41 @@ test('DSH workflow intake carries the bound project into one unsent new draft', 
   doc.querySelector('input[value=workflow]').click()
   await until(()=>doc.querySelector('[data-requirement-dialog] select'))
   button('填入新聊天').click()
-  await until(()=>messages.length)
-  assert.equal(messages.length,1)
-  assert.equal(messages[0].sessionId,'new-session')
-  assert.ok(messages[0].prompt.includes('intake '+state.projectId+' autonomous standard dsh zh'))
+  await until(()=>handoff.opens.length || boardRequests.includes('skill.prepare'))
+  assert.ok(!boardRequests.includes('skill.prepare'))
+  const draft = async index => {
+    await until(()=>!doc.querySelector('[data-requirement-dialog]'))
+    assert.equal(handoff.opens.length,index+1)
+    if(host==='dsh'){
+      assert.equal(messages.length,index+1)
+      assert.equal(messages[index].sessionId,'new-session')
+      return messages[index].prompt
+    }
+    const link=handoff.opens[index]
+    assert.equal(link.protocol,'codex:')
+    assert.equal(link.hostname,'new')
+    assert.equal(link.searchParams.get('projectId'),'desktop-A')
+    assert.equal(link.searchParams.get('path'),'C:/Project/Repo')
+    assert.equal(link.searchParams.has('send'),false)
+    assert.deepEqual(messages,[])
+    return link.searchParams.get('prompt')
+  }
+  assert.ok((await draft(0)).includes('intake '+state.projectId+' autonomous standard '+host+' zh'))
+  for (const [index,label,choice] of [[1,'+ 需求','newRequirementDiscussion'],[2,'+ Bug'],[3,'+ 架构优化']]) {
+    button(label).click()
+    await until(()=>doc.querySelector('[data-requirement-dialog]'))
+    if(choice)doc.querySelector('input[value='+choice+']').click()
+    await until(()=>!button('填入新聊天').disabled)
+    button('填入新聊天').click()
+    const prompt=await draft(index)
+    assert.ok(prompt.length>80)
+    if(choice){
+      assert.match(prompt,/grill-with-docs/)
+      assert.match(prompt,/需求描述：$/)
+      assert.doesNotMatch(prompt,/ intake /)
+    }
+  }
+  assert.ok(!boardRequests.includes('skill.prepare'))
   assert.deepEqual(changes,[])
 })
 

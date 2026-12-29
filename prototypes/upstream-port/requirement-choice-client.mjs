@@ -52,8 +52,24 @@ export function RequirementChoiceDialog({ st, selection }) {
     const text = promptTextFor(st, choice, {
       related: '', mode, executionScope, strategy, intake, language: promptLang(), host,
     }) + (architecture || goalLine ? '' : bug ? (en ? NEW_BUG_FIELDS_BODY_EN() : NEW_BUG_FIELDS_BODY()) : en ? '\n\nRequirement: ' : '\n\n需求描述：');
-    close();
-    openTextInNewSession(st, text, architecture ? (en ? '[New] Architecture improvement' : '[New] 架构优化') : newSessionTitleNew(bug ? 'bug' : 'requirement'), { expectedIdentity: selection.identity });
+    // This template already requires verification before execution. Preparing
+    // a user-editable draft must not depend on installing or updating skills.
+    const token = operations.begin();
+    if (!token) return;
+    try {
+      const result = await sendIssueActionDraft(st, 'new', text, { expectedIdentity: selection.identity, operationToken: token });
+      if (!ref.current || st.requirementChoice !== selection) return;
+      close();
+      flash(st, result.status === 'filled' ? tr('toast.injected')
+        : en ? 'New draft requested. Check the project and input before sending.' : '已请求打开新草稿，请核对项目与输入框后发送。', 'ok');
+    } catch (error) {
+      if (error.code === 'draft-result-unknown') {
+        close();
+        flash(st, String(error.message || error), 'warn');
+      } else setProblem(String(error.message || error));
+    } finally {
+      operations.end(token);
+    }
   };
   return portalTop(h('div', { 'data-requirement-overlay': '', onClick: e => e.stopPropagation(), style: { position: 'fixed', inset: 0, zIndex: 1100, background: '#0006', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 } },
     h('div', { ref, role: 'dialog', 'aria-modal': true, 'aria-labelledby': titleId, 'data-requirement-dialog': '', onKeyDown: e => {
