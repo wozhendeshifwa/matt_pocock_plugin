@@ -153,7 +153,7 @@ async function client(t, host, draftsAvailable = true, delayedSnapshots, extra =
         --handoff.identityCountdown === 0
       const result = failIdentity ? { isError: true } : request.method === 'ui/initialize' ? { hostCapabilities: draftsAvailable ? { openLinks: {}, experimental: { 'openai/message': { draft: {} } } } : {} }
         : name === 'deck_current_project' ? { structuredContent: { ...route } }
-        : name === 'deck_factory_read' || name === 'deck_factory_write' ? { structuredContent: snapshot(input, name === 'deck_factory_write') }
+        : name === 'deck_factory_read' || name === 'deck_factory_write' ? { structuredContent: (w.encodeFactory ?? (v => v))(snapshot(input, name === 'deck_factory_write')) }
         : name === 'deck_upstream_read' || name === 'deck_upstream_write' ? { structuredContent: upstream(input) } : {}
       const reply = () => w.dispatchEvent(new w.MessageEvent('message', { source: w, data: { jsonrpc: '2.0', id: request.id, result } }))
       if (delayedSnapshots && name === 'deck_upstream_read' && input.method === 'snapshot') delayedSnapshots.push(reply)
@@ -443,6 +443,36 @@ test('Codex discards a delayed board snapshot after pagehide without an unhandle
   assert.equal(tab(), null)
   assert.doesNotMatch(doc.body.textContent, /First linked map/)
   assert.deepEqual([messages, changes], [[], []])
+})
+
+test('Codex opens a factory larger than the 16 MiB MCP line limit without dropping history', async t => {
+  const { encodeFactory } = await import('./sidebar-server.mjs')
+  const { gunzipSync } = await import('node:zlib')
+  const { doc, state, until } = await client(t, 'codex')
+  const history = '历史记录'.repeat(1500000)
+  const small = { revision: 393 }
+  assert.deepEqual(encodeFactory(small), small)
+  const w = doc.defaultView
+  Object.assign(w, { Blob, Response, DecompressionStream })
+  let packed = false
+  w.encodeFactory = value => {
+    if (!value.runs) return value
+    const wire = encodeFactory({ ...value, history })
+    assert.ok(Buffer.byteLength(JSON.stringify(wire)) < 16 * 1024 * 1024)
+    const restored = JSON.parse(gunzipSync(Buffer.from(wire.factoryGzip, 'base64')))
+    assert.equal(restored.history === history, true)
+    packed = true
+    return wire
+  }
+  state.revision = 393
+  state.runs = runsFrom([{ version: state.head, command: {
+    map: '42', requestId: 'large', revision: 0, op: 'create', title: 'Compressed history',
+    strategy: 'standard', mode: 'interactive', scope: 'workflow',
+    criteria: [{ id: 'list', text: 'Preserved data', needs: ['test'], dependsOn: [] }],
+  } }], state.head)
+  await until(() => doc.querySelector('[data-mattskills-tab="factory"]'))
+  doc.querySelector('[data-mattskills-tab="factory"]').click()
+  await until(() => packed && doc.querySelector('.msd-v4')?.textContent.includes('Compressed history'))
 })
 
 for (const host of ['codex', 'dsh']) test(host + ' keeps previews and local editing available without a composer', async t => {

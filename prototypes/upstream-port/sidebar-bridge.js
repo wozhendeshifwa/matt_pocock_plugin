@@ -332,10 +332,19 @@
           } });
           if (!same(await readProject()) || !same(current)) throw new Error('项目已切换，请在原项目核对工厂记录。');
           if (reply.isError) throw new Error(reply.content?.[0]?.text || '工厂记录不可用。');
-          const token = reply.structuredContent?.binding;
+          let value = reply.structuredContent;
+          if (typeof value?.factoryGzip === 'string') {
+            const binary = atob(value.factoryGzip);
+            const bytes = new Uint8Array(binary.length);
+            for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+            const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+            value = await new Response(stream).json();
+            if (!same(await readProject()) || !same(current)) throw new Error('项目已切换，请在原项目核对工厂记录。');
+          }
+          const token = value?.binding;
           if (!token || (expectedBinding && expectedBinding !== token)) throw new Error('工厂绑定已失效，请重新打开侧栏。');
           expectedBinding = token;
-          return reply.structuredContent;
+          return value;
         }
         dispose = window.MattSkillsCodex.mount(document.getElementById("root"), {
           sessions,
